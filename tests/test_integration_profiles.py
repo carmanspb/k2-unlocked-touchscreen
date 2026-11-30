@@ -33,17 +33,19 @@ class Profiles(unittest.TestCase):
 
     def test_native_cfs_uses_backend_id_and_topology_and_submits_once(self):
         mr=mock.Mock();client=Unlocked()
-        mr.request.side_effect=[
-            {'ok':True,'api_version':1,'backend_ready':True,'next_request_id':'session:1','topology':'current','capabilities':{'operations':['load']}},
-            {'ok':True,'api_version':1,'operation':{'terminal':False,'state':'accepted'}},
-            {'ok':True,'api_version':1,'operation':{'terminal':True,'state':'succeeded'}}]
-        client.filament(mr,'load',{'slot':'2'},wait=lambda _:None)
+        def reply(path,body=None):
+            if path.endswith('/info'):
+                return {'ok':True,'api_version':1,'backend_ready':True,'session_id':'session','next_request_id':'session:1','topology':'current','capabilities':{'operations':['load']}}
+            client.status({'box_api':{'session_id':'session','results':[{'request_id':'session:1','terminal':True,'state':'succeeded'}]}},{})
+            return {'ok':True,'api_version':1,'operation':{'terminal':False,'state':'accepted'}}
+        mr.request.side_effect=reply
+        client.filament(mr,'load',{'slot':'2'})
         submit=mr.request.call_args_list[1]
         self.assertEqual(submit.args[0],'/printer/box/api/submit')
         self.assertEqual(submit.args[1]['request']['slot'],2)
         self.assertEqual(submit.args[1]['request']['request_id'],'session:1')
         self.assertEqual(submit.args[1]['request']['topology'],'current')
-        self.assertEqual(mr.request.call_args_list[2].args[1]['request']['request_id'],'session:1')
+        self.assertEqual(mr.request.call_count,2)  # completion arrived through the existing subscription
         mr.run_gcode.assert_not_called()
 
     def test_native_errors_unknown_version_and_lost_response_never_fall_back(self):

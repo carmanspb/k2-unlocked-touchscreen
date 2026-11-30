@@ -90,6 +90,7 @@ coverage or a successfully assembled rootfs tree.
 - Regular host build: 604 tests passed, with 41 experimental-only UI tests skipped.
 - Explicit experimental host: all 133 feature tests passed.
 - Profile tests cover identity mismatch, no legacy macro fallback, native CFS
-  IDs/topology and error handling, native subscriptions and mainline backlight IO.
+  IDs/topology and error handling, subscription-driven completion without polling,
+  native subscriptions and mainline backlight IO.
 - No live printer operations were run. Native installation and full hardware
   feature parity require distribution integration and hardware validation.
