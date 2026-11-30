@@ -9,14 +9,16 @@ import struct
 from pathlib import Path
 
 
-def source_inputs(source, integration_root=None):
+def source_inputs(source, integration_root=None, profile=None):
     source = Path(source)
+    if profile is None and (source/"VERSION").is_file():profile="unlocked"
     paths = []
-    for folder in ("src", "backend", "features", "runtime", "build", "installation", "assets"):
+    for folder in ("src", "backend", "features", "runtime", "build", "installation", "assets", "integration-profiles"):
         paths.extend(
             p
             for p in (source / folder).rglob("*")
             if p.is_file()
+            and not (folder == "features" and "verification" in p.relative_to(source).parts)
             and not any(
                 part in ("__pycache__", "generated")
                 for part in p.relative_to(source).parts
@@ -44,8 +46,10 @@ def source_inputs(source, integration_root=None):
             p.read_bytes()
         ).hexdigest()
         for p in sorted(paths)
-    } | {name: hashlib.sha256((integration / name).read_bytes()).hexdigest()
-         for name in ("VERSION", "install.sh")}
+    } | ({"touchscreen/VERSION":hashlib.sha256((source/"VERSION").read_bytes()).hexdigest()}
+         if profile == "unlocked" else
+         {name: hashlib.sha256((integration / name).read_bytes()).hexdigest()
+          for name in ("VERSION", "install.sh")})
 
 
 def fingerprint(inputs):
@@ -54,12 +58,17 @@ def fingerprint(inputs):
     ).hexdigest()
 
 
-def validate(source, package, integration_root=None):
+def validate(source, package, integration_root=None, expected_profile=None):
     source, package = Path(source), Path(package)
     manifest = json.loads((package / "manifest.json").read_text())
     if manifest.get("format") != 1 or manifest.get("target") != "armv7-linux-gnueabihf":
         raise ValueError("Unsupported native touchscreen package")
-    inputs = source_inputs(source, integration_root)
+    target=manifest.get("integration",{}).get("profile","openklipper")
+    if target not in ("unlocked","openklipper") or (expected_profile and target != expected_profile):
+        raise ValueError("Wrong integration target for this package")
+    if "integration" in manifest and manifest["integration"].get("api_version") != 1:
+        raise ValueError("Unsupported integration contract version")
+    inputs = source_inputs(source, integration_root,target)
     if manifest.get("source_inputs") != inputs or manifest.get(
         "source_fingerprint"
     ) != fingerprint(inputs):
@@ -67,6 +76,14 @@ def validate(source, package, integration_root=None):
             "Precompiled touchscreen needs rebuilding for these source inputs"
         )
     files = manifest.get("files", {})
+    if "integration" in manifest:
+        identity=json.loads((package/"integration.json").read_text())
+        if identity.get("profile") != target or identity.get("api_version") != 1:
+            raise ValueError("Package integration identity does not match its manifest")
+        if target=="unlocked" and not {"backend/service.py","start.sh","native-screen.cfg.example","integration.json"} <= files.keys():
+            raise ValueError("Incomplete Unlocked runtime")
+        if not manifest.get("build_features",{}).get("bed_screw_adjust",False) and (package/"features/bed_screw_adjust").exists():
+            raise ValueError("Disabled experimental feature was included in runtime")
     required = {
         "openklipper-screen",
         "VERSION",
@@ -114,9 +131,10 @@ def main():
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--integration-root", type=Path, help="K2-OpenKlipper checkout for standalone packaging validation")
+    parser.add_argument("--integration",choices=("unlocked","openklipper"))
     args = parser.parse_args()
     try:
-        manifest = validate(args.source, args.package, args.integration_root)
+        manifest = validate(args.source, args.package, args.integration_root,args.integration)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, "Native touchscreen package invalid: " + str(error) + "\n")
     print("Precompiled touchscreen verified: " + manifest["source_fingerprint"][:12])

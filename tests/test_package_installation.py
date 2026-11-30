@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import struct
 import tempfile
 import unittest
@@ -93,6 +94,20 @@ class PackageChecks(unittest.TestCase):
     def write_manifest(self):
         (self.package / "manifest.json").write_text(json.dumps(self.manifest))
 
+    def test_component_inputs_do_not_need_an_openklipper_installer(self):
+        (self.source/'VERSION').write_text('0.1.0-dev')
+        values=package_check.source_inputs(self.source,profile='unlocked')
+        self.assertIn('touchscreen/VERSION',values)
+        self.assertNotIn('install.sh',values)
+
+    def test_integration_target_cannot_be_interchanged(self):
+        with self.assertRaisesRegex(ValueError,'Wrong integration target'):
+            package_check.validate(self.source,self.package,expected_profile='unlocked')
+        self.manifest['integration']={'profile':'unknown','api_version':1}
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError,'Wrong integration target'):
+            package_check.validate(self.source,self.package)
+
     def test_valid_package_and_documentation_only_change(self):
         package_check.validate(self.source, self.package)
         (self.source / "README.md").write_text("Documentation only")
@@ -142,7 +157,7 @@ class PackageChecks(unittest.TestCase):
 
 class ReleaseSelection(unittest.TestCase):
     def setUp(self):
-        script = (ROOT.parent / "install.sh").read_text()
+        script = (Path(os.environ.get("OPENKLIPPER_INTEGRATION_ROOT", ROOT.parent)) / "install.sh").read_text()
         self.code = script.split("<<'PY_RELEASE'\n", 1)[1].split("\nPY_RELEASE", 1)[0]
 
     def select(self, releases=None, error=None):
