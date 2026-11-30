@@ -217,3 +217,32 @@ class Profiles(unittest.TestCase):
             service.start_print({'path': 'part.gcode', 'mapping': {'0': '1A'}}, status, {})
         self.assertEqual(service.mr.run_gcode.call_count, 1)
         self.assertNotIn('starting_file', service.platform)
+
+    def test_native_external_feed_remains_available_for_printing(self):
+        from test_service import ServiceTests
+        fixture = ServiceTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        service = fixture.s
+        service.integration = Unlocked()
+        status = service.integration.status({'box': {
+            'boxes': [], 'data_ready': True, 'loaded_slot': 16,
+            'filament_detected': True,
+            'slots': [{'index': 16, 'external': True, 'material': 'PLA', 'color': '#FFFFFF'}],
+        }}, {})
+        self.assertIsNone(status['k2_cfs']['active_slot'])
+        status['filament_switch_sensor filament_sensor'] = {'filament_detected': True}
+        service.metadata['part.gcode'] = {'filaments': [{'tool': 0}]}
+        service.start_print({'path': 'part.gcode', 'mapping': {'0': 'E'}}, status, {})
+        service.mr.request.assert_called_once_with('/printer/print/start', {'filename': 'part.gcode'})
+        service.mr.run_gcode.assert_not_called()
+
+    def test_native_motor_lock_accepts_standard_stepper_enable_command(self):
+        from test_service import ServiceTests
+        fixture = ServiceTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.s.integration = Unlocked()
+        fixture.run_action('motors', enable=True)
+        commands = fixture.mr.run_gcode.call_args.args[0]
+        self.assertIn('SET_STEPPER_ENABLE STEPPER=stepper_x ENABLE=1', commands)

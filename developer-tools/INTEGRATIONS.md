@@ -125,7 +125,7 @@ verification are complete.
 
 ### Verification in this change
 
-- Regular host build: 621 tests passed, with 41 experimental-only UI tests skipped.
+- Regular host build: 623 tests passed, with 41 experimental-only UI tests skipped.
 - Explicit experimental host: all 133 feature tests passed.
 - Profile tests cover identity mismatch, no legacy macro fallback, native CFS
   IDs/topology and error handling, subscription-driven completion without polling,

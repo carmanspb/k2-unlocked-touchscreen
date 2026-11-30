@@ -8,7 +8,7 @@ from pathlib import Path
 class Unlocked:
     name = 'unlocked'
     native = True
-    _standard = frozenset('G0 G1 G4 G28 G90 G91 G92 M18 M82 M83 M84 M104 M106 M107 M109 M112 M140 M190 M204 M220 M221 M400 BOX_PRINT_START SAVE_CONFIG SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE Z_TILT_ADJUST SHAPER_CALIBRATE SET_GCODE_OFFSET SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_PIN SET_VELOCITY_LIMIT TURN_OFF_HEATERS EXCLUDE_OBJECT PAUSE RESUME CANCEL_PRINT SDCARD_PRINT_FILE'.split())
+    _standard = frozenset('G0 G1 G4 G28 G90 G91 G92 M18 M82 M83 M84 M104 M106 M107 M109 M112 M140 M190 M204 M220 M221 M400 SET_STEPPER_ENABLE BOX_PRINT_START SAVE_CONFIG SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE Z_TILT_ADJUST SHAPER_CALIBRATE SET_GCODE_OFFSET SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_PIN SET_VELOCITY_LIMIT TURN_OFF_HEATERS EXCLUDE_OBJECT PAUSE RESUME CANCEL_PRINT SDCARD_PRINT_FILE'.split())
 
     def __init__(self):
         self.condition=threading.Condition()
@@ -44,7 +44,7 @@ class Unlocked:
             key = 'E' if slot.get('external') else '%d%s' % (slot['index'] // 4 + 1, 'ABCD'[slot['index'] % 4])
             targets.append(key)
             records[key] = dict(slot, type=slot.get('material', ''), loaded=bool(box.get('filament_detected')) if slot.get('external') else bool(slot.get('present')))
-            if slot.get('index') == box.get('loaded_slot'):
+            if not slot.get('external') and slot.get('index') == box.get('loaded_slot'):
                 active = key
         # These names are the existing renderer DTO, not legacy printer objects.
         cfs = {'fitted': bool(box.get('boxes')), 'online': bool(box.get('data_ready')),
