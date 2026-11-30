@@ -52,9 +52,16 @@ approves a PR, merges a PR or pushes directly to main.
 The build job runs on `ubuntu-24.04` with four parallel compile jobs and a
 15-minute timeout. Small metadata, publishing and status jobs use `ubuntu-slim`
 with five-minute timeouts. Slim lacks the required native build toolchain and
-has a hard 15-minute job limit. ImageMagick 6 requires `librsvg2-bin` for SVG
-rasterization on Ubuntu 24.04. Caches are isolated by PR and the tested source
-inputs; fork builds cannot populate them. Cached builds/assets speed up repeated
+has a hard 15-minute job limit. The build job uses the tools already available
+on `ubuntu-24.04` and installs only missing dependencies. CI builds the host
+simulator headlessly, so X11 development packages are unnecessary. Image tools
+are installed only when generated assets are missing from the cache; the ARM
+cross-toolchain is installed only when package validation requires a rebuild.
+ImageMagick 6 requires `librsvg2-bin` for SVG rasterization on Ubuntu 24.04.
+`developer-tools/ci_dependencies.py` defines these stage-specific requirements.
+The workflow change takes effect after it reaches `main`; runs dispatched before
+then still use the existing trusted workflow. Caches are isolated by PR and the
+tested source inputs; fork builds cannot populate them. Cached builds/assets speed up repeated
 validation of the same source. The installer context is pinned in the workflow.
 
 Only the build job executes PR code, with a read-only token. The separate write
