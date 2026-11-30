@@ -1250,19 +1250,15 @@ class Service:
             )
         elif action == "fan":
             names = {
-                "part": ("fan", 0),
-                "side": ("fan_generic auxiliary_fan", 2),
-                "exhaust": ("fan_generic exhaust_fan", 1),
+                "part": "fan",
+                "side": "fan_generic auxiliary_fan",
+                "exhaust": "fan_generic exhaust_fan",
             }
-            obj, index = names[r["fan"]]
+            obj = names[r["fan"]]
             value = float(r["value"])
             if obj not in settings or not math.isfinite(value) or not 0 <= value <= 100:
                 raise ValueError("Fan control unavailable or invalid")
-            if self.integration.native:
-                self.gcode("M106 S%d" % round(value*2.55) if r['fan']=='part' else
-                           "SET_FAN_SPEED FAN=%s SPEED=%g" % (obj.split(' ',1)[1],value/100))
-            else:
-                self.gcode("M106 P%d S%d" % (index, round(value * 2.55)))
+            self.gcode(self.integration.fan(r["fan"], value))
         elif action in ("pause", "resume", "cancel"):
             state = status.get("print_stats", {}).get("state")
             if action == "cancel" and r.get("confirm") is not True:
@@ -1369,28 +1365,9 @@ class Service:
                 command = "\n".join(commands)
             self.gcode(command)
         elif action == "calibrate":
-            commands = {
-                "home": ("G28", None),
-                "tilt": ("Z_TILT_ADJUST", "z_tilt"),
-                "mesh": ("BED_MESH_CALIBRATE", "bed_mesh"),
-                "shaper": ("SHAPER_CALIBRATE", "resonance_tester"),
-                "belt": ("BELT_TENSION CONFIRM=1", "k2_belt_tension"),
-                "cutter": (
-                    "CFS_CUTTER_CALIBRATE METHOD=%s CONFIRM=1"
-                    % self.config.get(
-                        "screen", "cutter_calibration_method", fallback="SENSOR"
-                    ),
-                    "k2_cfs",
-                ),
-            }
-            command, capability = commands[r["kind"]]
-            if self.integration.native:
-                command=self.integration.calibration(r["kind"],settings)
-                capability=None
-            if r.get("confirm") is not True or (
-                capability and capability not in settings
-            ):
+            if r.get("confirm") is not True:
                 raise ValueError("Calibration unavailable or not confirmed")
+            command = self.integration.calibration(r["kind"], settings, self.config)
             if r["kind"] in {"tilt", "mesh", "shaper"} and not set("xyz") <= set(
                 status.get("toolhead", {}).get("homed_axes", "")
             ):
@@ -1624,40 +1601,7 @@ class Service:
             self.changed()
 
     def filament_action(self, action, r, status):
-        if self.integration.native:
-            return self.integration.filament(self.mr,action,r)
-        cfs = status.get("k2_cfs", {})
-        active = cfs.get("active_slot")
-        sensor = status.get("filament_switch_sensor filament_sensor", {}).get(
-            "filament_detected"
-        )
-        if action == "unload":
-            self.gcode("CFS_UNLOAD_ACTIVE CONFIRM=1" if active else "UNLOAD_FILAMENT")
-            return
-        slot = r["slot"]
-        records = model.records(status)
-        if slot == "E":
-            if active:
-                raise RuntimeError(
-                    "Retract CFS filament before loading the external spool"
-                )
-            if not records.get("E", {}).get("type"):
-                raise RuntimeError("Set external filament details first")
-            if not sensor and r.get("inserted") is not True:
-                raise RuntimeError("Insert the external filament first")
-            self.gcode("LOAD_FILAMENT")
-        else:
-            if (
-                not cfs.get("online")
-                or slot not in model.slots(status)
-                or not records.get(slot, {}).get("loaded")
-            ):
-                raise ValueError("CFS slot unavailable")
-            if sensor and not active:
-                raise RuntimeError(
-                    "Retract and remove external filament before loading CFS"
-                )
-            self.gcode("CFS_LOAD_SLOT SLOT=%s CONFIRM=1" % slot)
+        return self.integration.filament(self.mr, action, r, status=status)
 
     def save_slot(self, r, status, settings):
         self.refresh_catalogue()

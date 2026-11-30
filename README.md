@@ -7,6 +7,13 @@ A separate compatibility package can also be installed with
 transitional; long-term K2 OpenKlipper support is not expected. New integration
 work targets mainstream Klipper/Moonraker and K2 Unlocked's native APIs.
 
+This interface was originally developed for K2 OpenKlipper. The
+[pre-migration snapshot](https://github.com/carmanspb/k2-unlocked-touchscreen/tree/36c2cacb7533d78ae8c162f6670c875033c3c09d)
+contains ARM bundle `0.4.25-alpha.1+native.2e66e29797ae` and preserves that
+original integration as a reference. You can build and test the current
+OpenKlipper compatibility profile; it has not been revalidated on a printer
+as part of this migration.
+
 Printer identity, heater and travel limits, homing state and available features
 come from the printer configuration. The interface is currently in English.
 Screenshots show the native application with example data.

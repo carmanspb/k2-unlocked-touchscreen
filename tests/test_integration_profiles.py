@@ -104,3 +104,32 @@ class Profiles(unittest.TestCase):
         self.assertEqual(service.integration.api_status['session_id'], 'current')
         service.merge_status({'box_api': {'session_id': 'wrong-epoch'}}, epoch=service.status_epoch + 1)
         self.assertEqual(service.integration.api_status['session_id'], 'current')
+
+    def test_profile_switch_routes_same_actions_to_distinct_commands(self):
+        from integrations.openklipper import OpenKlipper
+        legacy = OpenKlipper()
+        native = Unlocked()
+        self.assertEqual(legacy.fan('side', 50), 'M106 P2 S127')
+        self.assertEqual(native.fan('side', 50), 'SET_FAN_SPEED FAN=auxiliary_fan SPEED=0.5')
+        self.assertEqual(legacy.calibration('belt', {'k2_belt_tension': {}}), 'BELT_TENSION CONFIRM=1')
+        with self.assertRaises(ValueError):
+            native.calibration('belt', {'k2_belt_tension': {}})
+        mr = mock.Mock()
+        status = {'k2_cfs': {'active_slot': 'A'}}
+        legacy.filament(mr, 'unload', {}, status)
+        mr.run_gcode.assert_called_once_with('CFS_UNLOAD_ACTIVE CONFIRM=1')
+        for name in ('unlocked', 'openklipper'):
+            config = configparser.ConfigParser()
+            config.read_dict({'integration': {'profile': name}})
+            with tempfile.TemporaryDirectory() as directory:
+                self.assertEqual(select(config, Path(directory)).name, name)
+
+    def test_legacy_filament_guards_still_prevent_unsafe_loading(self):
+        from integrations.openklipper import OpenKlipper
+        mr = mock.Mock()
+        legacy = OpenKlipper()
+        with self.assertRaisesRegex(RuntimeError, 'Retract CFS'):
+            legacy.filament(mr, 'load', {'slot': 'E'}, {'k2_cfs': {'active_slot': 'A'}})
+        with self.assertRaisesRegex(ValueError, 'CFS slot unavailable'):
+            legacy.filament(mr, 'load', {'slot': 'A'}, {})
+        mr.run_gcode.assert_not_called()

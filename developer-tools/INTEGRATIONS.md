@@ -13,6 +13,43 @@ are rejected. Standard Klipper fan control uses `SET_FAN_SPEED`, not vendor
 stay unavailable until a native API is implemented. This is an integration
 migration, not a claim of complete hardware-tested feature parity.
 
+## Selecting the integration
+
+The switch is the build option `--integration unlocked|openklipper`. Unlocked is
+the default. The package records the choice in `integration.json`; the backend
+selects its adapter once at startup, with no automatic fallback or background
+detection. A conflicting configuration is rejected before issuing commands.
+
+Platform operations live in two files:
+
+- `backend/integrations/unlocked.py`: mainstream Klipper commands, native CFS API
+  requests, native subscriptions and status normalization.
+- `backend/integrations/openklipper.py`: OpenKlipper filament commands,
+  calibration commands and vendor fan channels.
+
+The shared service validates temperatures, motion, operation conflicts and user
+confirmation before dispatching. Common Moonraker transport stays shared; the
+adapters own differences in operations and subscriptions. Unsupported native
+operations fail rather than invoking an OpenKlipper macro.
+
+For source runs, select either profile explicitly:
+
+```ini
+[integration]
+profile: unlocked
+```
+
+Use `profile: openklipper` for the legacy configuration. Packaged installations
+must use the matching package; editing the setting cannot convert a package.
+There is no live switch during an operation.
+
+The interface was originally developed and used with K2 OpenKlipper. Its
+[pre-migration source snapshot](https://github.com/carmanspb/k2-unlocked-touchscreen/tree/36c2cacb7533d78ae8c162f6670c875033c3c09d)
+ships ARM bundle `0.4.25-alpha.1+native.2e66e29797ae`. Use that as the historical
+reference when testing compatibility. Current profile tests exercise command
+routing and failure handling without a printer; they do not establish current
+hardware compatibility.
+
 ## Build
 
 From the touchscreen repository:
@@ -87,7 +124,7 @@ coverage or a successfully assembled rootfs tree.
 
 ### Verification in this change
 
-- Regular host build: 604 tests passed, with 41 experimental-only UI tests skipped.
+- Regular host build: 607 tests passed, with 41 experimental-only UI tests skipped.
 - Explicit experimental host: all 133 feature tests passed.
 - Profile tests cover identity mismatch, no legacy macro fallback, native CFS
   IDs/topology and error handling, subscription-driven completion without polling,
