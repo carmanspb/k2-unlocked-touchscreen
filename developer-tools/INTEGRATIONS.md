@@ -55,7 +55,8 @@ Native mapped printing uses the backend's atomic `BOX_PRINT_START` operation,
 which validates the file and live slot mapping together before starting it.
 An external-spool print with no CFS uses standard Moonraker print startup.
 Native status comes from `box`/`box_api` subscriptions; legacy CFS discovery
-polling is disabled for this profile.
+polling is disabled for this profile. Native RFID policy remains backend-owned;
+saved legacy RFID preferences cannot trigger OpenKlipper reads or slot writes.
 
 ## Build
 
@@ -125,7 +126,7 @@ verification are complete.
 
 ### Verification in this change
 
-- Regular host build: 623 tests passed, with 41 experimental-only UI tests skipped.
+- Regular host build: 625 tests passed, with 41 experimental-only UI tests skipped.
 - Explicit experimental host: all 133 feature tests passed.
 - Profile tests cover identity mismatch, no legacy macro fallback, native CFS
   IDs/topology and error handling, subscription-driven completion without polling,

@@ -246,3 +246,32 @@ class Profiles(unittest.TestCase):
         fixture.run_action('motors', enable=True)
         commands = fixture.mr.run_gcode.call_args.args[0]
         self.assertIn('SET_STEPPER_ENABLE STEPPER=stepper_x ENABLE=1', commands)
+
+    def test_native_saved_rfid_preferences_never_invoke_legacy_policy_commands(self):
+        from test_service import ServiceTests
+        fixture = ServiceTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        service = fixture.s
+        service.integration = Unlocked()
+        service.prefs.update(cfs_startup_read=True, cfs_insertion_read=True)
+        service.status.update(service.integration.status({'box': {
+            'boxes': [{}], 'data_ready': True, 'slots': [],
+        }}, {}))
+        with mock.patch('storage.time.monotonic', return_value=0):
+            service.read_policy.update(service, service.mr, service.status)
+        with mock.patch('storage.time.monotonic', return_value=4):
+            service.read_policy.update(service, service.mr, service.status)
+        service.mr.run_gcode.assert_not_called()
+        service.mr.query.assert_not_called()
+
+    def test_native_idle_timeout_preference_is_sent_and_saved(self):
+        from test_service import ServiceTests
+        fixture = ServiceTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        service = fixture.s
+        service.integration = Unlocked()
+        service.preference({'key': 'idle', 'value': 900}, service.status, service.settings)
+        service.mr.run_gcode.assert_called_once_with('SET_IDLE_TIMEOUT TIMEOUT=900')
+        self.assertEqual(service.prefs['idle'], 900)
