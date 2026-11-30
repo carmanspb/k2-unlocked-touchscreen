@@ -108,6 +108,45 @@ class PackageChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Wrong integration target'):
             package_check.validate(self.source,self.package)
 
+    def native_package(self):
+        (self.source / "VERSION").write_text("0.1.0-dev")
+        self.manifest["integration"] = {"profile": "unlocked", "api_version": 1}
+        self.manifest["source_inputs"] = package_check.source_inputs(self.source, profile="unlocked")
+        self.manifest["source_fingerprint"] = package_check.fingerprint(self.manifest["source_inputs"])
+        for name, content in {
+            "integration.json": json.dumps(self.manifest["integration"]),
+            "backend/service.py": "# native backend",
+            "start.sh": "# native launcher",
+            "native-screen.cfg.example": "[integration]\nprofile: unlocked\n",
+        }.items():
+            path = self.package / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+            self.manifest["files"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.write_manifest()
+
+    def test_native_runtime_validates_without_installer_context(self):
+        self.native_package()
+        (self.project / "install.sh").unlink()
+        (self.project / "VERSION").unlink()
+        package_check.validate(self.source, self.package, expected_profile="unlocked")
+
+    def test_native_identity_and_contract_mismatch_are_rejected(self):
+        self.native_package()
+        (self.package / "integration.json").write_text(json.dumps({"profile": "openklipper", "api_version": 1}))
+        with self.assertRaisesRegex(ValueError, "identity"):
+            package_check.validate(self.source, self.package)
+        self.manifest["integration"]["api_version"] = 2
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, "contract version"):
+            package_check.validate(self.source, self.package)
+
+    def test_native_runtime_cannot_include_disabled_experimental_feature(self):
+        self.native_package()
+        (self.package / "features/bed_screw_adjust").mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "Disabled experimental"):
+            package_check.validate(self.source, self.package)
+
     def test_valid_package_and_documentation_only_change(self):
         package_check.validate(self.source, self.package)
         (self.source / "README.md").write_text("Documentation only")
