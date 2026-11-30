@@ -75,7 +75,7 @@ class Unlocked:
             raise ValueError('Choose a native CFS slot; legacy A–D addressing is not supported')
         return int(value)
 
-    def filament(self, mr, action, request, timeout=3600):
+    def filament(self, mr, action, request, timeout=3600, status=None):
         info = self.call(mr, 'info')
         with self.condition:
             if self.api_status.get('session_id') and info.get('session_id') != self.api_status['session_id']:
@@ -109,7 +109,13 @@ class Unlocked:
             raise RuntimeError(error.get('message', 'Native CFS needs attention: ' + operation.get('state', 'unknown')))
         return operation
 
-    def calibration(self, kind, settings):
+    def fan(self, name, value):
+        if name == 'part':
+            return 'M106 S%d' % round(value * 2.55)
+        fan = {'side': 'auxiliary_fan', 'exhaust': 'exhaust_fan'}[name]
+        return 'SET_FAN_SPEED FAN=%s SPEED=%g' % (fan, value / 100)
+
+    def calibration(self, kind, settings, config=None):
         commands = {'home': ('G28', None), 'tilt': ('Z_TILT_ADJUST', 'z_tilt'),
                     'mesh': ('BED_MESH_CALIBRATE', 'bed_mesh'), 'shaper': ('SHAPER_CALIBRATE', 'resonance_tester')}
         if kind not in commands:
