@@ -1,0 +1,11 @@
+{
+  "description": "Bed Screw Adjust preview: prtouch, prepare; simulated only.",
+  "scenario": "idle",
+  "page": "calibration",
+  "printer_image": "assets/demo-printer-combo.png",
+  "actions": [
+    "screw:open",
+    "screw:probe",
+    "screw:next"
+  ]
+}

@@ -1,6 +1,18 @@
-# K2 OpenKlipper Touchscreen
+# K2 Unlocked Touchscreen
 
-A fast, responsive native LVGL interface for [K2 OpenKlipper](https://github.com/grant0013/K2-OpenKlipper).
+A fast, responsive native LVGL interface for [K2 Unlocked](https://github.com/carmanspb/k2-unlocked).
+
+A separate compatibility package can also be installed with
+[K2 OpenKlipper](https://github.com/grant0013/K2-OpenKlipper). That support is
+transitional; long-term K2 OpenKlipper support is not expected. New integration
+work targets mainstream Klipper/Moonraker and K2 Unlocked's native APIs.
+
+This interface was originally developed for K2 OpenKlipper. The
+[pre-migration snapshot](https://github.com/carmanspb/k2-unlocked-touchscreen/tree/36c2cacb7533d78ae8c162f6670c875033c3c09d)
+contains ARM bundle `0.4.25-alpha.1+native.2e66e29797ae` and preserves that
+original integration as a reference. You can build and test the current
+OpenKlipper compatibility profile; it has not been revalidated on a printer
+as part of this migration.
 
 Printer identity, heater and travel limits, homing state and available features
 come from the printer configuration. The interface is currently in English.
@@ -18,11 +30,13 @@ for the tables and test conditions.
 
 ## Installation
 
-Use a K2 OpenKlipper version that includes this interface and follow that
-version's installation instructions. Its installer supplies the matching
-precompiled screen, backend and startup scripts; no compilation on the printer
-is needed. A touchscreen-only update restarts its two processes, without
-restarting Klipper.
+K2 Unlocked installation is owned by the distribution, which selects and pins
+this component's package. A component build is not an approved firmware release.
+See [integration profiles](developer-tools/INTEGRATIONS.md) for building and
+validating Unlocked and transitional OpenKlipper packages. Do not interchange them.
+
+Experimental bed screw adjustment remains in source and tests but is excluded
+from regular builds. See [the feature guide](features/bed_screw_adjust/README.md).
 
 ## Home
 
@@ -460,3 +474,5 @@ use synthetic data without connecting to a printer.
 Report bugs and suggest improvements through [Issues](https://github.com/carmanspb/K2-OpenKlipper-Touchscreen/issues).
 Code changes go through pull requests reviewed by @carmanspb. Read the
 [contribution guidelines](CONTRIBUTING.md) before submitting a PR.
+
+The experimental [Bed Screw Adjust wizard](features/bed_screw_adjust/README.md) uses the measured bed surface to guide approximate knob turns.

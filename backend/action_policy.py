@@ -37,6 +37,7 @@ def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report
 
 
 ACTIONS = {
+    "screw_wizard": rule("Bed screw adjustment", {"*"}, idle=True),
     "cartographer": rule("Changing Cartographer", {"*"}, idle=True),
     "home": rule("Homing", MACHINE | {"fan:part"}, idle=True, report=True),
     "jog": rule("Moving", {"motion"}, idle=True),

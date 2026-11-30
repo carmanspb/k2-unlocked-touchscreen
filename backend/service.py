@@ -20,6 +20,7 @@ import re
 import select
 import socket
 import struct
+import sys
 import subprocess
 import threading
 import time
@@ -32,8 +33,38 @@ from copy import deepcopy
 from pathlib import Path
 
 import action_policy
+from integrations import select as select_integration
 import gcode_metadata
 import model
+# Features live beside backend/ in source checkouts and installed runtimes.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+try:
+    from features.bed_screw_adjust.wizard import BedScrewWizard
+except ModuleNotFoundError as exc:
+    if exc.name not in ('features', 'features.bed_screw_adjust', 'features.bed_screw_adjust.wizard'):
+        raise
+
+    class BedScrewWizard:
+        """Inert adapter for builds that omit the optional feature package."""
+        claimed = False
+
+        def __init__(self, *args):
+            self.state = {'enabled': False, 'active': False, 'stage': 0, 'revision': 0, 'step_id': 0}
+
+        def snapshot(self):
+            return dict(self.state)
+
+        def claim(self, *args):
+            raise ValueError('Bed screw adjustment was excluded from this build')
+
+        command = claim
+        run = claim
+
+        def abort(self):
+            pass
+
+        abandon = abort
+
 from snapshot_codec import SnapshotEncoder, same_value
 from static_resources import ResourceFile
 from state_updates import WakeChannel
@@ -142,6 +173,8 @@ class Moonraker:
         objects = objects if objects is not None else {
             name: list(SLOT_FIELDS) if name == "hark_cfs_slots" else None for name in OBJECTS
         }
+        if hasattr(self,"integration"):
+            objects=self.integration.subscription(objects)
         return self.request(
             "/printer/objects/query?"
             + "&".join(
@@ -390,10 +423,13 @@ class Service:
         self.preview_retry = (None, 0.0, 0)
         self.catalogue_retry = (None, 0.0)
         self.artwork_key = None
+        self.integration = select_integration(self.config)
+        if isinstance(self.mr,Moonraker):self.mr.integration=self.integration
+        self.bed_screws = BedScrewWizard(self.mr, self.config, self.lock, self.changed, self.config_path)
         self.cartographer = cartographer_toggle.Integration()
         self.cartographer_state = {"available": False, "busy": False}
         self.cartographer_lock = threading.Lock()
-        self.refresh_cartographer()
+        if not self.integration.native:self.refresh_cartographer()
 
     def refresh_cartographer(self):
         if not self.cartographer_lock.acquire(blocking=False):
@@ -560,6 +596,9 @@ class Service:
 
     def submit(self, request):
         action = request.get("action")
+        if action == "screw_wizard" and request.get("verb") != "start":
+            self.bed_screws.command(request)
+            return
         if action == "view":
             page = str(request.get("page", ""))[:48]
             with self.lock:
@@ -609,6 +648,12 @@ class Service:
                 self.notices = [n for n in self.notices if n["id"] != request.get("id")]
                 self.changed()
             return
+        if action == "screw_wizard":
+            if self.integration.native:
+                raise ValueError("Experimental screw adjustment has not been ported to the Unlocked probe API")
+            if not self.bed_screws.snapshot()["enabled"]:
+                raise ValueError("Bed screw adjustment was excluded from this build")
+            self.refresh_cartographer()
         spec = action_policy.describe(request)
         with self.lock:
             blocked = action_policy.reason(
@@ -673,6 +718,26 @@ class Service:
                     self.pending_temperatures[request["heater"]] = dict(request)
                     self.changed()
                     return
+            if action == "screw_wizard":
+                managed=bool(self.cartographer_state.get("available"))
+                detected=bool(managed and self.cartographer_state.get("enabled"))
+                try:
+                    if managed and self.cartographer_state.get("restart_pending"):
+                        raise ValueError("Cartographer still needs a successful restart. Finish its setup in Settings, then reopen the wizard.")
+                    if "managed_cartographer" in request and request["managed_cartographer"] is not managed:
+                        raise ValueError("Cartographer setup changed. Reopen the wizard to review the sensor settings.")
+                    if managed:
+                        if "use_cartographer" in request and request["use_cartographer"] is not detected:
+                            raise ValueError("Cartographer availability changed. Check its setting and reopen the wizard.")
+                        request=dict(request,use_cartographer=detected)
+                    else:
+                        request=dict(request,use_cartographer=request.get("use_cartographer") is True and request.get("mesh_only_confirmed") is True)
+                    request=dict(request,mesh_only_confirmed=request["use_cartographer"],managed_cartographer=managed)
+                    self.bed_screws.validate_start(request,self.settings)
+                except (ValueError,TypeError) as error:
+                    self.bed_screws.reject_start(request.get("session_id"),str(error))
+                    return
+                self.bed_screws.claim(request.get("session_id"))
             self.operation_id += 1
             token = self.operation_id
             self.operations[token] = {
@@ -698,6 +763,9 @@ class Service:
         except Exception:
             with self.lock:
                 self.operations.pop(token, None)
+                if action == "screw_wizard":
+                    self.bed_screws.claimed = False
+                    self.bed_screws.publish(active=False)
                 if (
                     action == "file"
                     and request.get("selection_id") == self.selection_id
@@ -780,7 +848,7 @@ class Service:
                 if action == "wifi_join"
                 else spec.label + " failed",
                 failure,
-                fault=True,
+                fault=action != "screw_wizard",
             )
         finally:
             with self.lock:
@@ -792,6 +860,9 @@ class Service:
                     "slot": request.get("slot", ""),
                     "path": request.get("path", ""),
                 }
+                if action == "screw_wizard" and self.bed_screws.claimed:
+                    self.bed_screws.claimed = False
+                    self.bed_screws.publish(15,active=False,message=failure or "Bed adjustment ended")
                 self.result = result
                 self.results.append(result)
                 self.operations.pop(token, None)
@@ -857,7 +928,7 @@ class Service:
         )
         return self.cached_presentation(
             "availability", inputs,
-            lambda: action_policy.availability(status, self.connected, self.operations.values()),
+            lambda: self.integration.availability(action_policy.availability(status, self.connected, self.operations.values())),
         )
 
     def presentation_heaters(self, settings, status):
@@ -983,6 +1054,7 @@ class Service:
                     lambda: model.filament_activity(status, self.operations.values())),
                 "results": list(self.results),
                 "availability": self.control_availability(status),
+                "bed_screws": self.bed_screws.snapshot(),
                 "result": self.result,
                 "platform": self.platform,
                 "model": name,
@@ -1017,7 +1089,7 @@ class Service:
             }
 
     def gcode(self, command):
-        return self.mr.run_gcode(command)
+        return self.integration.gcode(self.mr, command, self.settings)
 
     def execute(self, r):
         action = r.get("action")
@@ -1027,6 +1099,8 @@ class Service:
         if action in ("restart", "firmware_restart"):
             if r.get("confirm") is not True:
                 raise ValueError("Restart requires confirmation")
+            if self.bed_screws.claimed:
+                self.bed_screws.abort()
             self.mr.request(
                 "/printer/firmware_restart"
                 if action == "firmware_restart"
@@ -1053,6 +1127,12 @@ class Service:
             status, settings = self.status, self.settings
         else:
             status, settings = self.fresh(spec.idle_only)
+        if action == "screw_wizard":
+            name = self.config.get("brand", "model", fallback="")
+            self.bed_screws.run(r, settings, name)
+            if self.bed_screws.state["stage"] == 15:
+                raise RuntimeError(self.bed_screws.state.get("message", "Bed adjustment stopped"))
+            return
         if action == "home":
             axis = r.get("axis", "")
             if axis not in ("", "X", "Y", "Z", "XY"):
@@ -1170,15 +1250,15 @@ class Service:
             )
         elif action == "fan":
             names = {
-                "part": ("fan", 0),
-                "side": ("fan_generic auxiliary_fan", 2),
-                "exhaust": ("fan_generic exhaust_fan", 1),
+                "part": "fan",
+                "side": "fan_generic auxiliary_fan",
+                "exhaust": "fan_generic exhaust_fan",
             }
-            obj, index = names[r["fan"]]
+            obj = names[r["fan"]]
             value = float(r["value"])
             if obj not in settings or not math.isfinite(value) or not 0 <= value <= 100:
                 raise ValueError("Fan control unavailable or invalid")
-            self.gcode("M106 P%d S%d" % (index, round(value * 2.55)))
+            self.gcode(self.integration.fan(r["fan"], value))
         elif action in ("pause", "resume", "cancel"):
             state = status.get("print_stats", {}).get("state")
             if action == "cancel" and r.get("confirm") is not True:
@@ -1285,25 +1365,9 @@ class Service:
                 command = "\n".join(commands)
             self.gcode(command)
         elif action == "calibrate":
-            commands = {
-                "home": ("G28", None),
-                "tilt": ("Z_TILT_ADJUST", "z_tilt"),
-                "mesh": ("BED_MESH_CALIBRATE", "bed_mesh"),
-                "shaper": ("SHAPER_CALIBRATE", "resonance_tester"),
-                "belt": ("BELT_TENSION CONFIRM=1", "k2_belt_tension"),
-                "cutter": (
-                    "CFS_CUTTER_CALIBRATE METHOD=%s CONFIRM=1"
-                    % self.config.get(
-                        "screen", "cutter_calibration_method", fallback="SENSOR"
-                    ),
-                    "k2_cfs",
-                ),
-            }
-            command, capability = commands[r["kind"]]
-            if r.get("confirm") is not True or (
-                capability and capability not in settings
-            ):
+            if r.get("confirm") is not True:
                 raise ValueError("Calibration unavailable or not confirmed")
+            command = self.integration.calibration(r["kind"], settings, self.config)
             if r["kind"] in {"tilt", "mesh", "shaper"} and not set("xyz") <= set(
                 status.get("toolhead", {}).get("homed_axes", "")
             ):
@@ -1537,38 +1601,7 @@ class Service:
             self.changed()
 
     def filament_action(self, action, r, status):
-        cfs = status.get("k2_cfs", {})
-        active = cfs.get("active_slot")
-        sensor = status.get("filament_switch_sensor filament_sensor", {}).get(
-            "filament_detected"
-        )
-        if action == "unload":
-            self.gcode("CFS_UNLOAD_ACTIVE CONFIRM=1" if active else "UNLOAD_FILAMENT")
-            return
-        slot = r["slot"]
-        records = model.records(status)
-        if slot == "E":
-            if active:
-                raise RuntimeError(
-                    "Retract CFS filament before loading the external spool"
-                )
-            if not records.get("E", {}).get("type"):
-                raise RuntimeError("Set external filament details first")
-            if not sensor and r.get("inserted") is not True:
-                raise RuntimeError("Insert the external filament first")
-            self.gcode("LOAD_FILAMENT")
-        else:
-            if (
-                not cfs.get("online")
-                or slot not in model.slots(status)
-                or not records.get(slot, {}).get("loaded")
-            ):
-                raise ValueError("CFS slot unavailable")
-            if sensor and not active:
-                raise RuntimeError(
-                    "Retract and remove external filament before loading CFS"
-                )
-            self.gcode("CFS_LOAD_SLOT SLOT=%s CONFIRM=1" % slot)
+        return self.integration.filament(self.mr, action, r, status=status)
 
     def save_slot(self, r, status, settings):
         self.refresh_catalogue()
@@ -1622,7 +1655,7 @@ class Service:
             )
         tools = status.get("hark_cfs_slots", {}).get("map_tools", [])
         supported = {int(str(t).lstrip("T")) for t in tools}
-        if any(f["tool"] not in supported for f in filaments):
+        if not self.integration.native and any(f["tool"] not in supported for f in filaments):
             raise ValueError("File tool count exceeds installed driver capability")
         if any(mapping.get(f["tool"]) not in choices for f in filaments):
             raise ValueError("Map every file filament to a loaded known slot")
@@ -1641,7 +1674,7 @@ class Service:
             raise ValueError(
                 "External spool cannot switch file filaments automatically"
             )
-        mesh = "variable_screen_full_mesh" in model.macro_options(
+        mesh = not self.integration.native and "variable_screen_full_mesh" in model.macro_options(
             settings, "START_PRINT"
         )
         with self.lock:
@@ -1655,6 +1688,8 @@ class Service:
             self.platform["print_preview_busy"] = False
             self.changed()
         try:
+            if self.integration.native:
+                return self.integration.start_print(self.mr, path, mapping, status, bool(r.get("calibrate")))
             if mesh:
                 self.gcode(
                     "SET_GCODE_VARIABLE MACRO=START_PRINT VARIABLE=screen_full_mesh VALUE=%d"
@@ -1666,7 +1701,7 @@ class Service:
             with self.lock:
                 self.platform.pop("starting_file", None)
                 self.changed()
-            for command in ["CFS_TOOL_MAP RESET=1 QUIET=1"] + (
+            for command in ([] if self.integration.native else ["CFS_TOOL_MAP RESET=1 QUIET=1"]) + (
                 [
                     "SET_GCODE_VARIABLE MACRO=START_PRINT VARIABLE=screen_full_mesh VALUE=0"
                 ]
@@ -1690,7 +1725,10 @@ class Service:
             if value not in choices[key]:
                 raise ValueError("Invalid preference value")
             if key == "brightness":
-                platform.set_brightness(value)
+                if self.integration.native:
+                    self.integration.screen_power(True,value)
+                else:
+                    platform.set_brightness(value)
             elif key == "light_off" and "gcode_macro _light_idle" in {key.lower() for key in settings}:
                 self.gcode(
                     "SET_GCODE_VARIABLE MACRO=_LIGHT_IDLE VARIABLE=off_after VALUE=%d"
@@ -1791,6 +1829,10 @@ class Service:
                 self.pending_temperatures.clear()
                 self.pending_fans.clear()
                 self.cfs_event_id = None
+            if eventtime is not None:
+                delta = {name: values for name, values in delta.items()
+                         if eventtime >= self.status_times.get(name, float('-inf'))}
+            delta = self.integration.status(delta, self.status)
             state_changed = not self.connected or new_epoch or reset_clock
             initialized = bool(self.status)
             previous_file = self.status.get("print_stats", {}).get("filename", "")
@@ -1811,6 +1853,7 @@ class Service:
                     self.status[name] = values
                     changed_objects.add(name)
                     state_changed = True
+            self.integration.observe(self.status)
             self.connected = True
             self.last_status_at = time.monotonic()
             state_changed |= "connection_error" in self.platform
@@ -1943,6 +1986,7 @@ class Service:
             self.settings_refresh_needed = True
             if method == "notify_klippy_ready":
                 self.printer_generation += 1
+            self.bed_screws.abort()
             self.stream_connected = False
             self.connected = False
             self.changed()
@@ -1963,6 +2007,7 @@ class Service:
                   list(LIVE_FIELDS[name]) if name in LIVE_FIELDS else None
             for name in OBJECTS
         }
+        objects=self.integration.subscription(objects)
         motion, tuning = demand
         objects["toolhead"] = ["homed_axes"] + (["position"] if motion else [])
         move = (["position", "gcode_position"] if motion else []) + (list(TUNING_FIELDS) if tuning else [])
@@ -2215,6 +2260,8 @@ class Service:
             with self.lock:
                 if not on and not self.asleep:
                     return
+            if self.integration.native:
+                return self.integration.screen_power(on,self.prefs.get("brightness",100))
             try:
                 subprocess.run(
                     ["/usr/bin/screen.sh", "on" if on else "off"],
@@ -2556,6 +2603,10 @@ class Service:
 
     def refresh_catalogue(self):
         """Keep one separate catalogue file; slot changes remain live status."""
+        if self.integration.native:
+            with self.lock:
+                self.materials=list((self.status.get('box',{}).get('materials') or {}).values())
+            return
         with self.catalogue_lock:
             with self.lock:
                 revision = self.status.get("hark_cfs_slots", {}).get("revision")
@@ -2590,13 +2641,16 @@ class Service:
         return cfs.get("fitted") is True
 
     def cfs_refresh_due(self, now):
-        return self.cfs_fitted() and (
+        return not self.integration.native and self.cfs_fitted() and (
             self.cfs_initializing or (
                 self.visible_page == "filament" and not model.active(self.status)
             )
         ) and now - self.cfs_query_at >= 3
 
     def refresh_cfs(self):
+        # Native box/box_api subscriptions already supply the complete status.
+        if self.integration.native:
+            return
         # A tab-entry read is allowed during printing; recurring reads are not.
         # Coalesce a quick tab switch with the background startup/tab refresh.
         if not self.cfs_query_lock.acquire(blocking=False):
@@ -2722,7 +2776,7 @@ class Service:
                     alerts_at = now
                 # Cached RFID policy shares the existing command semantics;
                 # this never forces a scan or performs filament motion.
-                if not self.operation:
+                if not self.operation and not self.integration.native:
                     try:
                         self.read_policy.update(self, self.mr, self.status)
                     except Exception as error:
@@ -2839,7 +2893,7 @@ class Service:
                     # The paired renderer receives only changed sections after
                     # the initial full state on every connection.
                     encoded = encoder.encode(value, immutable=(
-                        "heaters", "slots", "axes", "availability", "prefs",
+                        "heaters", "slots", "axes", "availability", "prefs", "bed_screws",
                         "filament_activity", "refill", "wifi", "cartographer",
                     ), revisions={"files": self.file_generation, "events": self.history_id})
                 # Routine events coalesce within 200 ms; quiet clients block.

@@ -262,6 +262,11 @@ dialogs, mapping and object selection work locally. Confirmed demo deletions and
 preference switches affect only fixture state; reopening the case resets it.
 Motion, heating, network changes and exports are not simulated to completion.
 
+### Preview the bed screw adjustment study
+
+See [Bed Screw Adjust interaction study](BED-SCREW-PREVIEW.md) for the optional,
+fixture-only prototype and its interactive launcher. It has no printer control.
+
 ### Preview the bed mesh and motor icons
 
 ```sh
@@ -629,3 +634,7 @@ python3 developer-tools/benchmark_printer_layers.py --baseline /path/to/static-s
 The comparison alternates headless builds with the same fixture, prepared
 artwork and scripted updates. It reports process CPU time and a
 separate idle CPU/resident-memory sample. This measures local rendering cost, not printer latency.
+
+The detached [bed screw suggestion engine](../features/bed_screw_adjust/README.md) has an offline
+simulation runner under `screw-simulations/`. It stays pure; the [runtime coordinator](../features/bed_screw_adjust/INTEGRATION.md) now connects it to the
+reviewed native wizard using typed service requests.
