@@ -39,7 +39,7 @@ class Profiles(unittest.TestCase):
             client.observe({'box_api':{'session_id':'session','results':[{'request_id':'session:1','terminal':True,'state':'succeeded'}]}})
             return {'ok':True,'api_version':1,'operation':{'terminal':False,'state':'accepted'}}
         mr.request.side_effect=reply
-        client.filament(mr,'load',{'slot':'2'})
+        client.filament(mr,'load',{'slot':'1C'})
         submit=mr.request.call_args_list[1]
         self.assertEqual(submit.args[0],'/printer/box/api/submit')
         self.assertEqual(submit.args[1]['request']['slot'],2)
@@ -64,8 +64,8 @@ class Profiles(unittest.TestCase):
         client=Unlocked();delta={'box':{'data_ready':True,'loaded_slot':2,'boxes':[{}],'slots':[{'index':2,'present':True,'material':'PLA','color':'FFFFFF'}]}}
         result=client.status(delta,{})
         self.assertNotIn('k2_cfs',delta)
-        self.assertEqual(result['k2_cfs']['active_slot'],'2')
-        self.assertEqual(result['hark_cfs_slots']['slots']['2']['type'],'PLA')
+        self.assertEqual(result['k2_cfs']['active_slot'],'1C')
+        self.assertEqual(result['hark_cfs_slots']['slots']['1C']['type'],'PLA')
         subscribed=client.subscription({'k2_cfs':None,'hark_cfs_slots':None,'toolhead':['homed_axes']})
         self.assertIn('box_api',subscribed);self.assertNotIn('k2_cfs',subscribed)
 
@@ -133,3 +133,87 @@ class Profiles(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'CFS slot unavailable'):
             legacy.filament(mr, 'load', {'slot': 'A'}, {})
         mr.run_gcode.assert_not_called()
+
+    def test_native_slots_preserve_four_units_and_reverse_map_requests(self):
+        client = Unlocked()
+        result = client.status({'box': {'boxes': [{}, {}, {}, {}], 'slots': [
+            {'index': index, 'present': True} for index in range(16)]}}, {})
+        records = result['hark_cfs_slots']['slots']
+        self.assertEqual(len(records), 16)
+        self.assertEqual({key[:-1] for key in records}, {'1', '2', '3', '4'})
+        for index in range(16):
+            key = '%d%s' % (index // 4 + 1, 'ABCD'[index % 4])
+            self.assertEqual(client.slot(key), index)
+
+    def test_native_print_start_uses_native_atomic_mapping(self):
+        mr = mock.Mock()
+        client = Unlocked()
+        status = {'box': {'boxes': [{}], 'print_mapping_version': 1,
+                         'slots': [{'index': 0}, {'index': 5}, {'index': 16, 'external': True}]}}
+        client.start_print(mr, 'part.gcode', {0: '1A', 3: '2B'}, status)
+        mr.run_gcode.assert_called_once_with('BOX_PRINT_START FILENAME="part.gcode" MAP=0:0,3:5')
+        mr.request.assert_not_called()
+        for path, mapping in [('bad\nCFS_LOAD_SLOT', {0: '1A'}), ('part.gcode', {0: '4D'})]:
+            mr.reset_mock()
+            with self.assertRaises(ValueError):
+                client.start_print(mr, path, mapping, status)
+            mr.run_gcode.assert_not_called()
+        with self.assertRaises(ValueError):
+            client.start_print(mr, 'part.gcode', {0: '1A'}, {'box': {}})
+
+    def test_native_print_with_only_external_spool_uses_standard_moonraker(self):
+        mr = mock.Mock()
+        Unlocked().start_print(mr, 'part.gcode', {0: 'E'}, {'box': {'boxes': []}})
+        mr.request.assert_called_once_with('/printer/print/start', {'filename': 'part.gcode'})
+        mr.run_gcode.assert_not_called()
+
+    def test_native_service_does_not_poll_legacy_cfs_objects(self):
+        from test_service import ServiceTests
+        fixture = ServiceTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        service = fixture.s
+        service.integration = Unlocked()
+        service.visible_page = 'filament'
+        service.cfs_initializing = True
+        self.assertFalse(service.cfs_refresh_due(100))
+        service.refresh_cfs()
+        service.mr.request.assert_not_called()
+
+    def test_service_native_print_does_not_require_legacy_map_tools(self):
+        from test_service import ServiceTests
+        fixture = ServiceTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        service = fixture.s
+        service.integration = Unlocked()
+        status = service.integration.status({'box': {
+            'boxes': [{}], 'data_ready': True, 'loaded_slot': 0,
+            'print_mapping_version': 1,
+            'slots': [{'index': 0, 'present': True, 'material': 'PLA', 'color': '#FFFFFF'}],
+        }}, {})
+        status['filament_switch_sensor filament_sensor'] = {'filament_detected': True}
+        service.metadata['part.gcode'] = {'filaments': [{'tool': 0, 'type': 'PLA'}]}
+        service.start_print({'path': 'part.gcode', 'mapping': {'0': '1A'}}, status, {})
+        service.mr.run_gcode.assert_called_once_with('BOX_PRINT_START FILENAME="part.gcode" MAP=0:0')
+        service.mr.request.assert_not_called()
+
+    def test_failed_native_print_never_sends_legacy_cleanup_commands(self):
+        from test_service import ServiceTests
+        fixture = ServiceTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        service = fixture.s
+        service.integration = Unlocked()
+        status = service.integration.status({'box': {
+            'boxes': [{}], 'data_ready': True, 'loaded_slot': 0,
+            'print_mapping_version': 1,
+            'slots': [{'index': 0, 'present': True, 'material': 'PLA', 'color': '#FFFFFF'}],
+        }}, {})
+        status['filament_switch_sensor filament_sensor'] = {'filament_detected': True}
+        service.metadata['part.gcode'] = {'filaments': [{'tool': 0}]}
+        service.mr.run_gcode.side_effect = RuntimeError('native refused mapping')
+        with self.assertRaisesRegex(RuntimeError, 'native refused mapping'):
+            service.start_print({'path': 'part.gcode', 'mapping': {'0': '1A'}}, status, {})
+        self.assertEqual(service.mr.run_gcode.call_count, 1)
+        self.assertNotIn('starting_file', service.platform)

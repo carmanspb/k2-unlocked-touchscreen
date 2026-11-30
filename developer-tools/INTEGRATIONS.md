@@ -7,8 +7,9 @@ is not expected. Do not add OpenKlipper macro aliases to the Unlocked config.
 The LVGL UI, transport and safety policy are shared. `backend/integrations/`
 owns printer command/status differences. Unlocked load/unload uses
 `/printer/box/api/*`, backend-issued IDs and topology; ambiguous failures never
-retry with a fresh ID. Legacy slot letters and unsupported legacy operations
-are rejected. Standard Klipper fan control uses `SET_FAN_SPEED`, not vendor
+retry with a fresh ID. Bare legacy slot letters and unsupported legacy operations
+are rejected. Renderer labels `1A`–`4D` map explicitly to native indices 0–15;
+they are presentation identifiers, not printer commands. Standard Klipper fan control uses `SET_FAN_SPEED`, not vendor
 `M106 P` channels. Unsupported cutter, belt and legacy calibration workflows
 stay unavailable until a native API is implemented. This is an integration
 migration, not a claim of complete hardware-tested feature parity.
@@ -49,6 +50,12 @@ ships ARM bundle `0.4.25-alpha.1+native.2e66e29797ae`. Use that as the historica
 reference when testing compatibility. Current profile tests exercise command
 routing and failure handling without a printer; they do not establish current
 hardware compatibility.
+
+Native mapped printing uses the backend's atomic `BOX_PRINT_START` operation,
+which validates the file and live slot mapping together before starting it.
+An external-spool print with no CFS uses standard Moonraker print startup.
+Native status comes from `box`/`box_api` subscriptions; legacy CFS discovery
+polling is disabled for this profile.
 
 ## Build
 
@@ -111,20 +118,14 @@ and legacy calibration-result controls are disabled until their native UI
 contracts are implemented; this does not replace the native CFS owner's policy.
 Do not treat this migration as a complete native CFS UI port.
 
-The PR package workflow runs trusted validation code from `main`. Land the
-backward-compatible validator support for profile-aware component packages
-before publishing the profile-format package change; do not weaken that trusted
-boundary or execute an unreviewed validator in the write job.
-
-The validator prerequisite is kept in its own commit so it can be reviewed and
-landed independently before the larger integration change. Until the remaining
-native control surfaces are ported, treat Unlocked artifacts as development
-packages. No firmware or printer compatibility validation is implied by unit
-coverage or a successfully assembled rootfs tree.
+The PR package workflow runs trusted validation code from `main`. Profile-aware
+validation and conditional dependency setup landed in #28. Native artifacts
+remain development packages until distribution integration and hardware
+verification are complete.
 
 ### Verification in this change
 
-- Regular host build: 607 tests passed, with 41 experimental-only UI tests skipped.
+- Regular host build: 621 tests passed, with 41 experimental-only UI tests skipped.
 - Explicit experimental host: all 133 feature tests passed.
 - Profile tests cover identity mismatch, no legacy macro fallback, native CFS
   IDs/topology and error handling, subscription-driven completion without polling,

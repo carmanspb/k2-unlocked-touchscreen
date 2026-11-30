@@ -1655,7 +1655,7 @@ class Service:
             )
         tools = status.get("hark_cfs_slots", {}).get("map_tools", [])
         supported = {int(str(t).lstrip("T")) for t in tools}
-        if any(f["tool"] not in supported for f in filaments):
+        if not self.integration.native and any(f["tool"] not in supported for f in filaments):
             raise ValueError("File tool count exceeds installed driver capability")
         if any(mapping.get(f["tool"]) not in choices for f in filaments):
             raise ValueError("Map every file filament to a loaded known slot")
@@ -1674,7 +1674,7 @@ class Service:
             raise ValueError(
                 "External spool cannot switch file filaments automatically"
             )
-        mesh = "variable_screen_full_mesh" in model.macro_options(
+        mesh = not self.integration.native and "variable_screen_full_mesh" in model.macro_options(
             settings, "START_PRINT"
         )
         with self.lock:
@@ -1688,6 +1688,8 @@ class Service:
             self.platform["print_preview_busy"] = False
             self.changed()
         try:
+            if self.integration.native:
+                return self.integration.start_print(self.mr, path, mapping, status, bool(r.get("calibrate")))
             if mesh:
                 self.gcode(
                     "SET_GCODE_VARIABLE MACRO=START_PRINT VARIABLE=screen_full_mesh VALUE=%d"
@@ -1699,7 +1701,7 @@ class Service:
             with self.lock:
                 self.platform.pop("starting_file", None)
                 self.changed()
-            for command in ["CFS_TOOL_MAP RESET=1 QUIET=1"] + (
+            for command in ([] if self.integration.native else ["CFS_TOOL_MAP RESET=1 QUIET=1"]) + (
                 [
                     "SET_GCODE_VARIABLE MACRO=START_PRINT VARIABLE=screen_full_mesh VALUE=0"
                 ]
@@ -2639,13 +2641,16 @@ class Service:
         return cfs.get("fitted") is True
 
     def cfs_refresh_due(self, now):
-        return self.cfs_fitted() and (
+        return not self.integration.native and self.cfs_fitted() and (
             self.cfs_initializing or (
                 self.visible_page == "filament" and not model.active(self.status)
             )
         ) and now - self.cfs_query_at >= 3
 
     def refresh_cfs(self):
+        # Native box/box_api subscriptions already supply the complete status.
+        if self.integration.native:
+            return
         # A tab-entry read is allowed during printing; recurring reads are not.
         # Coalesce a quick tab switch with the background startup/tab refresh.
         if not self.cfs_query_lock.acquire(blocking=False):
