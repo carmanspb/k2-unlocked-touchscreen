@@ -1,0 +1,136 @@
+"""Mainstream Klipper commands and the native K2 CFS API, never legacy macros."""
+import re
+import time
+import threading
+from pathlib import Path
+
+
+class Unlocked:
+    name = 'unlocked'
+    native = True
+    _standard = frozenset('G0 G1 G4 G28 G90 G91 G92 M18 M82 M83 M84 M104 M106 M107 M109 M112 M140 M190 M204 M220 M221 M400 SAVE_CONFIG SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE Z_TILT_ADJUST SHAPER_CALIBRATE SET_GCODE_OFFSET SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_PIN SET_VELOCITY_LIMIT TURN_OFF_HEATERS EXCLUDE_OBJECT PAUSE RESUME CANCEL_PRINT SDCARD_PRINT_FILE'.split())
+
+    def __init__(self):
+        self.condition=threading.Condition()
+        self.api_status={}
+
+    def gcode(self, mr, command, settings):
+        for line in command.splitlines():
+            name = line.strip().split(' ', 1)[0].upper()
+            if name=='M106' and re.search(r'\bP[0-9]',line,re.I):
+                raise ValueError('Vendor fan channels are not part of mainstream Klipper')
+            if name and name not in self._standard:
+                raise ValueError('Operation is not implemented by the Unlocked integration: ' + name)
+        return mr.run_gcode(command)
+
+    def subscription(self, objects):
+        native_cfs=any(k in objects for k in ('k2_cfs','hark_cfs_slots'))
+        objects = {k: v for k, v in objects.items() if k not in ('k2_cfs', 'hark_cfs_slots', 'hark_calib', 'hark_chamber', 'gcode_macro _STAGE', 'gcode_macro _RUNOUT_REFILL', 'gcode_macro _LIGHT_IDLE')}
+        if native_cfs:
+            objects.update(box=None,box_api=None)
+        return objects
+
+    def status(self, delta, previous):
+        """Adapt native status to UI presentation fields; never change native data."""
+        if 'box' not in delta and 'box_api' not in delta:
+            return delta
+        box = {} if delta.get('box',{}) is None else dict(previous.get('box') or {}, **delta.get('box',{}))
+        api = {} if delta.get('box_api',{}) is None else dict(previous.get('box_api') or {}, **delta.get('box_api',{}))
+        slots = box.get('slots', [])
+        records = {}
+        targets = []
+        active = None
+        for slot in slots:
+            key = 'E' if slot.get('external') else str(slot['index'])
+            targets.append(key)
+            records[key] = dict(slot, type=slot.get('material', ''), loaded=bool(box.get('filament_detected')) if slot.get('external') else bool(slot.get('present')))
+            if slot.get('index') == box.get('loaded_slot'):
+                active = key
+        # These names are the existing renderer DTO, not legacy printer objects.
+        cfs = {'fitted': bool(box.get('boxes')), 'online': bool(box.get('data_ready')),
+               'active_slot': active, 'change_pending': bool(api.get('active_request_id')) or (box.get('operation') or {}).get('state')=='running'}
+        return dict(delta, k2_cfs=cfs, hark_cfs_slots={'slots': records, 'map_targets': targets})
+
+    def observe(self, status):
+        """Wake operation waiters only from authoritative merged printer status."""
+        api = status.get('box_api') or {}
+        with self.condition:
+            if api is self.api_status or api == self.api_status:
+                return
+            self.api_status = api
+            self.condition.notify_all()
+
+    @staticmethod
+    def call(mr, method, request=None):
+        response = mr.request('/printer/box/api/' + method, {} if request is None else {'request': request})
+        if response.get('api_version') != 1 or response.get('ok') is not True:
+            raise RuntimeError(response.get('error', {}).get('message', 'Native CFS API version 1 is unavailable'))
+        return response
+
+    @staticmethod
+    def slot(value):
+        if value == 'E':
+            return 'external'
+        if not re.fullmatch(r'(?:[0-9]|1[0-5])', str(value)):
+            raise ValueError('Choose a native CFS slot; legacy A–D addressing is not supported')
+        return int(value)
+
+    def filament(self, mr, action, request, timeout=3600):
+        info = self.call(mr, 'info')
+        with self.condition:
+            if self.api_status.get('session_id') and info.get('session_id') != self.api_status['session_id']:
+                raise RuntimeError('Native CFS status needs refreshing before another request')
+        if not info.get('backend_ready') or action not in info.get('capabilities', {}).get('operations', []):
+            raise ValueError('Native CFS operation is unavailable')
+        payload = {'api_version': 1, 'request_id': info['next_request_id'], 'topology': info['topology'],
+                   'operation': action, 'slot': 'loaded' if action == 'unload' else self.slot(request['slot'])}
+        # Submit once. A lost response never authorizes a new physical request ID.
+        operation = self.call(mr, 'submit', payload)['operation']
+        deadline = time.monotonic() + timeout
+        while not operation.get('terminal'):
+            with self.condition:
+                api=self.api_status
+                if api.get('session_id') and api['session_id'] != info.get('session_id',payload['request_id'].split(':')[0]):
+                    raise RuntimeError('Native CFS restarted; inspect state before requesting another operation')
+                recorded=next((r for r in api.get('results',[]) if r.get('request_id')==payload['request_id']),None)
+                if recorded and recorded.get('terminal'):
+                    operation=recorded
+                    break
+                remaining=deadline-time.monotonic()
+                if remaining>0:
+                    self.condition.wait(remaining)
+                    continue
+            # One reconciliation query, using the original ID, after a status gap.
+            operation=self.call(mr,'result',{'api_version':1,'request_id':payload['request_id']})['operation']
+            if not operation.get('terminal'):
+                raise TimeoutError('Native CFS operation is unresolved; inspect it before retrying')
+        if operation.get('state') != 'succeeded' or operation.get('uncertain'):
+            error = operation.get('error') or {}
+            raise RuntimeError(error.get('message', 'Native CFS needs attention: ' + operation.get('state', 'unknown')))
+        return operation
+
+    def calibration(self, kind, settings):
+        commands = {'home': ('G28', None), 'tilt': ('Z_TILT_ADJUST', 'z_tilt'),
+                    'mesh': ('BED_MESH_CALIBRATE', 'bed_mesh'), 'shaper': ('SHAPER_CALIBRATE', 'resonance_tester')}
+        if kind not in commands:
+            raise ValueError('This calibration has no supported Unlocked API yet')
+        command, capability = commands[kind]
+        if capability and capability not in settings:
+            raise ValueError('Calibration is not configured')
+        return command
+
+    def availability(self, controls):
+        controls=dict(controls)
+        for action in ('slot_save','slot_clear','calibration_result','plr','screw_wizard'):
+            controls[action]={'enabled':False,'reason':'Not available through the native Unlocked API yet'}
+        return controls
+
+    def screen_power(self, on, level, root=Path('/sys/class/backlight')):
+        # Mainline Linux backlight ABI; no vendor screen.sh/brightness wrappers.
+        for target in root.glob('*/brightness'):
+            try:
+                maximum=int(target.with_name('max_brightness').read_text())
+                value=round(maximum*max(0,min(100,float(level)))/100) if on else 0
+                target.write_text(str(value))
+            except (OSError,ValueError):
+                continue  # A missing/unwritable panel must not stop the control service.
