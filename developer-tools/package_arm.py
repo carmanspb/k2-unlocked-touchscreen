@@ -94,6 +94,13 @@ def main():
             raise SystemExit(
                 "Commit build/runtime source inputs before packaging: " + name
             )
+    cache = (args.build / "CMakeCache.txt").read_text()
+    if "SCREEN_BED_SCREW_ADJUST:BOOL=" not in cache:
+        raise SystemExit("Reconfigure the build with an explicit experimental feature setting")
+    bed_screws = "SCREEN_BED_SCREW_ADJUST:BOOL=ON" in cache
+    profile=json.loads((args.build/"integration.json").read_text())
+    if profile.get("profile") != args.integration:
+        raise SystemExit("Build and package integration targets do not match; reconfigure CMake")
     package = args.output or (ROOT/"precompiled/armv7" if args.integration=="unlocked" else ROOT/"out/packages/openklipper/armv7")
     if package.exists():
         shutil.rmtree(package)
@@ -120,13 +127,6 @@ def main():
     digest = fingerprint(inputs)
     version = ((ROOT if args.integration=="unlocked" else integration) / "VERSION").read_text().strip() + "+native." + digest[:12]
     (package / "VERSION").write_text(version + "\n")
-    cache = (args.build / "CMakeCache.txt").read_text()
-    if "SCREEN_BED_SCREW_ADJUST:BOOL=" not in cache:
-        raise SystemExit("Reconfigure the build with an explicit experimental feature setting")
-    bed_screws = "SCREEN_BED_SCREW_ADJUST:BOOL=ON" in cache
-    profile=json.loads((args.build/"integration.json").read_text())
-    if profile.get("profile") != args.integration:
-        raise SystemExit("Build and package integration targets do not match; reconfigure CMake")
     (package/"integration.json").write_text(json.dumps(profile,indent=2)+"\n")
     shutil.copytree(ROOT/"backend",package/"backend",ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(ROOT/"features/cartographer-toggle",package/"features/cartographer-toggle",ignore=shutil.ignore_patterns("__pycache__","tests","screenshots","*.c","*.h","*.md"))

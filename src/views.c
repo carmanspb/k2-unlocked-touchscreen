@@ -2015,8 +2015,10 @@ void views_render(void) {
     if (!strcmp(p, "move") || !strcmp(p, "heat") || !strcmp(p, "fans") || !strcmp(p, "filament") ||
         !strcmp(p, "tune") || !strcmp(p, "calibration"))
         title = "Printer controls";
+#ifdef SCREEN_BED_SCREW_ADJUST
     else if (!strcmp(p, "bed_screw"))
         title = "Bed Screw Adjust (Beta)";
+#endif
     else if (!strcmp(p, "mesh"))
         title = "Bed mesh";
     else if (!strcmp(p, "files"))

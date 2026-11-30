@@ -16,6 +16,9 @@ while [ "$#" -gt 0 ]; do
 done
 case "$TARGET" in host|arm) ;; *) echo "Target must be host or arm" >&2; exit 2 ;; esac
 case "$INTEGRATION" in unlocked|openklipper) ;; *) echo "Unknown integration" >&2; exit 2 ;; esac
+if [ "$INTEGRATION" = unlocked ] && [ -n "$CONTEXT" ]; then
+    echo "Unlocked does not use an OpenKlipper installer context" >&2; exit 2
+fi
 if [ "$TARGET" = arm ] && [ "$INTEGRATION" = openklipper ] && [ -z "$CONTEXT" ]; then
     echo "OpenKlipper requires --integration-root" >&2; exit 2
 fi

@@ -813,6 +813,7 @@ void ui_route(const char *route, bool back) {
     app.dirty = true;
 }
 static bool bed_screw_navigation_locked(void) {
+#ifdef SCREEN_BED_SCREW_ADJUST
     if (!strcmp(app.route, "bed_screw") || B("bed_screws.active"))
         return true;
     cJSON *op;
@@ -822,6 +823,9 @@ static bool bed_screw_navigation_locked(void) {
             return true;
     }
     return false;
+#else
+    return false;
+#endif
 }
 void ui_action(const char *action) {
     if (bed_screw_navigation_locked() && !strncmp(action, "route:", 6))
