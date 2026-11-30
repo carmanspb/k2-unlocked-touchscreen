@@ -108,24 +108,20 @@ jobs:
             component/out
             component/assets/generated
           key: pr-${{ needs.metadata.outputs.number }}-ubuntu24-x64-v1-${{ hashFiles('component/src/**', 'component/backend/**', 'component/build/**', 'component/assets/**', 'component/features/**', 'component/runtime/**', 'component/installation/**', 'component/developer-tools/**', 'component/tests/**') }}
-      - name: Install build and test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            build-essential cmake gcc-arm-linux-gnueabihf libc6-dev-armhf-cross \
-            imagemagick librsvg2-bin libx11-dev clang-format
-          python -m pip install pillow cffi
+      - name: Use runner tools and install missing host dependencies
+        run: python3 automation/developer-tools/ci_dependencies.py host
       - name: Generate assets on a native cache miss
         if: steps.native-cache.outputs.cache-hit != 'true'
         working-directory: component
         run: |
+          python3 ../automation/developer-tools/ci_dependencies.py assets
           npm ci --ignore-scripts --prefix developer-tools
           python developer-tools/build_assets.py --dependencies developer-tools
       - name: Check formatting and build the host simulator
         working-directory: component
         run: |
           sh developer-tools/format.sh --check
-          cmake -S build -B out/host -DCMAKE_BUILD_TYPE=Release -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
+          cmake -S build -B out/host -DCMAKE_BUILD_TYPE=Release -DSCREEN_X11=OFF -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
           cmake --build out/host --parallel 4
       - name: Run regression and feature tests
         working-directory: component
@@ -144,6 +140,7 @@ jobs:
         run: |
           if ! python installation/validate_package.py --source . \
               --package precompiled/armv7 --integration unlocked; then
+            python3 ../automation/developer-tools/ci_dependencies.py arm
             cmake -S build -B out/arm -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_TOOLCHAIN_FILE="$PWD/build/arm-linux.cmake" -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
             cmake --build out/arm --parallel 4
