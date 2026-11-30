@@ -4,6 +4,7 @@ import importlib.util
 import io
 import struct
 import tempfile
+import tarfile
 import unittest
 import zlib
 from pathlib import Path
@@ -43,6 +44,18 @@ class PngPackageTests(unittest.TestCase):
         metadata.add_text("Description", "Keep this metadata")
         image.save(path, pnginfo=metadata, dpi=(192, 192))
         return path
+
+    def test_native_rootfs_tree_is_deterministic_and_contains_only_component_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);package=root/'package';package.mkdir()
+            (package/'start.sh').write_text('startup')
+            (package/'VERSION').write_text('test')
+            first=root/'first.tar.gz';second=root/'second.tar.gz'
+            packager.rootfs_archive(package,first);packager.rootfs_archive(package,second)
+            self.assertEqual(first.read_bytes(),second.read_bytes())
+            with tarfile.open(first) as archive:
+                self.assertEqual(set(archive.getnames()),{'usr/share/k2-unlocked-touchscreen/start.sh','usr/share/k2-unlocked-touchscreen/VERSION'})
+                self.assertTrue(all(item.uid==0 and item.gid==0 and item.mtime==0 for item in archive))
 
     def test_only_time_metadata_changes_and_encoded_pixels_are_preserved(self):
         source = self.image("source.png", "2026-11-27T01:00:00Z")

@@ -67,3 +67,11 @@ python3 touchscreen/developer-tools/build_fixtures.py
 This needs ImageMagick's `convert` with SVG support. PNGs are committed so normal
 preview launches do not need to rasterize SVGs. The illustrations were drawn for the desktop preview; they do not use artwork
 extracted from the printer firmware.
+
+## Bed screw adjustment modes
+
+With a `BED_SCREW_PREVIEW=ON` host build, use
+`--case bed-screws-cartographer-prepare` or `--case bed-screws-prtouch-prepare`.
+Matching `-survey` and `-adjust` cases demonstrate the mode-specific wording.
+`bed-screws-cartographer-fallback-survey` demonstrates unchecked configuration
+confirmation falling back to PR Touch. All are synthetic and issue no printer commands.

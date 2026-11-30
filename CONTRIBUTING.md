@@ -80,3 +80,7 @@ PR first to activate dispatch from main; use **Run workflow** to retry or prepar
 a particular PR. Forks receive read-only validation and an artifact; their author
 must commit any necessary main sync or package updates before the gate passes.
 No setting allowing Actions to create or approve pull requests is needed.
+
+New builds target K2 Unlocked. See [integration profiles](developer-tools/INTEGRATIONS.md)
+for native API boundaries, transitional OpenKlipper compatibility and explicit
+experimental builds. Long-term OpenKlipper support is not expected.

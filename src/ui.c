@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "screen.h"
+#include "bed_screw_wizard.h"
 #include "../features/cartographer-toggle/cartographer_toggle.h"
 #include <math.h>
 #include <stdio.h>
@@ -610,10 +611,12 @@ static void number_draw(void) {
     app.number_open = true;
     lv_obj_t *window = box(app.body, 14, 56, 470, 73, false);
     lv_obj_set_style_bg_color(window, bg, 0);
-    const char *unit =
-        !strcmp(app.number_kind, "position")                                           ? "mm"
-        : !strcmp(app.number_kind, "temperature") || !strcmp(app.number_kind, "draft") ? "°C"
-                                                                                       : "%";
+    const char *unit = !strcmp(app.number_kind, "position") ? "mm"
+                       : !strcmp(app.number_kind, "temperature") ||
+                               !strcmp(app.number_kind, "draft") ||
+                               !strcmp(app.number_kind, "screw_temperature")
+                           ? "°C"
+                           : "%";
     lv_obj_t *hint = text(window, !strcmp(app.number_kind, "position") ? "Position" : "Target", 0,
                           8, 468, &font_ui_14, true);
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
@@ -678,6 +681,10 @@ static void number_key(const char *key) {
             return;
         }
         close_modal();
+        if (!strcmp(app.number_kind, "screw_temperature")) {
+            bed_screw_wizard_set_temperature(app.number_key, value);
+            return;
+        }
         if (!strcmp(app.number_kind, "draft")) {
             cJSON_ReplaceItemInObject(app.draft, "nozzle_temp", cJSON_CreateNumber(value));
             app.edit_dirty = true;
@@ -720,9 +727,11 @@ static void number_key(const char *key) {
     }
     char shown[60];
     snprintf(shown, sizeof(shown), "%s %s", app.number_text,
-             !strcmp(app.number_kind, "position")                                           ? "mm"
-             : !strcmp(app.number_kind, "temperature") || !strcmp(app.number_kind, "draft") ? "°C"
-                                                                                            : "%");
+             !strcmp(app.number_kind, "position") ? "mm"
+             : !strcmp(app.number_kind, "temperature") || !strcmp(app.number_kind, "draft") ||
+                     !strcmp(app.number_kind, "screw_temperature")
+                 ? "°C"
+                 : "%");
     lv_label_set_text(number_label, shown);
     number_validate();
 }
@@ -803,7 +812,22 @@ void ui_route(const char *route, bool back) {
             snprintf(app.settings_tab, sizeof(app.settings_tab), "%s", route);
     app.dirty = true;
 }
+static bool bed_screw_navigation_locked(void) {
+    if (!strcmp(app.route, "bed_screw") || B("bed_screws.active"))
+        return true;
+    cJSON *op;
+    cJSON_ArrayForEach(op, J("operations")) {
+        const char *action = jstr(op, "action", "");
+        if (!strcmp(action, "screw_wizard"))
+            return true;
+    }
+    return false;
+}
 void ui_action(const char *action) {
+    if (bed_screw_navigation_locked() && !strncmp(action, "route:", 6))
+        return;
+    if (app.fixture && !*ui_control_reason(action) && bed_screw_wizard_action(action))
+        return;
     ConnectionMode mode = ui_connection_mode();
     if (mode == CONNECTION_STARTING || mode == CONNECTION_SERVICE_LOST)
         return;
@@ -822,6 +846,8 @@ void ui_action(const char *action) {
         if (B("platform.asleep"))
             return;
     }
+    if (!app.fixture && bed_screw_wizard_action(action))
+        return;
     if (!strncmp(action, "route:", 6)) {
         ui_route(action + 6, false);
         return;
@@ -976,7 +1002,7 @@ void ui_data(cJSON *data) {
     data = app.data;
     if (!strcmp(app.route, "materials") && ui_catalogue_load())
         app.dirty = true;
-    if (files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy"))
+    if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy"))
         app.nav_dirty = true;
     if (app.file_waiting && !strcmp(S("file"), app.file) && B("file_read.busy"))
         app.file_waiting = false;
@@ -1239,6 +1265,9 @@ static void navigation(void) {
     app.nav_dirty = false;
     if (app.nav)
         lv_obj_del(app.nav);
+    app.nav = NULL;
+    if (bed_screw_navigation_locked())
+        return;
     app.nav = lv_obj_create(app.screen);
     lv_obj_remove_style_all(app.nav);
     lv_obj_set_pos(app.nav, 0, 0);
@@ -1254,7 +1283,7 @@ static void navigation(void) {
                       ? 2
                   : (!strcmp(app.route, app.control_tab) || !strcmp(app.route, "edit") ||
                      !strcmp(app.route, "materials") || !strcmp(app.route, "colors") ||
-                     !strcmp(app.route, "mesh"))
+                     !strcmp(app.route, "mesh") || !strcmp(app.route, "bed_screw"))
                       ? 1
                       : 3;
     for (int i = 0; i < 4; i++) {

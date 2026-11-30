@@ -189,6 +189,12 @@ static void position_front(lv_obj_t *plot, const cJSON *data) {
 static void draw_mesh(lv_event_t *e) {
     lv_obj_t *plot = lv_event_get_target(e);
     lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_SIZE_CHANGED) {
+        if (lv_obj_get_child_cnt(plot) &&
+            lv_obj_check_type(lv_obj_get_child(plot, 0), &lv_img_class))
+            position_front(plot, lv_event_get_user_data(e));
+        return;
+    }
     if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
         lv_indev_t *input = lv_indev_get_act();
         if (!input)
@@ -269,7 +275,7 @@ static void draw_mesh(lv_event_t *e) {
     }
 }
 /* This mesh viewer owns its plot and orientation marker. */
-static lv_obj_t *create_surface(lv_obj_t *parent, const cJSON *mesh, int x, int y, int w, int h) {
+lv_obj_t *mesh_front_surface(lv_obj_t *parent, const cJSON *mesh, int x, int y, int w, int h) {
     lv_obj_t *plot = box(parent, x, y, w, h, false);
     lv_obj_set_style_bg_opa(plot, 0, 0);
     lv_obj_set_style_border_width(plot, 0, 0);
@@ -300,14 +306,13 @@ static void key_event(lv_event_t *event) {
     lv_obj_get_coords(lv_event_get_target(event), &area);
     draw_axes(lv_event_get_draw_ctx(event), &area);
 }
-static void create_axes(lv_obj_t *parent, int x, int y, int w, int h) {
+void mesh_front_axes(lv_obj_t *parent, int x, int y, int w, int h) {
     lv_obj_t *key = box(parent, x, y, w, h, false);
     lv_obj_set_style_bg_opa(key, 0, 0);
     lv_obj_set_style_border_width(key, 0, 0);
     lv_obj_add_event_cb(key, key_event, LV_EVENT_DRAW_MAIN, NULL);
 }
-static void create_height_legend(lv_obj_t *parent, double low, double high, int x, int y,
-                                 int width) {
+void mesh_height_legend(lv_obj_t *parent, double low, double high, int x, int y, int width) {
     for (int i = 0; i < 32; i++) {
         int left = width * i / 32, right = width * (i + 1) / 32;
         lv_obj_t *part = box(parent, x + left, y, right - left, 7, false);
@@ -322,12 +327,18 @@ static void create_height_legend(lv_obj_t *parent, double low, double high, int 
     lv_obj_t *v = text(parent, value, x + width / 2, y + 18, width / 2, &font_ui_12, true);
     lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
 }
-static void reset_view(lv_obj_t *parent, int x, int y) {
-    lv_obj_t *control = button(parent, "icon:maximize", x, y, 52, 52, "mesh_reset", false);
+lv_obj_t *mesh_icon_button(lv_obj_t *parent, const char *name, const char *action, int x, int y) {
+    char label[80];
+    snprintf(label, sizeof(label), "icon:%s", !strcmp(action, "mesh_reset") ? "mesh-center" : name);
+    lv_obj_t *control = button(parent, label, x, y, 52, 52, action, false);
     lv_obj_set_pos(control, x, y);
     lv_obj_set_size(control, 52, 52);
     for (unsigned i = 0; i < lv_obj_get_child_cnt(control); i++)
         lv_obj_align(lv_obj_get_child(control, i), LV_ALIGN_CENTER, 0, 0);
+    if (!strcmp(action, "mesh_reset"))
+        for (unsigned i = 0; i < lv_obj_get_child_cnt(control); i++)
+            lv_obj_set_style_img_recolor(lv_obj_get_child(control, i), rgb(0xffffff), 0);
+    return control;
 }
 static bool measuring(void) {
     cJSON *op;
@@ -398,12 +409,12 @@ void mesh_view(void) {
     lv_obj_set_height(measure, 56);
     lv_obj_t *surface = card(0, 88, 402, 378);
     if (valid) {
-        create_surface(surface, preview_mesh, 6, 8, 390, 270);
-        create_axes(surface, 0, 294, 80, 80);
+        mesh_front_surface(surface, preview_mesh, 6, 8, 390, 270);
+        mesh_front_axes(surface, 0, 294, 80, 80);
         center(text(surface, *preview_profile ? "Preview · drag to rotate" : "Drag to rotate", 6,
                     292, 390, &font_ui_15, true));
-        create_height_legend(surface, low, high, 112, 322, 196);
-        reset_view(surface, 332, 310);
+        mesh_height_legend(surface, low, high, 112, 322, 196);
+        mesh_icon_button(surface, "maximize", "mesh_reset", 332, 310);
     } else
         center(text(surface, "No mesh loaded", 12, 163, 378, &font_ui_24, true));
     lv_obj_t *info = card(414, 88, 260, 150);

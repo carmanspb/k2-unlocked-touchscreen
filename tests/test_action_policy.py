@@ -27,6 +27,19 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             action_policy.describe({"action": "raw_gcode"})
 
+    def test_calibration_blocks_wizard_and_save_configuration(self):
+        for action,kind in (('calibrate','home'),('calibrate','tilt'),('calibrate','mesh'),
+                            ('calibrate','shaper'),('calibrate','belt'),('calibrate','cutter'),
+                            ('calibration_result',''),('screw_wizard','')):
+            spec=action_policy.describe({'action':action})
+            operation={'action':action,'kind':kind,'label':spec.label,'resources':list(spec.resources)}
+            available=action_policy.availability(self.s.status,True,[operation])
+            self.assertFalse(available['screw_wizard']['enabled'],(action,kind))
+            self.assertFalse(available['save_config']['enabled'],(action,kind))
+        available=action_policy.availability(self.s.status,True,[])
+        self.assertTrue(available['screw_wizard']['enabled'])
+        self.assertTrue(available['save_config']['enabled'])
+
     def test_busy_machine_rejects_conflicts_but_accepts_independent_controls(self):
         started = threading.Event()
         release = threading.Event()

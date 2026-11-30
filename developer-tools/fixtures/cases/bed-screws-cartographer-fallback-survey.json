@@ -1,0 +1,13 @@
+{
+  "description": "Cartographer selected but setup unconfirmed: PR Touch fallback survey, simulated only.",
+  "scenario": "idle",
+  "page": "calibration",
+  "printer_image": "assets/demo-printer-combo.png",
+  "actions": [
+    "screw:open",
+    "screw:cart",
+    "screw:next",
+    "screw:next",
+    "screw:next"
+  ]
+}

@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "screen.h"
+#include "bed_screw_wizard.h"
 #include "../features/cartographer-toggle/cartographer_toggle.h"
 #include <math.h>
 #include <ctype.h>
@@ -1099,6 +1100,8 @@ static void calibration_view(void) {
     ui_tabs(false, "calibration");
     if (ui_unavailable("Calibration", "running calibration"))
         return;
+    if (bed_screw_wizard_enabled())
+        button(app.content, "Bed Screw Adjust (Beta)", 0, 376, 330, 84, "screw:open", false);
     const char *labels[] = {"Home all",          "Z tilt",       "Full bed mesh",
                             "Input shaping",     "Belt tension", "Cutter calibration",
                             "Save configuration"};
@@ -1116,7 +1119,9 @@ static void calibration_view(void) {
             continue;
         char action[80];
         snprintf(action, sizeof(action), "calibrate:%s", keys[i]);
-        button(app.content, labels[i], (visible % 2) * 342, 100 + (visible / 2) * 92, 330, 84,
+        button(app.content, labels[i],
+               bed_screw_wizard_enabled() && i == 6 ? 344 : (visible % 2) * 342,
+               bed_screw_wizard_enabled() && i == 6 ? 376 : 100 + (visible / 2) * 92, 330, 84,
                action, false);
         visible++;
     }
@@ -2010,6 +2015,8 @@ void views_render(void) {
     if (!strcmp(p, "move") || !strcmp(p, "heat") || !strcmp(p, "fans") || !strcmp(p, "filament") ||
         !strcmp(p, "tune") || !strcmp(p, "calibration"))
         title = "Printer controls";
+    else if (!strcmp(p, "bed_screw"))
+        title = "Bed Screw Adjust (Beta)";
     else if (!strcmp(p, "mesh"))
         title = "Bed mesh";
     else if (!strcmp(p, "files"))
@@ -2076,9 +2083,11 @@ void views_render(void) {
                  slot_label(app.selected_slot));
         title = edit_title;
     }
-    if (strcmp(p, "objects") && strcmp(p, "file") && strcmp(p, "mapping"))
+    if (strcmp(p, "objects") && strcmp(p, "file") && strcmp(p, "mapping") && strcmp(p, "bed_screw"))
         ui_header(title);
-    if (!strcmp(p, "move"))
+    if (!strcmp(p, "bed_screw"))
+        bed_screw_wizard_view();
+    else if (!strcmp(p, "move"))
         move_view();
     else if (!strcmp(p, "mesh"))
         mesh_view();
@@ -2338,6 +2347,16 @@ bool views_control_key(const char *action, char *key, size_t size) {
         if (!r)
             return false;
         const char *name = jstr(r, "action", "");
+        /* A reserved wizard session validates its own continuation tokens.
+         * The start-operation availability key must not block Next/Check/Cancel. */
+        if (!strcmp(name, "screw_wizard")) {
+            const char *verb = jstr(r, "verb", "");
+            if (!strcmp(verb, "next") || !strcmp(verb, "check") || !strcmp(verb, "trial") ||
+                !strcmp(verb, "finish") || !strcmp(verb, "cancel")) {
+                cJSON_Delete(r);
+                return false;
+            }
+        }
         const char *arg = !strcmp(name, "temperature") ? jstr(r, "heater", "")
                           : !strcmp(name, "fan")       ? jstr(r, "fan", "")
                           : (!strcmp(name, "jog") || !strcmp(name, "position"))
@@ -2387,6 +2406,8 @@ bool views_control_key(const char *action, char *key, size_t size) {
         return true;
     }
     if (!strcmp(a, "number:Set")) {
+        if (!strcmp(app.number_kind, "screw_temperature"))
+            return false;
         if (!strcmp(app.number_kind, "temperature")) {
             snprintf(key, size, "temperature:%s", app.number_key);
             return true;
@@ -2401,8 +2422,10 @@ bool views_control_key(const char *action, char *key, size_t size) {
         snprintf(key, size, "%s", !strcmp(a + 8, "firmware") ? "firmware_restart" : "restart");
         return true;
     }
-    if (!strcmp(a, "calibrate:save"))
-        return false;
+    if (!strcmp(a, "calibrate:save") || !strcmp(a, "screw:open")) {
+        snprintf(key, size, "%s", !strcmp(a, "screw:open") ? "screw_wizard" : "save_config");
+        return true;
+    }
     const char *pairs[][2] = {{"jog:", "jog"},         {"position:", "position"},
                               {"extrude:", "extrude"}, {"calibrate:", "calibrate"},
                               {"tune:", "tune"},       {"tune_input:", "tune"}};

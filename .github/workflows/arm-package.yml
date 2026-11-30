@@ -125,13 +125,17 @@ jobs:
         working-directory: component
         run: |
           sh developer-tools/format.sh --check
-          cmake -S build -B out/host -DCMAKE_BUILD_TYPE=Release
+          cmake -S build -B out/host -DCMAKE_BUILD_TYPE=Release -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
           cmake --build out/host --parallel 4
       - name: Run regression and feature tests
         working-directory: component
         run: |
           ln -s integration/install.sh ../install.sh
           python -m unittest discover -s tests -v
+          cmake -S build -B out/host -DCMAKE_BUILD_TYPE=Release -DSCREEN_BED_SCREW_ADJUST=ON -DBED_SCREW_PREVIEW=ON
+          cmake --build out/host --parallel 4
+          python -m unittest discover -s tests -p test_bed_screw_adjust.py -v
+          cmake -S build -B out/host -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
           PYTHONPATH="$PWD/backend:$PWD/tests" \
             python -m unittest discover -s features/cartographer-toggle/tests -v
       - name: Rebuild the package only when stale
@@ -139,14 +143,14 @@ jobs:
         working-directory: component
         run: |
           if ! python installation/validate_package.py --source . \
-              --package precompiled/armv7 --integration-root ../integration; then
+              --package precompiled/armv7 --integration unlocked; then
             cmake -S build -B out/arm -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_TOOLCHAIN_FILE="$PWD/build/arm-linux.cmake"
+              -DCMAKE_TOOLCHAIN_FILE="$PWD/build/arm-linux.cmake" -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
             cmake --build out/arm --parallel 4
-            python developer-tools/package_arm.py --build out/arm --integration-root ../integration
+            python developer-tools/package_arm.py --build out/arm --integration unlocked
           fi
           python installation/validate_package.py --source . \
-            --package precompiled/armv7 --integration-root ../integration
+            --package precompiled/armv7 --integration unlocked
           git diff --exit-code -- . ':!precompiled/armv7'
           if git diff --quiet -- precompiled/armv7; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"

@@ -1,0 +1,91 @@
+"""Distribution identity and native API operations must never fall back to legacy."""
+import configparser
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'backend'))
+from integrations import select
+from integrations.unlocked import Unlocked
+
+
+class Profiles(unittest.TestCase):
+    def test_package_identity_selects_native_and_rejects_mismatched_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory);(path/'integration.json').write_text(json.dumps({'profile':'unlocked','api_version':1}))
+            config=configparser.ConfigParser()
+            self.assertTrue(select(config,path).native)
+            config.read_dict({'integration':{'profile':'openklipper'}})
+            with self.assertRaisesRegex(ValueError,'do not match'):select(config,path)
+            (path/'integration.json').write_text(json.dumps({'profile':'unlocked','api_version':2}))
+            with self.assertRaises(ValueError):select(config,path)
+
+    def test_native_commands_do_not_accept_openklipper_macros(self):
+        mr=mock.Mock();client=Unlocked()
+        for command in ('CFS_LOAD_SLOT SLOT=A CONFIRM=1','NOZZLE_CLEAR','CALIB_SET KIND=mesh','G28\nCFS_UNLOAD_ACTIVE CONFIRM=1'):
+            with self.assertRaises(ValueError):client.gcode(mr,command,{})
+        mr.run_gcode.assert_not_called()
+        client.gcode(mr,'G28\nBED_MESH_CALIBRATE',{})
+        mr.run_gcode.assert_called_once_with('G28\nBED_MESH_CALIBRATE')
+
+    def test_native_cfs_uses_backend_id_and_topology_and_submits_once(self):
+        mr=mock.Mock();client=Unlocked()
+        mr.request.side_effect=[
+            {'ok':True,'api_version':1,'backend_ready':True,'next_request_id':'session:1','topology':'current','capabilities':{'operations':['load']}},
+            {'ok':True,'api_version':1,'operation':{'terminal':False,'state':'accepted'}},
+            {'ok':True,'api_version':1,'operation':{'terminal':True,'state':'succeeded'}}]
+        client.filament(mr,'load',{'slot':'2'},wait=lambda _:None)
+        submit=mr.request.call_args_list[1]
+        self.assertEqual(submit.args[0],'/printer/box/api/submit')
+        self.assertEqual(submit.args[1]['request']['slot'],2)
+        self.assertEqual(submit.args[1]['request']['request_id'],'session:1')
+        self.assertEqual(submit.args[1]['request']['topology'],'current')
+        self.assertEqual(mr.request.call_args_list[2].args[1]['request']['request_id'],'session:1')
+        mr.run_gcode.assert_not_called()
+
+    def test_native_errors_unknown_version_and_lost_response_never_fall_back(self):
+        client=Unlocked()
+        for response in ({'ok':False,'api_version':1,'error':{'message':'stale topology'}},{'ok':True,'api_version':2}):
+            mr=mock.Mock();mr.request.return_value=response
+            with self.assertRaises(RuntimeError):client.filament(mr,'load',{'slot':'0'})
+            self.assertEqual(mr.request.call_count,1);mr.run_gcode.assert_not_called()
+        mr=mock.Mock();mr.request.side_effect=[{'ok':True,'api_version':1,'backend_ready':True,'next_request_id':'s:7','topology':'t','capabilities':{'operations':['load']}},TimeoutError('Unknown result')]
+        with self.assertRaises(TimeoutError):client.filament(mr,'load',{'slot':'0'})
+        self.assertEqual(mr.request.call_count,2);mr.run_gcode.assert_not_called()
+        with self.assertRaises(ValueError):client.slot('A')
+        self.assertEqual(client.slot('E'),'external')
+
+    def test_native_status_is_passive_and_does_not_mutate_input(self):
+        client=Unlocked();delta={'box':{'data_ready':True,'loaded_slot':2,'boxes':[{}],'slots':[{'index':2,'present':True,'material':'PLA','color':'FFFFFF'}]}}
+        result=client.status(delta,{})
+        self.assertNotIn('k2_cfs',delta)
+        self.assertEqual(result['k2_cfs']['active_slot'],'2')
+        self.assertEqual(result['hark_cfs_slots']['slots']['2']['type'],'PLA')
+        subscribed=client.subscription({'k2_cfs':None,'hark_cfs_slots':None,'toolhead':['homed_axes']})
+        self.assertIn('box_api',subscribed);self.assertNotIn('k2_cfs',subscribed)
+
+    def test_native_fresh_queries_use_only_native_cfs_objects(self):
+        from service import Moonraker
+        mr=Moonraker('http://unused');mr.integration=Unlocked()
+        with mock.patch.object(mr,'request',return_value={'status':{}}) as request:
+            mr.status_snapshot()
+        path=request.call_args.args[0]
+        self.assertIn('box_api',path);self.assertNotIn('k2_cfs',path);self.assertNotIn('hark_cfs_slots',path)
+
+    def test_native_power_uses_mainline_backlight_abi(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);panel=root/'panel';panel.mkdir()
+            (panel/'max_brightness').write_text('200');(panel/'brightness').write_text('0')
+            client=Unlocked();client.screen_power(True,25,root)
+            self.assertEqual((panel/'brightness').read_text(),'50')
+            client.screen_power(False,25,root)
+            self.assertEqual((panel/'brightness').read_text(),'0')
+
+    def test_native_calibrations_are_mainstream_only(self):
+        client=Unlocked()
+        self.assertEqual(client.calibration('mesh',{'bed_mesh':{}}),'BED_MESH_CALIBRATE')
+        for kind in ('cutter','belt'):
+            with self.assertRaises(ValueError):client.calibration(kind,{})
