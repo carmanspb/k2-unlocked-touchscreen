@@ -36,10 +36,6 @@ class Unlocked:
             return delta
         box = {} if delta.get('box',{}) is None else dict(previous.get('box') or {}, **delta.get('box',{}))
         api = {} if delta.get('box_api',{}) is None else dict(previous.get('box_api') or {}, **delta.get('box_api',{}))
-        if 'box_api' in delta:
-            with self.condition:
-                self.api_status=api
-                self.condition.notify_all()
         slots = box.get('slots', [])
         records = {}
         targets = []
@@ -54,6 +50,15 @@ class Unlocked:
         cfs = {'fitted': bool(box.get('boxes')), 'online': bool(box.get('data_ready')),
                'active_slot': active, 'change_pending': bool(api.get('active_request_id')) or (box.get('operation') or {}).get('state')=='running'}
         return dict(delta, k2_cfs=cfs, hark_cfs_slots={'slots': records, 'map_targets': targets})
+
+    def observe(self, status):
+        """Wake operation waiters only from authoritative merged printer status."""
+        api = status.get('box_api') or {}
+        with self.condition:
+            if api is self.api_status or api == self.api_status:
+                return
+            self.api_status = api
+            self.condition.notify_all()
 
     @staticmethod
     def call(mr, method, request=None):

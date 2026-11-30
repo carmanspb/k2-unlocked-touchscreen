@@ -14,5 +14,8 @@ class OpenKlipper:
     def status(self, delta, previous):
         return delta
 
+    def observe(self, status):
+        pass
+
     def availability(self, controls):
         return controls

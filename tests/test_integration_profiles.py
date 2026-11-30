@@ -36,7 +36,7 @@ class Profiles(unittest.TestCase):
         def reply(path,body=None):
             if path.endswith('/info'):
                 return {'ok':True,'api_version':1,'backend_ready':True,'session_id':'session','next_request_id':'session:1','topology':'current','capabilities':{'operations':['load']}}
-            client.status({'box_api':{'session_id':'session','results':[{'request_id':'session:1','terminal':True,'state':'succeeded'}]}},{})
+            client.observe({'box_api':{'session_id':'session','results':[{'request_id':'session:1','terminal':True,'state':'succeeded'}]}})
             return {'ok':True,'api_version':1,'operation':{'terminal':False,'state':'accepted'}}
         mr.request.side_effect=reply
         client.filament(mr,'load',{'slot':'2'})
@@ -91,3 +91,16 @@ class Profiles(unittest.TestCase):
         self.assertEqual(client.calibration('mesh',{'bed_mesh':{}}),'BED_MESH_CALIBRATE')
         for kind in ('cutter','belt'):
             with self.assertRaises(ValueError):client.calibration(kind,{})
+
+    def test_native_observer_ignores_rejected_epoch_and_stale_status(self):
+        from test_service import ServiceTests
+        fixture = ServiceTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        service = fixture.s
+        service.integration = Unlocked()
+        service.merge_status({'box_api': {'session_id': 'current'}}, eventtime=20)
+        service.merge_status({'box_api': {'session_id': 'stale'}}, eventtime=10)
+        self.assertEqual(service.integration.api_status['session_id'], 'current')
+        service.merge_status({'box_api': {'session_id': 'wrong-epoch'}}, epoch=service.status_epoch + 1)
+        self.assertEqual(service.integration.api_status['session_id'], 'current')

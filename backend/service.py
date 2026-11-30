@@ -1850,7 +1850,6 @@ class Service:
         clock_baseline=None,
     ):
         with self.lock:
-            delta=self.integration.status(delta,self.status)
             if epoch is not None and epoch != self.status_epoch:
                 return False
             previous_subscription = self.display_demand()
@@ -1884,6 +1883,10 @@ class Service:
                 self.pending_temperatures.clear()
                 self.pending_fans.clear()
                 self.cfs_event_id = None
+            if eventtime is not None:
+                delta = {name: values for name, values in delta.items()
+                         if eventtime >= self.status_times.get(name, float('-inf'))}
+            delta = self.integration.status(delta, self.status)
             state_changed = not self.connected or new_epoch or reset_clock
             initialized = bool(self.status)
             previous_file = self.status.get("print_stats", {}).get("filename", "")
@@ -1904,6 +1907,7 @@ class Service:
                     self.status[name] = values
                     changed_objects.add(name)
                     state_changed = True
+            self.integration.observe(self.status)
             self.connected = True
             self.last_status_at = time.monotonic()
             state_changed |= "connection_error" in self.platform
