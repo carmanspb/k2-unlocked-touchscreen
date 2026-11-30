@@ -2776,7 +2776,7 @@ class Service:
                     alerts_at = now
                 # Cached RFID policy shares the existing command semantics;
                 # this never forces a scan or performs filament motion.
-                if not self.operation:
+                if not self.operation and not self.integration.native:
                     try:
                         self.read_policy.update(self, self.mr, self.status)
                     except Exception as error:

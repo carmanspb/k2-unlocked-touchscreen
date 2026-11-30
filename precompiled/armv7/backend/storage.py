@@ -267,6 +267,10 @@ class FilamentReadPolicy:
         self.pending_at = None
 
     def update(self, screen, mr, status):
+        # Native CFS owns RFID refresh policy; saved legacy preferences must not
+        # issue OpenKlipper commands or rewrite native slot profiles.
+        if getattr(getattr(screen, "integration", None), "native", False) is True:
+            return
         ready = (status.get("webhooks") or {}).get("state") == "ready"
         if ready and not self.ready:
             self.startup_done = False
