@@ -8,7 +8,7 @@ from pathlib import Path
 class Unlocked:
     name = 'unlocked'
     native = True
-    _standard = frozenset('G0 G1 G4 G28 G90 G91 G92 M18 M82 M83 M84 M104 M106 M107 M109 M112 M140 M190 M204 M220 M221 M400 SAVE_CONFIG SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE Z_TILT_ADJUST SHAPER_CALIBRATE SET_GCODE_OFFSET SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_PIN SET_VELOCITY_LIMIT TURN_OFF_HEATERS EXCLUDE_OBJECT PAUSE RESUME CANCEL_PRINT SDCARD_PRINT_FILE'.split())
+    _standard = frozenset('G0 G1 G4 G28 G90 G91 G92 M18 M82 M83 M84 M104 M106 M107 M109 M112 M140 M190 M204 M220 M221 M400 BOX_PRINT_START SAVE_CONFIG SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE Z_TILT_ADJUST SHAPER_CALIBRATE SET_GCODE_OFFSET SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_PIN SET_VELOCITY_LIMIT TURN_OFF_HEATERS EXCLUDE_OBJECT PAUSE RESUME CANCEL_PRINT SDCARD_PRINT_FILE'.split())
 
     def __init__(self):
         self.condition=threading.Condition()
@@ -41,7 +41,7 @@ class Unlocked:
         targets = []
         active = None
         for slot in slots:
-            key = 'E' if slot.get('external') else str(slot['index'])
+            key = 'E' if slot.get('external') else '%d%s' % (slot['index'] // 4 + 1, 'ABCD'[slot['index'] % 4])
             targets.append(key)
             records[key] = dict(slot, type=slot.get('material', ''), loaded=bool(box.get('filament_detected')) if slot.get('external') else bool(slot.get('present')))
             if slot.get('index') == box.get('loaded_slot'):
@@ -71,6 +71,8 @@ class Unlocked:
     def slot(value):
         if value == 'E':
             return 'external'
+        if re.fullmatch(r'[1-4][A-D]', str(value)):
+            return (int(value[0]) - 1) * 4 + 'ABCD'.index(value[1])
         if not re.fullmatch(r'(?:[0-9]|1[0-5])', str(value)):
             raise ValueError('Choose a native CFS slot; legacy A–D addressing is not supported')
         return int(value)
@@ -108,6 +110,27 @@ class Unlocked:
             error = operation.get('error') or {}
             raise RuntimeError(error.get('message', 'Native CFS needs attention: ' + operation.get('state', 'unknown')))
         return operation
+
+    def start_print(self, mr, path, mapping, status, calibrate=False):
+        box = status.get('box') or {}
+        if calibrate:
+            raise ValueError('Native pre-print calibration is not available through this screen yet')
+        if not box.get('boxes') and set(mapping.values()) == {'E'}:
+            return mr.request('/printer/print/start', {'filename': path})
+        if box.get('print_mapping_version') != 1:
+            raise ValueError('Native print mapping is unavailable; update the printer backend')
+        if not path or any(char in path for char in '\n\r"\\'):
+            raise ValueError('Filename cannot be passed to native print startup')
+        targets = {('E' if slot.get('external') else '%d%s' % (slot['index'] // 4 + 1, 'ABCD'[slot['index'] % 4])): slot['index']
+                   for slot in box.get('slots', [])}
+        if not mapping or any(slot not in targets for slot in mapping.values()):
+            raise ValueError('Choose known native print slots')
+        if any(type(tool) is not int or not 0 <= tool <= 255 for tool in mapping):
+            raise ValueError('Invalid native print tool')
+        pairs = ','.join('%d:%d' % (tool, targets[slot]) for tool, slot in sorted(mapping.items()))
+        # Native handler checks fresh slots and file metadata, installs the mapping
+        # on that exact file, and starts it atomically. Never use CFS_TOOL_MAP.
+        return self.gcode(mr, 'BOX_PRINT_START FILENAME="%s" MAP=%s' % (path, pairs), {})
 
     def fan(self, name, value):
         if name == 'part':
