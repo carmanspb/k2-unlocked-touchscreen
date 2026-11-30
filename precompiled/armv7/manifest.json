@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "built_from_commit": "48243f73e9a5c5e316add10776cf273a5a1ff983",
+  "built_from_commit": "cb6f713e930e1af3fe9da4a5216ea845fccfe0b0",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/assets/Liberation-LICENSE": "f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9",
@@ -51,7 +51,7 @@
     "touchscreen/installation/migrate.py": "cf392574eaade446f32cc0adf612eaa7a96d3177f35ef8e6af3cd82c37abe314",
     "touchscreen/installation/uninstall.py": "6efa89cacdbb4669cae49798ba45ab64a2818534d21c576152e73f3e5fba0987",
     "touchscreen/installation/uninstall.sh": "2137b9cdf2083617ea69cd9e8e2cc3db7ff72d8eba428c8051aee16f71ed0169",
-    "touchscreen/installation/validate_package.py": "57d0130690c91ba4fe296de15fbce2d3f3284fd47a1c309065382fc71b967913",
+    "touchscreen/installation/validate_package.py": "970a9aa1cac540419bf4b5d246582d4f0c400f15cd5fa2378a604aaeaa2459bf",
     "touchscreen/runtime/launch.py": "7d482ccee3d425fafd56cd53e10cdfd78815602038875d4cc2d9fb09434e53ed",
     "touchscreen/runtime/native-screen.cfg.example": "a1c40229dc3577391ac08405f238af44049f60fe2b83ce0702657a615c6fde56",
     "touchscreen/runtime/start.sh": "ec5236d965d3167cccb024f8fc289b437933f48a71d1d9ca626766c2d6191445",
@@ -67,10 +67,10 @@
     "VERSION": "a12a1be3f3ee06a3159f695083ad52c3f3dc2ae1f071b7aece71cfe4c1f1e133",
     "install.sh": "bdc6b28b4320a67f7140fdd3091fecab2ab27f0a83cf60d68bee6441f777839b"
   },
-  "source_fingerprint": "2e66e29797ae5002182047d06c063cc5c2c0a45fae370fc6553d4edac8b3be2a",
+  "source_fingerprint": "3f241684d5781490ed48d5d20ed740fe4dea3f8030b228f7146afdfdc3b65ad2",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "4c875380a9889bafdfae74b63b02d1d4b2929cd8a1ff6841324489d236cea282",
+    "VERSION": "84d1aa68d7e35fdd161b5c1d5859cecb159285733ecca5f1bf40f872adcff273",
     "assets/activity-24.png": "7460797a36cd0331c1a25ce40b6518bcba5b7cc6c55fbffd9894de7ef99b4ae7",
     "assets/arrow-big-up-28.png": "25366c3e1db3c7b0e85ac5fbfbf601131a8ce774906a32d2973c8d733a9d29d1",
     "assets/arrow-down-36.png": "d0d1a67999a20a72cc2e573563eb369aef49eab7f3e72cc9040f08268cafe701",
