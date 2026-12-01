@@ -120,6 +120,19 @@ class HardwareOverridesTests(unittest.TestCase):
                 self.assertTrue(service.snapshot()[name]["enabled"])
 
 
+    def test_emergency_stop_bypasses_the_active_tuning_operation(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        request = {"action": "stop_hotend_tuning"}
+        with self.assertRaises(action_policy.ActionBusy):
+            service.submit(request)
+        self.mr.request.assert_not_called()
+        service.micro_swiss_state["tuning"] = True
+        service.operations[1] = {"action": "micro_swiss"}
+        service.submit(request)
+        self.mr.request.assert_called_once_with("/printer/emergency_stop", {})
+
     def test_stock_config_stays_active_if_tuning_fails_after_switch(self):
         self.override.write_bytes(self.original.replace(
             b"# [include micro-swiss-flowtech.cfg]", b"[include micro-swiss-flowtech.cfg]"
@@ -200,6 +213,21 @@ class HardwareSwitchUITests(unittest.TestCase):
         self.assertTrue(any(item["action"] == "cartographer_toggle" for item in items))
         items, _ = ui.render("hardware", ["route:cartographer", "back"], data)
         self.assertTrue(any(item["action"] == "route:cartographer" for item in items))
+
+    def test_emergency_stop_is_available_during_tuning(self):
+        ui = test_native_ui.NativeUI()
+        ui.setUp()
+        self.addCleanup(ui.doCleanups)
+        data = ui.data
+        data["micro_swiss"] = {"available": True, "enabled": False}
+        data["availability"]["micro_swiss"] = {"enabled": True, "reason": ""}
+        tuning = copy.deepcopy(data)
+        tuning["micro_swiss"].update(busy=True, tuning=True, desired=True)
+        items, commands = ui.render("hardware", [
+            "micro_swiss_toggle", "confirmed", {"snapshot": tuning}, "stop_hotend_tuning"
+        ], data)
+        self.assertTrue(any(item["action"] == "stop_hotend_tuning" for item in items))
+        self.assertEqual(commands[-1], {"action": "stop_hotend_tuning"})
 
     def test_switching_back_requires_stock_hotend_confirmation(self):
         ui = test_native_ui.NativeUI()

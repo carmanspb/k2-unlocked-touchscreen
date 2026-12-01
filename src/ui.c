@@ -174,7 +174,7 @@ void ui_transport_lost(void) {
     app.dirty = true;
 }
 static bool recovery_action(const char *action) {
-    if (!strcmp(action, "cartographer_dismiss"))
+    if (!strcmp(action, "cartographer_dismiss") || !strcmp(action, "stop_hotend_tuning"))
         return true;
     const char *command = !strcmp(action, "confirmed") ? app.confirm : action;
     if (!strcmp(command, "restart:klipper") || !strcmp(command, "restart:firmware"))
