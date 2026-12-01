@@ -72,7 +72,10 @@ install(FILES ${SCREEN_ROOT}/features/__init__.py DESTINATION share/openklipper-
 if(SCREEN_BED_SCREW_ADJUST)
  install(DIRECTORY ${SCREEN_ROOT}/features/bed_screw_adjust DESTINATION share/openklipper-screen/features PATTERN "__pycache__" EXCLUDE PATTERN "verification" EXCLUDE PATTERN "ui" EXCLUDE)
 endif()
-install(FILES ${SCREEN_ROOT}/features/cartographer-toggle/cartographer_toggle.py DESTINATION share/openklipper-screen/features/cartographer-toggle)
+install(FILES
+ ${SCREEN_ROOT}/features/cartographer-toggle/cartographer_toggle.py
+ ${SCREEN_ROOT}/features/cartographer-toggle/hardware_overrides.py
+ DESTINATION share/openklipper-screen/features/cartographer-toggle)
 
 file(WRITE "${CMAKE_BINARY_DIR}/screen-features.json" "{\"bed_screw_adjust\":\"${SCREEN_BED_SCREW_ADJUST}\",\"preview\":\"${BED_SCREW_PREVIEW}\"}\n")
 

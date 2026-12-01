@@ -109,13 +109,13 @@ class NativeUI(unittest.TestCase):
      self.assertGreaterEqual(min(item['rect'][2:]),52)
 
  def test_section_roots_use_sidebar_and_taller_tabs(self):
-  for page in ('move','heat','fans','filament','tune','calibration','files','settings','network','timelapse','storage','system'):
+  for page in ('move','heat','fans','filament','tune','calibration','files','settings','network','timelapse','storage','hardware','system'):
    items,_=self.render(page)
    with self.subTest(page=page):
     self.assertFalse(any(i['action']=='back' for i in items))
     if page!='files':
      tabs=[i for i in items if i['action'].startswith('route:') and i['rect'][0]>=103 and i['rect'][1]==16]
-     self.assertEqual(len(tabs),5 if page in ('settings','network','timelapse','storage','system') else 6)
+     self.assertEqual(len(tabs),6)
      for item in tabs:self.assertEqual(item['rect'][3],64)
 
  def test_subpage_back_returns_to_previous_tab(self):

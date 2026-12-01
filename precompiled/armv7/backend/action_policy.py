@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "features/cartographer-toggle"))
 import cartographer_toggle
+import hardware_overrides
 
 MAX_ACTIONS = 6
 
@@ -36,8 +37,13 @@ def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report
     return ActionSpec(label, frozenset(resources), idle, ready, interrupt, report)
 
 
+HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss")
+
+
 ACTIONS = {
     "screw_wizard": rule("Bed screw adjustment", {"*"}, idle=True),
+    "micro_swiss": rule("Changing Micro Swiss FlowTech", {"*"}, idle=True),
+    "dxc2": rule("Changing DXC2 extruder", {"*"}, idle=True),
     "cartographer": rule("Changing Cartographer", {"*"}, idle=True),
     "home": rule("Homing", MACHINE | {"fan:part"}, idle=True, report=True),
     "jog": rule("Moving", {"motion"}, idle=True),
@@ -131,9 +137,9 @@ def describe(request):
 def reason(request, status, connected, operations):
     spec = describe(request)
     operations = tuple(operations)
-    if any(op.get("action") == "cartographer" for op in operations):
-        return "Cartographer change in progress"
-    if request.get("action") == "cartographer":
+    if any(op.get("action") in HARDWARE_ACTIONS for op in operations):
+        return "Hardware change in progress"
+    if request.get("action") in HARDWARE_ACTIONS:
         # Feature-specific checks share the same backend contract as its UI.
         reason = cartographer_toggle.blocked(status, connected, operations)
         if reason:

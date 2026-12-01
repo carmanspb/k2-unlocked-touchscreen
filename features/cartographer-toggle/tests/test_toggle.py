@@ -327,7 +327,7 @@ class NativeToggleTests(unittest.TestCase):
     def test_settings_entry_is_hidden_unless_compatible(self):
         for available in (False, True):
             self.data["cartographer"]["available"] = available
-            items, _ = self.ui.render("settings", data=self.data)
+            items, _ = self.ui.render("hardware", data=self.data)
             rows = [i for i in items if i["action"] == "route:cartographer"]
             self.assertEqual(bool(rows), available)
             if rows:

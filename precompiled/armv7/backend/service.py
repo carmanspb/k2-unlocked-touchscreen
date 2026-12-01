@@ -72,6 +72,7 @@ import platform_services as platform
 import storage
 
 cartographer_toggle = action_policy.cartographer_toggle
+hardware_overrides = action_policy.hardware_overrides
 
 OBJECTS = (
     "webhooks",
@@ -426,59 +427,100 @@ class Service:
         self.integration = select_integration(self.config)
         if isinstance(self.mr,Moonraker):self.mr.integration=self.integration
         self.bed_screws = BedScrewWizard(self.mr, self.config, self.lock, self.changed, self.config_path)
-        self.cartographer = cartographer_toggle.Integration()
+        self.cartographer = (
+            hardware_overrides.Override("cartographer") if self.integration.native
+            else cartographer_toggle.Integration()
+        )
+        self.dxc2 = hardware_overrides.Override("dxc2") if self.integration.native else None
         self.cartographer_state = {"available": False, "busy": False}
-        self.cartographer_lock = threading.Lock()
-        if not self.integration.native:self.refresh_cartographer()
+        self.micro_swiss = (
+            hardware_overrides.Override("micro-swiss-flowtech")
+            if self.integration.native else None
+        )
+        self.dxc2_state = {"available": False, "busy": False}
+        self.micro_swiss_state = {"available": False, "busy": False}
+        self.refresh_cartographer()
+        self.refresh_hardware("dxc2")
+        self.refresh_hardware("micro_swiss")
 
     def refresh_cartographer(self):
-        if not self.cartographer_lock.acquire(blocking=False):
+        self.refresh_hardware("cartographer")
+
+    def refresh_hardware(self, name):
+        adapter = getattr(self, name)
+        if adapter is None:
             return
-        try:
-            with self.lock:
-                if self.cartographer_state.get("busy"):
-                    return
-            detected = self.cartographer.inspect()
-            with self.lock:
-                state = dict(detected, busy=False)
-                if self.cartographer_state.get("error"):
-                    state["error"] = self.cartographer_state["error"]
-                if state != self.cartographer_state:
-                    self.cartographer_state = state
-                    self.changed()
-        finally:
-            self.cartographer_lock.release()
+        state_name = name + "_state"
+        with self.lock:
+            prior = getattr(self, state_name)
+            if prior.get("busy"):
+                return
+            state = dict(adapter.inspect(), busy=False)
+            if prior.get("error"):
+                state["error"] = prior["error"]
+            if state != prior:
+                setattr(self, state_name, state)
+                self.changed()
 
     def set_cartographer(self, request):
+        self.set_hardware("cartographer", request)
+
+    def set_hardware(self, name, request):
+        label = {"cartographer": "Cartographer", "dxc2": "DXC2 extruder",
+                 "micro_swiss": "Micro Swiss FlowTech"}[name]
         if request.get("confirm") is not True or type(request.get("enabled")) is not bool:
-            raise ValueError("Cartographer changes require confirmation and an on/off value")
+            raise ValueError(f"{label} changes require confirmation and an on/off value")
         desired = request["enabled"]
-        self.refresh_cartographer()
+        adapter = getattr(self, name)
+        state_name = name + "_state"
+        self.refresh_hardware(name)
         with self.lock:
-            if not self.cartographer_state.get("available"):
-                raise ValueError("Compatible Cartographer integration is not installed")
-            self.cartographer_state = dict(self.cartographer_state, busy=True, desired=desired, error="")
+            state = getattr(self, state_name)
+            if not state.get("available"):
+                raise ValueError(f"Compatible {label} integration is not installed")
+            setattr(self, state_name, dict(state, busy=True, desired=desired, error=""))
             self.changed()
         try:
-            status, _ = self.fresh(idle=True)
+            status, settings = self.fresh(idle=True)
             with self.lock:
-                other = [op for op in self.operations.values() if op.get("action") != "cartographer"]
+                other = [op for op in self.operations.values() if op.get("action") != name]
                 reason = cartographer_toggle.blocked(status, self.connected, other)
             if reason:
                 raise action_policy.ActionBusy(reason)
-            self.cartographer.apply(desired, self.mr.base)
-            cartographer_toggle.verify_runtime(self.mr, desired)
-            self.fresh(idle=True)
-            state = self.cartographer.inspect()
+            tune_hotend = name == "micro_swiss" and state.get("enabled") is not desired
+            if tune_hotend:
+                hardware_overrides.check_hotend_tune(self.mr, settings)
+            if self.integration.native:
+                def verify(enabled):
+                    if name == "cartographer":
+                        cartographer_toggle.verify_runtime(self.mr, enabled)
+                    else:
+                        hardware_overrides.verify_ready(self.mr, name, enabled)
+
+                adapter.apply(desired, self.mr, verify)
+            else:
+                adapter.apply(desired, self.mr.base)
+                cartographer_toggle.verify_runtime(self.mr, desired)
+            _, settings = self.fresh(idle=True)
+            if tune_hotend:
+                with self.lock:
+                    setattr(self, state_name, dict(getattr(self, state_name), tuning=True))
+                    self.changed()
+                try:
+                    hardware_overrides.tune_hotend(self.mr, settings)
+                except (OSError, RuntimeError, ValueError, KeyError) as error:
+                    raise RuntimeError(
+                        f"Hotend settings applied. PID tuning could not be completed. {error}"
+                    ) from error
+            state = adapter.inspect()
             if not state.get("available") or state.get("enabled") is not desired or state.get("restart_pending"):
-                raise RuntimeError("Cartographer configuration could not be verified")
+                raise RuntimeError(f"{label} configuration could not be verified")
             with self.lock:
-                self.cartographer_state = dict(state, busy=False)
+                setattr(self, state_name, dict(state, busy=False))
                 self.changed()
         except Exception as error:
-            state = self.cartographer.inspect()
             with self.lock:
-                self.cartographer_state = dict(state, busy=False, error=str(error))
+                setattr(self, state_name, dict(adapter.inspect(), busy=False, error=str(error)))
                 self.changed()
             raise
 
@@ -596,6 +638,15 @@ class Service:
 
     def submit(self, request):
         action = request.get("action")
+        if action == "stop_hotend_tuning":
+            with self.lock:
+                tuning = self.micro_swiss_state.get("tuning")
+            if not self.integration.native or not tuning:
+                raise action_policy.ActionBusy("Hotend tuning is not active")
+            # Moonraker forwards this directly to Klipper's emergency endpoint.
+            # A G-code command would wait behind the active PID_CALIBRATE.
+            self.mr.request("/printer/emergency_stop", {})
+            return
         if action == "screw_wizard" and request.get("verb") != "start":
             self.bed_screws.command(request)
             return
@@ -659,10 +710,10 @@ class Service:
             blocked = action_policy.reason(
                 request, self.status, self.connected, self.operations.values()
             )
-            if action == "cartographer" and not self.cartographer_state.get("available"):
-                blocked = "Compatible Cartographer integration is not installed"
+            if action in action_policy.HARDWARE_ACTIONS and not getattr(self, action + "_state").get("available"):
+                blocked = "Compatible hardware override is unavailable"
             if blocked:
-                if action == "cartographer":
+                if action in action_policy.HARDWARE_ACTIONS:
                     # The renderer already shows pending progress after send.
                     # A rejected request never gets a worker/completion, so
                     # acknowledge it here instead of leaving that screen waiting.
@@ -672,7 +723,8 @@ class Service:
                         "success": False, "rejected": True, "error": blocked,
                     }
                     self.results.append(self.result)
-                    self.cartographer_state = dict(self.cartographer_state, error=blocked)
+                    state_name = action + "_state"
+                    setattr(self, state_name, dict(getattr(self, state_name), error=blocked))
                     self.changed()
                 raise action_policy.ActionBusy(blocked)
             if action == "file":
@@ -1021,6 +1073,8 @@ class Service:
                 )
             return {
                 "cartographer": self.cartographer_state,
+                "dxc2": self.dxc2_state,
+                "micro_swiss": self.micro_swiss_state,
                 "session": self.session,
                 "printer_generation": self.printer_generation,
                 "sequence": self.sequence,
@@ -1095,6 +1149,9 @@ class Service:
         action = r.get("action")
         if action == "cartographer":
             self.set_cartographer(r)
+            return
+        if action in ("dxc2", "micro_swiss"):
+            self.set_hardware(action, r)
             return
         if action in ("restart", "firmware_restart"):
             if r.get("confirm") is not True:
@@ -2894,7 +2951,7 @@ class Service:
                     # the initial full state on every connection.
                     encoded = encoder.encode(value, immutable=(
                         "heaters", "slots", "axes", "availability", "prefs", "bed_screws",
-                        "filament_activity", "refill", "wifi", "cartographer",
+                        "filament_activity", "refill", "wifi", "cartographer", "dxc2", "micro_swiss",
                     ), revisions={"files": self.file_generation, "events": self.history_id})
                 # Routine events coalesce within 200 ms; quiet clients block.
                 # Commands bypass coalescing and timers retain explicit deadlines.
