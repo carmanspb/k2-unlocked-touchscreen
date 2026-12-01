@@ -47,16 +47,16 @@
         "version": "0.9.0"
       },
       {
-        "name": "Platform",
-        "version": "1.4.2"
-      },
-      {
-        "name": "Printer configuration",
-        "version": "1.4.2"
-      },
-      {
         "name": "Cartographer",
         "version": "3.2.1"
+      },
+      {
+        "name": "Linux version",
+        "version": "Alpine Linux v3.22"
+      },
+      {
+        "name": "Kernel version",
+        "version": "5.15.182-k2-unlocked"
       }
     ]
   }

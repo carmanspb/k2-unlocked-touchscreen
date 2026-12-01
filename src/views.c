@@ -1810,17 +1810,20 @@ static void software_view(void) {
     lv_obj_t *label = text(open, "Update", 0, 0, 390, &font_ui_20, false);
     lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
     if (*S("software.release_id"))
-        icon(open, "circle-arrow-up", SOFTWARE_SWITCH_X - 38, (SETTINGS_ROW_HEIGHT - 28) / 2, 28,
-             app.accent);
+        icon(open, "circle-arrow-up", 591, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, app.accent);
     icon(open, "chevron-right", 633, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, colour("a4aebb"));
-    software_switch(update_y, B("software.automatic"),
-                    B("software.connected") && !B("software_pending") ? "update_automatic" : NULL);
     row(app.content, bridge_y, "Creality Bridge", "", "", NULL);
     software_switch(bridge_y, B("software.bridge_enabled"), NULL);
 }
 
 static void update_view(void) {
-    row(app.content, 90, "Installed software", "›", "", "update_inventory");
+    const int automatic_y = 90;
+    const int inventory_y = automatic_y + SETTINGS_ROW_PITCH;
+    const int action_y = inventory_y + SETTINGS_ROW_PITCH;
+    row(app.content, automatic_y, "Auto update", "", "", NULL);
+    software_switch(automatic_y, B("software.automatic"),
+                    B("software.connected") && !B("software_pending") ? "update_automatic" : NULL);
+    row(app.content, inventory_y, "Installed software", "›", "", "update_inventory");
     char label[132];
     const char *version = S("software.version");
     if (*version)
@@ -1831,7 +1834,7 @@ static void update_view(void) {
                          : B("software_pending")        ? "Please wait…"
                          : *version && !software_idle() ? "Installation requires an idle printer"
                                                         : "";
-    row(app.content, 90 + SETTINGS_ROW_PITCH, label, "›", detail,
+    row(app.content, action_y, label, "›", detail,
         B("software.connected") && !B("software_pending")
             ? (*version ? "update_details" : "update_check")
             : NULL);
@@ -1841,7 +1844,7 @@ static void update_view(void) {
         if (cJSON_IsNumber(J("software.percent")))
             snprintf(progress, sizeof(progress), "%.60s · %.0f%%", S("software.stage"),
                      N("software.percent"));
-        row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, progress, "", S("software.message"), NULL);
+        row(app.content, action_y + SETTINGS_ROW_PITCH, progress, "", S("software.message"), NULL);
     }
 }
 
@@ -1875,22 +1878,42 @@ static void software_inventory(void) {
     lv_obj_set_style_bg_color(list, colour("6a7685"), LV_PART_SCROLLBAR);
     lv_obj_set_style_bg_opa(list, 140, LV_PART_SCROLLBAR);
     int index = 0;
+    const char *linux_version = "Unavailable", *kernel = "Unavailable";
     cJSON_ArrayForEach(entry, J("software.components")) {
         const char *component = jstr(entry, "name", "");
+        if (!strcmp(component, "Linux version")) {
+            linux_version = jstr(entry, "version", linux_version);
+            continue;
+        }
+        if (!strcmp(component, "Kernel version")) {
+            kernel = jstr(entry, "version", kernel);
+            continue;
+        }
         if (!strcmp(component, "K2 Unlocked"))
             continue;
-        int x = (index % 2) * 326, y = (index / 2) * 43;
-        lv_obj_t *tile = box(list, x, y, 318, 40, false);
+        int x = (index % 2) * 326, y = (index / 2) * 36;
+        lv_obj_t *tile = box(list, x, y, 318, 32, false);
         lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_t *label = text(tile, component, 11, 10, 149, &font_ui_16, false);
+        lv_obj_t *label = text(tile, component, 11, 6, 149, &font_ui_16, false);
         lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-        lv_obj_t *value = text(tile, jstr(entry, "version", ""), 160, 10, 147, &font_ui_16, true);
+        lv_obj_t *value = text(tile, jstr(entry, "version", ""), 160, 6, 147, &font_ui_16, true);
         lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
         index++;
     }
     if (!index)
-        text(list, "Component versions are unavailable.", 8, 10, 618, &font_ui_18, true);
+        text(list, "Component versions are unavailable.", 8, 6, 618, &font_ui_16, true);
+    int y = LV_MAX(1, (index + 1) / 2) * 36;
+    const char *labels[] = {"Linux version", "Kernel version"};
+    const char *values[] = {linux_version, kernel};
+    for (int i = 0; i < 2; i++, y += 36) {
+        lv_obj_t *tile = box(list, 0, y, 644, 32, false);
+        lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE);
+        text(tile, labels[i], 11, 6, 149, &font_ui_16, false);
+        lv_obj_t *value = text(tile, values[i], 159, 6, 474, &font_ui_16, true);
+        lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+    }
     button(app.body, "Close", 232, 357, 230, 60, "close", false);
 }
 
