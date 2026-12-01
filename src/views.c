@@ -9,6 +9,9 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#ifdef SCREEN_UNLOCKED
+#include <unistd.h>
+#endif
 enum { HOME_MAIN = 470, HOME_SIDE_X = 488, HOME_SIDE_W = 190 };
 static bool calibrate_before;
 /* LVGL invalidates and reallocates even when the displayed text is unchanged. */
@@ -1770,7 +1773,8 @@ static void usb_view(void) {
 static const char *const software_title = "Software";
 
 static char software_notified[129], software_release[129];
-static unsigned software_request, software_waiting;
+static unsigned software_request;
+static uint64_t software_waiting;
 static bool software_automatic_prompt;
 
 static bool software_idle(void) {
@@ -1953,8 +1957,10 @@ static void software_details(const char *id, const char *version, const char *no
 
 static void software_send(const char *action, const char *release) {
     cJSON *r = request(action);
-    software_waiting = ++software_request;
-    cJSON_AddNumberToObject(r, "request_id", software_waiting);
+    /* Linux PIDs use at most 22 bits. Leave 31 bits for the sequence so
+     * restarts use distinct IDs and JSON numbers preserve them exactly. */
+    software_waiting = ((uint64_t)getpid() << 31) | (++software_request & 0x7fffffffU);
+    cJSON_AddNumberToObject(r, "request_id", (double)software_waiting);
     if (release)
         cJSON_AddStringToObject(r, "release_id", release);
     if (!strcmp(action, "update_automatic"))
@@ -1972,7 +1978,7 @@ static bool software_action(const char *action) {
         return true;
     }
     if (software_automatic_prompt &&
-        software_waiting == (unsigned)N("software_response.request_id") &&
+        software_waiting == (uint64_t)N("software_response.request_id") &&
         !strcmp(action, "update_details") && *S("software_response.release_id") &&
         !strcmp(S("software_response.release_id"), S("software.release_id"))) {
         software_waiting = 0;
@@ -1982,7 +1988,7 @@ static bool software_action(const char *action) {
         return true;
     }
     if (software_automatic_prompt &&
-        software_waiting == (unsigned)N("software_response.request_id") &&
+        software_waiting == (uint64_t)N("software_response.request_id") &&
         !strcmp(action, "update_automatic")) {
         software_waiting = 0;
         software_automatic_prompt = false;
@@ -2039,7 +2045,7 @@ static void software_overlay(void) {
                                                          : "");
     }
     if (!app.overlay && software_waiting && !B("software_pending") &&
-        software_waiting == (unsigned)N("software_response.request_id")) {
+        software_waiting == (uint64_t)N("software_response.request_id")) {
         bool automatic = software_automatic_prompt;
         bool same_release = !strcmp(S("software_response.release_id"), S("software.release_id"));
         if (automatic && same_release && B("software.automatic") &&
