@@ -59,11 +59,13 @@ class IdleWorkTests(unittest.TestCase):
         ]:
             for value in values:
                 self.s.status[object_name][field] = value
-                self.assertEqual(self.s.snapshot()['availability'],
-                                 action_policy.availability(self.s.status, self.s.connected, self.s.operations.values()))
+                expected = self.s.integration.availability(action_policy.availability(
+                    self.s.status, self.s.connected, self.s.operations.values()))
+                self.assertEqual(self.s.snapshot()['availability'], expected)
         self.s.operations[1] = {'id':1, 'action':'home', 'resources':['motion'], 'label':'Homing'}
-        self.assertEqual(self.s.snapshot()['availability'],
-                         action_policy.availability(self.s.status, True, self.s.operations.values()))
+        expected = self.s.integration.availability(action_policy.availability(
+            self.s.status, True, self.s.operations.values()))
+        self.assertEqual(self.s.snapshot()['availability'], expected)
         self.s.operations.clear()
         self.assertTrue(self.s.snapshot()['availability']['restart']['enabled'])
 
