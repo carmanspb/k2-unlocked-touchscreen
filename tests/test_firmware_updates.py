@@ -50,6 +50,14 @@ class FirmwareUpdatesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "release changed"):
                 self.service.software_details("release-2")
 
+    def test_new_request_clears_retained_response_with_reused_id(self):
+        self.service.software_response = {"request_id": 1, "notes": "Stale notes"}
+        with patch("service.threading.Thread") as worker:
+            self.service.submit({"action": "update_check", "request_id": 1})
+        worker.return_value.start.assert_called_once_with()
+        self.assertTrue(self.service.software_pending)
+        self.assertEqual(self.service.software_response, {})
+
     def test_home_receives_details_only_after_request(self):
         self.service.visible_page = "home"
         self.assertEqual(self.service.snapshot()["software_response"], {})

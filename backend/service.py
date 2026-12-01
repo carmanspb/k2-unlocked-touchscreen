@@ -673,6 +673,7 @@ class Service:
                 if self.software_pending:
                     return
                 self.software_pending = True
+                self.software_response = {}
                 self.notify_state()
             threading.Thread(target=self.run_software_action, args=(request,), daemon=True).start()
             return

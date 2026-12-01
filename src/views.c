@@ -2038,7 +2038,7 @@ static void software_overlay(void) {
                                                 : !idle  ? "Installation requires an idle printer"
                                                          : "");
     }
-    if (!app.overlay && software_waiting &&
+    if (!app.overlay && software_waiting && !B("software_pending") &&
         software_waiting == (unsigned)N("software_response.request_id")) {
         bool automatic = software_automatic_prompt;
         bool same_release = !strcmp(S("software_response.release_id"), S("software.release_id"));
