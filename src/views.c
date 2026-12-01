@@ -1441,20 +1441,12 @@ static void mapping_pick(void) {
 
 static void settings_view(void) {
     ui_tabs(true, "settings");
-    bool cartographer = B("cartographer.available");
-    lv_obj_t *parent = cartographer ? scroll_area(90, 470) : app.content;
-    int y = cartographer ? 0 : 100;
-    int pitch = cartographer ? SETTINGS_ROW_PITCH : 112;
-    row(parent, y, "Display & appearance", "›", "Brightness and highlights", "route:display");
-    row(parent, y + pitch, "Light & idle timers", "›", "Automatic switch-off", "route:timers");
-    y += 2 * pitch;
-    if (fitted()) {
-        row(parent, y, "CFS preferences", "›", "Reading and automatic refill", "route:refill");
-        y += pitch;
-    }
-    if (cartographer)
-        row(parent, y, "Cartographer", "›", B("cartographer.enabled") ? "On" : "Off",
-            "route:cartographer");
+    row(app.content, 100, "Display & appearance", "›", "Brightness and highlights",
+        "route:display");
+    row(app.content, 212, "Light & idle timers", "›", "Automatic switch-off", "route:timers");
+    if (fitted())
+        row(app.content, 324, "CFS preferences", "›", "Reading and automatic refill",
+            "route:refill");
 }
 static void choices(int y, const char *title, const char *key, const int *values,
                     const char **labels, int count, int current) {
@@ -1511,13 +1503,18 @@ static void toggle_card(int y, int height, const char *title, const char *detail
                         const char *action) {
     lv_obj_t *setting = button_fixed(app.content, "", 0, y, 674, height, action, false);
     lv_obj_set_style_border_width(setting, 0, 0);
-    int top = (height - 46) / 2;
-    text(setting, title, 16, top, 530, &font_ui_20, false);
-    text(setting,
-         detail && *detail ? detail
-         : enabled         ? "On"
-                           : "Off",
-         16, top + 28, 530, &font_ui_14, true);
+    if (detail) {
+        int top = (height - 46) / 2;
+        text(setting, title, 16, top, 530, &font_ui_20, false);
+        text(setting,
+             *detail   ? detail
+             : enabled ? "On"
+                       : "Off",
+             16, top + 28, 530, &font_ui_14, true);
+    } else {
+        lv_obj_t *label = text(setting, title, 0, 0, 530, &font_ui_20, false);
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
+    }
     lv_obj_t *track = box(setting, 582, (height - 40) / 2, 76, 40, false);
     lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_radius(track, 20, 0);
@@ -1528,6 +1525,41 @@ static void toggle_card(int y, int height, const char *title, const char *detail
     lv_obj_set_style_radius(thumb, 15, 0);
     lv_obj_set_style_border_width(thumb, 0, 0);
     lv_obj_set_style_bg_color(thumb, colour("f0f3f7"), 0);
+}
+static void hardware_view(void) {
+    ui_tabs(true, "hardware");
+    const int top = 90, height = 96;
+    int y = top;
+    if (B("cartographer.available")) {
+        bool enabled = B("cartographer.enabled");
+        lv_obj_t *card =
+            button_fixed(app.content, "", 0, y, 674, height, "route:cartographer", false);
+        lv_obj_set_style_border_width(card, 0, 0);
+        lv_obj_t *label = text(card, "Cartographer", 0, 0, 430, &font_ui_20, false);
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
+        lv_obj_t *value = text(card, enabled ? "On" : "Off", 0, 0, 100, &font_ui_20, true);
+        lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+        if (enabled)
+            lv_obj_set_style_text_color(value, app.accent, 0);
+        lv_obj_align(value, LV_ALIGN_RIGHT_MID, -46, 0);
+        icon(card, "chevron-right", 640, (height - 28) / 2, 28, colour("a4aebb"));
+        y += height + SETTINGS_CARD_GAP;
+    }
+    if (B("dxc2.available")) {
+        toggle_card(y, height, "DXC2 extruder", NULL, B("dxc2.enabled"), "dxc2_toggle");
+        y += height + SETTINGS_CARD_GAP;
+    }
+    if (B("micro_swiss.available")) {
+        toggle_card(y, height, "Microswiss FlowTech Hotend", NULL, B("micro_swiss.enabled"),
+                    "micro_swiss_toggle");
+        y += height + SETTINGS_CARD_GAP;
+    }
+    const char *error = hardware_switch_error();
+    if (*error)
+        text(app.content, error, 16, y, 642, &font_ui_17, true);
+    if (y == top)
+        text(app.content, "No supported hardware options are available.", 16, y, 642, &font_ui_20,
+             true);
 }
 static void refill_view(void) {
     if (ui_unavailable("CFS preferences", "changing CFS preferences"))
@@ -1669,7 +1701,7 @@ static void timelapse_view(void) {
                        "The Moonraker time-lapse component is not installed.", NULL, NULL);
         return;
     }
-    toggle_card(100, 96, "Time-lapse", NULL, B("platform.timelapse.enabled"), "toggle_timelapse");
+    toggle_card(100, 96, "Time-lapse", "", B("platform.timelapse.enabled"), "toggle_timelapse");
     row(app.content, 212, "Recordings", "›", "Saved time-lapse videos", "recordings");
 }
 static void recordings_view(void) {
@@ -2119,6 +2151,8 @@ void views_render(void) {
         mapping_pick();
     else if (!strcmp(p, "settings"))
         settings_view();
+    else if (!strcmp(p, "hardware"))
+        hardware_view();
     else if (!strcmp(p, "cartographer"))
         cartographer_view();
     else if (!strcmp(p, "display"))
@@ -2437,6 +2471,8 @@ bool views_control_key(const char *action, char *key, size_t size) {
             return true;
         }
     const char *names[][2] = {{"cartographer_toggle", "cartographer"},
+                              {"dxc2_toggle", "dxc2"},
+                              {"micro_swiss_toggle", "micro_swiss"},
                               {"usb_format", "usb_format"},
                               {"load", "load"},
                               {"unload", "unload"},

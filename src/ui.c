@@ -320,8 +320,9 @@ void row(lv_obj_t *parent, int y, const char *label, const char *value, const ch
 }
 
 bool ui_section_root(void) {
-    const char *routes[] = {"move",  "heat",     "fans",    "filament",  "tune",    "calibration",
-                            "files", "settings", "network", "timelapse", "storage", "system"};
+    const char *routes[] = {"move",        "heat",     "fans",     "filament", "tune",
+                            "calibration", "files",    "settings", "network",  "timelapse",
+                            "storage",     "hardware", "system"};
     for (unsigned i = 0; i < sizeof(routes) / sizeof(routes[0]); i++)
         if (!strcmp(app.route, routes[i]))
             return true;
@@ -391,12 +392,11 @@ void ui_tabs(bool settings, const char *selected) {
         {"move", "Move", "move"},  {"heat", "Thermals", "thermometer"},
         {"fans", "Fans", "fan"},   {"filament", "Filament", "cfs"},
         {"tune", "Tune", "gauge"}, {"calibration", "Calibrate", "activity"}};
-    const char *options[][3] = {{"settings", "General", "monitor"},
-                                {"network", "Network", "wifi"},
-                                {"timelapse", "Time-lapse", "video"},
-                                {"storage", "Storage", "hard-drive"},
-                                {"system", "System", "settings"}};
-    int count = settings ? 5 : 6;
+    const char *options[][3] = {
+        {"settings", "General", "monitor"},   {"network", "Network", "wifi"},
+        {"timelapse", "Time-lapse", "video"}, {"storage", "Storage", "hard-drive"},
+        {"hardware", "Hardware", "nozzle"},   {"system", "System", "settings"}};
+    int count = 6;
     lv_obj_t *line = box(app.content, 0, 78, 674, 2, false);
     lv_obj_set_style_radius(line, 0, 0);
     lv_obj_set_style_bg_color(line, edge, 0);
@@ -502,6 +502,7 @@ void ui_confirm(const char *message, const char *command) {
         : !strcmp(kind, "motors")  ? "Unlock motors?"
         : !strcmp(kind, "restart") ? "Restart printer control?"
         : (!strcmp(kind, "delete_file") || !strcmp(kind, "delete_recording")) ? "Delete file?"
+        : !strcmp(kind, "micro_swiss")      ? "Confirm hotend installation"
         : !strcmp(kind, "firmware_restart") ? "Restart controller firmware?"
                                             : "Confirm";
     modal_frame(title, 120, 60, 560, 360, false);
@@ -527,6 +528,8 @@ void ui_confirm(const char *message, const char *command) {
         label = "Firmware restart";
     else if (!strcmp(kind, "usb_format"))
         label = "Format USB";
+    else if (!strcmp(kind, "micro_swiss"))
+        label = "It's installed";
     else if (!strcmp(kind, "calibrate"))
         label = "Start calibration";
     else if (!strcmp(kind, "save_config"))
@@ -803,11 +806,11 @@ void ui_route(const char *route, bool back) {
         ui_send(r);
     }
     const char *controls[] = {"move", "heat", "fans", "filament", "tune", "calibration"};
-    const char *settings[] = {"settings", "network", "timelapse", "storage", "system"};
+    const char *settings[] = {"settings", "network", "timelapse", "storage", "hardware", "system"};
     for (int i = 0; i < 6; i++)
         if (!strcmp(route, controls[i]))
             snprintf(app.control_tab, sizeof(app.control_tab), "%s", route);
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 6; i++)
         if (!strcmp(route, settings[i]))
             snprintf(app.settings_tab, sizeof(app.settings_tab), "%s", route);
     app.dirty = true;
