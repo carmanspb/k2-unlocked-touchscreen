@@ -1850,8 +1850,8 @@ static void update_view(void) {
 
 static void software_version_tile(lv_obj_t *list, int index, const char *name,
                                   const char *version) {
-    int x = (index % 2) * 326, y = (index / 2) * 36;
-    lv_obj_t *tile = box(list, x, y, 318, 32, false);
+    int x = (index % 2) * 326, y = (index / 2) * 42;
+    lv_obj_t *tile = box(list, x, y, 318, 37, false);
     lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_t *label = text(tile, name, 0, 0, 115, &font_ui_16, false);
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
