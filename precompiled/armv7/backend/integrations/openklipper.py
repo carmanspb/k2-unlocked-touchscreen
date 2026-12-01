@@ -21,7 +21,8 @@ class OpenKlipper:
         pass
 
     def availability(self, controls):
-        return controls
+        return {key: value for key, value in controls.items()
+                if key not in ("dxc2", "micro_swiss")}
 
     def calibration(self, kind, settings, config=None):
         method = config.get('screen', 'cutter_calibration_method', fallback='SENSOR') if config else 'SENSOR'
