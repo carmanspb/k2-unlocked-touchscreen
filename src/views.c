@@ -1565,6 +1565,15 @@ static void hardware_view(void) {
         text(app.content, "No supported hardware options are available.", 16, y, 642, &font_ui_20,
              true);
 }
+static void cfs_preference_switch(int y, const char *key, const char *label, bool enabled) {
+    cJSON *r = request("preference");
+    cJSON_AddStringToObject(r, "key", key);
+    cJSON_AddBoolToObject(r, "value", !enabled);
+    char *action = encode(r);
+    toggle_card(y, SETTINGS_ROW_HEIGHT, label, "", enabled, action);
+    free(action);
+}
+
 static void refill_view(void) {
     if (ui_unavailable("CFS preferences", "changing CFS preferences"))
         return;
@@ -1572,17 +1581,28 @@ static void refill_view(void) {
         center_message("No CFS installed", "CFS preferences require a connected CFS.", NULL, NULL);
         return;
     }
-    bool enabled = jbool(app.data, "prefs.cfs_auto_refill", true);
-    cJSON *r = request("preference");
-    cJSON_AddStringToObject(r, "key", "cfs_auto_refill");
-    cJSON_AddBoolToObject(r, "value", !enabled);
-    char *a = encode(r);
-    toggle_card(90, SETTINGS_ROW_HEIGHT, "Auto refill", "", enabled, a);
-    free(a);
-    row(app.content, 90 + SETTINGS_ROW_PITCH, "Auto refill sequence", "›", "",
-        "route:refill_sequence");
+    int y = 90;
+#ifdef SCREEN_UNLOCKED
+    const char *keys[] = {"cfs_auto_refill", "cfs_insertion_read", "cfs_startup_read"};
+    const char *labels[] = {"Auto refill", "Read RFID on insertion", "Read RFID at startup"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        char path[64];
+        snprintf(path, sizeof(path), "prefs.%s", keys[i]);
+        if (cJSON_IsBool(J(path))) {
+            cfs_preference_switch(y, keys[i], labels[i], B(path));
+            y += SETTINGS_ROW_PITCH;
+        }
+    }
+#else
+    cfs_preference_switch(y, "cfs_auto_refill", "Auto refill",
+                          jbool(app.data, "prefs.cfs_auto_refill", true));
+    y += SETTINGS_ROW_PITCH;
+#endif
+    row(app.content, y, "Auto refill sequence", "›", "", "route:refill_sequence");
+#ifndef SCREEN_UNLOCKED
     centered(text(app.content, "Filament details are requested after a spool is inserted.", 20, 314,
                   634, &font_ui_18, true));
+#endif
 }
 static void refill_sequence(void) {
     lv_obj_t *list = scroll_area(88, 462);

@@ -984,8 +984,12 @@ class Service:
         objects = () if key.startswith("heater:") else PRESENTATION_OBJECTS.get(key)
         if objects is None:
             return None  # Unregistered sections retain mutation-safe comparisons.
+        native_prefs = (
+            tuple(self.integration.cfs_preferences(self.status).items())
+            if key == "prefs" and self.integration.native else ()
+        )
         return (self.local_revision, self.connected,
-                tuple(self.object_revisions.get(name, 0) for name in objects))
+                tuple(self.object_revisions.get(name, 0) for name in objects), native_prefs)
 
     def cached_presentation(self, key, inputs, build):
         """Live publication uses owner revisions; direct snapshots remain safe."""
@@ -1123,6 +1127,7 @@ class Service:
                               self.settings.get("idle_timeout"), model.macro_options(self.settings, "_RUNOUT_REFILL"),
                               status.get("gcode_macro _LIGHT_IDLE"), status.get("idle_timeout"),
                               status.get("gcode_macro _RUNOUT_REFILL"),
+                              self.integration.cfs_preferences(status) if self.integration.native else None,
                               self.config.get("screen", "sleep_after", fallback="600")), self.current_preferences),
                 "events": self.events,
                 "notices": self.notices,
@@ -1836,6 +1841,9 @@ class Service:
                 raise RuntimeError("Unavailable during printing")
             if not isinstance(value, bool):
                 raise ValueError("Invalid switch value")
+            if self.integration.native:
+                self.integration.set_cfs_preference(self.mr, status, key, value)
+                return  # Klipper owns persistence and publishes the new value.
             if key == "cfs_auto_refill":
                 if "gcode_macro _runout_refill" not in {key.lower() for key in settings}:
                     raise ValueError("Refill unavailable")
@@ -2293,6 +2301,11 @@ class Service:
             )
             or 86400
         )
+        if self.integration.native:
+            for key in ("cfs_auto_refill", "cfs_insertion_read", "cfs_startup_read"):
+                prefs.pop(key, None)
+            prefs.update(self.integration.cfs_preferences(self.status))
+            return prefs
         refill = self.status.get("gcode_macro _RUNOUT_REFILL", {}).get(
             "enabled",
             model.macro_options(self.settings, "_RUNOUT_REFILL").get(
