@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "f43cccf2a13ca3fdea8347dde36032c46430c49d",
+  "built_from_commit": "ea0c3e1b729bbfd0f20c70f2a31f0cdb8d94768a",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/assets/Liberation-LICENSE": "f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9",
@@ -88,13 +88,13 @@
     "touchscreen/src/screen.h": "588958811161ab7fc29d9208d4c41739b5eda093b474c994bf5287a94c56c2c5",
     "touchscreen/src/ui.c": "ca712ae8352be077176d4a39501d96c7448fe34f1f7802a90cdcc4f5f693475b",
     "touchscreen/src/view_inputs.c": "36abf4f12285a68e5c2f787d0c28654eb784405dce6d21b34eb25cc5bd3a1a18",
-    "touchscreen/src/views.c": "84e500e2d45c426b15a40fab4ae98319062476db6f0f8d17bc22b89b3cd72bf3",
+    "touchscreen/src/views.c": "cb7d7b49f5c4a81d703bce2666b4d4191822e9e379ed1aa6de7a26fe2ded2da8",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728"
   },
-  "source_fingerprint": "396ecfd32177fac1ef0874a5ef5a09befd39f2221351ebf30630a7805ac3df43",
+  "source_fingerprint": "9a0f534e8cb9624fa68bc3bd77e986402675885641a32cee8f166a9d3fe95fd6",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "c41da2e0c13396d5ee3b422d2602f4b3db1a8dda5c635977415d046a303e9695",
+    "VERSION": "63dc6c945985ccd6785bad7f0bf054a4b96282824daf91fd87b9205eba863379",
     "assets/activity-24.png": "d9fb798d245bdb3bd4fc574f49484c7ed1a20bd02b634fc04b6e9c8592747850",
     "assets/arrow-big-up-28.png": "086133ee324a165a103a8f2a5fa8cce31c58a9cb3a5ebc01695bb8ee9e57bb5d",
     "assets/arrow-down-36.png": "7dd61cdbc605303f9ed4761ba4b3492177a21115e075571eb9640fff3a53fd22",
@@ -194,7 +194,7 @@
     "licenses/Touchscreen-LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "licenses/cJSON-LICENSE": "a36dda207c36db5818729c54e7ad4e8b0c6fba847491ba64f372c1a2037b6d5c",
     "native-screen.cfg.example": "57876f116d1c70daf40780c6d730d3c6335ae107d445ef6d59620643759c2fde",
-    "openklipper-screen": "14ff4f7ee97c94779a4cde6763cf90b4570084d359d1d4605b0e3c9eabb8d1b1",
+    "openklipper-screen": "c7fd539125def6003a88a5167a788174c1f8ee3a7f210935bbd4ea6d46fe3e98",
     "start.sh": "8e3df56ce335387902f7a4ab2947de56552b0e03d05faf55ab17227dc9a68b7b"
   }
 }
