@@ -428,6 +428,8 @@ void ui_tabs(bool settings, const char *selected) {
     }
 }
 void close_modal(void) {
+    app.update_install = NULL;
+    app.update_install_status = NULL;
     app.filament_notice_id = 0;
     if (app.overlay) {
         lv_obj_del(app.overlay);

@@ -37,9 +37,16 @@ static const ViewSpec views[] = {
     {"timelapse|recordings|storage|usb",
      {"platform.timelapse", "platform.recordings", "platform.usb", "platform.usb_free",
       "platform.free"}},
-    {"system|machine|software|language|help|restart|save",
+    {"system|machine|language|help|restart|save",
      {"platform", "settings", "model", "status.toolhead.homed_axes",
       "status.k2_motor_bus.motors_ready"}},
+#ifdef SCREEN_UNLOCKED
+    {"software|update",
+     {"software", "software_pending", "operations", "status.print_stats.state",
+      "status.k2_cfs.change_pending", "status.idle_timeout.state", "bed_screws.active"}},
+#else
+    {"software", {"platform.version", "platform.screen_version"}},
+#endif
     {"timezone", {"prefs.timezone", "platform.timezone", "timezone_presets"}},
     {"calibration", {"settings", "status.hark_calib", "bed_screws.enabled"}},
     {"history|errors", {"events", "operations"}},
