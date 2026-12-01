@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "50ac218d1b1dbd13fd1b70d0a6728d9cc3346c2c",
+  "built_from_commit": "99ae0536d74d5a6d82b43336b5804fceb7e739af",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/assets/Liberation-LICENSE": "f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9",
@@ -73,7 +73,7 @@
     "touchscreen/installation/validate_package.py": "970a9aa1cac540419bf4b5d246582d4f0c400f15cd5fa2378a604aaeaa2459bf",
     "touchscreen/integration-profiles/openklipper.json": "2046afe757c19049d5ae5c82db707217806cd124ffa358a0cf6a822b5824fbff",
     "touchscreen/integration-profiles/unlocked.json": "448d6f033460d637f9782d4d555446a4c622620674043c907e5163d0cb01cc72",
-    "touchscreen/runtime/launch.py": "7d482ccee3d425fafd56cd53e10cdfd78815602038875d4cc2d9fb09434e53ed",
+    "touchscreen/runtime/launch.py": "24f2d35fc1bdee4107eb0a40f30b61d64db2ed9c763bd8f0a28e855f92ea6cf4",
     "touchscreen/runtime/native-screen.cfg.example": "57876f116d1c70daf40780c6d730d3c6335ae107d445ef6d59620643759c2fde",
     "touchscreen/runtime/openklipper-screen.cfg.example": "0a28bd17bbf3cda7e47a9c8b82d2b5f573a62e1cece2f7e37cda68cd6829429f",
     "touchscreen/runtime/start-unlocked.sh": "8e3df56ce335387902f7a4ab2947de56552b0e03d05faf55ab17227dc9a68b7b",
@@ -89,10 +89,10 @@
     "touchscreen/src/views.c": "1d4e81a774ee8de1d310c0a6df5a5f9fb430d559df3d27635e4446ef698429a2",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728"
   },
-  "source_fingerprint": "a932f2446fc94206c28b9163fa9d74de99dcc864ad74b21dbc2e5cbf93785222",
+  "source_fingerprint": "f91516056670562a02b2691ce76ea36ca61b1e3c584c260c25caa82c87161e43",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "7256c1c66e4e0c73710652993a151118614cacbdb1c3a834ab1a536a3da7cdd8",
+    "VERSION": "46d581244a9f160e8d73359384faf8495b5b94f63459a83a2f68778b9c3b6940",
     "assets/activity-24.png": "7460797a36cd0331c1a25ce40b6518bcba5b7cc6c55fbffd9894de7ef99b4ae7",
     "assets/arrow-big-up-28.png": "25366c3e1db3c7b0e85ac5fbfbf601131a8ce774906a32d2973c8d733a9d29d1",
     "assets/arrow-down-36.png": "d0d1a67999a20a72cc2e573563eb369aef49eab7f3e72cc9040f08268cafe701",
@@ -183,7 +183,7 @@
     "features/cartographer-toggle/cartographer_toggle.py": "fb281d831a6fa894f318729988769495851871466a135e4309f8a6db2527ace5",
     "features/cartographer-toggle/hardware_overrides.py": "71261b823e5739a67b94e8c75c74343945083e0ffd782474dca7fe44ae39ef7e",
     "integration.json": "b04f4c524e81f0def8f64436927beb43fc01d8cb1b2a84783891e5885f06931b",
-    "launch.py": "7d482ccee3d425fafd56cd53e10cdfd78815602038875d4cc2d9fb09434e53ed",
+    "launch.py": "24f2d35fc1bdee4107eb0a40f30b61d64db2ed9c763bd8f0a28e855f92ea6cf4",
     "licenses/LVGL-LICENSE": "6a916130a36e83a79bb0dca6c6a7bfe60a67af7d118605e2b7b23bd5ad5c4eb0",
     "licenses/Liberation-LICENSE": "f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9",
     "licenses/Lucide-LICENSE": "1e7290b35280a048667bbf0ebabac1c7fd52a75300e8b2946ac165715997f2bc",
