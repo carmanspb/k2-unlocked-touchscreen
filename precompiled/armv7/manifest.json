@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "cafb6939f766b68c12d1eb567c3df41027e044fd",
+  "built_from_commit": "8ff0ebdfd7462807a4c906fa3836e3186b328ec8",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/assets/Liberation-LICENSE": "f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9",
@@ -46,7 +46,7 @@
     "touchscreen/backend/state_updates.py": "82ed45424ff6cc2f17bc8ab709a11bf43be01b8595a0590c4deca58323503a94",
     "touchscreen/backend/static_resources.py": "e1c546f0d845de62a6b3f3ac512b2be3f6b99c07d4860287d3080d0e30fccd89",
     "touchscreen/backend/storage.py": "a18f020ba18b486e0b935491ffa1f68f39c09e2bbc2df4d0750003bca689aeea",
-    "touchscreen/build/CMakeLists.txt": "54fe5742c4b5200e98b51331296624d04fe0d8f952237d9482d7e79a68514aa1",
+    "touchscreen/build/CMakeLists.txt": "eee0e212a4835799b306f22a24bcac0af5cc293b7f36c658f6dc8f822957654d",
     "touchscreen/build/arm-linux.cmake": "9345345c5e2cc41053e1dd40ddeceac98a14bec13b8f2f68985e9eb48a6767be",
     "touchscreen/build/lv_conf.h": "f46c918695b398d406f5835fa7fd5dd404444d4041ae9cea2194b4e0740f527e",
     "touchscreen/developer-tools/build.sh": "219d3b539acca32b2db5158c832f3764954e930b1312e863c31df818ac4feea6",
@@ -89,10 +89,10 @@
     "touchscreen/src/views.c": "1d4e81a774ee8de1d310c0a6df5a5f9fb430d559df3d27635e4446ef698429a2",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728"
   },
-  "source_fingerprint": "be0641a047a00308c08099146486f7688225610bc5bf7c8752ac2fa9d2dcfc5b",
+  "source_fingerprint": "4bf4faba4b868e09474994e334dad68abf1aca9c9b1f776f13f017659293abe6",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "9c9e714ea963381c5ba69441baf3214968f43cbfa541ed9a03c7765ecf8290ea",
+    "VERSION": "05d1ffd08d8ffb76e3da7c12903304de7926230a2fa8b9c51419c1f7fc9c5b0b",
     "assets/activity-24.png": "7460797a36cd0331c1a25ce40b6518bcba5b7cc6c55fbffd9894de7ef99b4ae7",
     "assets/arrow-big-up-28.png": "25366c3e1db3c7b0e85ac5fbfbf601131a8ce774906a32d2973c8d733a9d29d1",
     "assets/arrow-down-36.png": "d0d1a67999a20a72cc2e573563eb369aef49eab7f3e72cc9040f08268cafe701",
