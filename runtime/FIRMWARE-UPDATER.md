@@ -29,7 +29,9 @@ Before reporting a release through a check or subscription, publish
 `{"release":{"id":"...","version":"...","notes":"..."}}`. The notes contain
 plain-text, user-facing release details. The touchscreen reads the file on
 request and verifies the release ID. A successful check opens the requested
-result when there is a release. The touchscreen handles its own idle gate;
+result when there is a release. For an automatically discovered release, the
+screen requests the same details when it is ready to show the release dialog
+on an idle printer. The touchscreen handles its own idle gate;
 the updater must independently recheck printer state and reject a stale
 release ID before accepting installation.
 

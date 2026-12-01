@@ -1768,6 +1768,7 @@ static void usb_view(void) {
 }
 static char software_notified[129], software_release[129];
 static unsigned software_request, software_waiting;
+static bool software_automatic_prompt;
 
 static bool software_idle(void) {
     const char *state = S("status.print_stats.state");
@@ -1779,17 +1780,22 @@ static bool software_idle(void) {
            !cJSON_GetArraySize(J("operations"));
 }
 
-static void software_switch(int y, const char *action) {
-    bool enabled = B("software.automatic");
-    lv_obj_t *button = button_fixed(app.content, "", 548, y + 8, 76, 56, action, false);
-    lv_obj_set_style_bg_opa(button, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(button, 0, 0);
-    lv_obj_t *track = box(button, 2, 8, 72, 40, false);
+enum { SOFTWARE_SWITCH_X = 548, SOFTWARE_SWITCH_WIDTH = 76 };
+
+static void software_switch(int y, bool enabled, const char *action) {
+    lv_obj_t *control =
+        button_fixed(app.content, "", SOFTWARE_SWITCH_X, y + (SETTINGS_ROW_HEIGHT - 60) / 2,
+                     SOFTWARE_SWITCH_WIDTH, 60, action, false);
+    lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(control, 0, 0);
+    lv_obj_t *track = box(control, 0, 0, 72, 40, false);
+    lv_obj_center(track);
     lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_radius(track, 20, 0);
     lv_obj_set_style_border_width(track, 0, 0);
     lv_obj_set_style_bg_color(track, enabled ? app.accent : colour("596371"), 0);
-    lv_obj_t *thumb = box(track, enabled ? 37 : 5, 5, 30, 30, false);
+    lv_obj_t *thumb = box(track, 0, 0, 30, 30, false);
+    lv_obj_align(thumb, enabled ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, enabled ? -5 : 5, 0);
     lv_obj_clear_flag(thumb, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_radius(thumb, 15, 0);
     lv_obj_set_style_border_width(thumb, 0, 0);
@@ -1797,19 +1803,20 @@ static void software_switch(int y, const char *action) {
 }
 
 static void software_view(void) {
+    const int update_y = 90, bridge_y = update_y + SETTINGS_ROW_PITCH;
     lv_obj_t *open =
-        button_fixed(app.content, "", 0, 90, 674, SETTINGS_ROW_HEIGHT, "route:update", false);
+        button_fixed(app.content, "", 0, update_y, 674, SETTINGS_ROW_HEIGHT, "route:update", false);
     lv_obj_set_style_border_width(open, 0, 0);
     lv_obj_t *label = text(open, "Update", 0, 0, 390, &font_ui_20, false);
     lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
     if (*S("software.release_id"))
-        icon(open, "circle-arrow-up", 510, 22, 28, app.accent);
-    software_switch(90,
+        icon(open, "circle-arrow-up", SOFTWARE_SWITCH_X - 38, (SETTINGS_ROW_HEIGHT - 28) / 2, 28,
+             app.accent);
+    icon(open, "chevron-right", 633, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, colour("a4aebb"));
+    software_switch(update_y, B("software.automatic"),
                     B("software.connected") && !B("software_pending") ? "update_automatic" : NULL);
-    icon(open, "chevron-right", 633, 24, 28, colour("a4aebb"));
-    lv_obj_t *bridge = toggle_card(90 + SETTINGS_ROW_PITCH, SETTINGS_ROW_HEIGHT, "Creality Bridge",
-                                   "Managed separately", B("software.bridge_enabled"), NULL);
-    lv_obj_set_style_opa(bridge, LV_OPA_COVER, 0);
+    row(app.content, bridge_y, "Creality Bridge", "", "", NULL);
+    software_switch(bridge_y, B("software.bridge_enabled"), NULL);
 }
 
 static void update_view(void) {
@@ -1839,29 +1846,52 @@ static void update_view(void) {
 }
 
 static void software_inventory(void) {
-    modal_frame("Installed software", 65, 36, 670, 408, false);
+    modal_frame("Installed software", 53, 27, 694, 426, false);
+    const char *firmware = "Version unavailable";
+    cJSON *entry;
+    cJSON_ArrayForEach(entry, J("software.components")) {
+        if (!strcmp(jstr(entry, "name", ""), "K2 Unlocked")) {
+            firmware = jstr(entry, "version", firmware);
+            break;
+        }
+    }
+    lv_obj_t *headline = box(app.body, 24, 66, 646, 64, true);
+    lv_obj_clear_flag(headline, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *name = text(headline, "K2 Unlocked", 0, 0, 230, &font_ui_25, false);
+    lv_obj_align(name, LV_ALIGN_LEFT_MID, 15, 0);
+    lv_obj_t *version = text(headline, firmware, 255, 0, 375, &font_ui_24, false);
+    lv_obj_set_style_text_color(version, app.accent, 0);
+    lv_obj_set_style_text_align(version, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(version, LV_LABEL_LONG_DOT);
+    lv_obj_align(version, LV_ALIGN_RIGHT_MID, -15, 0);
+
     lv_obj_t *list = lv_obj_create(app.body);
     lv_obj_remove_style_all(list);
-    lv_obj_set_pos(list, 25, 72);
-    lv_obj_set_size(list, 620, 244);
+    lv_obj_set_pos(list, 24, 140);
+    lv_obj_set_size(list, 646, 216);
     lv_obj_set_scroll_dir(list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
     lv_obj_set_style_width(list, 3, LV_PART_SCROLLBAR);
     lv_obj_set_style_bg_color(list, colour("6a7685"), LV_PART_SCROLLBAR);
     lv_obj_set_style_bg_opa(list, 140, LV_PART_SCROLLBAR);
-    int y = 0;
-    cJSON *entry;
+    int index = 0;
     cJSON_ArrayForEach(entry, J("software.components")) {
-        text(list, jstr(entry, "name", ""), 8, y, 265, &font_ui_20, false);
-        lv_obj_t *value = text(list, jstr(entry, "version", ""), 280, y, 318, &font_ui_18, true);
-        lv_label_set_long_mode(value, LV_LABEL_LONG_WRAP);
+        const char *component = jstr(entry, "name", "");
+        if (!strcmp(component, "K2 Unlocked"))
+            continue;
+        int x = (index % 2) * 326, y = (index / 2) * 43;
+        lv_obj_t *tile = box(list, x, y, 318, 40, false);
+        lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t *label = text(tile, component, 11, 10, 149, &font_ui_16, false);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+        lv_obj_t *value = text(tile, jstr(entry, "version", ""), 160, 10, 147, &font_ui_16, true);
+        lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_update_layout(value);
-        y += LV_MAX(46, lv_obj_get_height(value) + 14);
+        index++;
     }
-    if (!y)
-        text(list, "Installed version information is unavailable.", 8, 10, 595, &font_ui_20, true);
-    button(app.body, "Close", 220, 330, 230, 60, "close", false);
+    if (!index)
+        text(list, "Component versions are unavailable.", 8, 10, 618, &font_ui_18, true);
+    button(app.body, "Close", 232, 357, 230, 60, "close", false);
 }
 
 static void software_message(const char *title, const char *message) {
@@ -1873,23 +1903,25 @@ static void software_message(const char *title, const char *message) {
 static void software_overlay(void);
 
 static void software_details(const char *id, const char *version, const char *notes) {
-    char title[120];
+    char caption[120];
     snprintf(software_release, sizeof(software_release), "%s", id);
-    snprintf(title, sizeof(title), "Version %.80s", version);
-    modal_frame(title, 120, 60, 560, 360, false);
+    snprintf(caption, sizeof(caption), "K2 Unlocked %.80s", version);
+    modal_frame("New update available", 100, 39, 600, 402, false);
+    text(app.body, caption, 25, 70, 550, &font_ui_24, false);
+    text(app.body, "Release notes", 25, 109, 550, &font_ui_16, true);
     lv_obj_t *list = lv_obj_create(app.body);
     lv_obj_remove_style_all(list);
-    lv_obj_set_pos(list, 24, 72);
-    lv_obj_set_size(list, 512, 160);
+    lv_obj_set_pos(list, 24, 137);
+    lv_obj_set_size(list, 552, 166);
     lv_obj_set_scroll_dir(list, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
     lv_obj_set_style_width(list, 3, LV_PART_SCROLLBAR);
     lv_obj_set_style_bg_color(list, colour("6a7685"), LV_PART_SCROLLBAR);
     lv_obj_set_style_bg_opa(list, 140, LV_PART_SCROLLBAR);
-    text(list, notes, 4, 0, 496, &font_ui_18, false);
-    app.update_install_status = text(app.body, "", 24, 245, 512, &font_ui_16, true);
-    button(app.body, "Cancel", 24, 282, 230, 60, "close", false);
-    app.update_install = button(app.body, "Install", 306, 282, 230, 60, "update_install", true);
+    text(list, notes, 1, 0, 532, &font_ui_18, false);
+    app.update_install_status = text(app.body, "", 25, 309, 550, &font_ui_16, true);
+    button(app.body, "Cancel", 24, 334, 250, 60, "close", false);
+    app.update_install = button(app.body, "Install", 326, 334, 250, 60, "update_install", true);
     lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
     software_overlay();
 }
@@ -1914,7 +1946,23 @@ static bool software_action(const char *action) {
         software_inventory();
         return true;
     }
-    if (!B("software.connected") || B("software_pending"))
+    if (software_automatic_prompt &&
+        software_waiting == (unsigned)N("software_response.request_id") &&
+        !strcmp(action, "update_details") && *S("software_response.release_id") &&
+        !strcmp(S("software_response.release_id"), S("software.release_id"))) {
+        software_waiting = 0;
+        software_automatic_prompt = false;
+        software_details(S("software_response.release_id"), S("software_response.version"),
+                         S("software_response.notes"));
+        return true;
+    }
+    if (software_automatic_prompt &&
+        software_waiting == (unsigned)N("software_response.request_id") &&
+        !strcmp(action, "update_automatic")) {
+        software_waiting = 0;
+        software_automatic_prompt = false;
+    }
+    if (!B("software.connected") || B("software_pending") || software_waiting)
         return true;
     if (!strcmp(action, "update_automatic")) {
         if (app.fixture) {
@@ -1950,6 +1998,10 @@ static bool software_action(const char *action) {
 }
 
 static void software_overlay(void) {
+    if (software_waiting && !B("software.connected") && !B("software_pending")) {
+        software_waiting = 0;
+        software_automatic_prompt = false;
+    }
     if (app.update_install) {
         bool current = app.fixture || !strcmp(software_release, S("software.release_id"));
         bool idle = software_idle();
@@ -1963,7 +2015,16 @@ static void software_overlay(void) {
     }
     if (!app.overlay && software_waiting &&
         software_waiting == (unsigned)N("software_response.request_id")) {
+        bool automatic = software_automatic_prompt;
+        bool same_release = !strcmp(S("software_response.release_id"), S("software.release_id"));
+        if (automatic && same_release && B("software.automatic") &&
+            (!software_idle() || B("platform.asleep")))
+            return;
         software_waiting = 0;
+        software_automatic_prompt = false;
+        if (automatic &&
+            (!same_release || !B("software.automatic") || *S("software_response.error")))
+            return;
         const char *action = S("software_response.action");
         const char *error = S("software_response.error");
         if (*error)
@@ -1978,17 +2039,17 @@ static void software_overlay(void) {
         }
     }
     const char *release = S("software.release_id");
-    if (app.overlay || B("software_pending") || !B("software.automatic") ||
+    if (app.overlay || software_waiting || B("software_pending") || !B("software.automatic") ||
         !B("software.connected") || !software_idle() || !*release ||
         !strcmp(release, software_notified) || B("platform.asleep"))
         return;
     snprintf(software_notified, sizeof(software_notified), "%s", release);
-    char message[140];
-    snprintf(message, sizeof(message), "K2 Unlocked %.80s is available.", S("software.version"));
-    modal_frame("New update available", 120, 60, 560, 360, false);
-    modal_message(message);
-    button(app.body, "Later", 24, 282, 230, 60, "close", false);
-    button(app.body, "View update", 306, 282, 230, 60, "update_review", true);
+    if (app.fixture)
+        software_details(release, S("software.version"), S("software.fixture_notes"));
+    else {
+        software_automatic_prompt = true;
+        software_send("update_details", release);
+    }
 }
 
 static void system_view(void) {
@@ -2727,11 +2788,6 @@ bool views_control_key(const char *action, char *key, size_t size) {
     return false;
 }
 void views_action(const char *a) {
-    if (!strcmp(a, "update_review")) {
-        ui_route("update", false);
-        software_action("update_details");
-        return;
-    }
     if (software_action(a))
         return;
     if (cartographer_action(a))

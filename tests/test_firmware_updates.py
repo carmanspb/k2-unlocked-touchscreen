@@ -38,6 +38,17 @@ class FirmwareUpdatesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "release changed"):
                 self.service.software_details("release-2")
 
+    def test_home_receives_details_only_after_request(self):
+        self.service.visible_page = "home"
+        self.assertEqual(self.service.snapshot()["software_response"], {})
+        with patch.object(self.service, "software_details", return_value={
+            "release_id": "release-1", "version": "1.5.0", "notes": "Example notes",
+        }):
+            self.service.run_software_action({
+                "action": "update_details", "request_id": 1, "release_id": "release-1",
+            })
+        self.assertEqual(self.service.snapshot()["software_response"]["notes"], "Example notes")
+
     def test_install_requires_idle_and_explicit_confirmation(self):
         def install(state, confirmed=True):
             self.service.status = {
