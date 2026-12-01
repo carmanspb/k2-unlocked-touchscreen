@@ -69,6 +69,7 @@ from snapshot_codec import SnapshotEncoder, same_value
 from static_resources import ResourceFile
 from state_updates import WakeChannel
 import platform_services as platform
+import firmware_updates
 import storage
 
 cartographer_toggle = action_policy.cartographer_toggle
@@ -339,6 +340,16 @@ class Service:
         except (OSError, ValueError):
             self.prefs = {}
         self.lock = threading.RLock()
+        version = firmware_updates.read_version(firmware_updates.FIRMWARE)
+        self.software_summary = {
+            "supported": bool(version),
+            "connected": False,
+            "components": firmware_updates.installed_components(
+                version, Path(__file__).resolve().parents[1]
+            ),
+        }
+        self.software_response = {}
+        self.software_pending = False
         self.state_revision = 0
         self.local_revision = 0
         self.object_revisions = {}
@@ -649,6 +660,17 @@ class Service:
             return
         if action == "screw_wizard" and request.get("verb") != "start":
             self.bed_screws.command(request)
+            return
+        if action in {"update_automatic", "update_check", "update_details", "update_install"}:
+            request_id = request.get("request_id")
+            if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
+                raise ValueError("Invalid update request ID")
+            with self.lock:
+                if self.software_pending:
+                    return
+                self.software_pending = True
+                self.notify_state()
+            threading.Thread(target=self.run_software_action, args=(request,), daemon=True).start()
             return
         if action == "view":
             page = str(request.get("page", ""))[:48]
@@ -1111,6 +1133,10 @@ class Service:
                 "bed_screws": self.bed_screws.snapshot(),
                 "result": self.result,
                 "platform": self.platform,
+                "software": self.software_summary,
+                "software_response": self.software_response
+                if self.visible_page in ("software", "update") else {},
+                "software_pending": self.software_pending,
                 "model": name,
                 "cfs_units": self.cached_presentation(
                     "cfs_units", (bool(status.get("k2_cfs")), status.get("k2_cfs", {}).get("fitted"),
@@ -2860,6 +2886,107 @@ class Service:
                     self.last_poll_warning = now
             time.sleep(3 if self.stream_connected else 1)
 
+    def publish_software(self, state):
+        summary = {"connected": True}
+        for field in ("automatic", "bridge_enabled"):
+            if type(state.get(field)) is bool:
+                summary[field] = state[field]
+        release = state.get("release")
+        if isinstance(release, dict):
+            release_id, version = release.get("id"), release.get("version")
+            if isinstance(release_id, str) and isinstance(version, str) and release_id and version:
+                summary["release_id"], summary["version"] = release_id[:128], version[:80]
+        for field in ("stage", "message"):
+            if isinstance(state.get(field), str):
+                summary[field] = state[field][:512]
+        percent = state.get("percent")
+        if type(percent) is int and 0 <= percent <= 100:
+            summary["percent"] = percent
+        with self.lock:
+            summary.update(
+                supported=True, components=self.software_summary["components"]
+            )
+            if summary != self.software_summary:
+                self.software_summary = summary
+                self.notify_state()
+
+    def follow_software(self):
+        while True:
+            try:
+                for state in firmware_updates.exchange({"action": "subscribe"}, subscribe=True):
+                    if state.get("type") == "state":
+                        self.publish_software(state)
+            except (OSError, ValueError):
+                with self.lock:
+                    if self.software_summary["connected"]:
+                        self.software_summary = {
+                            "connected": False, "supported": True,
+                            "components": self.software_summary["components"],
+                        }
+                        self.notify_state()
+                time.sleep(10)
+
+    def run_software_action(self, request):
+        action = request["action"]
+        response = {"request_id": request["request_id"], "action": action}
+        try:
+            if not self.software_summary["connected"]:
+                raise ValueError("Firmware updater is unavailable")
+            if action == "update_automatic":
+                enabled = request.get("enabled")
+                if type(enabled) is not bool:
+                    raise ValueError("Invalid automatic update setting")
+                firmware_updates.command("set_automatic", enabled=enabled)
+            elif action == "update_check":
+                result = firmware_updates.command("check")
+                release = result.get("release")
+                if release is not None:
+                    if not isinstance(release, dict) or not isinstance(release.get("id"), str):
+                        raise ValueError("Invalid update result")
+                    response.update(self.software_details(release["id"]))
+            else:
+                release_id = request.get("release_id")
+                if not isinstance(release_id, str) or not release_id or len(release_id) > 128:
+                    raise ValueError("Invalid firmware release ID")
+                if action == "update_details":
+                    response.update(self.software_details(release_id))
+                else:
+                    if request.get("confirmed") is not True:
+                        raise ValueError("Firmware installation requires confirmation")
+                    with self.lock:
+                        if release_id != self.software_summary.get("release_id"):
+                            raise ValueError("The available release changed. Review it again.")
+                        if (
+                            not self.connected
+                            or self.status.get("webhooks", {}).get("state") != "ready"
+                            or self.status.get("print_stats", {}).get("state")
+                            not in {"standby", "complete", "cancelled"}
+                            or self.status.get("idle_timeout", {}).get("state") == "Printing"
+                            or self.operations
+                            or self.busy(self.status)
+                            or self.bed_screws.claimed
+                        ):
+                            raise ValueError("Wait until the printer is idle to install")
+                    firmware_updates.command("install", release_id=release_id)
+        except (OSError, ValueError) as error:
+            response["error"] = str(error)[:512]
+        finally:
+            with self.lock:
+                self.software_response = response
+                self.software_pending = False
+                self.notify_state()
+
+    @staticmethod
+    def software_details(release_id):
+        document = firmware_updates.read_object(firmware_updates.RUNTIME / "available.json")
+        release = document.get("release")
+        if not isinstance(release, dict) or release.get("id") != release_id:
+            raise ValueError("The available release changed. Review it again.")
+        version, notes = release.get("version"), release.get("notes")
+        if not isinstance(version, str) or not isinstance(notes, str) or not version:
+            raise ValueError("Release details are unavailable")
+        return {"release_id": release_id, "version": version[:80], "notes": notes[:8192]}
+
     def serve(self, path):
         target = Path(path)
         if target.exists():
@@ -2877,6 +3004,8 @@ class Service:
         server.bind(path)
         os.chmod(path, 0o600)
         server.listen(2)
+        if self.software_summary["supported"]:
+            threading.Thread(target=self.follow_software, daemon=True).start()
         for function in (self.poll, self.stream):
             threading.Thread(target=function, daemon=True).start()
         try:

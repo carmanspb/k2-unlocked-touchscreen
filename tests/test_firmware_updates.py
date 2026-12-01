@@ -1,0 +1,67 @@
+"""Keep firmware installation unavailable whenever printer state is unsafe."""
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from test_service import Service
+import firmware_updates
+
+
+class FirmwareUpdatesTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.service = Service(self.root / "native-screen.cfg")
+        self.service.connected = True
+        self.service.publish_software({
+            "automatic": True,
+            "release": {"id": "release-1", "version": "1.5.0", "notes": "Do not push notes"},
+        })
+
+    def test_subscription_does_not_read_details(self):
+        with patch("firmware_updates.read_object") as read:
+            self.service.publish_software({"release": {"id": "release-2", "version": "1.6.0"}})
+        read.assert_not_called()
+        self.assertEqual(self.service.software_summary["release_id"], "release-2")
+        self.assertNotIn("notes", self.service.software_summary)
+
+    def test_details_require_matching_release(self):
+        (self.root / "available.json").write_text(json.dumps({
+            "release": {"id": "release-1", "version": "1.5.0", "notes": "Example notes"},
+        }))
+        with patch.object(firmware_updates, "RUNTIME", self.root):
+            self.assertEqual(self.service.software_details("release-1")["notes"], "Example notes")
+            with self.assertRaisesRegex(ValueError, "release changed"):
+                self.service.software_details("release-2")
+
+    def test_install_requires_idle_and_explicit_confirmation(self):
+        def install(state, confirmed=True):
+            self.service.status = {
+                "webhooks": {"state": "ready"}, "print_stats": {"state": state},
+            }
+            self.service.run_software_action({
+                "action": "update_install", "request_id": 1,
+                "release_id": "release-1", "confirmed": confirmed,
+            })
+
+        with patch("firmware_updates.command") as command:
+            for state in ("printing", "paused", "", "error"):
+                with self.subTest(state=state):
+                    install(state)
+                    self.assertIn("idle", self.service.software_response["error"])
+            install("standby", confirmed=False)
+            command.assert_not_called()
+            install("standby")
+            command.assert_called_once_with("install", release_id="release-1")
+
+    def test_automatic_toggle_is_available_during_printing(self):
+        self.service.status = {"print_stats": {"state": "printing"}}
+        with patch("firmware_updates.command") as command:
+            self.service.run_software_action({
+                "action": "update_automatic", "request_id": 1, "enabled": False,
+            })
+        command.assert_called_once_with("set_automatic", enabled=False)

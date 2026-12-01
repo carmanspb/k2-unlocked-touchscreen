@@ -638,3 +638,21 @@ separate idle CPU/resident-memory sample. This measures local rendering cost, no
 The detached [bed screw suggestion engine](../features/bed_screw_adjust/README.md) has an offline
 simulation runner under `screw-simulations/`. It stays pure; the [runtime coordinator](../features/bed_screw_adjust/INTEGRATION.md) now connects it to the
 reviewed native wizard using typed service requests.
+
+### Preview firmware updates
+
+Open **System → Software → Update** or launch a fixture at the relevant state:
+
+```sh
+sh developer-tools/preview.sh --case software-settings
+sh developer-tools/preview.sh --case software-manual
+sh developer-tools/preview.sh --case software-installed
+sh developer-tools/preview.sh --case software-current
+sh developer-tools/preview.sh --case software-check
+sh developer-tools/preview.sh --case software-release
+sh developer-tools/preview.sh --case software-printing
+sh developer-tools/preview.sh --case software-notification
+```
+
+Each fixture uses example versions and keeps its interactions local. The
+Creality Bridge switch is reserved for future integration.
