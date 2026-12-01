@@ -247,6 +247,28 @@ class FlowTests(unittest.TestCase):
             r = item["rect"]
             self.assertEqual(r[1] + r[3] / 2, 129 + index * 94)
 
+    def test_rfid_switches_are_gated_by_the_build_profile(self):
+        import json
+
+        profile_file = test_native_ui.BINARY.parent / "integration.json"
+        if not profile_file.exists():
+            self.skipTest("Build profile metadata is unavailable")
+        profile = json.loads(profile_file.read_text())["profile"]
+        data = copy.deepcopy(self.data)
+        data["prefs"].update(cfs_auto_refill=True, cfs_insertion_read=False,
+                             cfs_startup_read=True)
+        items, _ = self.render("refill", data=data)
+        actions = [item["action"] for item in items]
+        actual = [
+            json.loads(action)["key"] for action in actions
+            if action.startswith("{") and json.loads(action).get("action") == "preference"
+        ]
+        expected = ["cfs_auto_refill"]
+        if profile == "unlocked":
+            expected += ["cfs_insertion_read", "cfs_startup_read"]
+        self.assertEqual(actual, expected)
+        self.assertIn("route:refill_sequence", actions)
+
     def test_cfs_switches_update_local_preview_like_timelapse(self):
         _, commands = self.render("refill", [{"tap": [700, 130]}, {"tap": [700, 130]}])
         self.assertEqual(

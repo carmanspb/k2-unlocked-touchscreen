@@ -31,6 +31,45 @@ class Profiles(unittest.TestCase):
         client.gcode(mr,'G28\nBED_MESH_CALIBRATE',{})
         mr.run_gcode.assert_called_once_with('G28\nBED_MESH_CALIBRATE')
 
+    def test_native_cfs_preferences_use_driver_state_and_persistence(self):
+        from service import Service
+
+        client = Unlocked()
+        mr = mock.Mock()
+        fields = {
+            "driver_ready": True,
+            "runout_swap_enabled": True,
+            "rfid_insert_reading_enabled": False,
+            "rfid_startup_reading_enabled": True,
+        }
+        status = {"box": fields, "print_stats": {"state": "standby"}}
+        with tempfile.TemporaryDirectory() as directory:
+            service = Service(Path(directory) / "screen.cfg", mr)
+            service.integration = client
+            service.prefs = {"cfs_startup_read": False}
+            service.status = status
+            service.use_input_revisions = True
+            self.assertFalse(service.snapshot()["prefs"]["cfs_insertion_read"])
+            self.assertTrue(service.snapshot()["prefs"]["cfs_startup_read"])
+            for key, command in (
+                ("cfs_auto_refill", "_BOX_SET_RUNOUT_SWAP"),
+                ("cfs_insertion_read", "_BOX_SET_RFID_INSERT_READING"),
+                ("cfs_startup_read", "_BOX_SET_RFID_STARTUP_READING"),
+            ):
+                with self.subTest(key=key):
+                    service.preference({"key": key, "value": True}, status, {})
+                    mr.run_gcode.assert_called_with(command + " ENABLE=1")
+            self.assertEqual(service.prefs, {"cfs_startup_read": False})
+            self.assertFalse(service.prefs_path.exists())
+            service.status["box"] = {**fields, "rfid_insert_reading_enabled": True}
+            self.assertTrue(service.snapshot()["prefs"]["cfs_insertion_read"])
+            service.status["box"] = {"driver_ready": False}
+            self.assertNotIn("cfs_startup_read", service.snapshot()["prefs"])
+            mr.run_gcode.reset_mock()
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                service.preference({"key": "cfs_startup_read", "value": True}, service.status, {})
+            mr.run_gcode.assert_not_called()
+
     def test_native_cfs_uses_backend_id_and_topology_and_submits_once(self):
         mr=mock.Mock();client=Unlocked()
         def reply(path,body=None):

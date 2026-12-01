@@ -10,6 +10,29 @@ class Unlocked:
     native = True
     _standard = frozenset('G0 G1 G4 G28 G90 G91 G92 M18 M82 M83 M84 M104 M106 M107 M109 M112 M140 M190 M204 M220 M221 M400 SET_IDLE_TIMEOUT SET_STEPPER_ENABLE BOX_PRINT_START SAVE_CONFIG SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE Z_TILT_ADJUST SHAPER_CALIBRATE SET_GCODE_OFFSET SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_PIN SET_VELOCITY_LIMIT TURN_OFF_HEATERS EXCLUDE_OBJECT PAUSE RESUME CANCEL_PRINT SDCARD_PRINT_FILE'.split())
 
+    _cfs_preferences = {
+        "cfs_auto_refill": ("runout_swap_enabled", "_BOX_SET_RUNOUT_SWAP"),
+        "cfs_insertion_read": ("rfid_insert_reading_enabled", "_BOX_SET_RFID_INSERT_READING"),
+        "cfs_startup_read": ("rfid_startup_reading_enabled", "_BOX_SET_RFID_STARTUP_READING"),
+    }
+
+    def cfs_preferences(self, status):
+        box = status.get("box") or {}
+        if box.get("driver_ready") is not True:
+            return {}
+        return {
+            key: box[field]
+            for key, (field, _) in self._cfs_preferences.items()
+            if type(box.get(field)) is bool
+        }
+
+    def set_cfs_preference(self, mr, status, key, enabled):
+        if key not in self.cfs_preferences(status):
+            raise ValueError("This CFS setting is unavailable in the native driver")
+        _, command = self._cfs_preferences[key]
+        # Only fixed commands and boolean values reach this adapter.
+        return mr.run_gcode(f"{command} ENABLE={int(enabled)}")
+
     def __init__(self):
         self.condition=threading.Condition()
         self.api_status={}
