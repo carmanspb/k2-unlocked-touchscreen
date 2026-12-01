@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "0cf7a000222e8cb6e0762a458a42ba1255112095",
+  "built_from_commit": "8e5917ef7cbbef0c2fa942da67df10c458104725",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/assets/Liberation-LICENSE": "f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9",
@@ -86,16 +86,16 @@
     "touchscreen/src/mesh.c": "fa58653895f555523128417d1428daba3a159227a3909907defb8ce6d46464fe",
     "touchscreen/src/platform.c": "69830b116b3e4078e4ac4a556e8bfc7ec5ebedc41279d697412f89d092fe7e0d",
     "touchscreen/src/printer_art.c": "4e266041be9b05fb73d65fa648e694688eda89da4ad9c15f5ee469cc1df706e5",
-    "touchscreen/src/screen.h": "76c93ab4a4f7e358c48c3c75dc2282dbdbd7c94c5058035a60c5684c26c3142a",
-    "touchscreen/src/ui.c": "bae13fe774655e2c21db079c5bf9c2e1ea035c7d84aa63631ea9918f439f5674",
+    "touchscreen/src/screen.h": "d836805bdf1960537366bb97a4a4488230d61359ccd03a39086691c9c0acb821",
+    "touchscreen/src/ui.c": "85926e88a9c5994fdfbc063ea3780ada1cd7139c44d3d3f5a6ef66ac7f633c0c",
     "touchscreen/src/view_inputs.c": "a6bc686daea220a70717c937999fe2d95684e04fe080cc8bb482c4bdf0c43045",
-    "touchscreen/src/views.c": "8ee7d0bf2d823c9d13a239a9c5a4214c155a5511af45f990c6b644e7af2c5549",
+    "touchscreen/src/views.c": "3919be3d2ed8e697ac7741315e9b261781e7294f9765c74f219425157b0da325",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728"
   },
-  "source_fingerprint": "f7ec7a678024e3a9baeb34814372f3788e181b4d8443170f2d0cf3436e719ab5",
+  "source_fingerprint": "00e9c382deeb0e43121110f6171579e5b0e0413f92a277e9353386b214f63d0c",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "b01112f978f2764ac1785f7d2f38afc04f27f63f83a64e27a749bcd7ab4ed24d",
+    "VERSION": "646586bfccab9ebc8bb89be2c6d6a06c3660a1f9156f89a7c78acdd62a6798ba",
     "assets/activity-24.png": "d9fb798d245bdb3bd4fc574f49484c7ed1a20bd02b634fc04b6e9c8592747850",
     "assets/arrow-big-up-28.png": "086133ee324a165a103a8f2a5fa8cce31c58a9cb3a5ebc01695bb8ee9e57bb5d",
     "assets/arrow-down-36.png": "7dd61cdbc605303f9ed4761ba4b3492177a21115e075571eb9640fff3a53fd22",
@@ -196,7 +196,7 @@
     "licenses/Touchscreen-LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "licenses/cJSON-LICENSE": "a36dda207c36db5818729c54e7ad4e8b0c6fba847491ba64f372c1a2037b6d5c",
     "native-screen.cfg.example": "57876f116d1c70daf40780c6d730d3c6335ae107d445ef6d59620643759c2fde",
-    "openklipper-screen": "80abf30eeaef10d39ba0704c47a5a8584d5bd5db6ac9a1c95f683cce10d08b62",
+    "openklipper-screen": "f4bbbcc4a1b3a1b77e9b1ea8f709f235ec748122a170a1d0565e991deb34e2ab",
     "start.sh": "8e3df56ce335387902f7a4ab2947de56552b0e03d05faf55ab17227dc9a68b7b"
   }
 }
