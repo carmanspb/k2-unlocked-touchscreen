@@ -1853,11 +1853,13 @@ static void software_version_tile(lv_obj_t *list, int index, const char *name,
     int x = (index % 2) * 326, y = (index / 2) * 36;
     lv_obj_t *tile = box(list, x, y, 318, 32, false);
     lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *label = text(tile, name, 11, 6, 115, &font_ui_16, false);
+    lv_obj_t *label = text(tile, name, 0, 0, 115, &font_ui_16, false);
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-    lv_obj_t *value = text(tile, version, 128, 6, 179, &font_ui_16, true);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, 11, 0);
+    lv_obj_t *value = text(tile, version, 0, 0, 179, &font_ui_16, true);
     lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_align(value, LV_ALIGN_RIGHT_MID, -11, 0);
 }
 
 static void software_inventory(void) {
@@ -1870,12 +1872,13 @@ static void software_inventory(void) {
             break;
         }
     }
-    lv_obj_t *headline = box(app.body, 24, 66, 646, 64, true);
+    lv_obj_t *headline = box(app.body, 24, 66, 646, 64, false);
     lv_obj_clear_flag(headline, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(headline, colour("202833"), 0);
+    lv_obj_set_style_border_width(headline, 0, 0);
     lv_obj_t *name = text(headline, "K2 Unlocked", 0, 0, 230, &font_ui_25, false);
     lv_obj_align(name, LV_ALIGN_LEFT_MID, 15, 0);
     lv_obj_t *version = text(headline, firmware, 255, 0, 375, &font_ui_24, false);
-    lv_obj_set_style_text_color(version, app.accent, 0);
     lv_obj_set_style_text_align(version, LV_TEXT_ALIGN_RIGHT, 0);
     lv_label_set_long_mode(version, LV_LABEL_LONG_DOT);
     lv_obj_align(version, LV_ALIGN_RIGHT_MID, -15, 0);
