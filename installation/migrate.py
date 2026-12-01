@@ -8,17 +8,31 @@ import re
 from pathlib import Path
 
 
+BACKUPS = Path("/mnt/UDISK/openklipper-backups")
+
+
 def migrate_timezone(config, legacy):
     """Repair upgrades that previously omitted HarkScreen's auto preference."""
     target = Path(config).with_name("native-screen-settings.json")
+    source = Path(legacy).with_name("harkscreen-settings.json")
     try:
-        old = json.loads(Path(legacy).with_name("harkscreen-settings.json").read_text())
         prefs = json.loads(target.read_text()) if target.exists() else {}
+        if not isinstance(prefs, dict) or "timezone" in prefs:
+            return
+        if not source.exists():
+            for backup in sorted(BACKUPS.glob("*"), reverse=True):
+                candidates = (
+                    backup / "printer_data_mainline-config" / source.name,
+                    backup / (source.name + ".previous"),
+                )
+                saved = next((path for path in candidates if path.is_file()), None)
+                if saved is not None:
+                    source = saved
+                    break
+        old = json.loads(source.read_text())
     except (OSError, ValueError):
         return
-    if not isinstance(old, dict) or not isinstance(prefs, dict):
-        return
-    if "timezone" in old and "timezone" not in prefs:
+    if isinstance(old, dict) and "timezone" in old:
         prefs["timezone"] = old["timezone"]
         temp = target.with_suffix(".json.new")
         temp.write_text(json.dumps(prefs, indent=2) + "\n")

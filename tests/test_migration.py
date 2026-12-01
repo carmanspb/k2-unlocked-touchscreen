@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("native_migration", ROOT / "installation/migrate.py")
@@ -46,6 +47,37 @@ class MigrationTest(unittest.TestCase):
                 prefs.write_text(migration.json.dumps(result))
                 migration.migrate(target, ROOT / "runtime/native-screen.cfg.example", path / "harkscreen.cfg")
                 self.assertEqual(migration.json.loads(prefs.read_text())["timezone"], "America/Detroit")
+
+    def test_timezone_repair_uses_newest_harkscreen_backup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            target = path / "native-screen.cfg"
+            target.touch()
+            prefs = path / "native-screen-settings.json"
+            prefs.write_text('{"brightness": 40}')
+            backups = path / "openklipper-backups"
+            for stamp, timezone in (("20261128", "UTC"), ("20261129", "auto")):
+                saved = backups / stamp / "printer_data_mainline-config"
+                saved.mkdir(parents=True)
+                (saved / "harkscreen-settings.json").write_text(
+                    migration.json.dumps({"timezone": timezone})
+                )
+            (backups / "20261130").mkdir()
+            args = (target, ROOT / "runtime/native-screen.cfg.example", path / "harkscreen.cfg")
+            with patch.object(migration, "BACKUPS", backups):
+                migration.migrate(*args)
+                self.assertEqual(
+                    migration.json.loads(prefs.read_text()),
+                    {"brightness": 40, "timezone": "auto"},
+                )
+                (path / "harkscreen-settings.json").write_text('{"timezone": "America/Detroit"}')
+                migration.migrate(*args)
+                self.assertEqual(migration.json.loads(prefs.read_text())["timezone"], "auto")
+                prefs.write_text('{"brightness": 40}')
+                migration.migrate(*args)
+                self.assertEqual(
+                    migration.json.loads(prefs.read_text())["timezone"], "America/Detroit"
+                )
 
     def test_active_usb_storage_selection_survives_migration(self):
         with tempfile.TemporaryDirectory() as directory:
