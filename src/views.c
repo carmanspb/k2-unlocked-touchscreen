@@ -1665,8 +1665,11 @@ static void setup_progress(void) {
         image_fit(app.content, art, 17, 36, 363, 408);
     else
         icon(app.content, "printer-3d", 178, 218, 44, colour("a4aebb"));
-    lv_obj_t *panel = box(app.content, 390, 36, 376, 408, false);
-    lv_obj_clear_flag(panel, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *panel = lv_obj_create(app.content);
+    lv_obj_remove_style_all(panel);
+    lv_obj_set_pos(panel, 390, 36);
+    lv_obj_set_size(panel, 376, 408);
+    lv_obj_clear_flag(panel, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     text(panel, "Self-check and calibration", 22, 19, 331, &font_ui_24, false);
     const char *steps[] = {"Klipper and motors",         "Nozzle and bed heating", "Cooling fans",
                            "Homing and bed calibration", "Cutter calibration",     "Input shaping"};
