@@ -169,6 +169,20 @@ class HardwareOverridesTests(unittest.TestCase):
             mock.call("PID_CALIBRATE HEATER=extruder TARGET=200"), mock.call("SAVE_CONFIG")
         ])
 
+    def test_lost_pid_response_stops_klipper_before_releasing_the_operation(self):
+        self.mr.run_gcode.side_effect = TimeoutError("test timeout")
+        self.mr.request.side_effect = [OSError("Moonraker unavailable"), {}]
+        with (
+            mock.patch.object(hardware_overrides, "check_hotend_tune"),
+            mock.patch.object(hardware_overrides.time, "sleep"),
+            self.assertRaisesRegex(RuntimeError, "Klipper was stopped"),
+        ):
+            hardware_overrides.tune_hotend(self.mr, settings())
+        self.assertEqual(self.mr.request.call_args_list, [
+            mock.call("/printer/emergency_stop", {}), mock.call("/printer/emergency_stop", {})
+        ])
+        self.mr.run_gcode.assert_called_once_with("PID_CALIBRATE HEATER=extruder TARGET=200")
+
     def test_pending_or_unsafe_temperature_blocks_heating(self):
         with mock.patch.object(hardware_overrides, "pending_config",
                                return_value={"save_config_pending": True}):

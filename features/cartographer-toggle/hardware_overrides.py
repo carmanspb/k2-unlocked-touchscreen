@@ -154,9 +154,29 @@ def check_hotend_tune(mr, settings):
         raise ValueError("Save pending printer calibration before switching hotends")
 
 
+def stop_uncertain_tuning(mr):
+    # A lost HTTP response does not cancel the G-code in Klipper. Hold the
+    # hardware operation and leave the UI stop control available until safe.
+    while True:
+        try:
+            mr.request("/printer/emergency_stop", {})
+            return
+        except (OSError, RuntimeError):
+            try:
+                if mr.query().get("webhooks", {}).get("state") == "shutdown":
+                    return
+            except (OSError, RuntimeError):
+                pass
+        time.sleep(2)
+
+
 def tune_hotend(mr, settings):
     check_hotend_tune(mr, settings)
-    mr.run_gcode(f"PID_CALIBRATE HEATER=extruder TARGET={HOTEND_PID_TARGET}")
+    try:
+        mr.run_gcode(f"PID_CALIBRATE HEATER=extruder TARGET={HOTEND_PID_TARGET}")
+    except OSError as error:
+        stop_uncertain_tuning(mr)
+        raise RuntimeError("PID tuning lost its connection. Klipper was stopped for safety.") from error
     pending = pending_config(mr)["save_config_pending_items"]
     expected = pending.get("extruder") or {}
     if set(pending) != {"extruder"} or set(expected) != set(PID_FIELDS):

@@ -41,7 +41,7 @@ static uint32_t started;
 static uint64_t result_after;
 
 bool cartographer_waiting(void) {
-    return !timed_out && (pending || enabled_field(active, "busy"));
+    return B("micro_swiss.tuning") || (!timed_out && (pending || enabled_field(active, "busy")));
 }
 void cartographer_sent(const cJSON *request) {
     const HardwareSwitch *feature = find_switch(jstr(request, "action", ""), false);
@@ -72,7 +72,7 @@ void cartographer_tick(void) {
             return;
         }
     }
-    if (!timed_out &&
+    if (!timed_out && !B("micro_swiss.tuning") &&
         (uint32_t)(lv_tick_get() - started) > (active == &switches[2] ? 700000 : 240000)) {
         pending = false;
         failed = timed_out = true;
@@ -170,6 +170,8 @@ bool cartographer_action(const char *action) {
     return false;
 }
 bool cartographer_screen(void) {
+    if (B("micro_swiss.tuning"))
+        active = &switches[2];
     bool waiting = cartographer_waiting();
     bool error = !dismissed && (failed || *error_text(active));
     if (!waiting && (!error || ui_connection_mode() == CONNECTION_READY))
