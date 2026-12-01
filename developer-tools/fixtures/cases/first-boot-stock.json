@@ -1,0 +1,17 @@
+{
+  "description": "First boot after install, with confirmation confirmed.",
+  "scenario": "idle",
+  "page": "home",
+  "printer_image": "assets/demo-printer-combo.png",
+  "boot_confirmation": {
+    "attempt_id": "first-boot-stock",
+    "kind": "install",
+    "state": "confirmed"
+  },
+  "setup_hardware": {
+    "dxc2": false,
+    "micro_swiss": false,
+    "cartographer": false
+  },
+  "cfs": false
+}

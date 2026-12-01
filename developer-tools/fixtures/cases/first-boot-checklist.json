@@ -1,0 +1,19 @@
+{
+  "description": "First boot after update, with confirmation confirmed.",
+  "scenario": "idle",
+  "page": "home",
+  "printer_image": "assets/demo-printer-combo.png",
+  "boot_confirmation": {
+    "attempt_id": "first-boot-checklist",
+    "kind": "update",
+    "state": "confirmed"
+  },
+  "setup_hardware": {
+    "dxc2": true,
+    "micro_swiss": true,
+    "cartographer": true
+  },
+  "actions": [
+    "setup_confirm"
+  ]
+}

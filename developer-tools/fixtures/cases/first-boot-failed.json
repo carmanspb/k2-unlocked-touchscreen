@@ -1,0 +1,15 @@
+{
+  "description": "First boot after update, with confirmation failed.",
+  "scenario": "disconnected",
+  "page": "home",
+  "printer_image": "assets/demo-printer-combo.png",
+  "boot_confirmation": {
+    "attempt_id": "first-boot-failed",
+    "kind": "update",
+    "state": "failed",
+    "message": "Klipper did not start.",
+    "report_path": "/mnt/UDISK/.k2-unlocked/update/reports/update-12",
+    "fallback": "Creality",
+    "fallback_verified": true
+  }
+}

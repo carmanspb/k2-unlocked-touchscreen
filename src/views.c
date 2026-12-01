@@ -1561,6 +1561,13 @@ static void hardware_view(void) {
     const char *error = hardware_switch_error();
     if (*error)
         text(app.content, error, 16, y, 642, &font_ui_17, true);
+#ifdef SCREEN_UNLOCKED
+    if (!*error && !strcmp(S("boot_confirmation.state"), "confirmed") &&
+        y - SETTINGS_CARD_GAP <= 420) {
+        button_fixed(app.content, "Review self-check", 0, 420, 330, 52, "setup_resume", false);
+        return;
+    }
+#endif
     if (y == top)
         text(app.content, "No supported hardware options are available.", 16, y, 642, &font_ui_20,
              true);
@@ -1573,6 +1580,148 @@ static void cfs_preference_switch(int y, const char *key, const char *label, boo
     toggle_card(y, SETTINGS_ROW_HEIGHT, label, "", enabled, action);
     free(action);
 }
+
+#ifdef SCREEN_UNLOCKED
+static char dismissed_setup[129];
+static bool setup_checklist;
+
+bool boot_setup_active(void) {
+    const char *attempt = S("boot_confirmation.attempt_id");
+    return *attempt && strcmp(attempt, dismissed_setup) != 0 && !app.printing && !app.paused &&
+           (app.fixture || app.service_link);
+}
+
+bool boot_setup_action(const char *action) {
+    if (!strcmp(action, "setup_confirm") && app.fixture &&
+        !strcmp(S("boot_confirmation.state"), "confirmed") &&
+        ui_connection_mode() == CONNECTION_READY) {
+        setup_checklist = true;
+        app.dirty = true;
+        return true;
+    }
+    if (!strcmp(action, "setup_back") && setup_checklist) {
+        setup_checklist = false;
+        app.dirty = true;
+        return true;
+    }
+    bool success = !strcmp(S("boot_confirmation.state"), "confirmed");
+    bool failed = !strcmp(S("boot_confirmation.state"), "failed");
+    if ((success && !strcmp(action, "setup_later")) ||
+        (failed && !strcmp(action, "setup_troubleshoot")) ||
+        (success && !strcmp(action, "setup_hardware") &&
+         ui_connection_mode() == CONNECTION_READY)) {
+        snprintf(dismissed_setup, sizeof(dismissed_setup), "%s", S("boot_confirmation.attempt_id"));
+        setup_checklist = false;
+        ui_route(!strcmp(action, "setup_hardware") ? "hardware" : "home", false);
+        return true;
+    }
+    return false;
+}
+
+static void setup_centered(const char *value, int y, const lv_font_t *font, bool muted) {
+    lv_obj_t *label = text(app.content, value, 64, y, 672, font, muted);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+}
+
+static void setup_status(const char *label, const char *value, int x, int y) {
+    lv_obj_t *card = box(app.content, x, y, 322, 66, false);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    text(card, label, 14, 10, 292, &font_ui_18, false);
+    text(card, value, 14, 36, 292, &font_ui_16, true);
+}
+
+static const char *setup_hardware_status(const char *path) {
+    cJSON *hardware = J(path);
+    if (!cJSON_IsBool(cJSON_GetObjectItemCaseSensitive(hardware, "enabled")))
+        return "Configuration unavailable";
+    return jbool(hardware, "enabled", false) ? "Enabled in Klipper" : "Disabled in Klipper";
+}
+
+void boot_setup_render(void) {
+    const char *state = S("boot_confirmation.state");
+    bool update = !strcmp(S("boot_confirmation.kind"), "update");
+    bool waiting_for_printer =
+        !strcmp(state, "confirmed") && ui_connection_mode() != CONNECTION_READY;
+    if (!strcmp(state, "pending") || waiting_for_printer) {
+        lv_obj_t *spinner = lv_spinner_create(app.content, 900, 100);
+        lv_obj_set_size(spinner, 52, 52);
+        lv_obj_align(spinner, LV_ALIGN_TOP_MID, 0, 117);
+        lv_obj_set_style_arc_width(spinner, 5, LV_PART_MAIN);
+        lv_obj_set_style_arc_width(spinner, 5, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
+        setup_centered(waiting_for_printer ? "Waiting for printer control"
+                       : update            ? "Verifying update"
+                                           : "Verifying installation",
+                       198, &font_ui_30, false);
+        const char *message = S("boot_confirmation.message");
+        setup_centered(waiting_for_printer
+                           ? "Waiting for Klipper and the printer hardware to be ready."
+                       : *message ? message
+                                  : "Checking configuration and required services.",
+                       252, &font_ui_20, true);
+        if (waiting_for_printer)
+            button_fixed(app.content, "Do later", 260, 349, 280, 64, "setup_later", false);
+        return;
+    }
+    if (!strcmp(state, "failed")) {
+        setup_centered(update ? "Update verification failed" : "Installation verification failed",
+                       81, &font_ui_30, false);
+        const char *reason = S("boot_confirmation.message");
+        setup_centered(*reason ? reason : "The printer did not pass its startup checks.", 147,
+                       &font_ui_20, false);
+        const char *report = S("boot_confirmation.report_path");
+        if (*report) {
+            setup_centered("Failure report", 211, &font_ui_16, true);
+            setup_centered(report, 238, &font_ui_16, false);
+        }
+        const char *fallback = S("boot_confirmation.fallback");
+        if (B("boot_confirmation.fallback_verified") && *fallback) {
+            char message[252];
+            snprintf(message, sizeof(message), "Power-cycle to return to %.180s.", fallback);
+            setup_centered(message, 306, &font_ui_18, true);
+        }
+        button_fixed(app.content, "Troubleshoot", 260, 375, 280, 66, "setup_troubleshoot", true);
+        return;
+    }
+    if (setup_checklist) {
+        setup_centered("Printer self-check", 37, &font_ui_30, false);
+        setup_centered("Checks to run after hardware confirmation", 90, &font_ui_20, true);
+        setup_status("Klipper and motors", "Readiness", 68, 138);
+        setup_status("Nozzle and bed", "Heating and temperature response", 410, 138);
+        setup_status("Fans", "Heatbreak and configured fans", 68, 214);
+        setup_status("Homing and bed calibration", "Active probe and bed mesh", 410, 214);
+        setup_status("Cutter", "When supported by the setup", 68, 290);
+        setup_status("Input shaping", "When configured in Klipper", 410, 290);
+        button_fixed(app.content, "Back", 110, 387, 275, 66, "setup_back", false);
+        button_fixed(app.content, "Done", 415, 387, 275, 66, "setup_later", true);
+        return;
+    }
+
+    setup_centered("Your K2 is almost ready", 37, &font_ui_30, false);
+    setup_centered("Confirm that these Klipper settings match the hardware installed.", 90,
+                   &font_ui_20, true);
+    setup_status("DXC2 extruder", setup_hardware_status("dxc2"), 68, 150);
+    setup_status("Micro Swiss FlowTech", setup_hardware_status("micro_swiss"), 410, 150);
+    setup_status("Cartographer probe", setup_hardware_status("cartographer"), 68, 226);
+    cJSON *cfs = J("status.k2_cfs");
+    bool cfs_waiting =
+        !app.fixture && cJSON_IsObject(J("settings.box")) && !B("status.box.data_ready");
+    const char *cfs_status = jbool(cfs, "online", false) && jbool(cfs, "fitted", false)
+                                 ? "CFS connected"
+                             : jbool(cfs, "fitted", false) ? "CFS not connected"
+                             : cfs_waiting                 ? "Checking CFS…"
+                                                           : "No CFS detected";
+    setup_status("CFS", cfs_status, 410, 226);
+
+    setup_centered(app.fixture ? "The full self-check uses the hardware shown above."
+                               : "Calibration checks aren’t available from this screen yet.",
+                   321, &font_ui_17, true);
+    button_fixed(app.content, "Do later", 68, 385, 172, 67, "setup_later", false);
+    button_fixed(app.content, "Correct hardware", 253, 385, 232, 67, "setup_hardware", false);
+    button_fixed(app.content, "Confirm and start", 498, 385, 234, 67,
+                 app.fixture ? "setup_confirm" : NULL, true);
+}
+#endif
 
 static void refill_view(void) {
     if (ui_unavailable("CFS preferences", "changing CFS preferences"))
@@ -2856,6 +3005,12 @@ bool views_control_key(const char *action, char *key, size_t size) {
 }
 void views_action(const char *a) {
 #ifdef SCREEN_UNLOCKED
+    if (!strcmp(a, "setup_resume") && !strcmp(S("boot_confirmation.state"), "confirmed") &&
+        !app.printing && !app.paused) {
+        dismissed_setup[0] = 0;
+        app.dirty = true;
+        return;
+    }
     if (software_action(a))
         return;
 #endif

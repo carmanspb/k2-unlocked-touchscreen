@@ -54,6 +54,21 @@ class NativeUI(unittest.TestCase):
   actual=next(item['rect'] for item in items if item['action']==action)
   for got,want in zip(actual,expected):self.assertLessEqual(abs(got-want),1,(action,actual,expected))
 
+ def test_first_boot_blocks_controls_until_hardware_review(self):
+  profile=BINARY.parent/'integration.json'
+  if not profile.exists() or json.loads(profile.read_text())['profile']!='unlocked':
+   self.skipTest('K2 Unlocked first-boot UI')
+  pending=copy.deepcopy(self.data)
+  pending['boot_confirmation']={'attempt_id':'update-1','kind':'update','state':'pending'}
+  items,commands=self.render('home',['route:heat','setup_confirm'],data=pending)
+  self.assertEqual(items,[])
+  self.assertEqual(commands,[])
+  confirmed=copy.deepcopy(pending)
+  confirmed['boot_confirmation']['state']='confirmed'
+  items,commands=self.render('home',['setup_hardware','setup_resume','setup_confirm'],data=confirmed)
+  self.assertEqual({item['action'] for item in items},{'setup_back','setup_later'})
+  self.assertEqual(commands,[])
+
  def test_all_pages_build_without_issuing_commands(self):
   pages=['home','move','heat','fans','filament','tune','calibration','files','file','mapping','mapping_pick',
          'mesh','cartographer','settings','display','timers','refill','refill_sequence','network','ethernet','wifi','networks',
