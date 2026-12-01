@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "4f787c615ca98606b5c08d7663be94ae6a941366",
+  "built_from_commit": "1433e7493c25f359d9e058c85586206451741c31",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/assets/Liberation-LICENSE": "f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9",
@@ -42,7 +42,7 @@
     "touchscreen/backend/integrations/unlocked.py": "a5f4f09a9eb1ed066c4d92cb4108ccf441a8b90ee5ac1821b7f024c341c9e292",
     "touchscreen/backend/model.py": "e02ee38cb51feaa76f6ac143fce294e92642b587f64b8e3efac426dddcff0ced",
     "touchscreen/backend/platform_services.py": "044be63acb9241fc0f9304953493d45df85491bd6107580a2a16e113aedbc3a8",
-    "touchscreen/backend/service.py": "fb9fefc030d8a676206fe2b29da4866834db2135ab065e158877e3531c6a4f1f",
+    "touchscreen/backend/service.py": "11d6aa7d32dc4ab9c608a3e3a1004242d8ec41a51a6e154e51cfd96a5758bfe7",
     "touchscreen/backend/snapshot_codec.py": "6b41ad80d9cbdc2587bf1a2c0a3320744c1d4eb7c76f40e65038b717960ff1c0",
     "touchscreen/backend/state_updates.py": "82ed45424ff6cc2f17bc8ab709a11bf43be01b8595a0590c4deca58323503a94",
     "touchscreen/backend/static_resources.py": "e1c546f0d845de62a6b3f3ac512b2be3f6b99c07d4860287d3080d0e30fccd89",
@@ -74,7 +74,7 @@
     "touchscreen/installation/validate_package.py": "970a9aa1cac540419bf4b5d246582d4f0c400f15cd5fa2378a604aaeaa2459bf",
     "touchscreen/integration-profiles/openklipper.json": "2046afe757c19049d5ae5c82db707217806cd124ffa358a0cf6a822b5824fbff",
     "touchscreen/integration-profiles/unlocked.json": "448d6f033460d637f9782d4d555446a4c622620674043c907e5163d0cb01cc72",
-    "touchscreen/runtime/FIRMWARE-UPDATER.md": "3538349b96e6879ac24dc898f678060d2595e3c613053a5bde42301563bd789c",
+    "touchscreen/runtime/FIRMWARE-UPDATER.md": "f2d676ded75f30239300cfce35c2fb5e6d9640d44fab7e56b0c7fe5daaed4bc0",
     "touchscreen/runtime/launch.py": "24f2d35fc1bdee4107eb0a40f30b61d64db2ed9c763bd8f0a28e855f92ea6cf4",
     "touchscreen/runtime/native-screen.cfg.example": "57876f116d1c70daf40780c6d730d3c6335ae107d445ef6d59620643759c2fde",
     "touchscreen/runtime/openklipper-screen.cfg.example": "0a28bd17bbf3cda7e47a9c8b82d2b5f573a62e1cece2f7e37cda68cd6829429f",
@@ -88,13 +88,13 @@
     "touchscreen/src/screen.h": "588958811161ab7fc29d9208d4c41739b5eda093b474c994bf5287a94c56c2c5",
     "touchscreen/src/ui.c": "ca712ae8352be077176d4a39501d96c7448fe34f1f7802a90cdcc4f5f693475b",
     "touchscreen/src/view_inputs.c": "36abf4f12285a68e5c2f787d0c28654eb784405dce6d21b34eb25cc5bd3a1a18",
-    "touchscreen/src/views.c": "4ec38e0cbf249652f69bd7fad825768ffe76b8cdf70e86aacf46a99bb8d273e3",
+    "touchscreen/src/views.c": "42305763238bf8e7cddfa9f1c6fc331b53ee2a6fe0da21078616aa663e34f21a",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728"
   },
-  "source_fingerprint": "4c9f523a18361f8eb7a1dc3a13ff1b93c35869c2bc31b20506b38f0f5f126f37",
+  "source_fingerprint": "b1c0691883e3e1633fa074b17b9382f79669948d4485ebfdbf0b6d9895a1c5d4",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "2d149df5634252f46dbf388df2f9b9549e693cb10ebd1adb8ad62937c3879b1e",
+    "VERSION": "fea0a47760b09ddae5745286227190da3ab38d22fa7f19008327bf9a5de3a7dd",
     "assets/activity-24.png": "d9fb798d245bdb3bd4fc574f49484c7ed1a20bd02b634fc04b6e9c8592747850",
     "assets/arrow-big-up-28.png": "086133ee324a165a103a8f2a5fa8cce31c58a9cb3a5ebc01695bb8ee9e57bb5d",
     "assets/arrow-down-36.png": "7dd61cdbc605303f9ed4761ba4b3492177a21115e075571eb9640fff3a53fd22",
@@ -178,7 +178,7 @@
     "backend/integrations/unlocked.py": "a5f4f09a9eb1ed066c4d92cb4108ccf441a8b90ee5ac1821b7f024c341c9e292",
     "backend/model.py": "e02ee38cb51feaa76f6ac143fce294e92642b587f64b8e3efac426dddcff0ced",
     "backend/platform_services.py": "044be63acb9241fc0f9304953493d45df85491bd6107580a2a16e113aedbc3a8",
-    "backend/service.py": "fb9fefc030d8a676206fe2b29da4866834db2135ab065e158877e3531c6a4f1f",
+    "backend/service.py": "11d6aa7d32dc4ab9c608a3e3a1004242d8ec41a51a6e154e51cfd96a5758bfe7",
     "backend/snapshot_codec.py": "6b41ad80d9cbdc2587bf1a2c0a3320744c1d4eb7c76f40e65038b717960ff1c0",
     "backend/state_updates.py": "82ed45424ff6cc2f17bc8ab709a11bf43be01b8595a0590c4deca58323503a94",
     "backend/static_resources.py": "e1c546f0d845de62a6b3f3ac512b2be3f6b99c07d4860287d3080d0e30fccd89",
@@ -194,7 +194,7 @@
     "licenses/Touchscreen-LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "licenses/cJSON-LICENSE": "a36dda207c36db5818729c54e7ad4e8b0c6fba847491ba64f372c1a2037b6d5c",
     "native-screen.cfg.example": "57876f116d1c70daf40780c6d730d3c6335ae107d445ef6d59620643759c2fde",
-    "openklipper-screen": "ccbb22f7c8216948cbd81894f446d18f7da82d0672bd5249d1755a68688d3ec5",
+    "openklipper-screen": "e15fae04e1b465fb13d90da4ccf62de5ed2a5b6fa65834cfb582a8040316b2d9",
     "start.sh": "8e3df56ce335387902f7a4ab2947de56552b0e03d05faf55ab17227dc9a68b7b"
   }
 }

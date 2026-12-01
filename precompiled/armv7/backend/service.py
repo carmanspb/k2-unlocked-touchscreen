@@ -1134,8 +1134,7 @@ class Service:
                 "result": self.result,
                 "platform": self.platform,
                 "software": self.software_summary,
-                "software_response": self.software_response
-                if self.visible_page in ("software", "update") else {},
+                "software_response": self.software_response,
                 "software_pending": self.software_pending,
                 "model": name,
                 "cfs_units": self.cached_presentation(
