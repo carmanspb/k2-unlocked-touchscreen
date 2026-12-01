@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "1433e7493c25f359d9e058c85586206451741c31",
+  "built_from_commit": "f92a74cbb7518e7d253af50a79969ace9a6619d0",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/assets/Liberation-LICENSE": "f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9",
@@ -35,7 +35,7 @@
     "touchscreen/assets/printer-without-cfs.png": "bdb49bdc2da2c8852fde4e9d26041897300bfb91b4c5f7d399b96485db81c8c2",
     "touchscreen/assets/skip-object.svg": "29c065e8a63a2ebac8e8528bfa490c672a158d091497b2efc73ef39437d071bc",
     "touchscreen/backend/action_policy.py": "6240770ff4b93409308bff2707e23b8dd754eeb2e9b3fe7dec2805d8b1139c2a",
-    "touchscreen/backend/firmware_updates.py": "aee95b4d2d7e5adff6434f760b6477e7f5a395653b867bdad747c49a8f7d8a0b",
+    "touchscreen/backend/firmware_updates.py": "f2f51a3521da7c7bf35f24d1829a0730e777a4b4fdc9e5717036ba03a9f8441b",
     "touchscreen/backend/gcode_metadata.py": "6ee21f68808fcbc36ba8bec8955268e3ab6cfe87137f736ed36f166af4a5f0ff",
     "touchscreen/backend/integrations/__init__.py": "4c5cfd6684c84cef3b20841dd75033edcc56aaca1b0e0e9c997e035f2ea45d88",
     "touchscreen/backend/integrations/openklipper.py": "4f3b4aef632eb53554d421b48de6713cfe4935f738715f2addc2eafd6ea6780e",
@@ -88,13 +88,13 @@
     "touchscreen/src/screen.h": "588958811161ab7fc29d9208d4c41739b5eda093b474c994bf5287a94c56c2c5",
     "touchscreen/src/ui.c": "ca712ae8352be077176d4a39501d96c7448fe34f1f7802a90cdcc4f5f693475b",
     "touchscreen/src/view_inputs.c": "36abf4f12285a68e5c2f787d0c28654eb784405dce6d21b34eb25cc5bd3a1a18",
-    "touchscreen/src/views.c": "42305763238bf8e7cddfa9f1c6fc331b53ee2a6fe0da21078616aa663e34f21a",
+    "touchscreen/src/views.c": "ba7c20eb2b4a95a9238b5a7c80fe4f097bd31844b9a52d5378903ce84b0f04cd",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728"
   },
-  "source_fingerprint": "b1c0691883e3e1633fa074b17b9382f79669948d4485ebfdbf0b6d9895a1c5d4",
+  "source_fingerprint": "32068349e666944dccfa1dedec75c057ade1d7c374064e92f8a9d873420b4e79",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "fea0a47760b09ddae5745286227190da3ab38d22fa7f19008327bf9a5de3a7dd",
+    "VERSION": "2af6a98d448b7475c3af42d01abfd3432038b90082ea556266a5a6a5c879d962",
     "assets/activity-24.png": "d9fb798d245bdb3bd4fc574f49484c7ed1a20bd02b634fc04b6e9c8592747850",
     "assets/arrow-big-up-28.png": "086133ee324a165a103a8f2a5fa8cce31c58a9cb3a5ebc01695bb8ee9e57bb5d",
     "assets/arrow-down-36.png": "7dd61cdbc605303f9ed4761ba4b3492177a21115e075571eb9640fff3a53fd22",
@@ -171,7 +171,7 @@
     "assets/zoom-in-28.png": "3ab6036636f681cbb6696100b9bf25ad6fb25111c993564cf70b839074f2de12",
     "assets/zoom-out-28.png": "aadf19e57a1d5a4097e57552a19074345dc0ae9f9e4fe0e619d6bdd7c2aa85b0",
     "backend/action_policy.py": "6240770ff4b93409308bff2707e23b8dd754eeb2e9b3fe7dec2805d8b1139c2a",
-    "backend/firmware_updates.py": "aee95b4d2d7e5adff6434f760b6477e7f5a395653b867bdad747c49a8f7d8a0b",
+    "backend/firmware_updates.py": "f2f51a3521da7c7bf35f24d1829a0730e777a4b4fdc9e5717036ba03a9f8441b",
     "backend/gcode_metadata.py": "6ee21f68808fcbc36ba8bec8955268e3ab6cfe87137f736ed36f166af4a5f0ff",
     "backend/integrations/__init__.py": "4c5cfd6684c84cef3b20841dd75033edcc56aaca1b0e0e9c997e035f2ea45d88",
     "backend/integrations/openklipper.py": "4f3b4aef632eb53554d421b48de6713cfe4935f738715f2addc2eafd6ea6780e",
@@ -194,7 +194,7 @@
     "licenses/Touchscreen-LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "licenses/cJSON-LICENSE": "a36dda207c36db5818729c54e7ad4e8b0c6fba847491ba64f372c1a2037b6d5c",
     "native-screen.cfg.example": "57876f116d1c70daf40780c6d730d3c6335ae107d445ef6d59620643759c2fde",
-    "openklipper-screen": "e15fae04e1b465fb13d90da4ccf62de5ed2a5b6fa65834cfb582a8040316b2d9",
+    "openklipper-screen": "b412381e4fcac52ce204aa7d667ed20f212fe8bed8f24aec25b5d184957e2209",
     "start.sh": "8e3df56ce335387902f7a4ab2947de56552b0e03d05faf55ab17227dc9a68b7b"
   }
 }

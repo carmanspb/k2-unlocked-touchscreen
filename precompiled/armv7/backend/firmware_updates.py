@@ -1,6 +1,8 @@
 """Read installed versions and communicate with the local firmware updater."""
 
 import json
+import os
+import platform
 import socket
 from pathlib import Path
 
@@ -9,7 +11,6 @@ COMPONENTS = FIRMWARE.with_name("firmware-components.json")
 RUNTIME = Path("/run/k2-unlocked/update")
 MAX_MESSAGE = 65536
 COMPONENT_NAMES = {
-    "platform": "Platform",
     "touchscreen": "Touchscreen",
     "klipper": "Klipper",
     "moonraker": "Moonraker",
@@ -17,7 +18,6 @@ COMPONENT_NAMES = {
     "fluidd": "Fluidd",
     "camera": "Camera",
     "creality-bridge": "Creality Bridge",
-    "config": "Printer configuration",
     "cartographer": "Cartographer",
 }
 
@@ -51,13 +51,22 @@ def installed_components(version, screen_root):
         if screen_version:
             versions["touchscreen"] = screen_version
     for component, value in versions.items():
-        if isinstance(value, str) and value:
+        if component not in {"platform", "config"} and isinstance(value, str) and value:
             items.append(
                 {
                     "name": COMPONENT_NAMES.get(component, component[:80]),
                     "version": value[:128],
                 }
             )
+    try:
+        release = platform.freedesktop_os_release()
+        linux = release.get("PRETTY_NAME") or release.get("VERSION_ID") or "Unavailable"
+    except (AttributeError, OSError):
+        linux = "Unavailable"
+    items.extend((
+        {"name": "Linux version", "version": linux[:128]},
+        {"name": "Kernel version", "version": os.uname().release[:128]},
+    ))
     return items
 
 
