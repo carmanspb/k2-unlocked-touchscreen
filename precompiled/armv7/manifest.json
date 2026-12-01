@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "e48d95c828ed94f07985707f3da248aa9a9db194",
+  "built_from_commit": "905e9739190eef6363093ebb888a542a40b344e8",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/assets/Liberation-LICENSE": "f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9",
@@ -39,10 +39,10 @@
     "touchscreen/backend/gcode_metadata.py": "6ee21f68808fcbc36ba8bec8955268e3ab6cfe87137f736ed36f166af4a5f0ff",
     "touchscreen/backend/integrations/__init__.py": "4c5cfd6684c84cef3b20841dd75033edcc56aaca1b0e0e9c997e035f2ea45d88",
     "touchscreen/backend/integrations/openklipper.py": "4f3b4aef632eb53554d421b48de6713cfe4935f738715f2addc2eafd6ea6780e",
-    "touchscreen/backend/integrations/unlocked.py": "a5f4f09a9eb1ed066c4d92cb4108ccf441a8b90ee5ac1821b7f024c341c9e292",
+    "touchscreen/backend/integrations/unlocked.py": "0a19ad1cabaad29db67e20b476142634028cc71119603ffd1355393ee8623f3e",
     "touchscreen/backend/model.py": "e02ee38cb51feaa76f6ac143fce294e92642b587f64b8e3efac426dddcff0ced",
     "touchscreen/backend/platform_services.py": "044be63acb9241fc0f9304953493d45df85491bd6107580a2a16e113aedbc3a8",
-    "touchscreen/backend/service.py": "506ad0f7de7e97e83b6be8fc25f102a4bb2cffbe149b8cfb7dd082ed65009996",
+    "touchscreen/backend/service.py": "adc050a20c1874dd277b3761aa1483c6e837bb38296b59532dce4b6948f04e8a",
     "touchscreen/backend/snapshot_codec.py": "6b41ad80d9cbdc2587bf1a2c0a3320744c1d4eb7c76f40e65038b717960ff1c0",
     "touchscreen/backend/state_updates.py": "82ed45424ff6cc2f17bc8ab709a11bf43be01b8595a0590c4deca58323503a94",
     "touchscreen/backend/static_resources.py": "e1c546f0d845de62a6b3f3ac512b2be3f6b99c07d4860287d3080d0e30fccd89",
@@ -88,13 +88,13 @@
     "touchscreen/src/screen.h": "588958811161ab7fc29d9208d4c41739b5eda093b474c994bf5287a94c56c2c5",
     "touchscreen/src/ui.c": "ca712ae8352be077176d4a39501d96c7448fe34f1f7802a90cdcc4f5f693475b",
     "touchscreen/src/view_inputs.c": "a6bc686daea220a70717c937999fe2d95684e04fe080cc8bb482c4bdf0c43045",
-    "touchscreen/src/views.c": "a4acb81cb1d3bdffcfcaa2ac80fb1a6e76ac422980f0dd7fb63ba031731ec16b",
+    "touchscreen/src/views.c": "5c697c24383fb9c2b3d66e506c5b8af6dfc626a8b737c945399fd802115fdf2f",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728"
   },
-  "source_fingerprint": "21226e84fefd559d030cf273ac8cac3123f1d7bb82b809842a62111ab2c7fc75",
+  "source_fingerprint": "50b0dc3d95c0c4ff1c59969fb33c3a18bfa57e519226574dfcbaa1732a8916d4",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "6ac0dd38a5d1818d228c61981148b67bca05066f9a5f04a8061babfe4130a161",
+    "VERSION": "f63f67ccfa7afdeb979d2017f40cecdd2da5e58e501babe4915a7f93381342c3",
     "assets/activity-24.png": "d9fb798d245bdb3bd4fc574f49484c7ed1a20bd02b634fc04b6e9c8592747850",
     "assets/arrow-big-up-28.png": "086133ee324a165a103a8f2a5fa8cce31c58a9cb3a5ebc01695bb8ee9e57bb5d",
     "assets/arrow-down-36.png": "7dd61cdbc605303f9ed4761ba4b3492177a21115e075571eb9640fff3a53fd22",
@@ -175,10 +175,10 @@
     "backend/gcode_metadata.py": "6ee21f68808fcbc36ba8bec8955268e3ab6cfe87137f736ed36f166af4a5f0ff",
     "backend/integrations/__init__.py": "4c5cfd6684c84cef3b20841dd75033edcc56aaca1b0e0e9c997e035f2ea45d88",
     "backend/integrations/openklipper.py": "4f3b4aef632eb53554d421b48de6713cfe4935f738715f2addc2eafd6ea6780e",
-    "backend/integrations/unlocked.py": "a5f4f09a9eb1ed066c4d92cb4108ccf441a8b90ee5ac1821b7f024c341c9e292",
+    "backend/integrations/unlocked.py": "0a19ad1cabaad29db67e20b476142634028cc71119603ffd1355393ee8623f3e",
     "backend/model.py": "e02ee38cb51feaa76f6ac143fce294e92642b587f64b8e3efac426dddcff0ced",
     "backend/platform_services.py": "044be63acb9241fc0f9304953493d45df85491bd6107580a2a16e113aedbc3a8",
-    "backend/service.py": "506ad0f7de7e97e83b6be8fc25f102a4bb2cffbe149b8cfb7dd082ed65009996",
+    "backend/service.py": "adc050a20c1874dd277b3761aa1483c6e837bb38296b59532dce4b6948f04e8a",
     "backend/snapshot_codec.py": "6b41ad80d9cbdc2587bf1a2c0a3320744c1d4eb7c76f40e65038b717960ff1c0",
     "backend/state_updates.py": "82ed45424ff6cc2f17bc8ab709a11bf43be01b8595a0590c4deca58323503a94",
     "backend/static_resources.py": "e1c546f0d845de62a6b3f3ac512b2be3f6b99c07d4860287d3080d0e30fccd89",
@@ -194,7 +194,7 @@
     "licenses/Touchscreen-LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "licenses/cJSON-LICENSE": "a36dda207c36db5818729c54e7ad4e8b0c6fba847491ba64f372c1a2037b6d5c",
     "native-screen.cfg.example": "57876f116d1c70daf40780c6d730d3c6335ae107d445ef6d59620643759c2fde",
-    "openklipper-screen": "bed6555b9fc4f5ca8b0b8478e53d23b70fa190c7e9882c4821c6663276da3244",
+    "openklipper-screen": "2de5d3b248c39a5a7cadd0c710e091fe08cfc540c48d545ecde871afdd72f94a",
     "start.sh": "8e3df56ce335387902f7a4ab2947de56552b0e03d05faf55ab17227dc9a68b7b"
   }
 }
