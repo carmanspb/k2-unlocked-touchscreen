@@ -1848,6 +1848,18 @@ static void update_view(void) {
     }
 }
 
+static void software_version_tile(lv_obj_t *list, int index, const char *name,
+                                  const char *version) {
+    int x = (index % 2) * 326, y = (index / 2) * 36;
+    lv_obj_t *tile = box(list, x, y, 318, 32, false);
+    lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *label = text(tile, name, 11, 6, 115, &font_ui_16, false);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+    lv_obj_t *value = text(tile, version, 128, 6, 179, &font_ui_16, true);
+    lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+}
+
 static void software_inventory(void) {
     modal_frame("Installed software", 53, 27, 694, 426, false);
     const char *firmware = "Version unavailable";
@@ -1891,29 +1903,13 @@ static void software_inventory(void) {
         }
         if (!strcmp(component, "K2 Unlocked"))
             continue;
-        int x = (index % 2) * 326, y = (index / 2) * 36;
-        lv_obj_t *tile = box(list, x, y, 318, 32, false);
-        lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_t *label = text(tile, component, 11, 6, 149, &font_ui_16, false);
-        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-        lv_obj_t *value = text(tile, jstr(entry, "version", ""), 160, 6, 147, &font_ui_16, true);
-        lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
-        lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
-        index++;
+        software_version_tile(list, index++, component, jstr(entry, "version", ""));
     }
     if (!index)
         text(list, "Component versions are unavailable.", 8, 6, 618, &font_ui_16, true);
-    int y = LV_MAX(1, (index + 1) / 2) * 36;
-    const char *labels[] = {"Linux version", "Kernel version"};
-    const char *values[] = {linux_version, kernel};
-    for (int i = 0; i < 2; i++, y += 36) {
-        lv_obj_t *tile = box(list, 0, y, 644, 32, false);
-        lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE);
-        text(tile, labels[i], 11, 6, 149, &font_ui_16, false);
-        lv_obj_t *value = text(tile, values[i], 159, 6, 474, &font_ui_16, true);
-        lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
-        lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
-    }
+    int system_row = LV_MAX(1, (index + 1) / 2) * 2;
+    software_version_tile(list, system_row, "Linux version", linux_version);
+    software_version_tile(list, system_row + 1, "Kernel version", kernel);
     button(app.body, "Close", 232, 357, 230, 60, "close", false);
 }
 
