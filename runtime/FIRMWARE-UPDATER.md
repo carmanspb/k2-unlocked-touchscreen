@@ -1,5 +1,7 @@
 # Touchscreen firmware-updater interface
 
+This interface is enabled only in the K2 Unlocked integration.
+
 The native backend reads `/etc/k2-unlocked/firmware-version` and
 `/etc/k2-unlocked/firmware-components.json` once at startup. Assembly writes
 the first file as plain text and the second as a JSON object mapping installed

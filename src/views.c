@@ -1766,6 +1766,9 @@ static void usb_view(void) {
     row(app.content, 90 + SETTINGS_ROW_PITCH, "Available space", S("platform.usb_free"), "", NULL);
     footer("Eject USB", "{\"action\":\"usb_eject\"}", "Format USB…", "usb_format");
 }
+#ifdef SCREEN_UNLOCKED
+static const char *const software_title = "Software";
+
 static char software_notified[129], software_release[129];
 static unsigned software_request, software_waiting;
 static bool software_automatic_prompt;
@@ -2074,9 +2077,21 @@ static void software_overlay(void) {
     }
 }
 
+#else
+static const char *const software_title = "Software version";
+
+static void software_view(void) {
+    row(app.content, 90, "OpenKlipper",
+        *S("platform.version") ? S("platform.version") : "Installed custom fork", "", NULL);
+    row(app.content, 90 + SETTINGS_ROW_PITCH, "Touchscreen", "Native LVGL", "", NULL);
+    row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, "Build",
+        *S("platform.screen_version") ? S("platform.screen_version") : "Development", "", NULL);
+}
+#endif
+
 static void system_view(void) {
     ui_tabs(true, "system");
-    const char *labels[] = {"Machine information", "Software", "Time zone", "Help & logs",
+    const char *labels[] = {"Machine information", software_title, "Time zone", "Help & logs",
                             "Restart"};
     const char *routes[] = {"machine", "software", "timezone", "help", "restart"};
     int width = (674 - SETTINGS_CARD_GAP) / 2;
@@ -2403,9 +2418,11 @@ void views_render(void) {
     else if (!strcmp(p, "machine"))
         title = "Machine information";
     else if (!strcmp(p, "software"))
-        title = "Software";
+        title = software_title;
+#ifdef SCREEN_UNLOCKED
     else if (!strcmp(p, "update"))
         title = "Update";
+#endif
     else if (!strcmp(p, "timezone"))
         title = "Time zone";
     else if (!strcmp(p, "restart"))
@@ -2507,8 +2524,10 @@ void views_render(void) {
         row(app.content, 90 + SETTINGS_ROW_PITCH, "Firmware restart", "›", "", "restart:firmware");
     } else if (!strcmp(p, "software")) {
         software_view();
+#ifdef SCREEN_UNLOCKED
     } else if (!strcmp(p, "update")) {
         update_view();
+#endif
     } else if (!strcmp(p, "language")) {
         row(app.content, 90, "Language", "English", "", NULL);
     } else if (!strcmp(p, "help")) {
@@ -2810,8 +2829,10 @@ bool views_control_key(const char *action, char *key, size_t size) {
     return false;
 }
 void views_action(const char *a) {
+#ifdef SCREEN_UNLOCKED
     if (software_action(a))
         return;
+#endif
     if (cartographer_action(a))
         return;
     if (mesh_action(a))
@@ -3320,5 +3341,7 @@ void views_overlay(void) {
         button(app.body, "Discard", 24, 282, 230, 56, "plr:discard", false);
         button(app.body, "Resume", 306, 282, 230, 56, "plr:resume", true);
     }
+#ifdef SCREEN_UNLOCKED
     software_overlay();
+#endif
 }

@@ -331,6 +331,7 @@ class Service:
         self.config_path = Path(config)
         self.config = configparser.ConfigParser()
         self.config.read(config)
+        self.integration = select_integration(self.config)
         self.mr = mr or Moonraker(
             self.config.get("screen", "moonraker", fallback="http://127.0.0.1:7126")
         )
@@ -340,14 +341,16 @@ class Service:
         except (OSError, ValueError):
             self.prefs = {}
         self.lock = threading.RLock()
-        version = firmware_updates.read_version(firmware_updates.FIRMWARE)
-        self.software_summary = {
-            "supported": bool(version),
-            "connected": False,
-            "components": firmware_updates.installed_components(
-                version, Path(__file__).resolve().parents[1]
-            ),
-        }
+        self.software_summary = {}
+        if self.integration.native:
+            version = firmware_updates.read_version(firmware_updates.FIRMWARE)
+            self.software_summary = {
+                "supported": bool(version),
+                "connected": False,
+                "components": firmware_updates.installed_components(
+                    version, Path(__file__).resolve().parents[1]
+                ),
+            }
         self.software_response = {}
         self.software_pending = False
         self.state_revision = 0
@@ -435,7 +438,6 @@ class Service:
         self.preview_retry = (None, 0.0, 0)
         self.catalogue_retry = (None, 0.0)
         self.artwork_key = None
-        self.integration = select_integration(self.config)
         if isinstance(self.mr,Moonraker):self.mr.integration=self.integration
         self.bed_screws = BedScrewWizard(self.mr, self.config, self.lock, self.changed, self.config_path)
         self.cartographer = (
@@ -662,6 +664,8 @@ class Service:
             self.bed_screws.command(request)
             return
         if action in {"update_automatic", "update_check", "update_details", "update_install"}:
+            if not self.integration.native:
+                raise ValueError("Firmware updates require the K2 Unlocked touchscreen")
             request_id = request.get("request_id")
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
@@ -1133,9 +1137,11 @@ class Service:
                 "bed_screws": self.bed_screws.snapshot(),
                 "result": self.result,
                 "platform": self.platform,
-                "software": self.software_summary,
-                "software_response": self.software_response,
-                "software_pending": self.software_pending,
+                **({
+                    "software": self.software_summary,
+                    "software_response": self.software_response,
+                    "software_pending": self.software_pending,
+                } if self.integration.native else {}),
                 "model": name,
                 "cfs_units": self.cached_presentation(
                     "cfs_units", (bool(status.get("k2_cfs")), status.get("k2_cfs", {}).get("fitted"),
@@ -3003,7 +3009,7 @@ class Service:
         server.bind(path)
         os.chmod(path, 0o600)
         server.listen(2)
-        if self.software_summary["supported"]:
+        if self.software_summary.get("supported"):
             threading.Thread(target=self.follow_software, daemon=True).start()
         for function in (self.poll, self.stream):
             threading.Thread(target=function, daemon=True).start()
