@@ -65,9 +65,22 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
   confirmed=copy.deepcopy(pending)
   confirmed['boot_confirmation']['state']='confirmed'
-  items,commands=self.render('home',['setup_hardware','setup_resume','setup_confirm'],data=confirmed)
-  self.assertEqual({item['action'] for item in items},{'setup_back','setup_later'})
+  items,commands=self.render('home',data=confirmed)
+  self.assertEqual({item['action'] for item in items},
+                   {'setup_later','setup_confirm','setup_dxc2','setup_micro_swiss','setup_cartographer'})
   self.assertEqual(commands,[])
+  initial=(self.path/'screen.ppm').read_bytes()
+  _,commands=self.render('home',['setup_dxc2'],data=confirmed)
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),initial)
+  self.assertEqual(commands,[])
+  items,commands=self.render('home',['setup_confirm'],data=confirmed)
+  self.assertEqual(items,[])
+  self.assertEqual(commands,[])
+  failed=copy.deepcopy(pending)
+  failed['boot_confirmation']['state']='failed'
+  items,_=self.render('home',data=failed)
+  self.assertTrue(any(item['action']=='open_files' for item in items))
+  self.assertFalse(any(item['action'].startswith('setup_') for item in items))
 
  def test_all_pages_build_without_issuing_commands(self):
   pages=['home','move','heat','fans','filament','tune','calibration','files','file','mapping','mapping_pick',

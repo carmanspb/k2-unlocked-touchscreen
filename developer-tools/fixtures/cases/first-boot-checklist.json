@@ -1,5 +1,5 @@
 {
-  "description": "First boot after update, with confirmation confirmed.",
+  "description": "Simulated self-check with heaters in progress.",
   "scenario": "idle",
   "page": "home",
   "printer_image": "assets/demo-printer-combo.png",
@@ -13,6 +13,7 @@
     "micro_swiss": true,
     "cartographer": true
   },
+  "setup_preview_step": 1,
   "actions": [
     "setup_confirm"
   ]

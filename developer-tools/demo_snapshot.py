@@ -600,6 +600,8 @@ def preview_case(name):
         )
     if "boot_confirmation" in recipe:
         data["boot_confirmation"] = recipe["boot_confirmation"]
+        if "setup_preview_step" in recipe:
+            data["setup_preview_step"] = recipe["setup_preview_step"]
         for device, enabled in recipe.get("setup_hardware", {}).items():
             data[device] = {"available": True, "enabled": enabled}
     if "software" in recipe:

@@ -835,7 +835,7 @@ static bool bed_screw_navigation_locked(void) {
 void ui_action(const char *action) {
 #ifdef SCREEN_UNLOCKED
     if (boot_setup_active() && !app.printer_fault_open) {
-        (void)boot_setup_action(action);
+        boot_setup_action(action);
         return;
     }
 #endif
@@ -995,8 +995,10 @@ void ui_data(cJSON *data) {
     bool previous_link = app.service_link;
     bool view_changed = ui_view_changed(app.data, data);
 #ifdef SCREEN_UNLOCKED
-    view_changed |=
-        !json_equal(J("boot_confirmation"), json_update_value(app.data, data, "boot_confirmation"));
+    view_changed |= !json_equal(J("boot_confirmation"),
+                                json_update_value(app.data, data, "boot_confirmation")) ||
+                    !json_equal(J("setup_preview_step"),
+                                json_update_value(app.data, data, "setup_preview_step"));
     if (boot_setup_active())
         view_changed |=
             !json_equal(J("status.k2_cfs"), json_update_value(app.data, data, "status.k2_cfs")) ||

@@ -150,7 +150,7 @@ void view_home(void);
 void views_overlay(void);
 #ifdef SCREEN_UNLOCKED
 bool boot_setup_active(void);
-bool boot_setup_action(const char *);
+void boot_setup_action(const char *);
 void boot_setup_render(void);
 #endif
 void views_refresh(void);
