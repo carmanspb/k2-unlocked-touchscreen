@@ -1601,8 +1601,8 @@ bool boot_setup_active(void) {
     const char *attempt = S("boot_confirmation.attempt_id");
     const char *state = S("boot_confirmation.state");
     return *attempt && strcmp(attempt, dismissed_setup) != 0 &&
-           (!strcmp(state, "pending") || !strcmp(state, "confirmed")) && !app.printing &&
-           !app.paused && (app.fixture || app.service_link);
+           (!strcmp(state, "pending") || !strcmp(state, "confirmed") || !strcmp(state, "failed")) &&
+           !app.printing && !app.paused && (app.fixture || app.service_link);
 }
 
 static bool setup_device_enabled(size_t index) {
@@ -1612,15 +1612,17 @@ static bool setup_device_enabled(size_t index) {
 }
 
 void boot_setup_action(const char *action) {
-    if (strcmp(S("boot_confirmation.state"), "confirmed") || setup_running)
+    const char *state = S("boot_confirmation.state");
+    if (setup_running)
         return;
-    if (!strcmp(action, "setup_later")) {
+    if (!strcmp(action, "setup_later") &&
+        (!strcmp(state, "confirmed") || !strcmp(state, "failed"))) {
         snprintf(dismissed_setup, sizeof(dismissed_setup), "%s", S("boot_confirmation.attempt_id"));
         reset_setup("");
         ui_route("home", false);
         return;
     }
-    if (ui_connection_mode() != CONNECTION_READY)
+    if (strcmp(state, "confirmed") || ui_connection_mode() != CONNECTION_READY)
         return;
     for (size_t i = 0; i < sizeof(setup_actions) / sizeof(setup_actions[0]); i++) {
         if (!strcmp(action, setup_actions[i])) {
@@ -1696,6 +1698,24 @@ void boot_setup_render(void) {
         reset_setup(attempt);
     const char *state = S("boot_confirmation.state");
     bool update = !strcmp(S("boot_confirmation.kind"), "update");
+    if (!strcmp(state, "failed")) {
+        const char *message = S("boot_confirmation.message");
+        const char *report = S("boot_confirmation.report_path");
+        setup_centered(update ? "Firmware update failed" : "Installation could not be verified", 52,
+                       &font_ui_30, false);
+        setup_centered(*message ? message : "A required startup check failed.", 114, &font_ui_20,
+                       true);
+        setup_centered(B("boot_confirmation.fallback_verified")
+                           ? "Power-cycle the printer to boot the selected fallback."
+                           : "The fallback boot selection could not be verified.",
+                       216, &font_ui_18, false);
+        if (*report) {
+            setup_centered("Failure details", 269, &font_ui_18, false);
+            setup_centered(report, 302, &font_ui_16, true);
+        }
+        button_fixed(app.content, "Stay on this firmware", 240, 373, 320, 64, "setup_later", false);
+        return;
+    }
     bool waiting_for_printer =
         !strcmp(state, "confirmed") && ui_connection_mode() != CONNECTION_READY;
     if (!strcmp(state, "pending") || waiting_for_printer) {

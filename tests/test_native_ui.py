@@ -78,9 +78,12 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
   failed=copy.deepcopy(pending)
   failed['boot_confirmation']['state']='failed'
-  items,_=self.render('home',data=failed)
+  items,commands=self.render('home',['route:heat','setup_confirm'],data=failed)
+  self.assertEqual({item['action'] for item in items},{'setup_later'})
+  self.assertEqual(commands,[])
+  items,commands=self.render('home',['setup_later'],data=failed)
   self.assertTrue(any(item['action']=='open_files' for item in items))
-  self.assertFalse(any(item['action'].startswith('setup_') for item in items))
+  self.assertEqual(commands,[])
 
  def test_all_pages_build_without_issuing_commands(self):
   pages=['home','move','heat','fans','filament','tune','calibration','files','file','mapping','mapping_pick',
