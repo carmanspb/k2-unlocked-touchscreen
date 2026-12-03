@@ -116,6 +116,26 @@ class Profiles(unittest.TestCase):
         path=request.call_args.args[0]
         self.assertIn('box_api',path);self.assertNotIn('k2_cfs',path);self.assertNotIn('hark_cfs_slots',path)
 
+    def test_native_motor_readiness_uses_motor_control(self):
+        from integrations.openklipper import OpenKlipper
+
+        client = Unlocked()
+        request = {'k2_motor_bus': None, 'webhooks': None}
+        self.assertEqual(
+            client.subscription(request),
+            {'motor_control': ['motor_ready'], 'webhooks': None},
+        )
+        legacy = OpenKlipper()
+        self.assertEqual(legacy.subscription(request), request)
+        legacy_status = {'k2_motor_bus': {'motors_ready': True}}
+        self.assertEqual(legacy.status(legacy_status, {}), legacy_status)
+        for motor, ready in (({'motor_ready': True}, True), ({'motor_ready': False}, False), ({}, False)):
+            with self.subTest(motor=motor):
+                delta = {'motor_control': motor}
+                result = client.status(delta, {})
+                self.assertEqual(result['k2_motor_bus'], {'motors_ready': ready})
+                self.assertNotIn('k2_motor_bus', delta)
+
     def test_native_power_uses_mainline_backlight_abi(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);panel=root/'panel';panel.mkdir()

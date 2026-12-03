@@ -48,13 +48,19 @@ class Unlocked:
 
     def subscription(self, objects):
         native_cfs=any(k in objects for k in ('k2_cfs','hark_cfs_slots'))
-        objects = {k: v for k, v in objects.items() if k not in ('k2_cfs', 'hark_cfs_slots', 'hark_calib', 'hark_chamber', 'gcode_macro _STAGE', 'gcode_macro _RUNOUT_REFILL', 'gcode_macro _LIGHT_IDLE')}
+        motor_readiness = 'k2_motor_bus' in objects
+        objects = {k: v for k, v in objects.items() if k not in ('k2_cfs', 'hark_cfs_slots', 'hark_calib', 'hark_chamber', 'gcode_macro _STAGE', 'gcode_macro _RUNOUT_REFILL', 'gcode_macro _LIGHT_IDLE', 'k2_motor_bus')}
+        if motor_readiness:
+            objects['motor_control'] = ['motor_ready']
         if native_cfs:
             objects.update(box=None,box_api=None)
         return objects
 
     def status(self, delta, previous):
         """Adapt native status to UI presentation fields; never change native data."""
+        if 'motor_control' in delta:
+            motor = delta['motor_control'] or {}
+            delta = dict(delta, k2_motor_bus={'motors_ready': motor.get('motor_ready') is True})
         if 'box' not in delta and 'box_api' not in delta:
             return delta
         box = {} if delta.get('box',{}) is None else dict(previous.get('box') or {}, **delta.get('box',{}))
