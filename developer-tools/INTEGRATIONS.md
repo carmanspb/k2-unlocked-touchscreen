@@ -10,9 +10,9 @@ owns printer command/status differences. Unlocked load/unload uses
 retry with a fresh ID. Bare legacy slot letters and unsupported legacy operations
 are rejected. Renderer labels `1A`–`4D` map explicitly to native indices 0–15;
 they are presentation identifiers, not printer commands. Standard Klipper fan control uses `SET_FAN_SPEED`, not vendor
-`M106 P` channels. Unsupported cutter, belt and legacy calibration workflows
-stay unavailable until a native API is implemented. This is an integration
-migration, not a claim of complete hardware-tested feature parity.
+`M106 P` channels. Belt tension and cutter calibration use the native commands
+when their Klipper configuration is present. Legacy calibration-result and
+power-loss recovery operations are unavailable in the Unlocked profile.
 
 ## Selecting the integration
 
@@ -133,3 +133,17 @@ verification are complete.
   native subscriptions and mainline backlight IO.
 - No live printer operations were run. Native installation and full hardware
   feature parity require distribution integration and hardware validation.
+
+### K2 Unlocked action routing
+
+The ARM build embeds `integration-profiles/unlocked.json` as
+`integration.json`. Firmware assembly installs it with the touchscreen.
+The backend resolves stable action IDs to G-code or Moonraker routes from
+the versioned profile. Keep user-input validation, motion and print guards,
+and native CFS request handling in the backend. Use explicit unsupported
+entries for interfaces that the installed backend cannot provide.
+
+The Unlocked package omits the OpenKlipper adapter. The compatibility
+package is selected explicitly and is built separately. The native CFS
+adapter uses the live status of each unit to remove its offline slots from
+controls and print mapping while retaining the current filament-path state.

@@ -114,7 +114,10 @@ class PackageChecks(unittest.TestCase):
         self.manifest["source_inputs"] = package_check.source_inputs(self.source, profile="unlocked")
         self.manifest["source_fingerprint"] = package_check.fingerprint(self.manifest["source_inputs"])
         for name, content in {
-            "integration.json": json.dumps(self.manifest["integration"]),
+            "integration.json": json.dumps({
+                **self.manifest["integration"], "action_api_version": 1,
+                "actions": {"motion.home": {"gcode": "G28"}},
+            }),
             "backend/service.py": "# native backend",
             "start.sh": "# native launcher",
             "native-screen.cfg.example": "[integration]\nprofile: unlocked\n",

@@ -64,7 +64,7 @@ class ServiceTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         config = Path(self.tmp.name) / "native.cfg"
-        config.write_text("[brand]\nmodel: Test model\n[screen]\n")
+        config.write_text("[brand]\nmodel: Test model\n[screen]\n[integration]\nprofile: openklipper\n")
         self.mr = mock.Mock()
         self.state = status()
         self.config = settings()

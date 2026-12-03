@@ -3,10 +3,15 @@
 
 import model
 
+from .unlocked import Unlocked
+
 
 class OpenKlipper:
     name = 'openklipper'
     native = False
+
+    def __init__(self):
+        self.profile = Unlocked().profile
 
     def gcode(self, mr, command, settings):
         return mr.run_gcode(command)

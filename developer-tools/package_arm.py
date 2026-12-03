@@ -128,7 +128,15 @@ def main():
     version = ((ROOT if args.integration=="unlocked" else integration) / "VERSION").read_text().strip() + "+native." + digest[:12]
     (package / "VERSION").write_text(version + "\n")
     (package/"integration.json").write_text(json.dumps(profile,indent=2)+"\n")
-    shutil.copytree(ROOT/"backend",package/"backend",ignore=shutil.ignore_patterns("__pycache__"))
+    backend_ignored = ["__pycache__"]
+    if args.integration == "unlocked":
+        backend_ignored.append("openklipper.py")
+    shutil.copytree(ROOT/"backend", package/"backend",
+                    ignore=shutil.ignore_patterns(*backend_ignored))
+    if args.integration == "openklipper":
+        default_profile = Path("integration-profiles/unlocked.json")
+        (package / default_profile).parent.mkdir()
+        shutil.copy2(ROOT / default_profile, package / default_profile)
     shutil.copytree(ROOT/"features/cartographer-toggle",package/"features/cartographer-toggle",ignore=shutil.ignore_patterns("__pycache__","tests","screenshots","*.c","*.h","*.md"))
     if bed_screws:
         shutil.copytree(ROOT/"features/bed_screw_adjust",package/"features/bed_screw_adjust",ignore=shutil.ignore_patterns("__pycache__","verification","ui","*.md"))

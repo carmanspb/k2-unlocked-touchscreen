@@ -7,7 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 
-CONFIG_DIR = Path("/mnt/UDISK/.k2-unlocked/printer_data/config")
+CONFIG_DIR = Path("/mnt/UDISK/.k2-unlocked/printer_data/config/printer/klipper")
 SCANNER_COMMENT = "# k2-touchscreen-disabled: "
 SECTION = re.compile(r"^[ \t]*\[([^\]]+)\]")
 SCANNER_SECTION = re.compile(r"(?:mcu cartographer|cartographer(?: .+)?)\Z")

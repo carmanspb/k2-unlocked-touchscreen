@@ -15,7 +15,9 @@ from integrations.unlocked import Unlocked
 class Profiles(unittest.TestCase):
     def test_package_identity_selects_native_and_rejects_mismatched_config(self):
         with tempfile.TemporaryDirectory() as directory:
-            path=Path(directory);(path/'integration.json').write_text(json.dumps({'profile':'unlocked','api_version':1}))
+            path = Path(directory)
+            source = Path(__file__).resolve().parents[1] / "integration-profiles/unlocked.json"
+            (path / "integration.json").write_text(source.read_text())
             config=configparser.ConfigParser()
             self.assertTrue(select(config,path).native)
             config.read_dict({'integration':{'profile':'openklipper'}})
@@ -70,6 +72,82 @@ class Profiles(unittest.TestCase):
                 service.preference({"key": "cfs_startup_read", "value": True}, service.status, {})
             mr.run_gcode.assert_not_called()
 
+    def test_native_chamber_and_exhaust_use_live_objects(self):
+        from integrations.openklipper import OpenKlipper
+        from service import Service
+
+        native = Unlocked()
+        legacy = OpenKlipper()
+        settings = native.settings({
+            "heater_generic chamber_heater": {"min_temp": -30, "max_temp": 80},
+            "temperature_fan_manual_floor chamber_exhaust_fans": {},
+        })
+        objects = {"hark_chamber": None, "fan_generic exhaust_fan": None}
+        self.assertEqual(legacy.subscription(objects), objects)
+        self.assertEqual(native.subscription(objects), {
+            "heater_generic chamber_heater": ["temperature", "target"],
+            "temperature_fan chamber_exhaust_fans": ["manual_speed"],
+        })
+        status = native.status({
+            "heater_generic chamber_heater": {"temperature": 23, "target": 42},
+            "temperature_fan chamber_exhaust_fans": {"manual_speed": .25},
+        }, {})
+        self.assertEqual(status["hark_chamber"]["requested"], 42)
+        self.assertEqual(status["fan_generic exhaust_fan"]["speed"], .25)
+        with tempfile.TemporaryDirectory() as directory:
+            mr = mock.Mock()
+            service = Service(Path(directory) / "screen.cfg", mr)
+            service.integration = native
+            service.fresh = mock.Mock(return_value=(status, settings))
+            service.execute({"action": "temperature", "heater": "chamber", "value": 42})
+            mr.run_gcode.assert_called_with(
+                "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=42")
+            service.execute({"action": "fan", "fan": "exhaust", "value": 25})
+            mr.run_gcode.assert_called_with(
+                "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=0.25")
+            service.integration = legacy
+            service.execute({"action": "fan", "fan": "exhaust", "value": 25})
+            mr.run_gcode.assert_called_with("M106 P1 S64")
+
+    def test_native_jog_and_speed_match_standard_klipper(self):
+        from service import Service
+
+        settings = {"stepper_x": {"position_min": 0, "position_max": 350},
+                    "printer": {"max_velocity": 800}}
+        status = {"toolhead": {"homed_axes": "xy"},
+                  "gcode_move": {"position": [175, 175, 30],
+                                 "gcode_position": [175, 175, 30]},
+                  "print_stats": {"state": "standby"}}
+        with tempfile.TemporaryDirectory() as directory:
+            mr = mock.Mock()
+            service = Service(Path(directory) / "screen.cfg", mr)
+            service.integration = Unlocked()
+            service.fresh = mock.Mock(return_value=(status, settings))
+            service.execute({"action": "jog", "axis": "x", "value": 2})
+            self.assertIn("G1 X177.0000 F3000.0", mr.run_gcode.call_args.args[0])
+            status["toolhead"]["homed_axes"] = ""
+            with self.assertRaisesRegex(ValueError, "Home this axis"):
+                service.execute({"action": "jog", "axis": "x", "value": 2})
+            with self.assertRaisesRegex(ValueError, "No print in progress"):
+                service.execute({"action": "tune", "key": "speed", "value": 95})
+            status["print_stats"]["state"] = "printing"
+            service.execute({"action": "tune", "key": "speed", "value": 95})
+            mr.run_gcode.assert_called_with("M220 S95")
+
+    def test_native_filament_metadata_uses_native_commands_without_motion(self):
+        native = Unlocked()
+        mr = mock.Mock()
+        status = {"box": {"data_ready": True, "materials": {"PLA": {"target_temp": 220}},
+                          "slots": [{"index": 2}, {"index": 4, "external": True}]}}
+        native.save_slot(mr, status, "1C", {"name": "PLA", "type": "PLA"}, "112233", 220.)
+        mr.run_gcode.assert_called_once_with(
+            '_BOX_SLOT_SET SLOT=2 MATERIAL="PLA" COLOR=112233 NAME="PLA"')
+        native.clear_slot(mr, status, "E")
+        mr.run_gcode.assert_called_with("_BOX_SLOT_CLEAR SLOT=4")
+        with self.assertRaisesRegex(ValueError, "known native"):
+            native.clear_slot(mr, status, "2A")
+        self.assertEqual(mr.run_gcode.call_count, 2)
+
     def test_native_cfs_uses_backend_id_and_topology_and_submits_once(self):
         mr=mock.Mock();client=Unlocked()
         def reply(path,body=None):
@@ -107,6 +185,44 @@ class Profiles(unittest.TestCase):
         self.assertEqual(result['hark_cfs_slots']['slots']['1C']['type'],'PLA')
         subscribed=client.subscription({'k2_cfs':None,'hark_cfs_slots':None,'toolhead':['homed_axes']})
         self.assertIn('box_api',subscribed);self.assertNotIn('k2_cfs',subscribed)
+
+    def test_native_status_hides_only_offline_cfs_slots_and_restores_on_reconnect(self):
+        client = Unlocked()
+        present = {
+            "data_ready": True, "loaded_slot": 4,
+            "boxes": [{"slots": [0], "online": True},
+                      {"slots": [4], "online": True}],
+            "slots": [{"index": 0, "present": True}, {"index": 4, "present": True},
+                      {"index": 16, "external": True}],
+        }
+        initial = client.status({"box": present}, {})
+        self.assertEqual(initial["hark_cfs_slots"]["map_targets"], ["1A", "2A", "E"])
+        offline = [{"slots": [0], "online": True}, {"slots": [4], "online": False}]
+        partial = client.status({"box": {"boxes": offline}}, {"box": present})
+        self.assertTrue(partial["k2_cfs"]["online"])
+        self.assertEqual(partial["k2_cfs"]["active_slot"], "2A")
+        self.assertEqual(partial["hark_cfs_slots"]["map_targets"], ["1A", "E"])
+        state = {"box": dict(present, boxes=offline)}
+        mr = mock.Mock()
+        for operation in (lambda: client.clear_slot(mr, state, "2A"),
+                          lambda: client.filament(mr, "load", {"slot": "2A"}, status=state)):
+            with self.assertRaisesRegex(ValueError, "offline"):
+                operation()
+        mr.request.assert_not_called()
+        mr.run_gcode.assert_not_called()
+        restored = client.status({"box": {"boxes": present["boxes"]}}, state)
+        self.assertEqual(restored["hark_cfs_slots"]["map_targets"], ["1A", "2A", "E"])
+
+    def test_action_profile_routes_commands_and_rejects_multiline_parameters(self):
+        profile = Unlocked().profile
+        self.assertEqual(profile.command("motion.home", axes=" X Y"), "G28 X Y")
+        with self.assertRaisesRegex(ValueError, "Multiline"):
+            profile.command("motion.home", axes=" X\nM112")
+        with self.assertRaisesRegex(ValueError, "not configured"):
+            profile.command("calibration.tilt", {})
+        mr = mock.Mock()
+        profile.request(mr, "files.delete", path="file.gcode")
+        mr.request.assert_called_once_with("/server/files/gcodes/file.gcode", method="DELETE")
 
     def test_native_fresh_queries_use_only_native_cfs_objects(self):
         from service import Moonraker
@@ -171,8 +287,10 @@ class Profiles(unittest.TestCase):
         self.assertEqual(legacy.fan('side', 50), 'M106 P2 S127')
         self.assertEqual(native.fan('side', 50), 'SET_FAN_SPEED FAN=auxiliary_fan SPEED=0.5')
         self.assertEqual(legacy.calibration('belt', {'k2_belt_tension': {}}), 'BELT_TENSION CONFIRM=1')
-        with self.assertRaises(ValueError):
-            native.calibration('belt', {'k2_belt_tension': {}})
+        self.assertEqual(native.calibration('belt', {'k2_belt_tension': {}}),
+                         'BELT_TENSION CONFIRM=1')
+        self.assertEqual(native.calibration('cutter', {'motor_control': {}}),
+                         'CALIBRATE_CUT_POS')
         mr = mock.Mock()
         status = {'k2_cfs': {'active_slot': 'A'}}
         legacy.filament(mr, 'unload', {}, status)

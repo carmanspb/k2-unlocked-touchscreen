@@ -82,6 +82,13 @@ def validate(source, package, integration_root=None, expected_profile=None):
             raise ValueError("Package integration identity does not match its manifest")
         if target=="unlocked" and not {"backend/service.py","start.sh","native-screen.cfg.example","integration.json"} <= files.keys():
             raise ValueError("Incomplete Unlocked runtime")
+        if target == "unlocked" and (
+            identity.get("action_api_version") != 1
+            or not isinstance(identity.get("actions"), dict)
+            or not identity["actions"]
+            or "backend/integrations/openklipper.py" in files
+        ):
+            raise ValueError("Unlocked runtime needs a versioned Unlocked action profile")
         if not manifest.get("build_features",{}).get("bed_screw_adjust",False) and (package/"features/bed_screw_adjust").exists():
             raise ValueError("Disabled experimental feature was included in runtime")
     required = {

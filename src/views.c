@@ -962,11 +962,15 @@ static void filament_view(void) {
         int environment_width = boxes == 1 ? 674 : 524;
         lv_obj_set_pos(environment, (environment_width - lv_obj_get_width(environment)) / 2, 334);
     }
-    button_fixed(app.content, "Edit", 44, 398, 110, 68, "edit_slot", false);
     cJSON *selected = slot_record(app.selected_slot);
-    bool can_load = !strcmp(app.selected_slot, "E") || jbool(selected, "loaded", false);
+    bool external = !strcmp(app.selected_slot, "E");
+    const char *active = S("status.k2_cfs.active_slot");
+    bool can_load = external || jbool(selected, "loaded", false);
+    bool can_unload = !*active || slot_record(active);
+    button_fixed(app.content, "Edit", 44, 398, 110, 68, selected || external ? "edit_slot" : NULL,
+                 false);
     button_fixed(app.content, "Load", 166, 398, 190, 68, can_load ? "load" : NULL, false);
-    button_fixed(app.content, "Unload", 368, 398, 190, 68, "unload", false);
+    button_fixed(app.content, "Unload", 368, 398, 190, 68, can_unload ? "unload" : NULL, false);
     if (fitted())
         button_fixed(app.content, "icon:sliders-horizontal", 570, 398, 64, 68, "route:refill",
                      false);
@@ -974,6 +978,11 @@ static void filament_view(void) {
 static void edit_view(void) {
     if (ui_unavailable("Filament editing", "editing filament"))
         return;
+    if (strcmp(app.selected_slot, "E") && !slot_record(app.selected_slot)) {
+        center_message("CFS slot unavailable", "Reconnect the CFS before editing this slot.",
+                       "Back to filament", "route:filament");
+        return;
+    }
     if (!app.draft)
         app.draft = cJSON_Duplicate(slot_record(app.selected_slot), true);
     if (!app.draft)
@@ -1114,7 +1123,11 @@ static void calibration_view(void) {
                           "settings.bed_mesh",
                           "settings.resonance_tester",
                           "settings.k2_belt_tension",
+#ifdef SCREEN_UNLOCKED
+                          "settings.motor_control",
+#else
                           "settings.k2_cfs",
+#endif
                           NULL};
     int visible = 0;
     for (int i = 0; i < 7; i++) {

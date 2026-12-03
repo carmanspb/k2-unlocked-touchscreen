@@ -184,7 +184,10 @@ def request_json(mr, path):
 
 
 def list_recordings(mr):
-    rows = request_json(mr, "/server/files/list?root=timelapse")
+    if getattr(mr, "integration", None) and hasattr(type(mr), "files"):
+        rows = mr.files("timelapse")
+    else:
+        rows = request_json(mr, "/server/files/list?root=timelapse")
     return sorted(
         (row for row in rows if row.get("path", "").lower().endswith((".mp4", ".mkv"))),
         key=lambda row: -row.get("modified", 0),
