@@ -9,9 +9,7 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
-#ifdef SCREEN_UNLOCKED
 #include <unistd.h>
-#endif
 enum { HOME_MAIN = 470, HOME_SIDE_X = 488, HOME_SIDE_W = 190 };
 static bool calibrate_before;
 /* LVGL invalidates and reallocates even when the displayed text is unchanged. */
@@ -1123,11 +1121,7 @@ static void calibration_view(void) {
                           "settings.bed_mesh",
                           "settings.resonance_tester",
                           "settings.k2_belt_tension",
-#ifdef SCREEN_UNLOCKED
                           "settings.motor_control",
-#else
-                          "settings.k2_cfs",
-#endif
                           NULL};
     int visible = 0;
     for (int i = 0; i < 7; i++) {
@@ -1503,16 +1497,13 @@ static void display_view(void) {
     }
 }
 static void timers_view(void) {
-    int light[] = {0, 300, 600, 1800}, idle[] = {900, 1800, 3600, 86400};
+    int idle[] = {900, 1800, 3600, 86400};
     int sleep[] = {120, 300, 600, 0};
     const char *sl[] = {"2 min", "5 min", "10 min", "Never"};
-    const char *ll[] = {"Never", "5 min", "10 min", "30 min"},
-               *il[] = {"15 min", "30 min", "1 hour", "24 hours"};
+    const char *il[] = {"15 min", "30 min", "1 hour", "24 hours"};
     choices(78, "Screen off", "sleep_after", sleep, sl, 4,
             (int)jnum(app.data, "prefs.sleep_after", 600));
-    choices(198, "Light off", "light_off", light, ll, 4,
-            (int)jnum(app.data, "prefs.light_off", 300));
-    choices(318, "Idle shutdown", "idle", idle, il, 4, (int)jnum(app.data, "prefs.idle", 1800));
+    choices(198, "Idle shutdown", "idle", idle, il, 4, (int)jnum(app.data, "prefs.idle", 1800));
 }
 
 static lv_obj_t *toggle_card(int y, int height, const char *title, const char *detail, bool enabled,
@@ -1574,13 +1565,11 @@ static void hardware_view(void) {
     const char *error = hardware_switch_error();
     if (*error)
         text(app.content, error, 16, y, 642, &font_ui_17, true);
-#ifdef SCREEN_UNLOCKED
     if (!*error && !strcmp(S("boot_confirmation.state"), "confirmed") &&
         y - SETTINGS_CARD_GAP <= 420) {
         button_fixed(app.content, "Review self-check", 0, 420, 330, 52, "setup_resume", false);
         return;
     }
-#endif
     if (y == top)
         text(app.content, "No supported hardware options are available.", 16, y, 642, &font_ui_20,
              true);
@@ -1594,7 +1583,6 @@ static void cfs_preference_switch(int y, const char *key, const char *label, boo
     free(action);
 }
 
-#ifdef SCREEN_UNLOCKED
 static const char *const setup_devices[] = {"dxc2", "micro_swiss", "cartographer"};
 static const char *const setup_labels[] = {"DXC2 extruder", "Micro Swiss FlowTech", "Cartographer"};
 static const char *const setup_actions[] = {"setup_dxc2", "setup_micro_swiss",
@@ -1780,7 +1768,6 @@ void boot_setup_render(void) {
     button_fixed(app.content, "Confirm and start", 410, 378, 322, 67,
                  app.fixture ? "setup_confirm" : NULL, true);
 }
-#endif
 
 static void refill_view(void) {
     if (ui_unavailable("CFS preferences", "changing CFS preferences"))
@@ -1790,7 +1777,6 @@ static void refill_view(void) {
         return;
     }
     int y = 90;
-#ifdef SCREEN_UNLOCKED
     const char *keys[] = {"cfs_auto_refill", "cfs_insertion_read", "cfs_startup_read"};
     const char *labels[] = {"Auto refill", "Read RFID on insertion", "Read RFID at startup"};
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
@@ -1801,16 +1787,7 @@ static void refill_view(void) {
             y += SETTINGS_ROW_PITCH;
         }
     }
-#else
-    cfs_preference_switch(y, "cfs_auto_refill", "Auto refill",
-                          jbool(app.data, "prefs.cfs_auto_refill", true));
-    y += SETTINGS_ROW_PITCH;
-#endif
     row(app.content, y, "Auto refill sequence", "›", "", "route:refill_sequence");
-#ifndef SCREEN_UNLOCKED
-    centered(text(app.content, "Filament details are requested after a spool is inserted.", 20, 314,
-                  634, &font_ui_18, true));
-#endif
 }
 static void refill_sequence(void) {
     lv_obj_t *list = scroll_area(88, 462);
@@ -1997,7 +1974,6 @@ static void usb_view(void) {
     row(app.content, 90 + SETTINGS_ROW_PITCH, "Available space", S("platform.usb_free"), "", NULL);
     footer("Eject USB", "{\"action\":\"usb_eject\"}", "Format USB…", "usb_format");
 }
-#ifdef SCREEN_UNLOCKED
 static const char *const software_title = "Software";
 
 static char software_notified[129], software_release[129];
@@ -2310,18 +2286,6 @@ static void software_overlay(void) {
         software_send("update_details", release);
     }
 }
-
-#else
-static const char *const software_title = "Software version";
-
-static void software_view(void) {
-    row(app.content, 90, "OpenKlipper",
-        *S("platform.version") ? S("platform.version") : "Installed custom fork", "", NULL);
-    row(app.content, 90 + SETTINGS_ROW_PITCH, "Touchscreen", "Native LVGL", "", NULL);
-    row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, "Build",
-        *S("platform.screen_version") ? S("platform.screen_version") : "Development", "", NULL);
-}
-#endif
 
 static void system_view(void) {
     ui_tabs(true, "system");
@@ -2653,10 +2617,8 @@ void views_render(void) {
         title = "Machine information";
     else if (!strcmp(p, "software"))
         title = software_title;
-#ifdef SCREEN_UNLOCKED
     else if (!strcmp(p, "update"))
         title = "Update";
-#endif
     else if (!strcmp(p, "timezone"))
         title = "Time zone";
     else if (!strcmp(p, "restart"))
@@ -2758,10 +2720,8 @@ void views_render(void) {
         row(app.content, 90 + SETTINGS_ROW_PITCH, "Firmware restart", "›", "", "restart:firmware");
     } else if (!strcmp(p, "software")) {
         software_view();
-#ifdef SCREEN_UNLOCKED
     } else if (!strcmp(p, "update")) {
         update_view();
-#endif
     } else if (!strcmp(p, "language")) {
         row(app.content, 90, "Language", "English", "", NULL);
     } else if (!strcmp(p, "help")) {
@@ -2981,10 +2941,6 @@ bool views_control_key(const char *action, char *key, size_t size) {
         snprintf(key, size, "%s", a);
         return true;
     }
-    if (!strncmp(a, "plr:", 4)) {
-        snprintf(key, size, "plr");
-        return true;
-    }
     if (!strcmp(a, "key_done") && !strcmp(app.keyboard_kind, "wifi")) {
         snprintf(key, size, "wifi_join");
         return true;
@@ -3063,7 +3019,6 @@ bool views_control_key(const char *action, char *key, size_t size) {
     return false;
 }
 void views_action(const char *a) {
-#ifdef SCREEN_UNLOCKED
     if (!strcmp(a, "setup_resume") && !strcmp(S("boot_confirmation.state"), "confirmed") &&
         !app.printing && !app.paused) {
         dismissed_setup[0] = 0;
@@ -3072,7 +3027,6 @@ void views_action(const char *a) {
     }
     if (software_action(a))
         return;
-#endif
     if (cartographer_action(a))
         return;
     if (mesh_action(a))
@@ -3511,10 +3465,6 @@ void views_action(const char *a) {
     } else if (!strcmp(a, "error_ack")) {
         snprintf(app.last_fault, sizeof(app.last_fault), "%s", S("error"));
         close_modal();
-    } else if (!strncmp(a, "plr:", 4)) {
-        cJSON *r = request("plr");
-        cJSON_AddBoolToObject(r, "resume", !strcmp(a + 4, "resume"));
-        confirmed("Only resume if the part is attached and the bed is clear.", r);
     }
 }
 /* Long fault text remains available in place, without a duplicate Details page. */
@@ -3574,14 +3524,5 @@ void views_overlay(void) {
         button(app.body, "OK", 160, 282, 240, 60, "error_ack", true);
         return;
     }
-    if (!app.overlay && !cJSON_IsObject(J("operation")) && B("status.hark_plr.available")) {
-        modal_frame("Interrupted print", 120, 60, 560, 360, true);
-        modal_message(
-            "An interrupted print can be recovered. Check the bed and part before continuing.");
-        button(app.body, "Discard", 24, 282, 230, 56, "plr:discard", false);
-        button(app.body, "Resume", 306, 282, 230, 56, "plr:resume", true);
-    }
-#ifdef SCREEN_UNLOCKED
     software_overlay();
-#endif
 }

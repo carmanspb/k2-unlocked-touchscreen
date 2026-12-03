@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[4]
-BINARY = Path(os.environ.get("SCREEN_BINARY", ROOT / "out/host/openklipper-screen"))
+BINARY = Path(os.environ.get("SCREEN_BINARY", ROOT / "out/host/k2-unlocked-screen"))
 
 def enabled_binary():
     features=BINARY.parent/'screen-features.json'

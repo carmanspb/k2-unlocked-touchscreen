@@ -18,7 +18,7 @@ from service import Service
 
 
 def snapshot(printing=False):
-    with tempfile.TemporaryDirectory(prefix="openklipper-demo-") as directory:
+    with tempfile.TemporaryDirectory(prefix="k2-unlocked-demo-") as directory:
         config = Path(directory) / "screen.cfg"
         config.write_text("[brand]\nmodel: Demo 3D printer\n[screen]\n")
         service = Service(config)

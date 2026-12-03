@@ -88,7 +88,7 @@ class PreviewCaseTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    (ROOT / "out/host/openklipper-screen").exists(), "Build the host target first"
+    (ROOT / "out/host/k2-unlocked-screen").exists(), "Build the host target first"
 )
 class PreviewLauncherTests(unittest.TestCase):
     def test_every_bundled_case_launches_headlessly_from_another_directory(self):

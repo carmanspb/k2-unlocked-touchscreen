@@ -19,15 +19,15 @@ class Profiles(unittest.TestCase):
             source = Path(__file__).resolve().parents[1] / "integration-profiles/unlocked.json"
             (path / "integration.json").write_text(source.read_text())
             config=configparser.ConfigParser()
-            self.assertTrue(select(config,path).native)
-            config.read_dict({'integration':{'profile':'openklipper'}})
+            self.assertIsInstance(select(config, path), Unlocked)
+            config.read_dict({'integration':{'profile':'unknown'}})
             with self.assertRaisesRegex(ValueError,'do not match'):select(config,path)
             (path/'integration.json').write_text(json.dumps({'profile':'unlocked','api_version':2}))
             with self.assertRaises(ValueError):select(config,path)
 
-    def test_native_commands_do_not_accept_openklipper_macros(self):
+    def test_unmapped_commands_are_rejected(self):
         mr=mock.Mock();client=Unlocked()
-        for command in ('CFS_LOAD_SLOT SLOT=A CONFIRM=1','NOZZLE_CLEAR','CALIB_SET KIND=mesh','G28\nCFS_UNLOAD_ACTIVE CONFIRM=1'):
+        for command in ('UNKNOWN_MACRO', 'G28\nUNKNOWN_MACRO'):
             with self.assertRaises(ValueError):client.gcode(mr,command,{})
         mr.run_gcode.assert_not_called()
         client.gcode(mr,'G28\nBED_MESH_CALIBRATE',{})
@@ -73,17 +73,14 @@ class Profiles(unittest.TestCase):
             mr.run_gcode.assert_not_called()
 
     def test_native_chamber_and_exhaust_use_live_objects(self):
-        from integrations.openklipper import OpenKlipper
         from service import Service
 
         native = Unlocked()
-        legacy = OpenKlipper()
         settings = native.settings({
             "heater_generic chamber_heater": {"min_temp": -30, "max_temp": 80},
             "temperature_fan_manual_floor chamber_exhaust_fans": {},
         })
         objects = {"hark_chamber": None, "fan_generic exhaust_fan": None}
-        self.assertEqual(legacy.subscription(objects), objects)
         self.assertEqual(native.subscription(objects), {
             "heater_generic chamber_heater": ["temperature", "target"],
             "temperature_fan chamber_exhaust_fans": ["manual_speed"],
@@ -105,9 +102,6 @@ class Profiles(unittest.TestCase):
             service.execute({"action": "fan", "fan": "exhaust", "value": 25})
             mr.run_gcode.assert_called_with(
                 "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=0.25")
-            service.integration = legacy
-            service.execute({"action": "fan", "fan": "exhaust", "value": 25})
-            mr.run_gcode.assert_called_with("M106 P1 S64")
 
     def test_native_jog_and_speed_match_standard_klipper(self):
         from service import Service
@@ -233,7 +227,6 @@ class Profiles(unittest.TestCase):
         self.assertIn('box_api',path);self.assertNotIn('k2_cfs',path);self.assertNotIn('hark_cfs_slots',path)
 
     def test_native_motor_readiness_uses_motor_control(self):
-        from integrations.openklipper import OpenKlipper
 
         client = Unlocked()
         request = {'k2_motor_bus': None, 'webhooks': None}
@@ -241,10 +234,6 @@ class Profiles(unittest.TestCase):
             client.subscription(request),
             {'motor_control': ['motor_ready'], 'webhooks': None},
         )
-        legacy = OpenKlipper()
-        self.assertEqual(legacy.subscription(request), request)
-        legacy_status = {'k2_motor_bus': {'motors_ready': True}}
-        self.assertEqual(legacy.status(legacy_status, {}), legacy_status)
         for motor, ready in (({'motor_ready': True}, True), ({'motor_ready': False}, False), ({}, False)):
             with self.subTest(motor=motor):
                 delta = {'motor_control': motor}
@@ -280,36 +269,7 @@ class Profiles(unittest.TestCase):
         service.merge_status({'box_api': {'session_id': 'wrong-epoch'}}, epoch=service.status_epoch + 1)
         self.assertEqual(service.integration.api_status['session_id'], 'current')
 
-    def test_profile_switch_routes_same_actions_to_distinct_commands(self):
-        from integrations.openklipper import OpenKlipper
-        legacy = OpenKlipper()
-        native = Unlocked()
-        self.assertEqual(legacy.fan('side', 50), 'M106 P2 S127')
-        self.assertEqual(native.fan('side', 50), 'SET_FAN_SPEED FAN=auxiliary_fan SPEED=0.5')
-        self.assertEqual(legacy.calibration('belt', {'k2_belt_tension': {}}), 'BELT_TENSION CONFIRM=1')
-        self.assertEqual(native.calibration('belt', {'k2_belt_tension': {}}),
-                         'BELT_TENSION CONFIRM=1')
-        self.assertEqual(native.calibration('cutter', {'motor_control': {}}),
-                         'CALIBRATE_CUT_POS')
-        mr = mock.Mock()
-        status = {'k2_cfs': {'active_slot': 'A'}}
-        legacy.filament(mr, 'unload', {}, status)
-        mr.run_gcode.assert_called_once_with('CFS_UNLOAD_ACTIVE CONFIRM=1')
-        for name in ('unlocked', 'openklipper'):
-            config = configparser.ConfigParser()
-            config.read_dict({'integration': {'profile': name}})
-            with tempfile.TemporaryDirectory() as directory:
-                self.assertEqual(select(config, Path(directory)).name, name)
 
-    def test_legacy_filament_guards_still_prevent_unsafe_loading(self):
-        from integrations.openklipper import OpenKlipper
-        mr = mock.Mock()
-        legacy = OpenKlipper()
-        with self.assertRaisesRegex(RuntimeError, 'Retract CFS'):
-            legacy.filament(mr, 'load', {'slot': 'E'}, {'k2_cfs': {'active_slot': 'A'}})
-        with self.assertRaisesRegex(ValueError, 'CFS slot unavailable'):
-            legacy.filament(mr, 'load', {'slot': 'A'}, {})
-        mr.run_gcode.assert_not_called()
 
     def test_native_slots_preserve_four_units_and_reverse_map_requests(self):
         client = Unlocked()
@@ -344,18 +304,6 @@ class Profiles(unittest.TestCase):
         mr.request.assert_called_once_with('/printer/print/start', {'filename': 'part.gcode'})
         mr.run_gcode.assert_not_called()
 
-    def test_native_service_does_not_poll_legacy_cfs_objects(self):
-        from test_service import ServiceTests
-        fixture = ServiceTests()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
-        service = fixture.s
-        service.integration = Unlocked()
-        service.visible_page = 'filament'
-        service.cfs_initializing = True
-        self.assertFalse(service.cfs_refresh_due(100))
-        service.refresh_cfs()
-        service.mr.request.assert_not_called()
 
     def test_service_native_print_does_not_require_legacy_map_tools(self):
         from test_service import ServiceTests
@@ -424,23 +372,6 @@ class Profiles(unittest.TestCase):
         commands = fixture.mr.run_gcode.call_args.args[0]
         self.assertIn('SET_STEPPER_ENABLE STEPPER=stepper_x ENABLE=1', commands)
 
-    def test_native_saved_rfid_preferences_never_invoke_legacy_policy_commands(self):
-        from test_service import ServiceTests
-        fixture = ServiceTests()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
-        service = fixture.s
-        service.integration = Unlocked()
-        service.prefs.update(cfs_startup_read=True, cfs_insertion_read=True)
-        service.status.update(service.integration.status({'box': {
-            'boxes': [{}], 'data_ready': True, 'slots': [],
-        }}, {}))
-        with mock.patch('storage.time.monotonic', return_value=0):
-            service.read_policy.update(service, service.mr, service.status)
-        with mock.patch('storage.time.monotonic', return_value=4):
-            service.read_policy.update(service, service.mr, service.status)
-        service.mr.run_gcode.assert_not_called()
-        service.mr.query.assert_not_called()
 
     def test_native_idle_timeout_preference_is_sent_and_saved(self):
         from test_service import ServiceTests

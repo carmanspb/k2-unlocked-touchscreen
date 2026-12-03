@@ -22,7 +22,7 @@ spec.loader.exec_module(package_check)
 
 class ShippedBuildPrivacy(unittest.TestCase):
     def test_arm_runtime_does_not_embed_personal_build_paths(self):
-        binary = (ROOT / "precompiled/armv7/openklipper-screen").read_bytes()
+        binary = (ROOT / "precompiled/armv7/k2-unlocked-screen").read_bytes()
         self.assertNotRegex(binary, rb"/(?:home|Users|root)/")
         self.assertNotIn(str(ROOT).encode(), binary)
 
@@ -48,10 +48,13 @@ class PackageChecks(unittest.TestCase):
             destination = self.source / path
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_text("source input\n")
-        (self.project / "VERSION").write_text("1.0\n")
-        (self.project / "install.sh").write_text("installer\n")
+        (self.source / "VERSION").write_text("1.0\n")
         files = (
-            "openklipper-screen",
+            "k2-unlocked-screen",
+            "integration.json",
+            "backend/service.py",
+            "native-screen.cfg.example",
+            "start.sh",
             "VERSION",
             "assets/nav-house-56.png",
             "assets/printer-with-cfs-base.png",
@@ -72,13 +75,15 @@ class PackageChecks(unittest.TestCase):
             "source_inputs": package_check.source_inputs(self.source),
             "files": {},
         }
+        self.manifest["integration"] = {"profile": "unlocked", "api_version": 1}
+        self.manifest["build_features"] = {"bed_screw_adjust": False}
         self.manifest["source_fingerprint"] = package_check.fingerprint(
             self.manifest["source_inputs"]
         )
         for name in files:
             destination = self.package / name
             destination.parent.mkdir(parents=True, exist_ok=True)
-            if name == "openklipper-screen":
+            if name == "k2-unlocked-screen":
                 data = bytearray(20)
                 data[:6] = b"\x7fELF\x01\x01"
                 struct.pack_into("<H", data, 18, 40)
@@ -89,29 +94,28 @@ class PackageChecks(unittest.TestCase):
             self.manifest["files"][name] = hashlib.sha256(
                 destination.read_bytes()
             ).hexdigest()
+        profile = self.package / "integration.json"
+        profile.write_text(json.dumps({
+            **self.manifest["integration"], "action_api_version": 1,
+            "actions": {"motion.home": {"gcode": "G28"}},
+        }))
+        self.manifest["files"]["integration.json"] = hashlib.sha256(profile.read_bytes()).hexdigest()
         self.write_manifest()
 
     def write_manifest(self):
         (self.package / "manifest.json").write_text(json.dumps(self.manifest))
 
-    def test_component_inputs_do_not_need_an_openklipper_installer(self):
+    def test_component_inputs_are_self_contained(self):
         (self.source/'VERSION').write_text('0.1.0-dev')
-        values=package_check.source_inputs(self.source,profile='unlocked')
+        values=package_check.source_inputs(self.source)
         self.assertIn('touchscreen/VERSION',values)
         self.assertNotIn('install.sh',values)
 
-    def test_integration_target_cannot_be_interchanged(self):
-        with self.assertRaisesRegex(ValueError,'Wrong integration target'):
-            package_check.validate(self.source,self.package,expected_profile='unlocked')
-        self.manifest['integration']={'profile':'unknown','api_version':1}
-        self.write_manifest()
-        with self.assertRaisesRegex(ValueError,'Wrong integration target'):
-            package_check.validate(self.source,self.package)
 
     def native_package(self):
         (self.source / "VERSION").write_text("0.1.0-dev")
         self.manifest["integration"] = {"profile": "unlocked", "api_version": 1}
-        self.manifest["source_inputs"] = package_check.source_inputs(self.source, profile="unlocked")
+        self.manifest["source_inputs"] = package_check.source_inputs(self.source)
         self.manifest["source_fingerprint"] = package_check.fingerprint(self.manifest["source_inputs"])
         for name, content in {
             "integration.json": json.dumps({
@@ -130,13 +134,11 @@ class PackageChecks(unittest.TestCase):
 
     def test_native_runtime_validates_without_installer_context(self):
         self.native_package()
-        (self.project / "install.sh").unlink()
-        (self.project / "VERSION").unlink()
-        package_check.validate(self.source, self.package, expected_profile="unlocked")
+        package_check.validate(self.source, self.package)
 
     def test_native_identity_and_contract_mismatch_are_rejected(self):
         self.native_package()
-        (self.package / "integration.json").write_text(json.dumps({"profile": "openklipper", "api_version": 1}))
+        (self.package / "integration.json").write_text(json.dumps({"profile": "unknown", "api_version": 1}))
         with self.assertRaisesRegex(ValueError, "identity"):
             package_check.validate(self.source, self.package)
         self.manifest["integration"]["api_version"] = 2
@@ -159,8 +161,8 @@ class PackageChecks(unittest.TestCase):
         standalone = self.project / "standalone"
         import shutil
         shutil.copytree(self.source, standalone)
-        self.assertEqual(package_check.source_inputs(standalone, self.project), self.manifest["source_inputs"])
-        package_check.validate(standalone, standalone / "precompiled/armv7", self.project)
+        self.assertEqual(package_check.source_inputs(standalone), self.manifest["source_inputs"])
+        package_check.validate(standalone, standalone / "precompiled/armv7")
 
     def test_source_change_requires_package_update(self):
         (self.source / "src/main.c").write_text("changed runtime")
@@ -183,51 +185,15 @@ class PackageChecks(unittest.TestCase):
             package_check.validate(self.source, self.package)
 
     def test_non_arm_and_non_executable_runtime_fail(self):
-        binary = self.package / "openklipper-screen"
+        binary = self.package / "k2-unlocked-screen"
         binary.chmod(0o644)
         with self.assertRaisesRegex(ValueError, "executable"):
             package_check.validate(self.source, self.package)
         binary.chmod(0o755)
         binary.write_bytes(b"wrong architecture")
-        self.manifest["files"]["openklipper-screen"] = hashlib.sha256(
+        self.manifest["files"]["k2-unlocked-screen"] = hashlib.sha256(
             binary.read_bytes()
         ).hexdigest()
         self.write_manifest()
         with self.assertRaisesRegex(ValueError, "ARM"):
             package_check.validate(self.source, self.package)
-
-
-class ReleaseSelection(unittest.TestCase):
-    def setUp(self):
-        script = (Path(os.environ.get("OPENKLIPPER_INTEGRATION_ROOT", ROOT.parent)) / "install.sh").read_text()
-        self.code = script.split("<<'PY_RELEASE'\n", 1)[1].split("\nPY_RELEASE", 1)[0]
-
-    def select(self, releases=None, error=None):
-        output = io.StringIO()
-        response = mock.MagicMock()
-        response.read.return_value = json.dumps(releases).encode()
-        with (
-            mock.patch("sys.argv", ["release_selector", "owner/repo"]),
-            mock.patch(
-                "urllib.request.urlopen", return_value=response, side_effect=error
-            ),
-            contextlib.redirect_stdout(output),
-            contextlib.redirect_stderr(io.StringIO()),
-        ):
-            exec(compile(self.code, "installer-release-selector", "exec"), {})
-        return output.getvalue().strip()
-
-    def test_published_alpha_release_selected_and_drafts_ignored(self):
-        selected = self.select(
-            [
-                {"draft": True, "tag_name": "draft"},
-                {"draft": False, "prerelease": True, "tag_name": "v1.2.3-alpha.1"},
-            ]
-        )
-        self.assertEqual(selected, "v1.2.3-alpha.1")
-
-    def test_network_failure_and_empty_releases_never_fall_back_to_main(self):
-        for options in ({"releases": []}, {"error": OSError("network unavailable")}):
-            with self.assertRaises(SystemExit) as result:
-                self.select(**options)
-            self.assertEqual(result.exception.code, 1)

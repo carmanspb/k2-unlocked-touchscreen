@@ -19,23 +19,6 @@ class DisplayTelemetry(unittest.TestCase):
         else:
             self.s.stream_message({'method': 'notify_status_update', 'params': [status, when]})
 
-    def test_printing_home_ignores_motion_and_unused_counters_without_waking_screen(self):
-        self.s.status['print_stats'] = {'state': 'printing', 'filename': 'test.gcode', 'print_duration': 10}
-        self.s.stream_connected = True
-        self.s.merge_status({}, 99)
-        revision = self.s.state_revision
-        self.message({'toolhead': {'position': [1, 2, 3]},
-                      'gcode_move': {'position': [1, 2, 3], 'gcode_position': [1, 2, 3]},
-                      'motion_report': {'live_position': [1, 2, 3]},
-                      'print_stats': {'filament_used': 15, 'total_duration': 20},
-                      'virtual_sdcard': {'file_position': 100}})
-        self.assertEqual(self.s.state_revision, revision)
-        self.assertEqual(self.s.status['print_stats']['print_duration'], 10)
-        self.message({'print_stats': {'print_duration': 11, 'info': {'current_layer': 4}},
-                      'extruder': {'temperature': 220}, 'k2_cfs': {'running_out': True}}, 101)
-        self.assertGreater(self.s.state_revision, revision)
-        self.assertEqual(self.s.status['print_stats']['info']['current_layer'], 4)
-        self.assertTrue(self.s.status['k2_cfs']['running_out'])
 
     def test_move_waits_for_new_baseline_then_uses_fresh_offset_and_coordinates(self):
         self.s.submit({'action': 'view', 'page': 'move'})
@@ -85,7 +68,7 @@ class DisplayTelemetry(unittest.TestCase):
         for page in ('home', 'move', 'tune', 'heat', 'files', 'fans'):
             self.s.visible_page = page
             objects = self.s.subscription_objects()
-            self.assertIsNone(objects['k2_cfs'])
+            self.assertIsNone(objects['box'])
             self.assertIn('state', objects['webhooks'])
             self.assertIn('temperature', objects['extruder'])
         self.message({'webhooks': {'state': 'shutdown', 'state_message': 'heater fault'}})

@@ -17,7 +17,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  INTEGRATION_REF: a382595d8f6f4c9f88220ba50354767fae9f2fac
 
 jobs:
   metadata:
@@ -86,13 +85,6 @@ jobs:
         run: |
           python3 automation/developer-tools/ci_prepare_package.py prepare \
             --repo component --head "$PR_HEAD" --base "$BASE_SHA"
-      - name: Check out pinned installer context
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: carmanspb/K2-OpenKlipper
-          ref: ${{ env.INTEGRATION_REF }}
-          path: integration
-          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
@@ -126,7 +118,6 @@ jobs:
       - name: Run regression and feature tests
         working-directory: component
         run: |
-          ln -s integration/install.sh ../install.sh
           python -m unittest discover -s tests -v
           cmake -S build -B out/host -DCMAKE_BUILD_TYPE=Release -DSCREEN_BED_SCREW_ADJUST=ON -DBED_SCREW_PREVIEW=ON
           cmake --build out/host --parallel 4
@@ -139,15 +130,15 @@ jobs:
         working-directory: component
         run: |
           if ! python installation/validate_package.py --source . \
-              --package precompiled/armv7 --integration unlocked; then
+              --package precompiled/armv7; then
             python3 ../automation/developer-tools/ci_dependencies.py arm
             cmake -S build -B out/arm -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_TOOLCHAIN_FILE="$PWD/build/arm-linux.cmake" -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
             cmake --build out/arm --parallel 4
-            python developer-tools/package_arm.py --build out/arm --integration unlocked
+            python developer-tools/package_arm.py --build out/arm
           fi
           python installation/validate_package.py --source . \
-            --package precompiled/armv7 --integration unlocked
+            --package precompiled/armv7
           git diff --exit-code -- . ':!precompiled/armv7'
           if git diff --quiet -- precompiled/armv7; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
@@ -198,13 +189,6 @@ jobs:
           actual=$(python3 automation/developer-tools/ci_prepare_package.py prepare \
             --repo component --head "$PR_HEAD" --base "$BASE_SHA")
           test "$actual" = "$TESTED_SOURCE"
-      - name: Check out matching installer context
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          repository: carmanspb/K2-OpenKlipper
-          ref: ${{ env.INTEGRATION_REF }}
-          path: integration
-          persist-credentials: false
       - name: Download package data
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -214,7 +198,7 @@ jobs:
         id: install
         run: |
           python3 automation/developer-tools/ci_prepare_package.py install \
-            --repo component --package package-artifact --integration-root integration
+            --repo component --package package-artifact
       - name: Push only if main and the PR have not moved
         id: push
         env:

@@ -64,7 +64,7 @@ def idle(binary, fixture, seconds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline', type=Path, required=True)
-    parser.add_argument('--candidate', type=Path, default=ROOT/'out/host/openklipper-screen')
+    parser.add_argument('--candidate', type=Path, default=ROOT/'out/host/k2-unlocked-screen')
     parser.add_argument('--trials', type=int, default=7)
     parser.add_argument('--steps', type=int, default=400)
     parser.add_argument('--idle-seconds', type=float, default=10)

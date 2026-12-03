@@ -148,11 +148,9 @@ void printer_spools_refresh(void);
 lv_color_t printer_spool_colour(cJSON *slot);
 void view_home(void);
 void views_overlay(void);
-#ifdef SCREEN_UNLOCKED
 bool boot_setup_active(void);
 void boot_setup_action(const char *);
 void boot_setup_render(void);
-#endif
 void views_refresh(void);
 const char *slot_label(const char *);
 cJSON *slot_record(const char *);

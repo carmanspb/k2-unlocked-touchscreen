@@ -25,7 +25,7 @@ def settings():
             'stepper_y':{'position_min':0,'position_max':380},'stepper_z':{'position_max':360},
             'heater_bed':{'max_temp':120},'extruder':{'max_temp':300},
             'bed_mesh':{'mesh_min':[15,15],'mesh_max':[335,335],'horizontal_move_z':10,'probe_count':[5,5]},
-            'prtouch_mainline':{},'gcode_macro NOZZLE_CLEAR':{},
+            'prtouch_mainline':{},'gcode_macro NOZZLE_CLEAN':{},
             'cartographer':{'register_as_probe':False,'x_offset':0,'y_offset':-17.95},
             'cartographer scan':{'mesh_height':3},'gcode_macro _CARTOGRAPHER_NOZZLE_PREPARE_SCAN':{}}
 
@@ -193,38 +193,16 @@ class WizardTests(unittest.TestCase):
         self.printer.status['k2_cfs']={'fitted':False}
         thread=self.start();state=self.wait(15);thread.join(2)
         self.assertIn('Unload the rear spool',state['message'])
-        self.assertNotIn('NOZZLE_CLEAR',self.printer.commands)
+        self.assertNotIn('NOZZLE_CLEAN',self.printer.commands)
         self.assertEqual(self.printer.status['extruder']['target'],0)
 
-    def test_loaded_cfs_slot_is_unloaded_and_verified_before_cleaning(self):
-        self.printer.settings['gcode_macro cfs_unload_active']={}
-        self.printer.status['filament_switch_sensor filament_sensor']={'filament_detected':True}
-        self.printer.status['k2_cfs']={'fitted':True,'active_slot':'A'}
-        original=self.printer.run_gcode
-        def unload(script,**kwargs):
-            result=original(script,**kwargs)
-            if script=='CFS_UNLOAD_ACTIVE CONFIRM=1':
-                self.printer.status['k2_cfs']['active_slot']=None
-                self.printer.status['filament_switch_sensor filament_sensor']['filament_detected']=False
-            return result
-        self.printer.run_gcode=unload
-        thread=self.start();self.wait(4)
-        self.assertLess(self.printer.commands.index('CFS_UNLOAD_ACTIVE CONFIRM=1'),self.printer.commands.index('NOZZLE_CLEAR'))
-        self.send('cancel');thread.join(2)
 
-    def test_cfs_unload_must_clear_sensor_before_cleaning(self):
-        self.printer.settings['gcode_macro cfs_unload_active']={}
-        self.printer.status['filament_switch_sensor filament_sensor']={'filament_detected':True}
-        self.printer.status['k2_cfs']={'fitted':True,'active_slot':'A'}
-        thread=self.start();state=self.wait(15);thread.join(2)
-        self.assertIn('still detected after unloading',state['message'])
-        self.assertNotIn('NOZZLE_CLEAR',self.printer.commands)
 
     def test_missing_filament_sensor_does_not_assume_empty_toolhead(self):
         del self.printer.status['filament_switch_sensor filament_sensor']
         thread=self.start();state=self.wait(15);thread.join(2)
         self.assertIn('sensor state is unavailable',state['message'])
-        self.assertNotIn('NOZZLE_CLEAR',self.printer.commands)
+        self.assertNotIn('NOZZLE_CLEAN',self.printer.commands)
 
     def test_heating_lowers_to_fifty_then_probing_returns_to_clearance(self):
         seen=[]
@@ -272,7 +250,7 @@ class WizardTests(unittest.TestCase):
                 thread=self.start(cart=cart);self.wait(4)
                 commands=self.printer.commands
                 self.assertEqual(self.printer.status['toolhead']['homed_axes'],'xyz')
-                self.assertLess(next(i for i,c in enumerate(commands) if 'G28' in c),commands.index('NOZZLE_CLEAR'))
+                self.assertLess(next(i for i,c in enumerate(commands) if 'G28' in c),commands.index('NOZZLE_CLEAN'))
                 self.send('cancel');thread.join(2)
                 self.printer.commands=[]
 
@@ -303,7 +281,7 @@ class WizardTests(unittest.TestCase):
     def test_existing_xyz_home_is_preserved_without_rehoming(self):
         thread=self.start();self.wait(4)
         self.assertFalse(any('G28' in c for c in self.printer.commands))
-        self.assertIn('NOZZLE_CLEAR',self.printer.commands)
+        self.assertIn('NOZZLE_CLEAN',self.printer.commands)
         self.send('cancel');thread.join(2)
 
     def test_incomplete_xyz_homing_does_not_start_cleaning(self):
@@ -316,7 +294,7 @@ class WizardTests(unittest.TestCase):
         self.printer.status['toolhead']['homed_axes']='xy'
         thread=self.start();state=self.wait(15);thread.join(2)
         self.assertIn('XYZ homing did not complete',state['message'])
-        self.assertNotIn('NOZZLE_CLEAR',self.printer.commands)
+        self.assertNotIn('NOZZLE_CLEAN',self.printer.commands)
 
     def test_stock_full_sequence_and_no_new_macros_or_saved_config(self):
         thread=self.start();self.wait(4)
@@ -493,7 +471,7 @@ class WizardTests(unittest.TestCase):
     def test_cancel_during_blocking_preparation_stops_before_next_operation(self):
         entered=threading.Event();release=threading.Event();original=self.printer.run_gcode
         def blocking(script,**kwargs):
-            if script=='NOZZLE_CLEAR':
+            if script=='NOZZLE_CLEAN':
                 entered.set()
                 self.assertTrue(release.wait(2))
             return original(script,**kwargs)

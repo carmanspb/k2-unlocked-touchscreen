@@ -51,7 +51,6 @@ def settings():
         "stepper_y": {"position_min": 0, "position_max": 350},
         "stepper_z": {"position_min": -10, "position_max": 360},
         "gcode_macro START_PRINT": {"variable_screen_full_mesh": 0},
-        "gcode_macro _RUNOUT_REFILL": {"variable_enabled": 1},
         "fan": {},
         "heater_fan hotend_fan": {},
         "output_pin chamber_led": {},
@@ -64,7 +63,7 @@ class ServiceTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         config = Path(self.tmp.name) / "native.cfg"
-        config.write_text("[brand]\nmodel: Test model\n[screen]\n[integration]\nprofile: openklipper\n")
+        config.write_text("[brand]\nmodel: Test model\n[screen]\n[integration]\nprofile: unlocked\n")
         self.mr = mock.Mock()
         self.state = status()
         self.config = settings()
@@ -83,23 +82,6 @@ class ServiceTests(unittest.TestCase):
     def run_action(self, action, **kw):
         return self.s.execute(dict(action=action, **kw))
 
-    def test_lowercase_config_macro_preferences_and_light_toggle(self):
-        self.config["gcode_macro _light_idle"] = {"variable_off_after": 600}
-        self.config["gcode_macro _runout_refill"] = self.config.pop("gcode_macro _RUNOUT_REFILL")
-        self.s.settings = copy.deepcopy(self.config)
-        self.assertEqual(self.s.current_preferences()["light_off"], 600)
-        self.assertTrue(self.s.current_preferences()["cfs_auto_refill"])
-        self.run_action("preference", key="light_off", value=300)
-        self.assertIn(mock.call("SET_GCODE_VARIABLE MACRO=_LIGHT_IDLE VARIABLE=off_after VALUE=300"), self.mr.run_gcode.call_args_list)
-        self.assertIn(mock.call("_LIGHT_IDLE"), self.mr.run_gcode.call_args_list)
-        self.run_action("preference", key="cfs_auto_refill", value=False)
-        self.mr.run_gcode.assert_called_with("SET_GCODE_VARIABLE MACRO=_RUNOUT_REFILL VARIABLE=enabled VALUE=0")
-        self.run_action("light", value=True)
-        self.assertIn("\n_LIGHT_IDLE", self.mr.run_gcode.call_args.args[0])
-        self.s.settings["gcode_macro _light_idle"]["variable_off_after"] = 1800
-        self.assertEqual(self.s.snapshot()["prefs"]["light_off"], 1800)
-        self.s.settings["gcode_macro _light_idle"]["variable_off_after"] = 0
-        self.assertEqual(self.s.snapshot()["prefs"]["light_off"], 0)
 
     def test_bundled_printer_artwork_switches_with_cfs_presence(self):
         self.s.prepare_artwork()
@@ -304,16 +286,6 @@ class ServiceTests(unittest.TestCase):
         self.run_action("fan", fan="part", value=50)
         self.mr.run_gcode.assert_called_with("M106 P0 S127")
 
-    def test_load_unload_delegate_to_existing_firmware_macros(self):
-        self.run_action("load", slot="B")
-        self.mr.run_gcode.assert_called_with("CFS_LOAD_SLOT SLOT=B CONFIRM=1")
-        self.run_action("unload")
-        self.mr.run_gcode.assert_called_with("CFS_UNLOAD_ACTIVE CONFIRM=1")
-        self.state["k2_cfs"]["active_slot"] = None
-        self.run_action("load", slot="E")
-        self.mr.run_gcode.assert_called_with("LOAD_FILAMENT")
-        self.run_action("unload")
-        self.mr.run_gcode.assert_called_with("UNLOAD_FILAMENT")
 
     def prepare_mesh(self):
         self.config["bed_mesh"] = {}
@@ -510,7 +482,7 @@ class ServiceTests(unittest.TestCase):
         sock.recv.side_effect = [b"", AssertionError("must not spin on EOF")]
         with mock.patch("service.socket.create_connection", return_value=sock):
             with self.assertRaises(EOFError):
-                WebSocket("http://127.0.0.1:7126")
+                WebSocket("http://127.0.0.1:7125")
         sock.close.assert_called_once_with()
 
     def test_reconnect_keeps_settings_until_refreshed_on_same_host_boot(self):
@@ -534,8 +506,7 @@ class ServiceTests(unittest.TestCase):
         self.configure_saved_timers()
         self.s.restore_timer_preferences()
         self.mr.run_gcode.assert_called_once_with(
-            "SET_GCODE_VARIABLE MACRO=_LIGHT_IDLE VARIABLE=off_after VALUE=300\n"
-            "_LIGHT_IDLE\nSET_IDLE_TIMEOUT TIMEOUT=900"
+            "SET_IDLE_TIMEOUT TIMEOUT=900"
         )
         self.s.restore_timer_preferences()
         self.mr.run_gcode.assert_called_once()
@@ -674,31 +645,12 @@ class ServiceTests(unittest.TestCase):
         self.s.update_screen_idle = mock.Mock()
         self.s.preload_files = mock.Mock()
         self.s.refresh_platform = mock.Mock()
-        self.s.read_policy.update = mock.Mock()
         with mock.patch("service.time.sleep", side_effect=StopIteration):
             with self.assertRaises(StopIteration):
                 self.s.poll()
         self.mr.run_gcode.assert_called_once()
         self.assertFalse(self.s.timer_preferences_pending)
 
-    def test_live_printer_preferences_override_saved_screen_values(self):
-        self.s.prefs.update(idle=900, light_off=300, cfs_auto_refill=True)
-        self.s.status.update(
-            {
-                "idle_timeout": {"idle_timeout": 3600},
-                "gcode_macro _LIGHT_IDLE": {"off_after": 0},
-                "gcode_macro _RUNOUT_REFILL": {"enabled": 0},
-            }
-        )
-        prefs = self.s.current_preferences()
-        self.assertEqual(prefs["idle"], 3600)
-        self.assertEqual(prefs["light_off"], 0)
-        self.assertFalse(prefs["cfs_auto_refill"])
-        self.s.status["gcode_macro _RUNOUT_REFILL"]["enabled"] = 1
-        self.assertTrue(self.s.current_preferences()["cfs_auto_refill"])
-        self.s.status.pop("gcode_macro _RUNOUT_REFILL")
-        self.s.settings["gcode_macro _RUNOUT_REFILL"]["variable_enabled"] = 0
-        self.assertFalse(self.s.current_preferences()["cfs_auto_refill"])
 
     def test_background_refresh_failure_does_not_disconnect_live_printer(self):
         self.s.merge_status(self.state, 10)
@@ -901,28 +853,7 @@ class ServiceTests(unittest.TestCase):
         self.s.status["webhooks"]["state"] = "error"
         self.assertEqual(self.s.snapshot()["error"], "Printer is not ready")
 
-    def test_external_handoff_interlocks(self):
-        with self.assertRaises(RuntimeError):
-            self.run_action("load", slot="E", inserted=True)
-        self.state["k2_cfs"]["active_slot"] = None
-        with self.assertRaises(RuntimeError):
-            self.run_action("load", slot="A")
-        self.run_action("load", slot="E")
-        self.mr.run_gcode.assert_called_with("LOAD_FILAMENT")
 
-    def test_slot_temperature_uses_driver_parameter_and_limits(self):
-        self.run_action(
-            "slot_save",
-            slot="A",
-            record={"name": "PLA", "color": "ABCDEF", "nozzle_temp": 250},
-        )
-        self.assertIn("NOZZLE=250", self.mr.run_gcode.call_args.args[0])
-        with self.assertRaises(ValueError):
-            self.run_action(
-                "slot_save",
-                slot="A",
-                record={"name": "PLA", "color": "ABCDEF", "nozzle_temp": 351},
-            )
 
     def test_starting_survives_previous_terminal_job_telemetry(self):
         for previous in ("cancelled", "error"):
@@ -963,20 +894,6 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.s.platform["thumbnail"], "selected.png")
         self.assertEqual(self.s.platform["estimated_time"], 1200)
 
-    def test_print_start_validates_mapping_and_rolls_back(self):
-        self.s.metadata["part.gcode"] = {"filaments": [{"tool": 0}]}
-        self.mr.request.side_effect = RuntimeError("cannot start")
-        with self.assertRaises(RuntimeError):
-            self.run_action(
-                "start", path="part.gcode", mapping={"0": "A"}, calibrate=True
-            )
-        self.assertNotIn("starting_file", self.s.platform)
-        calls = [c.args[0] for c in self.mr.run_gcode.call_args_list]
-        self.assertIn("CFS_TOOL_MAP RESET=1 QUIET=1", calls)
-        self.assertIn(
-            "SET_GCODE_VARIABLE MACRO=START_PRINT VARIABLE=screen_full_mesh VALUE=0",
-            calls,
-        )
 
     def test_multifilament_external_and_unloaded_mapping_refused(self):
         self.s.metadata["part.gcode"] = {"filaments": [{"tool": 0}, {"tool": 1}]}
@@ -1031,15 +948,6 @@ class ServiceTests(unittest.TestCase):
         self.run_action("restart", confirm=True)
         self.mr.request.assert_called_with("/printer/restart", {})
 
-    def test_refill_and_rfid_preferences_independent(self):
-        self.run_action("preference", key="cfs_startup_read", value=True)
-        self.mr.run_gcode.assert_not_called()
-        self.run_action("preference", key="cfs_auto_refill", value=False)
-        self.mr.run_gcode.assert_called_with(
-            "SET_GCODE_VARIABLE MACRO=_RUNOUT_REFILL VARIABLE=enabled VALUE=0"
-        )
-        self.assertTrue(self.s.prefs["cfs_startup_read"])
-        self.assertFalse(self.s.prefs["cfs_auto_refill"])
 
     def test_missing_hardware_capabilities_do_not_invent_heaters(self):
         self.s.status = {"print_stats": {"state": "standby"}}
@@ -1101,59 +1009,9 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(after["status"]["extruder"]["target"], 0)
 
 
-    def test_catalogue_is_separate_and_refreshed_only_for_source_revisions(self):
-        import json
-        self.s.status["hark_cfs_slots"]["revision"] = 1
-        self.mr.request.return_value = {"status": {"hark_cfs_slots": {
-            "revision": 1, "materials": [{"name": "PLA"}], "library": []}}}
-        self.s.refresh_catalogue()
-        descriptor = self.s.catalogue.descriptor
-        self.assertEqual(json.loads(Path(descriptor["path"]).read_text()), [{"name": "PLA"}])
-        self.s.refresh_catalogue()
-        self.assertEqual(self.mr.request.call_count, 1)
-        self.s.merge_status({"hark_cfs_slots": {"revision": 2,
-                            "materials": [{"name": "not live"}]}}, 21)
-        self.assertNotIn("materials", self.s.status["hark_cfs_slots"])
-        self.mr.request.return_value = {"status": {"hark_cfs_slots": {
-            "revision": 2, "materials": [{"name": "PETG"}], "library": []}}}
-        self.s.refresh_catalogue()
-        self.assertEqual(self.mr.request.call_count, 2)
-        self.assertNotEqual(descriptor["revision"], self.s.catalogue.descriptor["revision"])
-        self.assertEqual(self.s.materials, [{"name": "PETG"}])
 
 
-    def test_cfs_polling_is_scoped_to_idle_visible_tab(self):
-        self.s.cfs_initializing = False
-        self.s.cfs_query_at = 10
-        self.s.visible_page = "home"
-        self.assertFalse(self.s.cfs_refresh_due(20))
-        self.s.visible_page = "filament"
-        self.assertTrue(self.s.cfs_refresh_due(20))
-        self.assertFalse(self.s.cfs_refresh_due(12))
-        for state in ("printing", "paused"):
-            self.s.status["print_stats"]["state"] = state
-            self.assertFalse(self.s.cfs_refresh_due(20))
-        self.s.cfs_initializing = True
-        self.assertTrue(self.s.cfs_refresh_due(20))
-        self.s.status["k2_cfs"]["fitted"] = False
-        self.assertFalse(self.s.cfs_refresh_due(20))
-        self.s.refresh_cfs()
-        self.mr.request.assert_not_called()
 
-    def test_cfs_refresh_discovers_late_fields_and_renews_subscription(self):
-        self.s.merge_status(self.state, 100, full=True)
-        self.mr.request.return_value = {"eventtime": 101, "status": {
-            "k2_cfs": dict(self.state["k2_cfs"], temperature=24, humidity=30),
-            "hark_cfs_slots": self.state["hark_cfs_slots"],
-        }}
-        self.s.refresh_cfs()
-        self.assertTrue(self.s.subscription_refresh.is_set())
-        self.assertFalse(self.s.cfs_initializing)
-        self.assertEqual(self.s.status["k2_cfs"]["temperature"], 24)
-        self.s.subscription_refresh.clear()
-        self.mr.request.return_value["eventtime"] = 102
-        self.s.refresh_cfs()
-        self.assertFalse(self.s.subscription_refresh.is_set())
 
     def test_subscription_renewal_keeps_epoch_and_configuration(self):
         self.s.merge_status(self.state, 100, full=True)
@@ -1170,7 +1028,6 @@ class ServiceTests(unittest.TestCase):
         self.s.refresh_platform = mock.Mock()
         self.s.update_screen_idle = mock.Mock()
         self.s.preload_files = mock.Mock()
-        self.s.read_policy.update = mock.Mock()
         with mock.patch("service.time.sleep", side_effect=StopIteration):
             with self.assertRaises(StopIteration):
                 self.s.poll()

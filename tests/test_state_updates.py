@@ -108,7 +108,6 @@ class StateUpdates(unittest.TestCase):
         self.s.refresh_platform=mock.Mock()
         self.s.refresh_network=mock.Mock()
         self.s.preload_files=mock.Mock()
-        self.s.read_policy.update=mock.Mock()
         with mock.patch('service.time.sleep',side_effect=StopIteration):
             with self.assertRaises(StopIteration):self.s.poll()
         self.mr.status_snapshot.assert_called_once()

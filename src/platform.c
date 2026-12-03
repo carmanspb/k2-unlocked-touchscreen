@@ -191,7 +191,7 @@ void platform_init(bool framebuffer, const char *device, int angle, bool use_win
         }
         int screen = DefaultScreen(xd);
         window = XCreateSimpleWindow(xd, RootWindow(xd, screen), 0, 0, WIDTH, HEIGHT, 0, 0, 0);
-        XStoreName(xd, window, "OpenKlipper native touchscreen - 800 x 480");
+        XStoreName(xd, window, "K2 Unlocked touchscreen - 800 x 480");
         XSelectInput(xd, window,
                      ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
                          StructureNotifyMask);

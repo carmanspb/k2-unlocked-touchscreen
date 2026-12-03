@@ -273,23 +273,12 @@ class BedScrewWizard:
         self._console(message)
 
     def _filament(self):
-        objects=('filament_switch_sensor filament_sensor',)+(('k2_cfs',) if 'k2_cfs' in self.settings else ())
-        status=self._query(*objects)
-        cfs=status.get('k2_cfs',{})
-        detected=status.get('filament_switch_sensor filament_sensor',{}).get('filament_detected')
+        sensor = 'filament_switch_sensor filament_sensor'
+        detected = self._query(sensor).get(sensor, {}).get('filament_detected')
         if detected is None:
             raise ValueError('Filament sensor state is unavailable. Check the toolhead sensor before continuing.')
-        if cfs.get('fitted') and cfs.get('active_slot'):
-            if 'gcode_macro cfs_unload_active' not in {k.casefold() for k in self.settings}:
-                raise ValueError('Filament is loaded. Unload it from the Filament screen before continuing.')
-            self._console('Unloading CFS slot '+str(cfs['active_slot']))
-            self._gcode('CFS_UNLOAD_ACTIVE CONFIRM=1')
-            status=self._query(*objects)
-            if (status.get('k2_cfs',{}).get('active_slot') or
-                    status.get('filament_switch_sensor filament_sensor',{}).get('filament_detected') is not False):
-                raise RuntimeError('Filament is still detected after unloading. Remove it before continuing.')
-        elif detected:
-            raise ValueError('Filament is detected without an active CFS slot. Unload the rear spool before continuing.')
+        if detected:
+            raise ValueError('Unload filament from the Filament screen before continuing.')
 
     def _temperatures(self):
         deadline = time.monotonic()+1800
@@ -714,7 +703,7 @@ class BedScrewWizard:
             if set(self._query()['toolhead'].get('homed_axes','')) != set('xyz'):
                 raise RuntimeError('XYZ homing did not complete; nozzle cleaning was not started')
             self._phase(2,'Cleaning nozzle on the cleaning strip')
-            self._gcode('NOZZLE_CLEAR')
+            self._gcode('NOZZLE_CLEAN')
             self._phase(3,'Lowering bed to Z50 and heating to %g/%g C' % (self.bed_temperature,self.nozzle_temperature))
             self._gcode('M140 S%g\nM104 S%g' % (self.bed_temperature,self.nozzle_temperature))
             self._gcode('G90\nG1 Z%.5f F%.0f' % (min(self.z_max,50.),self.z_speed*60))
@@ -723,7 +712,7 @@ class BedScrewWizard:
             if 'z_tilt' in settings:
                 self._phase(4,'Z align after the bed heat soak')
                 self._gcode('Z_TILT_ADJUST')
-                # Homing mechanics belong to the installed OpenKlipper fork.
+                # Homing mechanics belong to the printer firmware.
                 self._console('Refreshing Z reference after bed alignment')
                 self._gcode('G28 Z')
             self._phase(5,'Checking bed above screws before the full measurement')
