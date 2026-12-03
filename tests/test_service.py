@@ -284,7 +284,7 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_action("fan", fan="part", value=101)
         self.run_action("fan", fan="part", value=50)
-        self.mr.run_gcode.assert_called_with("M106 P0 S127")
+        self.mr.run_gcode.assert_called_with("M106 S127")
 
 
     def prepare_mesh(self):
@@ -884,8 +884,13 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(self.s.platform["starting_file"], "part.gcode")
             self.assertEqual(self.s.platform["thumbnail"], "selected.png")
 
+        self.state["box"] = {"data_ready": True, "boxes": [],
+                             "slots": [{"index": 16, "external": True, "material": "PLA",
+                                        "color": "ABCDEF"}],
+                             "filament_detected": True}
+        self.state["filament_switch_sensor filament_sensor"]["filament_detected"] = True
         self.mr.request.side_effect = accepted
-        self.run_action("start", path="part.gcode", mapping={"0": "A"})
+        self.run_action("start", path="part.gcode", mapping={"0": "E"})
         self.assertEqual(self.s.platform["layer_count"], 250)
         self.s.merge_status(
             {"print_stats": {"filename": "part.gcode", "state": "printing"}}
@@ -1023,7 +1028,6 @@ class ServiceTests(unittest.TestCase):
 
     def test_healthy_stream_does_not_poll_full_status_repeatedly(self):
         self.s.stream_connected = True
-        self.s.cfs_initializing = False
         self.s.visible_page = "home"
         self.s.refresh_platform = mock.Mock()
         self.s.update_screen_idle = mock.Mock()

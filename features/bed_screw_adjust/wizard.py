@@ -105,7 +105,7 @@ class BedScrewWizard:
         sections={key.casefold() for key in settings}
         if 'prtouch_mainline' not in settings and 'prtouch_v2' not in settings:
             raise ValueError('PR Touch is required for homing and contact checks.')
-        if 'gcode_macro nozzle_clear' not in sections:
+        if 'gcode_macro nozzle_clean' not in sections:
             raise ValueError('The nozzle-cleaning routine is unavailable.')
         if request.get('use_cartographer') is True:
             cart=settings.get('cartographer',{})
@@ -274,11 +274,13 @@ class BedScrewWizard:
 
     def _filament(self):
         sensor = 'filament_switch_sensor filament_sensor'
-        detected = self._query(sensor).get(sensor, {}).get('filament_detected')
+        objects = (sensor, 'box') if 'box' in self.settings else (sensor,)
+        status = self._query(*objects)
+        detected = status.get(sensor, {}).get('filament_detected')
         if detected is None:
             raise ValueError('Filament sensor state is unavailable. Check the toolhead sensor before continuing.')
-        if detected:
-            raise ValueError('Unload filament from the Filament screen before continuing.')
+        if detected or status.get('box', {}).get('loaded_slot') is not None:
+            raise ValueError('Unload the rear spool or CFS filament before continuing.')
 
     def _temperatures(self):
         deadline = time.monotonic()+1800
