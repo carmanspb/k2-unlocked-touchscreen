@@ -16,8 +16,6 @@ concurrency:
   # A follow-up validation must wait for its publishing parent to finish.
   cancel-in-progress: false
 
-env:
-
 jobs:
   metadata:
     runs-on: ubuntu-slim
