@@ -255,12 +255,9 @@ Klipper driver from the complete installation, not just a new screen binary.
 | ![Insertion notice](screenshots/spool-inserted.png) | ![Slot selected after OK](screenshots/spool-inserted-slot.png) |
 
 Automatic refill uses loaded slots with matching material and colour; its
-sequence page shows matching sources. Automatic RFID reading is not exposed
-as a setting in this interface.
-
-**Hardware limitation:** the current OpenKlipper CFS driver operates one
-configured unit. Multi-unit screenshots demonstrate the UI; additional hardware
-support needs backend work. One unit's environmental readings are not reused for others.
+sequence page shows matching sources. RFID startup and insertion preferences
+appear when the native CFS driver exposes them. If one unit goes offline, its
+slots disappear from new selections while other ready units stay available.
 
 ### Tune and calibrate
 
@@ -354,12 +351,12 @@ checked at screen startup, without periodic polling. See the
 ### General
 
 - Change brightness and the highlight colour; open CFS refill preferences when connected.
-- Set screen sleep, light-off and idle timers. Printing, operations and urgent
+- Set screen sleep and idle timers. Printing, operations and urgent
   messages keep the screen awake. The first touch wakes it without activating a control.
 
-| Display and appearance | Screen, light and idle timers |
+| Display and appearance | Screen sleep and idle timers |
 | --- | --- |
-| ![Display and appearance](screenshots/display.png) | ![Screen, light and idle timers](screenshots/timers.png) |
+| ![Display and appearance](screenshots/display.png) | ![Screen sleep and idle timers](screenshots/timers.png) |
 
 ### Network
 
@@ -445,13 +442,14 @@ and `precompiled/armv7/licenses/`.
 
 ## For developers
 
-The [developer guide](developer-tools/README.md) covers architecture, builds,
-local previews, tests and packaging. Bundled [preview cases](developer-tools/fixtures/README.md)
+The [developer guide](docs/README.md) covers architecture, builds,
+local previews, tests and packaging. See the [action mapping](docs/ACTION-MAPPING.md)
+for command routing. Bundled [preview cases](docs/PREVIEW-FIXTURES.md)
 use synthetic data without connecting to a printer.
 
 ### Contributing
 
-Report bugs and suggest improvements through [Issues](https://github.com/carmanspb/K2-OpenKlipper-Touchscreen/issues).
+Report bugs and suggest improvements through [Issues](https://github.com/carmanspb/k2-unlocked-touchscreen/issues).
 Code changes go through pull requests reviewed by @carmanspb. Read the
 [contribution guidelines](CONTRIBUTING.md) before submitting a PR.
 

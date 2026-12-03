@@ -2,7 +2,7 @@
 
 This guide covers building, changing and testing the native touchscreen, then
 shipping the matching printer binary. All commands run from the repository root.
-Use `touchscreen/out/` for local outputs; it is ignored by Git.
+Use `out/` for local outputs; it is ignored by Git.
 
 For release scope, user-facing notes, screenshots and package requirements, see
 the [release guide](RELEASING.md).
@@ -21,12 +21,8 @@ heating and CFS loading sequences belong to the firmware, not the UI.
 
 The service receives live printer status through a Moonraker WebSocket subscription.
 Full-status HTTP polling runs only during connection setup or stream failure.
-CFS-only startup reads discover fields added during initialization, then renew the
-subscription. Entering the Filament tab performs one CFS read; while idle and
-that tab remains visible, CFS reads repeat every three seconds. They stop during
-printing/pausing or when the renderer leaves/disconnects. Newly discovered fields
-renew the subscription without resetting the printer session. No CFS reads are
-made when the driver reports that none is fitted. Configuration and platform
+Native CFS state is received through the `box` and `box_api` subscriptions.
+Configuration and platform
 refreshes remain separate background tasks. Screen IPC starts with a full snapshot, then sends only changed top-level
 sections and individual changed printer-status objects, with explicit deletions. Unchanged sections stay in renderer memory.
 Every reconnect starts with another full snapshot; queued updates are consumed
@@ -56,7 +52,7 @@ and free-space checks continue in the background.
 Standard Moonraker subscriptions request only fields consumed by the interface
 and model. Coordinates are requested on a usable Move page, and tuning values
 on Tune during an active print. Dynamic CFS objects retain their complete
-subscription and discovery behavior. No temperature, operation, fault or touch
+subscription. No temperature, operation, fault or touch
 refresh interval is reduced.
 
 Renderer publication is event driven. WebSocket status/file notifications, HTTP
@@ -67,7 +63,7 @@ rebuilding the UI state. Quiet clients block in `select()` on their command
 socket and a coalesced wake channel; there is no periodic snapshot tick. Routine
 updates coalesce within the existing 200 ms window, and incoming commands bypass
 that coalescing delay. Optimistic target expiry has an explicit timer deadline.
-The poller retains screen sleep, CFS discovery, HTTP fallback and other background
+The poller retains screen sleep, HTTP fallback and other background
 schedules, and announces their actual changes through the same publication path.
 
 One presentation is built per state revision and shared across local connections.
@@ -96,9 +92,7 @@ Hardware serial and successfully read firmware version are cached for the servic
 lifetime. Timezone and package version are checked every five minutes, and a
 screen timezone change invalidates that cache immediately. Network, USB and free
 space remain live background reads. Failed print previews back off up to one
-minute; a new print retries immediately. An unavailable material catalogue retries
-at most every thirty seconds per source epoch/revision. CFS initialization and
-Filament-page discovery retain their existing polling policy.
+minute; a new print retries immediately.
 
 Large static data is kept in atomic, versioned files under the installation's
 `native-screen-cache` directory:
@@ -108,11 +102,10 @@ Large static data is kept in atomic, versioned files under the installation's
   content revision changes.
 - `material-catalogue.json`: the printer's built-in and custom material records.
   The renderer reads it only when the material chooser is opened. The backend
-  refreshes this file when the source catalogue revision changes; it also keeps
-  the records available for slot validation and RFID matching.
+  builds this file from the native CFS material data and updates it when the
+  catalogue changes.
 
-The catalogue is excluded from live Moonraker queries/subscriptions and screen
-telemetry. Slot types, colours, presence and active-feed state remain live.
+The backend keeps the material catalogue in the static resources cache for the material chooser. Slot types, colours, presence and active-feed state remain live.
 `backend/snapshot_codec.py` caches the remaining section encoding. Status objects
 are immutable between updates: `merge_status()` replaces changed objects, and
 optimistic targets create presentation copies. Do not edit retained status
@@ -127,7 +120,7 @@ frames; Pillow is not the screen renderer. Install Pillow for backend developmen
 and the complete test suite. The C preview executable does not import Python or
 Pillow: it reads prepared fixture data and image assets.
 
-Paths below are relative to `touchscreen/`:
+Paths below are relative to the repository root:
 
 | Location | Responsibility |
 | --- | --- |
@@ -135,7 +128,6 @@ Paths below are relative to `touchscreen/`:
 | `src/platform.c` | Framebuffer/touch, X11, socket transport and capture |
 | `src/ui.c` | Shared controls, navigation, dialogs and fixture-only updates |
 | `src/views.c` | Screen layouts, keyboard and UI actions |
-| `installation/uninstall.sh`, `installation/uninstall.py` | Verified return to upstream HarkScreen; installed beside the native runtime |
 | `src/printer_art.c` | Cached spool masks, unit selection inputs and colour updates |
 | `src/mesh.c` | Shaded bed mesh, touch rotation, statistics and profile controls |
 | `src/view_inputs.c` | State dependencies for efficient live updates |
@@ -148,15 +140,15 @@ Paths below are relative to `touchscreen/`:
 | `backend/platform_services.py` | Network and printer-local services |
 | `backend/storage.py` | Image cache, file/export and time-zone helpers |
 | `backend/gcode_metadata.py` | Bounded fallback reader for embedded G-code metadata and PNGs |
-| `../klippy/extras/k2_cfs.py`, `hark_cfs_slots.py` | Slot-event history and persistent inventory invalidation |
 | `assets/` | Production SVGs, fonts and licenses |
 | `build/` | CMake, ARM toolchain and LVGL configuration |
 | `runtime/` | Startup scripts and example configuration |
-| `installation/` | Installation, validation and preference migration |
+| `installation/` | ARM package validation |
 | `precompiled/armv7/` | Committed printer binary, assets, licenses and manifest |
-| `developer-tools/` | Development scripts and this guide |
+| `developer-tools/` | Development scripts and tooling |
 | `developer-tools/fixtures/` | Portable preview recipes and artwork |
 | `tests/` | Backend and native UI regression tests |
+| `docs/` | Developer guides and [action mapping](ACTION-MAPPING.md) |
 
 Production layouts are defined in C. There is no separate design document that
 generates the UI. Printer-specific hotend, extruder, cutter and Z-reference changes
@@ -169,18 +161,18 @@ Use a C compiler, CMake 3.18+, Python 3.10+, Pillow, Node/npm, ImageMagick
 
 ```sh
 sudo apt install build-essential cmake python3 python3-pil nodejs npm imagemagick librsvg2-bin libx11-dev clang-format
-sh touchscreen/developer-tools/build.sh host
+sh developer-tools/build.sh host
 ```
 
 The build downloads pinned, hash-checked LVGL 8.4.0 and cJSON 1.7.19, installs
 locked asset tools, generates icons/fonts and produces
-`touchscreen/out/host/openklipper-screen`. Network access is needed to obtain
+`out/host/k2-unlocked-screen`. Network access is needed to obtain
 uncached dependencies.
 
 After C-only edits, rebuild incrementally:
 
 ```sh
-cmake --build touchscreen/out/host --parallel 4
+cmake --build out/host --parallel 4
 ```
 
 After production asset or build-system changes, run `build.sh host` again.
@@ -202,16 +194,16 @@ A **case** combines generated state, bundled artwork, an opening page and option
 interaction steps. This is the simplest way to inspect a complete UI state:
 
 ```sh
-sh touchscreen/developer-tools/preview.sh --case idle
-sh touchscreen/developer-tools/preview.sh --case printing
-sh touchscreen/developer-tools/preview.sh --case heating
-sh touchscreen/developer-tools/preview.sh --case multi-cfs
+sh developer-tools/preview.sh --case idle
+sh developer-tools/preview.sh --case printing
+sh developer-tools/preview.sh --case heating
+sh developer-tools/preview.sh --case multi-cfs
 ```
 
 The window is 800 × 480. Mouse presses act as touches. List all cases with:
 
 ```sh
-sh touchscreen/developer-tools/preview.sh --list
+sh developer-tools/preview.sh --list
 ```
 
 | Case | State or workflow |
@@ -252,9 +244,9 @@ sh touchscreen/developer-tools/preview.sh --list
 To inspect another page using a case's state, add `--page`:
 
 ```sh
-sh touchscreen/developer-tools/preview.sh --case idle --page fans
-sh touchscreen/developer-tools/preview.sh --case idle --page filament
-sh touchscreen/developer-tools/preview.sh --case idle --page restart
+sh developer-tools/preview.sh --case idle --page fans
+sh developer-tools/preview.sh --case idle --page filament
+sh developer-tools/preview.sh --case idle --page restart
 ```
 
 The preview runs in fixture mode and never connects to a printer. Navigation,
@@ -270,11 +262,11 @@ fixture-only prototype and its interactive launcher. It has no printer control.
 ### Preview the bed mesh and motor icons
 
 ```sh
-sh touchscreen/developer-tools/preview.sh --case mesh
-sh touchscreen/developer-tools/preview.sh --case meshing
-sh touchscreen/developer-tools/preview.sh --case mesh-printing
-sh touchscreen/developer-tools/preview.sh --case motors-on
-sh touchscreen/developer-tools/preview.sh --case motors-off
+sh developer-tools/preview.sh --case mesh
+sh developer-tools/preview.sh --case meshing
+sh developer-tools/preview.sh --case mesh-printing
+sh developer-tools/preview.sh --case motors-on
+sh developer-tools/preview.sh --case motors-off
 ```
 
 The mesh case contains three distinct synthetic 9-by-9 surfaces. Tap each name
@@ -307,9 +299,9 @@ Add `--snapshot` to render headlessly instead of opening a window. Convert the
 resulting PPM to PNG if needed:
 
 ```sh
-sh touchscreen/developer-tools/preview.sh --case multi-cfs \
-  --snapshot touchscreen/out/preview/multi-cfs.ppm
-convert touchscreen/out/preview/multi-cfs.ppm touchscreen/out/preview/multi-cfs.png
+sh developer-tools/preview.sh --case multi-cfs \
+  --snapshot out/preview/multi-cfs.ppm
+convert out/preview/multi-cfs.ppm out/preview/multi-cfs.png
 ```
 
 ### Create a custom state
@@ -318,24 +310,24 @@ A **scenario** generates raw state without a case's opening-page or interaction
 recipe. Use it when testing a state on a specific page:
 
 ```sh
-sh touchscreen/developer-tools/preview.sh --scenario heated --page move
-sh touchscreen/developer-tools/preview.sh --scenario disconnected --page move
+sh developer-tools/preview.sh --scenario heated --page move
+sh developer-tools/preview.sh --scenario disconnected --page move
 ```
 
-Other scenario names include `load`, `unload`, `meshing`, `notice` and `recovery`;
+Other scenario names include `load`, `unload`, `meshing`, and `notice`;
 `SCENARIOS` in `demo_snapshot.py` is the complete list.
 
 For finer control, generate a full JSON snapshot, edit it, then launch that file:
 
 ```sh
-python3 touchscreen/developer-tools/demo_snapshot.py \
-  touchscreen/out/preview/custom.json --case idle
-sh touchscreen/developer-tools/preview.sh touchscreen/out/preview/custom.json
+python3 developer-tools/demo_snapshot.py \
+  out/preview/custom.json --case idle
+sh developer-tools/preview.sh out/preview/custom.json
 ```
 
 These snapshots contain asset paths for the current checkout. For a reusable test
 case, commit a small recipe and bundled assets instead of the generated snapshot.
-See [fixture authoring](fixtures/README.md) for the schema and interaction format.
+See [fixture authoring](PREVIEW-FIXTURES.md) for the schema and interaction format.
 Demo identities, temperatures and travel limits are synthetic test data.
 
 ## 4. Change the UI and backend
@@ -372,7 +364,8 @@ for testing socket-loss UI behavior without touching a real service.
 
 Keep state distinctions explicit: a spool being present differs from filament
 feeding the nozzle; the nozzle marker requires the extruder sensor and active
-source. The selected spool identifies the target of Edit/Load/Unload. CFS unit
+source. The selected spool identifies the target of Edit or Load. Unload uses the
+active filament path reported by Klipper. CFS unit
 selectors appear only for multiple units and share the available width equally.
 The preview supports four units; it does not establish multi-unit driver support.
 
@@ -381,16 +374,11 @@ compatibility must be checked both in the selector and before starting a print.
 
 ### Filament activity
 
-The shared `filament_activity` snapshot field is either null or an object with
-`action` (`load`/`unload`) and `slot`. The driver publishes balanced phases around
-load, retries, purge and cut/unload; `finally` restores an outer phase or clears
-it on success/failure. This also covers commands from the slicer or console.
-The backend captures the unload source before selection is cleared, and falls
-back to its own Load/Unload requests on older drivers. Hardware operating modes
-and failed `change_pending` transactions never invent a busy state.
+The shared `filament_activity` snapshot field is either null or an object
+with an action and slot. The backend combines native driver state with the
+operation it submitted from the screen. Keep the reported filament path
+visible if a CFS unit goes offline during an operation.
 
-A touchscreen-only update on an older driver can track its own requests;
-tracking slicer/console phases requires the updated `k2_cfs.py` in this version.
 Home, spool tiles, unit selectors, mapping controls and contextual sidebar status
 consume the same field. Home uses an animated colour ring and a short sidebar
 status. The Filament page shows text on the affected tile and suppresses the
@@ -413,32 +401,32 @@ Build the host target first; native tests skip themselves when the binary is
 missing. Tests use fixtures and mocks and do not operate a printer.
 
 ```sh
-sh touchscreen/developer-tools/format.sh --check
-python3 -m unittest discover -s touchscreen/tests -v
+sh developer-tools/format.sh --check
+python3 -m unittest discover -s tests -v
 ```
 
 For a separate address/undefined-behavior sanitizer build:
 
 ```sh
-cmake -S touchscreen/build -B touchscreen/out/asan \
+cmake -S build -B out/asan \
   -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
   -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
-cmake --build touchscreen/out/asan --parallel 4
-ASAN_OPTIONS=detect_leaks=0 SCREEN_BINARY="$PWD/touchscreen/out/asan/openklipper-screen" \
-  python3 -m unittest discover -s touchscreen/tests -v
+cmake --build out/asan --parallel 4
+ASAN_OPTIONS=detect_leaks=0 SCREEN_BINARY="$PWD/out/asan/k2-unlocked-screen" \
+  python3 -m unittest discover -s tests -v
 ```
 
 For geometry or request diagnostics, first generate the custom snapshot shown in
 section 3, then run the binary directly:
 
 ```sh
-touchscreen/out/host/openklipper-screen \
-  --assets touchscreen/assets/generated \
-  --fixture touchscreen/out/preview/custom.json --page home \
-  --snapshot touchscreen/out/preview/home.ppm \
-  --geometry touchscreen/out/preview/home-geometry.json \
-  --record-commands touchscreen/out/preview/commands.jsonl
+out/host/k2-unlocked-screen \
+  --assets assets/generated \
+  --fixture out/preview/custom.json --page home \
+  --snapshot out/preview/home.ppm \
+  --geometry out/preview/home-geometry.json \
+  --record-commands out/preview/commands.jsonl
 ```
 
 `tests/test_native_ui.py` demonstrates `--actions` sequences and assertions against
@@ -460,8 +448,8 @@ their committed PNGs; after changing visible layouts, refresh the user README's
 screenshots and inspect them:
 
 ```sh
-python3 touchscreen/developer-tools/build_fixtures.py
-python3 touchscreen/developer-tools/render_screenshots.py
+python3 developer-tools/build_fixtures.py
+python3 developer-tools/render_screenshots.py
 ```
 
 Commit reviewed fixture artwork and documentation screenshots. Do not commit
@@ -469,18 +457,17 @@ Commit reviewed fixture artwork and documentation screenshots. Do not commit
 
 ## 7. Build and ship the printer package
 
-Normal users run the project installer. It downloads the selected release-tag
-source archive, which includes the committed `precompiled/armv7/` runtime. The
-root installer invokes `touchscreen/installation/install.sh` to place that runtime
-on the printer. Users do not compile or download the touchscreen separately.
+K2 Unlocked firmware assembly installs the matching `precompiled/armv7/`
+runtime with its action profile. The printer starts the UI and backend through
+managed OpenRC services.
 
 After runtime/build changes, commit the source first, then build and validate:
 
 ```sh
 sudo apt install gcc-arm-linux-gnueabihf
-sh touchscreen/developer-tools/build.sh arm
-python3 touchscreen/installation/validate_package.py \
-  --source touchscreen --package touchscreen/precompiled/armv7
+sh developer-tools/build.sh arm
+python3 installation/validate_package.py \
+  --source . --package precompiled/armv7
 ```
 
 `build.sh arm` also runs `package_arm.py`. Commit the updated precompiled package
@@ -493,36 +480,19 @@ The runtime is statically linked ARMv7/NEON/hard-float; verify compatibility bef
 using another controller. The printer does not need Node/npm, X11 or asset-build
 tools. Its Python backend still uses Pillow for image preparation.
 
-The external-host release path is separate:
-`.github/workflows/host-release-asset.yml` checks out a release tag, builds the ARM
-screen and creates `k2-openklipper-host.zip`. It uploads the ZIP to the GitHub
-release, not a test machine. That packer omits the K2-specific Klipper C helper,
-which the external host builds locally. Normal printer installation uses the
-release-tag source archive, not this ZIP.
-
 ## 8. Test on a printer and diagnose runtime issues
 
-Desktop checks do not replace installation and hardware acceptance testing. Use
-the full project installer to verify the normal user installation path.
+Desktop checks do not qualify the hardware. For authorized printer testing,
+use the matching K2 Unlocked Developer Boot assembly and Config services.
+Record the model and package revision alongside the test result.
 
-For isolated touchscreen development, copy the matching checkout to an idle
-printer and run the following there. Replace the example configuration directory
-and `F008` profile with the actual printer values:
-
-```sh
-sh touchscreen/installation/install.sh /mnt/UDISK/printer_data_mainline/config F008
-sh /mnt/UDISK/openklipper-screen/start.sh /mnt/UDISK/printer_data_mainline/config/native-screen.cfg
-```
-
-This installs the screen/service without reinstalling Klipper. Runtime diagnostics:
-
-| Item | Location |
+| Item | Managed path |
 | --- | --- |
-| Private socket | `/tmp/openklipper-screen.sock` |
-| Backend log | `/tmp/openklipper-screen-service.log` |
-| UI log | `/tmp/openklipper-screen.log` |
-| PID files | Same base names as the logs, with `.pid` |
-| Display configuration | `native-screen.cfg` in the selected configuration directory |
+| Application root | `/usr/lib/k2-unlocked/touchscreen/` |
+| Private socket | `/run/k2-unlocked/touchscreen/screen.sock` |
+| Backend log | `/var/log/k2-unlocked/touchscreen/touchscreen-backend.log` |
+| UI log | `/var/log/k2-unlocked/touchscreen/touchscreen.log` |
+| Display configuration | `/mnt/UDISK/.k2-unlocked/printer_data/config/printer/touchscreen/native-screen.cfg` |
 | Preferences | `native-screen-settings.json` beside the display configuration |
 
 ### Slow responses and connection recovery
@@ -538,11 +508,10 @@ wake the socket loop immediately. A failed peripheral refresh does not invalidat
 a healthy printer stream. Same-host reconnects retain cached settings while
 refreshing them; a remote clock reset still invalidates the old configuration.
 The backend validates current settings again before printer actions. Once Klipper
-is ready and idle with fresh configuration, the screen restores valid saved light
-and idle timers once per startup. Restoration waits during printing, pauses and
+is ready and idle with fresh configuration, the screen reapplies the saved Klipper idle timeout once per startup. Restoration waits during printing, pauses and
 screen operations, and retries failed commands. Ordinary stream reconnects do
 not overwrite live timer changes. CFS refill is never restored automatically.
-The timer rows continue to show live printer values.
+The Idle shutdown row shows the live printer value.
 
 Display telemetry follows `action_policy.display_telemetry`: Move requests
 coordinates only when its ready/idle control policy allows movement; Tune
@@ -570,40 +539,16 @@ allowed by their parent process. Their low nice priorities are retained. Check f
 a busy core or interrupt load before changing priorities; do not alter the
 printing stack as a diagnostic shortcut.
 
-## CFS inventory event integration
+## CFS controls and reconnects
 
-The full installer must include the matching `k2_cfs.py` and `hark_cfs_slots.py`.
-A UI-only deployment cannot add the slot-event producer; updating these Klipper
-modules requires a Klipper restart. Do not restart an active print.
+Native `box` status supplies the slot inventory and per-unit connectivity.
+The touchscreen removes an offline unit from slot controls and print mapping
+while leaving any other ready unit available. Track operation outcomes through
+`box_api` and preserve the loaded path as reported by Klipper. Test first-time
+discovery and physical reconnect separately from injected status updates.
 
-The driver publishes a bounded sequence-numbered `slot_event_history` and sends
-`k2_cfs:slot_event`. Removal marks inventory unloaded while retaining the former
-profile internally for the current filament tail and existing refill macros.
-Native snapshots mask those details; the editor starts blank. Insertion adds a
-slot-specific notice whose OK action selects that unit/slot on the filament page.
-Startup/reconnect does not replay historical prompts; removal cancels a pending
-insertion notice. RFID-ready does not invent a material profile.
-
-Run driver integration tests with an environment containing CFFI:
-
-```sh
-python3 -m unittest discover -s tests -q
-```
-
-### Rebuild the printer bundle from the standalone repository
-
-Compile the ARM target with CMake, then commit the runtime and build inputs.
-The package verifier checks those committed inputs before producing a bundle.
-When working outside the full K2-OpenKlipper checkout, supply its path as the
-installation context (VERSION and install.sh); this does not modify that checkout:
-
-```sh
-python3 developer-tools/package_arm.py --build out/arm --integration-root ../K2-OpenKlipper
-python3 installation/validate_package.py --source . --package precompiled/armv7 --integration-root ../K2-OpenKlipper
-```
-
-The resulting source fingerprints use the same paths as an integrated
-`touchscreen/` directory. Commit the updated precompiled bundle after packaging.
+See [K2 Unlocked integration](INTEGRATIONS.md) and the
+[action mapping guide](ACTION-MAPPING.md).
 
 ### Live spool colours in the printer illustration
 
@@ -636,7 +581,7 @@ artwork and scripted updates. It reports process CPU time and a
 separate idle CPU/resident-memory sample. This measures local rendering cost, not printer latency.
 
 The detached [bed screw suggestion engine](../features/bed_screw_adjust/README.md) has an offline
-simulation runner under `screw-simulations/`. It stays pure; the [runtime coordinator](../features/bed_screw_adjust/INTEGRATION.md) now connects it to the
+simulation runner under `features/bed_screw_adjust/verification/`. It stays pure; the [runtime coordinator](../features/bed_screw_adjust/INTEGRATION.md) now connects it to the
 reviewed native wizard using typed service requests.
 
 ### Preview firmware updates

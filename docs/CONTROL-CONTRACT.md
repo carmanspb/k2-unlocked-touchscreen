@@ -82,7 +82,7 @@ or scrolling. The fixture preview sends no printer commands.
 
 ## Screen power and idle timers
 
-Screen off, light off and idle shutdown are grouped on the timers page. Screen
+Screen off and idle shutdown are grouped on the timers page. Screen
 sleep uses UI inactivity and stays inhibited during printing, paused jobs,
 operations and pending notices. The first touch is consumed only to wake the
 screen; the service publishes awake state before the physical power command
@@ -233,15 +233,15 @@ confirmation/error body alignment and scroll behavior.
 
 ## CFS removal and insertion
 
-The matching Klipper modules emit sequenced, bounded slot-event history and
-invalidate removed inventory independently of the UI. An unloaded record may
-retain the old tail's profile internally for refill matching and purge heat;
-native slot snapshots mask those fields so they cannot become a new spool's
-defaults. Manual Reset uses `CFS_SLOT_CLEAR`, with confirmation and idle guards.
+Moonraker forwards `box` and `box_api` status from Klipper. An offline unit's
+slots are removed from new load, edit, and print mapping choices. A ready unit
+remains selectable. On reconnect, the controls use the newly reported slots.
+The backend preserves the reported loaded-filament path and any in-flight
+operation state. Unload remains a separate operation.
 
-Insertion creates a slot-specific notice; OK opens the filament tab with that
-unit/slot selected. Historical startup events are not replayed, removals cancel
-obsolete notices, and navigation retains the existing unsaved-edit confirmation.
-The UI does not claim automatic RFID metadata updates: only supported refill
-controls are shown. Updating this feature requires the matching Klipper modules,
-not just a UI-only restart.
+Slot Reset invokes the native `_BOX_SLOT_CLEAR` command after confirmation and
+idle checks. RFID startup and insertion preferences and automatic refill are
+shown when the driver exposes them. Klipper owns their persistence.
+
+See the [integration guide](INTEGRATIONS.md) and [action profile](ACTION-MAPPING.md)
+for routing and request handling.

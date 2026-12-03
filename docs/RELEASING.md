@@ -40,15 +40,14 @@ include a Settings section naming the available controls and optional components
   first. Use a separate Fixes section when fixes do not fit those groups.
 - Write short bullets describing the resulting behavior. Explain where to find
   a new control and any prerequisite or restart it requires.
-- Translate PR titles into ordinary language. For example, “Saved light-off and
-  idle timers are restored after Klipper restarts” is clearer than “Restore
+- Translate PR titles into ordinary language. For example, “The saved idle timeout is restored after Klipper restarts” is clearer than “Restore
   persisted timer state after backend initialization.” Avoid hype and vague
   claims such as “improved stability.”
 - Link each grouped change to its PR or relevant documentation. Keep CI work,
   dependency maintenance and generated-package updates out of the feature list
   unless they change installation or printer behavior.
 - End with short installation, compatibility and known-limitations information.
-  State supported K2 OpenKlipper versions, the correct download, upgrade steps
+  State supported K2 Unlocked firmware versions, the correct download, upgrade steps
   and any interruption. Link to full instructions rather than duplicating them.
 - Link the full comparison for later releases. For the first release, link the
   interface guide instead. Keep an internal preparation record of reviewed work
@@ -81,12 +80,10 @@ The downloadable ARM package must contain everything needed for the touchscreen
 runtime: the ARM executable, matching Python backend, assets, startup scripts,
 required feature helpers, version and checksum metadata, and license notices.
 Keep the packaged README very short: link to the main touchscreen guide and
-list common commands for starting/restarting the screen, checking uninstall and
-uninstalling. Include configuration/log locations and a brief uninstall warning.
+describe the managed touchscreen services and configuration and log locations.
 Keep detailed features, settings, compatibility and installation steps in the
 linked guide and release notes.
-Ship installation/migration helpers when the supported installation path needs
-them. Preserve printer configuration and display preferences during upgrades.
+Preserve printer configuration and display preferences during upgrades.
 
 Exclude desktop builds, simulator fixtures, development tools, test outputs,
 screenshots and unrelated documentation from the runtime archive. Keep screenshots
@@ -116,16 +113,16 @@ Before publishing:
 - Keep the release as a draft until outstanding installation or compatibility
   work is complete. Mark previews as prereleases.
 
-### When online updates become available
+### Firmware updater handoff
 
-These are requirements for future implementation, not current capabilities:
+The touchscreen calls the [firmware updater API](../runtime/FIRMWARE-UPDATER.md). Verify these behaviors in the matching distribution build:
 
 - Check after startup once printer state and the installed integration identity
   are known, then hourly while idle. Defer checks while printing or busy.
 - Provide an Automatic updates setting. When it is off, show compatible updates
   with an Install update action. Both installation paths use the same checks.
 - Select a newer release from the configured channel only when its compatibility
-  metadata explicitly supports the installed K2 OpenKlipper integration. Unknown
+  metadata explicitly supports the installed K2 Unlocked firmware. Unknown
   versions or missing/invalid metadata must not be eligible.
 - Verify package integrity, recheck fresh idle state and active operations before
   installation, preserve configuration, and retain the previous runtime for
@@ -152,7 +149,7 @@ One sentence describing the main change.
 
 ## Install and compatibility
 
-Supported K2 OpenKlipper versions, correct runtime download, and a link to
+Supported K2 Unlocked firmware versions, correct runtime download, and a link to
 installation instructions. Mention required restarts and known limitations.
 
 [Full changelog](...compare/PREVIOUS_TAG...RELEASE_TAG)

@@ -9,12 +9,11 @@ labelled K2 Plus reference layout.
 
 ## Build and run
 
-Generate the normal assets and dependencies as described in `README.md`, then
-configure the host build with the additional CMake option:
+Build the host preview with the experimental feature enabled. The build places
+the simulator in `out/host-experimental/`:
 
 ```sh
-cmake -S build -B out/host -DBED_SCREW_PREVIEW=ON
-cmake --build out/host --parallel 4
+sh developer-tools/build.sh host --experimental-bed-screws
 python3 developer-tools/bed_screw_preview.py
 ```
 
