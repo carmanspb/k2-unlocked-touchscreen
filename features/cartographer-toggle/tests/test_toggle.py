@@ -189,7 +189,7 @@ class ServiceTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         config = Path(self.tmp.name) / "native.cfg"
-        config.write_text("[brand]\nmodel: Test printer\n[screen]\n")
+        config.write_text("[brand]\nmodel: Test printer\n[screen]\n[integration]\nprofile: openklipper\n")
         self.mr = mock.Mock(base="http://127.0.0.1:7126")
         self.s = Service(config, self.mr)
         self.s.status, self.s.settings, self.s.connected = status(), settings(), True
@@ -204,7 +204,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_installation_is_checked_at_startup_not_on_navigation_or_snapshots(self):
         config = Path(self.tmp.name) / "startup.cfg"
-        config.write_text("[brand]\nmodel: Test printer\n[screen]\n")
+        config.write_text("[brand]\nmodel: Test printer\n[screen]\n[integration]\nprofile: openklipper\n")
         with mock.patch.object(
             feature.Integration, "inspect", return_value={"available": False}
         ) as inspect:
