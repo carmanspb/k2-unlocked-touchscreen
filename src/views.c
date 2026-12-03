@@ -929,15 +929,24 @@ static void filament_view(void) {
 
     if (fitted()) {
         char temp[40], humidity[40];
-        /* The legacy driver publishes one unit's readings only. */
-        bool environment_known = boxes == 1 || !strcmp(app.cfs_unit, "1");
-        if (environment_known) {
-            snprintf(temp, sizeof(temp), "%.0f°C", N("status.k2_cfs.temperature"));
-            snprintf(humidity, sizeof(humidity), "%.0f%% RH", N("status.k2_cfs.humidity"));
-        } else {
-            snprintf(temp, sizeof(temp), "—°C");
-            snprintf(humidity, sizeof(humidity), "—%% RH");
+        cJSON *unit, *reading = NULL;
+        cJSON_ArrayForEach(unit, J("status.box.boxes")) {
+            if (jbool(unit, "online", false) &&
+                jnum(unit, "address", 0) == strtol(app.cfs_unit, NULL, 10)) {
+                reading = unit;
+                break;
+            }
         }
+        cJSON *temperature_value = jget(reading, "temp_c");
+        cJSON *humidity_value = jget(reading, "humidity_pct");
+        if (cJSON_IsNumber(temperature_value))
+            snprintf(temp, sizeof(temp), "%.0f°C", temperature_value->valuedouble);
+        else
+            snprintf(temp, sizeof(temp), "—°C");
+        if (cJSON_IsNumber(humidity_value))
+            snprintf(humidity, sizeof(humidity), "%.0f%% RH", humidity_value->valuedouble);
+        else
+            snprintf(humidity, sizeof(humidity), "—%% RH");
         lv_obj_t *environment = box(app.content, 0, 330, 1, 46, false);
         lv_obj_clear_flag(environment, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_bg_opa(environment, LV_OPA_50, 0);

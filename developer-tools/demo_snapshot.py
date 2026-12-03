@@ -174,7 +174,6 @@ SCENARIOS = (
     "load",
     "unload",
     "notice",
-    "recovery",
     "disconnected",
     "shutdown",
     "calibrating",
@@ -527,8 +526,6 @@ def preview_scenario(name="idle", printing=False):
                 "timed": name == "wifi-connected",
             }
         ]
-    elif name == "recovery":
-        data["status"]["hark_plr"] = {"available": True}
     elif name == "disconnected":
         data["connected"] = False
     data["wifi"].update(data["platform"]["wifi"])

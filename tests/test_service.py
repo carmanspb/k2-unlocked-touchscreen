@@ -822,14 +822,16 @@ class ServiceTests(unittest.TestCase):
                 "result": {
                     "eventtime": 12,
                     "status": {
-                        "k2_cfs": {"online": True, "temperature": 24, "humidity": 25}
+                        "box": {"data_ready": True, "boxes": [
+                            {"address": 1, "online": True, "temp_c": 24, "humidity_pct": 25}
+                        ]}
                     },
                 }
             }
         )
         self.assertTrue(self.s.connected)
         self.assertTrue(self.s.stream_connected)
-        self.assertEqual(self.s.status["k2_cfs"]["temperature"], 24)
+        self.assertEqual(self.s.status["box"]["boxes"][0]["temp_c"], 24)
 
     def test_full_refresh_fills_dynamic_cfs_fields_without_rewinding_status(self):
         self.s.merge_status({"k2_cfs": {"online": None}}, 10, full=True)

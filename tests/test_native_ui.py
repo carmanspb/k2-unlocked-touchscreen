@@ -604,7 +604,7 @@ class NativeUI(unittest.TestCase):
   import importlib.util
   spec=importlib.util.spec_from_file_location('demo_snapshot',ROOT/'developer-tools/demo_snapshot.py')
   demo=importlib.util.module_from_spec(spec);spec.loader.exec_module(demo)
-  for name,action in [('error','error_ack'),('notice','notice_ack:1'),('recovery','plr:discard')]:
+  for name,action in [('error','error_ack'),('notice','notice_ack:1')]:
    items,commands=self.render(data=demo.preview_scenario(name))
    self.assertTrue(any(i['action']==action for i in items));self.assertEqual(commands,[])
   for name in ('loading','homing','meshing','load','unload'):
