@@ -10,7 +10,6 @@ from .action_profile import ActionProfile
 
 class Unlocked:
     name = 'unlocked'
-    native = True
     _standard = frozenset('G0 G1 G4 G28 G90 G91 G92 M18 M82 M83 M84 M104 M106 M107 M109 M112 M140 M190 M204 M220 M221 M400 SET_IDLE_TIMEOUT SET_STEPPER_ENABLE BOX_PRINT_START SAVE_CONFIG SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE Z_TILT_ADJUST SHAPER_CALIBRATE BELT_TENSION CALIBRATE_CUT_POS SET_GCODE_OFFSET SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_TEMPERATURE_FAN_MANUAL_SPEED SET_PIN SET_VELOCITY_LIMIT TURN_OFF_HEATERS EXCLUDE_OBJECT PAUSE RESUME CANCEL_PRINT SDCARD_PRINT_FILE'.split())
 
     _cfs_preferences = {
@@ -67,7 +66,7 @@ class Unlocked:
         motor_readiness = 'k2_motor_bus' in objects
         chamber = 'hark_chamber' in objects or 'temperature_sensor chamber_temperature' in objects
         exhaust = 'fan_generic exhaust_fan' in objects
-        objects = {k: v for k, v in objects.items() if k not in ('k2_cfs', 'hark_cfs_slots', 'hark_calib', 'hark_chamber', 'gcode_macro _STAGE', 'gcode_macro _RUNOUT_REFILL', 'gcode_macro _LIGHT_IDLE', 'k2_motor_bus')}
+        objects = {k: v for k, v in objects.items() if k not in ('k2_cfs', 'hark_cfs_slots', 'hark_chamber', 'k2_motor_bus')}
         if chamber:
             objects.pop('temperature_sensor chamber_temperature', None)
             objects['heater_generic chamber_heater'] = ['temperature', 'target']
@@ -211,7 +210,7 @@ class Unlocked:
             raise ValueError('Invalid native print tool')
         pairs = ','.join('%d:%d' % (tool, targets[slot]) for tool, slot in sorted(mapping.items()))
         # Native handler checks fresh slots and file metadata, installs the mapping
-        # on that exact file, and starts it atomically. Never use CFS_TOOL_MAP.
+        # on that exact file, and starts it atomically.
         return self.gcode(mr, self.profile.command(
             "print.start_cfs", path=path, mapping=pairs), {})
 

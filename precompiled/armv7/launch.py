@@ -21,7 +21,7 @@ args = [
     "nice",
     "-n",
     "10",
-    str(Path(a.root) / "openklipper-screen"),
+    str(Path(a.root) / "k2-unlocked-screen"),
     "--framebuffer",
     "--input",
     c.get("screen", "touch_device", fallback="/dev/input/event0"),
@@ -41,9 +41,9 @@ for key in ("touch_swap_xy", "touch_invert_x", "touch_invert_y"):
 if a.socket:
     args.extend(("--socket", a.socket))
 if not a.managed:
-    Path("/tmp/openklipper-screen.pid").write_text(str(os.getpid()))
+    Path("/tmp/k2-unlocked-screen.pid").write_text(str(os.getpid()))
     log = os.open(
-        "/tmp/openklipper-screen.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644
+        "/tmp/k2-unlocked-screen.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644
     )
     os.dup2(log, 1)
     os.dup2(log, 2)

@@ -99,15 +99,10 @@ OBJECTS = (
     "k2_cfs",
     "hark_cfs_slots",
     "gcode_macro START_PRINT",
-    "gcode_macro _RUNOUT_REFILL",
-    "gcode_macro _STAGE",
-    "hark_plr",
-    "hark_calib",
     "pa_pressure_log",
     "gcode_macro _PA_STATIC_SAVE",
     "filament_switch_sensor filament_sensor",
     "idle_timeout",
-    "gcode_macro _LIGHT_IDLE",
     "k2_motor_bus",
 )
 
@@ -146,7 +141,7 @@ PRESENTATION_OBJECTS = {
     "heaters": ("extruder", "heater_bed", "hark_chamber", "temperature_sensor chamber_temperature"),
     "axes": ("gcode_move",),
     "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "k2_motor_bus"),
-    "prefs": ("gcode_macro _LIGHT_IDLE", "idle_timeout", "gcode_macro _RUNOUT_REFILL"),
+    "prefs": ("idle_timeout",),
     "filament_activity": ("k2_cfs", "hark_cfs_slots"),
     "cfs_units": ("k2_cfs", "hark_cfs_slots"),
     "wifi": (),
@@ -194,7 +189,7 @@ class Moonraker:
         settings = self.request("/printer/objects/query?configfile=settings")["status"][
             "configfile"
         ]["settings"]
-        if getattr(self, "integration", None) and self.integration.native:
+        if getattr(self, "integration", None):
             return self.integration.settings(settings)
         return settings
 
@@ -330,7 +325,7 @@ class WebSocket:
         self.sock.close()
 
 
-TIMER_CHOICES = {"light_off": (0, 300, 600, 1800), "idle": (0, 900, 1800, 3600, 86400)}
+TIMER_CHOICES = {"idle": (0, 900, 1800, 3600, 86400)}
 
 
 class Service:
@@ -340,7 +335,7 @@ class Service:
         self.config.read(config)
         self.integration = select_integration(self.config)
         self.mr = mr or Moonraker(
-            self.config.get("screen", "moonraker", fallback="http://127.0.0.1:7126")
+            self.config.get("screen", "moonraker", fallback="http://127.0.0.1:7125")
         )
         self.prefs_path = self.config_path.with_name("native-screen-settings.json")
         try:
@@ -349,15 +344,14 @@ class Service:
             self.prefs = {}
         self.lock = threading.RLock()
         self.software_summary = {}
-        if self.integration.native:
-            version = firmware_updates.read_version(firmware_updates.FIRMWARE)
-            self.software_summary = {
-                "supported": bool(version),
-                "connected": False,
-                "components": firmware_updates.installed_components(
-                    version, Path(__file__).resolve().parents[1]
-                ),
-            }
+        version = firmware_updates.read_version(firmware_updates.FIRMWARE)
+        self.software_summary = {
+            "supported": bool(version),
+            "connected": False,
+            "components": firmware_updates.installed_components(
+                version, Path(__file__).resolve().parents[1]
+            ),
+        }
         self.boot_confirmation = {}
         self.software_response = {}
         self.software_pending = False
@@ -407,9 +401,6 @@ class Service:
         self.stream_connected = False
         self.subscription_refresh = threading.Event()
         self.subscription_wake = None
-        self.cfs_query_lock = threading.Lock()
-        self.cfs_initializing = True
-        self.cfs_query_at = 0.0
         self.visible_page = ""
         self.display_subscriptions = {}
         self.view_client = None
@@ -421,7 +412,6 @@ class Service:
         self.timer_restore_token = None
         self.last_status_at = 0.0
         self.last_poll_warning = 0.0
-        self.read_policy = storage.FilamentReadPolicy()
         self.filaments = []
         self.files_source = "gcodes"
         self.file_generation = 0
@@ -431,7 +421,6 @@ class Service:
         self.file_signatures = {}
         self.selected_file = ""
         self.last_state = ""
-        self.last_stage = ""
         self.print_stage = ""
         self.config_stamp = 0
         self.last_activity = time.monotonic()
@@ -449,14 +438,12 @@ class Service:
         if isinstance(self.mr,Moonraker):self.mr.integration=self.integration
         self.bed_screws = BedScrewWizard(self.mr, self.config, self.lock, self.changed, self.config_path)
         self.cartographer = (
-            hardware_overrides.Override("cartographer") if self.integration.native
-            else cartographer_toggle.Integration()
+            hardware_overrides.Override("cartographer")
         )
-        self.dxc2 = hardware_overrides.Override("dxc2") if self.integration.native else None
+        self.dxc2 = hardware_overrides.Override("dxc2")
         self.cartographer_state = {"available": False, "busy": False}
         self.micro_swiss = (
             hardware_overrides.Override("micro-swiss-flowtech")
-            if self.integration.native else None
         )
         self.dxc2_state = {"available": False, "busy": False}
         self.micro_swiss_state = {"available": False, "busy": False}
@@ -511,17 +498,13 @@ class Service:
             tune_hotend = name == "micro_swiss" and state.get("enabled") is not desired
             if tune_hotend:
                 hardware_overrides.check_hotend_tune(self.mr, settings)
-            if self.integration.native:
-                def verify(enabled):
-                    if name == "cartographer":
-                        cartographer_toggle.verify_runtime(self.mr, enabled)
-                    else:
-                        hardware_overrides.verify_ready(self.mr, name, enabled)
+            def verify(enabled):
+                if name == "cartographer":
+                    cartographer_toggle.verify_runtime(self.mr, enabled)
+                else:
+                    hardware_overrides.verify_ready(self.mr, name, enabled)
 
-                adapter.apply(desired, self.mr, verify)
-            else:
-                adapter.apply(desired, self.mr.base)
-                cartographer_toggle.verify_runtime(self.mr, desired)
+            adapter.apply(desired, self.mr, verify)
             _, settings = self.fresh(idle=True)
             if tune_hotend:
                 with self.lock:
@@ -662,7 +645,7 @@ class Service:
         if action == "stop_hotend_tuning":
             with self.lock:
                 tuning = self.micro_swiss_state.get("tuning")
-            if not self.integration.native or not tuning:
+            if not tuning:
                 raise action_policy.ActionBusy("Hotend tuning is not active")
             # Moonraker forwards this directly to Klipper's emergency endpoint.
             # A G-code command would wait behind the active PID_CALIBRATE.
@@ -672,8 +655,6 @@ class Service:
             self.bed_screws.command(request)
             return
         if action in {"update_automatic", "update_check", "update_details", "update_install"}:
-            if not self.integration.native:
-                raise ValueError("Firmware updates require the K2 Unlocked touchscreen")
             request_id = request.get("request_id")
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
@@ -688,7 +669,6 @@ class Service:
         if action == "view":
             page = str(request.get("page", ""))[:48]
             with self.lock:
-                entering = page == "filament" and self.visible_page != page
                 previous_subscription = self.display_demand()
                 previous_page = self.visible_page
                 self.visible_page = page
@@ -699,8 +679,6 @@ class Service:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
             if page == "files":
                 self.request_file_thumbnails(*self.file_window)
-            if entering:
-                threading.Thread(target=self.refresh_cfs, daemon=True).start()
             return
         if action == "file_window":
             first, count = request.get("first", 0), request.get("count", 7)
@@ -735,8 +713,7 @@ class Service:
                 self.changed()
             return
         if action == "screw_wizard":
-            if self.integration.native:
-                raise ValueError("Experimental screw adjustment has not been ported to the Unlocked probe API")
+            raise ValueError("Experimental screw adjustment has not been ported to the Unlocked probe API")
             if not self.bed_screws.snapshot()["enabled"]:
                 raise ValueError("Bed screw adjustment was excluded from this build")
             self.refresh_cartographer()
@@ -994,7 +971,7 @@ class Service:
             return None  # Unregistered sections retain mutation-safe comparisons.
         native_prefs = (
             tuple(self.integration.cfs_preferences(self.status).items())
-            if key == "prefs" and self.integration.native else ()
+            if key == "prefs" else ()
         )
         return (self.local_revision, self.connected,
                 tuple(self.object_revisions.get(name, 0) for name in objects), native_prefs)
@@ -1131,11 +1108,9 @@ class Service:
                 "resources": self.resources.descriptor,
                 "catalogue": self.catalogue.descriptor,
                 "prefs": self.cached_presentation(
-                    "prefs", (self.prefs, model.macro_options(self.settings, "_LIGHT_IDLE"),
-                              self.settings.get("idle_timeout"), model.macro_options(self.settings, "_RUNOUT_REFILL"),
-                              status.get("gcode_macro _LIGHT_IDLE"), status.get("idle_timeout"),
-                              status.get("gcode_macro _RUNOUT_REFILL"),
-                              self.integration.cfs_preferences(status) if self.integration.native else None,
+                    "prefs", (self.prefs, self.settings.get("idle_timeout"),
+                              status.get("idle_timeout"),
+                              self.integration.cfs_preferences(status),
                               self.config.get("screen", "sleep_after", fallback="600")), self.current_preferences),
                 "events": self.events,
                 "notices": self.notices,
@@ -1156,7 +1131,7 @@ class Service:
                     "software": self.software_summary,
                     "software_response": self.software_response,
                     "software_pending": self.software_pending,
-                } if self.integration.native else {}),
+                }),
                 "model": name,
                 "cfs_units": self.cached_presentation(
                     "cfs_units", (bool(status.get("k2_cfs")), status.get("k2_cfs", {}).get("fitted"),
@@ -1183,9 +1158,6 @@ class Service:
                 "refill": self.cached_presentation("refill", records, lambda: model.refill_groups(status)),
                 "zones": storage.timezones(),
                 "timezone_presets": storage.timezone_presets(),
-                "cutter_method": self.config.get(
-                    "screen", "cutter_calibration_method", fallback="SENSOR"
-                ),
             }
 
     def gcode(self, command):
@@ -1331,25 +1303,15 @@ class Service:
             limit = model.heater_limits(settings, heater)
             if not limit or not limit.contains(value):
                 raise ValueError("Temperature is outside configured limits")
-            if heater == "chamber" and not self.integration.native:
-                self.gcode("CHAMBER_HEAT TARGET=%g" % value)
-            else:
-                kind = {"extruder": "extruder", "heater_bed": "bed", "chamber": "chamber"}[heater]
-                self.gcode(self.action_command("temperature." + kind, value=value))
+            kind = {"extruder": "extruder", "heater_bed": "bed", "chamber": "chamber"}[heater]
+            self.gcode(self.action_command("temperature." + kind, value=value))
         elif action == "heaters_off":
             self.gcode(self.action_command("temperature.off"))
         elif action == "light":
             if "output_pin chamber_led" not in settings:
                 raise ValueError("No controllable light configured")
             on = not bool(status.get("output_pin chamber_led", {}).get("value"))
-            self.gcode(
-                self.action_command("light.set", enabled=int(on))
-                + (
-                    "\n_LIGHT_IDLE"
-                    if on and "gcode_macro _light_idle" in {key.lower() for key in settings}
-                    else ""
-                )
-            )
+            self.gcode(self.action_command("light.set", enabled=int(on)))
         elif action == "fan":
             names = {
                 "part": "fan",
@@ -1401,10 +1363,7 @@ class Service:
                 slot != "E" and slot not in model.slots(status)
             ):
                 raise ValueError("Choose a known filament slot and confirm reset")
-            if self.integration.native:
-                self.integration.clear_slot(self.mr, status, slot)
-            else:
-                self.gcode("CFS_SLOT_CLEAR SLOT=%s" % slot)
+            self.integration.clear_slot(self.mr, status, slot)
         elif action == "slot_save":
             self.save_slot(r, status, settings)
         elif action == "mesh_profile":
@@ -1682,22 +1641,6 @@ class Service:
             value = bool(r["enabled"])
             self.action_request("timelapse.set", {"enabled": value})
             self.platform["timelapse"]["enabled"] = value
-        elif action == "plr":
-            if r.get("confirm") is not True:
-                raise ValueError("Recovery requires confirmation")
-            self.gcode("PLR_RESUME CONFIRM=1" if r.get("resume") else "PLR_DISCARD")
-        elif action == "calibration_result":
-            if r.get("skip"):
-                self.gcode("CALIB_SKIP")
-            else:
-                pending = status.get("hark_calib", {}).get("pending") or {}
-                value = float(r["value"])
-                if value not in pending.get("values", []):
-                    raise ValueError("Unknown result")
-                self.gcode(
-                    "CALIB_SET KIND=%s SLOT=%s VALUE=%g"
-                    % (pending["kind"], pending["slot"], value)
-                )
         else:
             raise ValueError("Unknown touchscreen action")
         with self.lock:
@@ -1724,13 +1667,7 @@ class Service:
         limit = model.heater_limits(settings, "extruder", True)
         if not limit or not limit.contains(temperature):
             raise ValueError("Filament temperature outside configured limits")
-        if self.integration.native:
-            return self.integration.save_slot(self.mr, status, slot, material, colour, temperature)
-        name = material["name"].replace('"', "")
-        self.gcode(
-            'CFS_SLOT_SET SLOT=%s NAME="%s" COLOR=%s NOZZLE=%g'
-            % (slot, name, colour, temperature)
-        )
+        return self.integration.save_slot(self.mr, status, slot, material, colour, temperature)
 
     def start_print(self, r, status, settings):
         path = str(r["path"])
@@ -1758,10 +1695,6 @@ class Service:
             raise RuntimeError(
                 "Retract and remove the external filament before printing from CFS"
             )
-        tools = status.get("hark_cfs_slots", {}).get("map_tools", [])
-        supported = {int(str(t).lstrip("T")) for t in tools}
-        if not self.integration.native and any(f["tool"] not in supported for f in filaments):
-            raise ValueError("File tool count exceeds installed driver capability")
         if any(mapping.get(f["tool"]) not in choices for f in filaments):
             raise ValueError("Map every file filament to a loaded known slot")
         for filament in filaments:
@@ -1779,9 +1712,6 @@ class Service:
             raise ValueError(
                 "External spool cannot switch file filaments automatically"
             )
-        mesh = not self.integration.native and "variable_screen_full_mesh" in model.macro_options(
-            settings, "START_PRINT"
-        )
         with self.lock:
             self.platform["starting_file"] = path
             self.platform["preview_file"] = path
@@ -1793,30 +1723,11 @@ class Service:
             self.platform["print_preview_busy"] = False
             self.changed()
         try:
-            if self.integration.native:
-                return self.integration.start_print(self.mr, path, mapping, status, bool(r.get("calibrate")))
-            if mesh:
-                self.gcode(
-                    "SET_GCODE_VARIABLE MACRO=START_PRINT VARIABLE=screen_full_mesh VALUE=%d"
-                    % bool(r.get("calibrate"))
-                )
-            self.gcode(platform.tool_map_script(path, mapping))
-            self.action_request("print.start", {"filename": path})
+            return self.integration.start_print(self.mr, path, mapping, status, bool(r.get("calibrate")))
         except Exception:
             with self.lock:
                 self.platform.pop("starting_file", None)
                 self.changed()
-            for command in ([] if self.integration.native else ["CFS_TOOL_MAP RESET=1 QUIET=1"]) + (
-                [
-                    "SET_GCODE_VARIABLE MACRO=START_PRINT VARIABLE=screen_full_mesh VALUE=0"
-                ]
-                if mesh
-                else []
-            ):
-                try:
-                    self.gcode(command)
-                except Exception:
-                    pass
             raise
 
     def preference(self, r, status, settings):
@@ -1830,18 +1741,7 @@ class Service:
             if value not in choices[key]:
                 raise ValueError("Invalid preference value")
             if key == "brightness":
-                if self.integration.native:
-                    self.integration.screen_power(True,value)
-                else:
-                    platform.set_brightness(value)
-            elif key == "light_off" and "gcode_macro _light_idle" in {key.lower() for key in settings}:
-                self.gcode(
-                    "SET_GCODE_VARIABLE MACRO=_LIGHT_IDLE VARIABLE=off_after VALUE=%d"
-                    % value
-                )
-                # Re-arm/cancel the existing countdown immediately while idle.
-                if not model.active(status):
-                    self.gcode("_LIGHT_IDLE")
+                self.integration.screen_power(True,value)
             elif key == "idle":
                 self.gcode(self.action_command("printer.idle_timeout", value=value or 86400))
         elif key == "accent":
@@ -1852,16 +1752,8 @@ class Service:
                 raise RuntimeError("Unavailable during printing")
             if not isinstance(value, bool):
                 raise ValueError("Invalid switch value")
-            if self.integration.native:
-                self.integration.set_cfs_preference(self.mr, status, key, value)
-                return  # Klipper owns persistence and publishes the new value.
-            if key == "cfs_auto_refill":
-                if "gcode_macro _runout_refill" not in {key.lower() for key in settings}:
-                    raise ValueError("Refill unavailable")
-                self.gcode(
-                    "SET_GCODE_VARIABLE MACRO=_RUNOUT_REFILL VARIABLE=enabled VALUE=%d"
-                    % value
-                )
+            self.integration.set_cfs_preference(self.mr, status, key, value)
+            return  # Klipper owns persistence and publishes the new value.
         else:
             raise ValueError("Unknown preference")
         self.prefs[key] = value
@@ -1991,25 +1883,12 @@ class Service:
                 or self.status.get("webhooks", {}).get("state") != "ready"
             ):
                 self.platform.pop("starting_file", None)
-            stage = self.status.get("gcode_macro _STAGE", {}).get("text", "")
             if state == "printing" and previous_state not in ("printing", "paused"):
                 self.print_file = ""
             if state != self.last_state:
                 self.print_stage = ""
                 self.last_state = state
                 self.event(state.title() or "Connected")
-            if stage != self.last_stage:
-                self.last_stage = stage
-                if initialized:
-                    if stage:
-                        self.event(stage)
-                    self.print_stage = stage if state in ("printing", "paused") else ""
-                    operation = self.operation
-                    if operation and set(operation["resources"]) & {
-                        "motion",
-                        "filament",
-                    }:
-                        operation["detail"] = stage
             if state_changed:
                 self.changed(objects=changed_objects)
             self.refresh_display_subscription(previous_subscription)
@@ -2194,7 +2073,6 @@ class Service:
                     self.files_need_refresh = True
                     self.files_preloaded = False
                     self.files_preload_retry_at = 0
-                    self.cfs_initializing = True
                 self.subscription_refresh.clear()
                 ws.send(
                     {
@@ -2255,14 +2133,7 @@ class Service:
                 # invalid saved value into a printer command.
                 if type(value) is not int or value not in choices:
                     continue
-                if key == "light_off":
-                    if "gcode_macro _light_idle" not in {name.lower() for name in self.settings}:
-                        continue
-                    commands.extend([
-                        "SET_GCODE_VARIABLE MACRO=_LIGHT_IDLE VARIABLE=off_after VALUE=%d" % value,
-                        "_LIGHT_IDLE",
-                    ])
-                elif "idle_timeout" in self.settings:
+                if key == "idle" and "idle_timeout" in self.settings:
                     commands.append(self.action_command("printer.idle_timeout", value=value or 86400))
             if not commands:
                 self.timer_preferences_pending = False
@@ -2286,7 +2157,7 @@ class Service:
 
     def current_preferences(self):
         prefs = dict(self.prefs)
-        # Resolve HarkScreen's auto mode for display; retain the saved preference.
+        # Resolve the system time zone for display.
         if prefs.get("timezone") == "auto":
             prefs["timezone"] = self.platform.get("timezone", "")
         prefs.setdefault("accent", "#3d8bfd")
@@ -2297,14 +2168,6 @@ class Service:
         )
         # Display live values. Saved timers are restored separately once Klipper
         # is ready and idle; ordinary stream reconnects do not replay commands.
-        prefs["light_off"] = int(
-            self.status.get("gcode_macro _LIGHT_IDLE", {}).get(
-                "off_after",
-                model.macro_options(self.settings, "_LIGHT_IDLE").get(
-                    "variable_off_after", 0
-                ),
-            )
-        )
         prefs["idle"] = int(
             self.status.get("idle_timeout", {}).get(
                 "idle_timeout",
@@ -2312,26 +2175,9 @@ class Service:
             )
             or 86400
         )
-        if self.integration.native:
-            for key in ("cfs_auto_refill", "cfs_insertion_read", "cfs_startup_read"):
-                prefs.pop(key, None)
-            prefs.update(self.integration.cfs_preferences(self.status))
-            return prefs
-        refill = self.status.get("gcode_macro _RUNOUT_REFILL", {}).get(
-            "enabled",
-            model.macro_options(self.settings, "_RUNOUT_REFILL").get(
-                "variable_enabled", 0
-            ),
-        )
-        prefs["cfs_auto_refill"] = str(refill).lower() not in (
-            "",
-            "0",
-            "0.0",
-            "false",
-            "off",
-            "no",
-            "none",
-        )
+        for key in ("cfs_auto_refill", "cfs_insertion_read", "cfs_startup_read"):
+            prefs.pop(key, None)
+        prefs.update(self.integration.cfs_preferences(self.status))
         return prefs
 
     def wake_screen(self):
@@ -2373,20 +2219,7 @@ class Service:
             with self.lock:
                 if not on and not self.asleep:
                     return
-            if self.integration.native:
-                return self.integration.screen_power(on,self.prefs.get("brightness",100))
-            try:
-                subprocess.run(
-                    ["/usr/bin/screen.sh", "on" if on else "off"],
-                    timeout=5,
-                    check=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-                if on:
-                    platform.set_brightness(self.prefs.get("brightness", 100))
-            except (OSError, subprocess.SubprocessError):
-                pass
+            return self.integration.screen_power(on,self.prefs.get("brightness",100))
 
     def prepare_icons(self):
         sizes = {
@@ -2716,97 +2549,22 @@ class Service:
 
     def refresh_catalogue(self):
         """Keep one separate catalogue file; slot changes remain live status."""
-        if self.integration.native:
-            with self.lock:
-                records = (self.status.get("box", {}).get("materials") or {})
-                materials = [
-                    {"name": name, "type": name, "nozzle_temp": record["target_temp"]}
-                    for name, record in sorted(records.items())
-                    if record.get("target_temp") is not None
-                ]
-                previous = self.catalogue.descriptor
-                self.catalogue.publish(materials)
-                self.materials = self.filaments = materials
-                if previous != self.catalogue.descriptor:
-                    self.notify_state()
-            return
-        with self.catalogue_lock:
-            with self.lock:
-                revision = self.status.get("hark_cfs_slots", {}).get("revision")
-                key = (self.status_epoch, revision)
-                if self.catalogue_revision == key:
-                    return
-                if self.catalogue_retry[0] == key and time.monotonic() < self.catalogue_retry[1]:
-                    return
-                self.catalogue_retry = (key, time.monotonic() + 30)
-            result = self.mr.request(
-                "/printer/objects/query?hark_cfs_slots=library,materials,revision"
-            )
-            if not isinstance(result, dict):
-                return
-            data = result.get("status", {}).get("hark_cfs_slots", {})
-            if not any(name in data for name in ("library", "materials")):
-                return
-            materials = list(data.get("library", [])) + list(data.get("materials", []))
-            with self.lock:
-                if key[0] != self.status_epoch:
-                    return
-                previous = self.catalogue.descriptor
-                self.catalogue.publish(materials)
-                if previous != self.catalogue.descriptor:
-                    self.notify_state()
-                self.materials = self.filaments = materials
-                self.catalogue_revision = (self.status_epoch, data.get("revision", revision))
+        with self.lock:
+            records = (self.status.get("box", {}).get("materials") or {})
+            materials = [
+                {"name": name, "type": name, "nozzle_temp": record["target_temp"]}
+                for name, record in sorted(records.items())
+                if record.get("target_temp") is not None
+            ]
+            previous = self.catalogue.descriptor
+            self.catalogue.publish(materials)
+            self.materials = self.filaments = materials
+            if previous != self.catalogue.descriptor:
+                self.notify_state()
+        return
 
-    def cfs_fitted(self):
-        """Only query optional CFS hardware when the printer reports it fitted."""
-        cfs = self.status.get("k2_cfs", {})
-        return cfs.get("fitted") is True
 
-    def cfs_refresh_due(self, now):
-        return not self.integration.native and self.cfs_fitted() and (
-            self.cfs_initializing or (
-                self.visible_page == "filament" and not model.active(self.status)
-            )
-        ) and now - self.cfs_query_at >= 3
 
-    def refresh_cfs(self):
-        # Native box/box_api subscriptions already supply the complete status.
-        if self.integration.native:
-            return
-        # A tab-entry read is allowed during printing; recurring reads are not.
-        # Coalesce a quick tab switch with the background startup/tab refresh.
-        if not self.cfs_query_lock.acquire(blocking=False):
-            return
-        try:
-            with self.lock:
-                if not self.cfs_fitted() or self.status.get("webhooks", {}).get("state") != "ready":
-                    return
-                epoch = self.status_epoch
-                known = {name: set(self.status.get(name, {}))
-                         for name in ("k2_cfs", "hark_cfs_slots")}
-            result = self.mr.request(
-                "/printer/objects/query?k2_cfs&hark_cfs_slots=" + ",".join(SLOT_FIELDS)
-            )
-            status = result["status"]
-            self.merge_status(status, result.get("eventtime"), epoch=epoch)
-            with self.lock:
-                if epoch != self.status_epoch:
-                    return
-                cfs = status.get("k2_cfs", {})
-                initialized = cfs.get("online") and "temperature" in cfs and "humidity" in cfs
-                new_fields = any(set(values) - known.get(name, set())
-                                 for name, values in status.items())
-                if new_fields or (self.cfs_initializing and initialized):
-                    self.request_subscription_refresh()
-                if initialized:
-                    self.cfs_initializing = False
-                self.cfs_query_at = time.monotonic()
-        except Exception as error:
-            # A failed optional read must not disconnect a healthy subscription.
-            print("screen CFS refresh: %s" % error, flush=True)
-        finally:
-            self.cfs_query_lock.release()
 
     def poll(self):
         config_at = platform_at = alerts_at = 0
@@ -2832,10 +2590,6 @@ class Service:
                         clock_baseline=baseline,
                     )
                     querying_status = False
-                with self.lock:
-                    cfs_due = self.cfs_refresh_due(now)
-                if self.stream_connected and cfs_due:
-                    self.refresh_cfs()
                 if (
                     now - config_at > 30
                     or not self.settings
@@ -2897,13 +2651,6 @@ class Service:
                             self.event("Printer error", message[2:].strip(), fault=True)
                         self.last_alert = max(self.last_alert, stamp)
                     alerts_at = now
-                # Cached RFID policy shares the existing command semantics;
-                # this never forces a scan or performs filament motion.
-                if not self.operation and not self.integration.native:
-                    try:
-                        self.read_policy.update(self, self.mr, self.status)
-                    except Exception as error:
-                        self.event("Filament information refresh failed", str(error))
             except Exception as error:
                 with self.lock:
                     live_stream = (
@@ -3050,12 +2797,11 @@ class Service:
         server.bind(path)
         os.chmod(path, 0o600)
         server.listen(2)
-        if self.integration.native:
-            threading.Thread(
-                target=boot_confirmation.watch,
-                args=(self.publish_boot_confirmation,),
-                daemon=True,
-            ).start()
+        threading.Thread(
+            target=boot_confirmation.watch,
+            args=(self.publish_boot_confirmation,),
+            daemon=True,
+        ).start()
         if self.software_summary.get("supported"):
             threading.Thread(target=self.follow_software, daemon=True).start()
         for function in (self.poll, self.stream):
@@ -3174,7 +2920,7 @@ class Service:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True)
-    parser.add_argument("--socket", default="/tmp/openklipper-screen.sock")
+    parser.add_argument("--socket", default="/tmp/k2-unlocked-screen.sock")
     args = parser.parse_args()
     service = Service(args.config)
     service.screen_power(True)
