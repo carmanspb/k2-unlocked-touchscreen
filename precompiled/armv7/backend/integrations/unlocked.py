@@ -1,19 +1,22 @@
 """Mainstream Klipper commands and the native K2 CFS API, never legacy macros."""
+import json
 import re
 import time
 import threading
 from pathlib import Path
 
+from .action_profile import ActionProfile
+
 
 class Unlocked:
     name = 'unlocked'
     native = True
-    _standard = frozenset('G0 G1 G4 G28 G90 G91 G92 M18 M82 M83 M84 M104 M106 M107 M109 M112 M140 M190 M204 M220 M221 M400 SET_IDLE_TIMEOUT SET_STEPPER_ENABLE BOX_PRINT_START SAVE_CONFIG SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE Z_TILT_ADJUST SHAPER_CALIBRATE SET_GCODE_OFFSET SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_PIN SET_VELOCITY_LIMIT TURN_OFF_HEATERS EXCLUDE_OBJECT PAUSE RESUME CANCEL_PRINT SDCARD_PRINT_FILE'.split())
+    _standard = frozenset('G0 G1 G4 G28 G90 G91 G92 M18 M82 M83 M84 M104 M106 M107 M109 M112 M140 M190 M204 M220 M221 M400 SET_IDLE_TIMEOUT SET_STEPPER_ENABLE BOX_PRINT_START SAVE_CONFIG SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE Z_TILT_ADJUST SHAPER_CALIBRATE BELT_TENSION CALIBRATE_CUT_POS SET_GCODE_OFFSET SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_TEMPERATURE_FAN_MANUAL_SPEED SET_PIN SET_VELOCITY_LIMIT TURN_OFF_HEATERS EXCLUDE_OBJECT PAUSE RESUME CANCEL_PRINT SDCARD_PRINT_FILE'.split())
 
     _cfs_preferences = {
-        "cfs_auto_refill": ("runout_swap_enabled", "_BOX_SET_RUNOUT_SWAP"),
-        "cfs_insertion_read": ("rfid_insert_reading_enabled", "_BOX_SET_RFID_INSERT_READING"),
-        "cfs_startup_read": ("rfid_startup_reading_enabled", "_BOX_SET_RFID_STARTUP_READING"),
+        "cfs_auto_refill": ("runout_swap_enabled", "cfs.auto_refill"),
+        "cfs_insertion_read": ("rfid_insert_reading_enabled", "cfs.insertion_read"),
+        "cfs_startup_read": ("rfid_startup_reading_enabled", "cfs.startup_read"),
     }
 
     def cfs_preferences(self, status):
@@ -31,9 +34,13 @@ class Unlocked:
             raise ValueError("This CFS setting is unavailable in the native driver")
         _, command = self._cfs_preferences[key]
         # Only fixed commands and boolean values reach this adapter.
-        return mr.run_gcode(f"{command} ENABLE={int(enabled)}")
+        return mr.run_gcode(self.profile.command(command, enabled=int(enabled)))
 
-    def __init__(self):
+    def __init__(self, definition=None):
+        if definition is None:
+            path = Path(__file__).resolve().parents[2] / "integration-profiles/unlocked.json"
+            definition = json.loads(path.read_text())
+        self.profile = ActionProfile(definition)
         self.condition=threading.Condition()
         self.api_status={}
 
@@ -46,15 +53,51 @@ class Unlocked:
                 raise ValueError('Operation is not implemented by the Unlocked integration: ' + name)
         return mr.run_gcode(command)
 
+    def settings(self, settings):
+        # Preserve the renderer's existing chamber and exhaust fields.
+        result = dict(settings)
+        if "heater_generic chamber_heater" in settings:
+            result["hark_chamber"] = {"max_target": 60}
+        if "temperature_fan_manual_floor chamber_exhaust_fans" in settings:
+            result["fan_generic exhaust_fan"] = settings["temperature_fan_manual_floor chamber_exhaust_fans"]
+        return result
+
     def subscription(self, objects):
         native_cfs=any(k in objects for k in ('k2_cfs','hark_cfs_slots'))
-        objects = {k: v for k, v in objects.items() if k not in ('k2_cfs', 'hark_cfs_slots', 'hark_calib', 'hark_chamber', 'gcode_macro _STAGE', 'gcode_macro _RUNOUT_REFILL', 'gcode_macro _LIGHT_IDLE')}
+        motor_readiness = 'k2_motor_bus' in objects
+        chamber = 'hark_chamber' in objects or 'temperature_sensor chamber_temperature' in objects
+        exhaust = 'fan_generic exhaust_fan' in objects
+        objects = {k: v for k, v in objects.items() if k not in ('k2_cfs', 'hark_cfs_slots', 'hark_calib', 'hark_chamber', 'gcode_macro _STAGE', 'gcode_macro _RUNOUT_REFILL', 'gcode_macro _LIGHT_IDLE', 'k2_motor_bus')}
+        if chamber:
+            objects.pop('temperature_sensor chamber_temperature', None)
+            objects['heater_generic chamber_heater'] = ['temperature', 'target']
+        if exhaust:
+            objects.pop('fan_generic exhaust_fan')
+            objects['temperature_fan chamber_exhaust_fans'] = ['manual_speed']
+        if motor_readiness:
+            objects['motor_control'] = ['motor_ready']
         if native_cfs:
             objects.update(box=None,box_api=None)
         return objects
 
     def status(self, delta, previous):
         """Adapt native status to UI presentation fields; never change native data."""
+        if 'heater_generic chamber_heater' in delta:
+            chamber = dict(previous.get('heater_generic chamber_heater') or {},
+                           **(delta['heater_generic chamber_heater'] or {}))
+            if delta['heater_generic chamber_heater'] is None:
+                chamber = {}
+            delta = dict(delta,
+                         hark_chamber={'requested': chamber.get('target', 0)},
+                         **{'temperature_sensor chamber_temperature': {
+                             'temperature': chamber.get('temperature', 0)}})
+        if 'temperature_fan chamber_exhaust_fans' in delta:
+            fan = delta['temperature_fan chamber_exhaust_fans'] or {}
+            if 'manual_speed' in fan:
+                delta = dict(delta, **{'fan_generic exhaust_fan': {'speed': fan['manual_speed']}})
+        if 'motor_control' in delta:
+            motor = delta['motor_control'] or {}
+            delta = dict(delta, k2_motor_bus={'motors_ready': motor.get('motor_ready') is True})
         if 'box' not in delta and 'box_api' not in delta:
             return delta
         box = {} if delta.get('box',{}) is None else dict(previous.get('box') or {}, **delta.get('box',{}))
@@ -63,14 +106,24 @@ class Unlocked:
         records = {}
         targets = []
         active = None
+        materials = box.get('materials') or {}
         for slot in slots:
             key = 'E' if slot.get('external') else '%d%s' % (slot['index'] // 4 + 1, 'ABCD'[slot['index'] % 4])
-            targets.append(key)
-            records[key] = dict(slot, type=slot.get('material', ''), loaded=bool(box.get('filament_detected')) if slot.get('external') else bool(slot.get('present')))
             if not slot.get('external') and slot.get('index') == box.get('loaded_slot'):
                 active = key
+            if not slot.get('external') and not self.slot_online(box, slot['index']):
+                continue
+            targets.append(key)
+            material = slot.get('material', '')
+            records[key] = dict(slot, type=material,
+                                name=slot.get('name') or material,
+                                nozzle_temp=materials.get(material, {}).get('target_temp', 0),
+                                loaded=bool(box.get('filament_detected')) if slot.get('external') else bool(slot.get('present')))
         # These names are the existing renderer DTO, not legacy printer objects.
-        cfs = {'fitted': bool(box.get('boxes')), 'online': bool(box.get('data_ready')),
+        units = box.get('boxes') or []
+        online = box.get('data_ready') and (
+            not units or any(unit.get('online') is not False for unit in units))
+        cfs = {'fitted': bool(units), 'online': bool(online),
                'active_slot': active, 'change_pending': bool(api.get('active_request_id')) or (box.get('operation') or {}).get('state')=='running'}
         return dict(delta, k2_cfs=cfs, hark_cfs_slots={'slots': records, 'map_targets': targets})
 
@@ -83,9 +136,9 @@ class Unlocked:
             self.api_status = api
             self.condition.notify_all()
 
-    @staticmethod
-    def call(mr, method, request=None):
-        response = mr.request('/printer/box/api/' + method, {} if request is None else {'request': request})
+    def call(self, mr, method, request=None):
+        response = self.profile.request(
+            mr, 'cfs.' + method, None if request is None else {'request': request})
         if response.get('api_version') != 1 or response.get('ok') is not True:
             raise RuntimeError(response.get('error', {}).get('message', 'Native CFS API version 1 is unavailable'))
         return response
@@ -101,6 +154,11 @@ class Unlocked:
         return int(value)
 
     def filament(self, mr, action, request, timeout=3600, status=None):
+        slot = 'loaded' if action == 'unload' else self.slot(request['slot'])
+        box = (status or {}).get('box') or {}
+        target = box.get('loaded_slot') if action == 'unload' else slot
+        if isinstance(target, int) and not self.slot_online(box, target):
+            raise ValueError("This CFS unit is offline")
         info = self.call(mr, 'info')
         with self.condition:
             if self.api_status.get('session_id') and info.get('session_id') != self.api_status['session_id']:
@@ -108,7 +166,7 @@ class Unlocked:
         if not info.get('backend_ready') or action not in info.get('capabilities', {}).get('operations', []):
             raise ValueError('Native CFS operation is unavailable')
         payload = {'api_version': 1, 'request_id': info['next_request_id'], 'topology': info['topology'],
-                   'operation': action, 'slot': 'loaded' if action == 'unload' else self.slot(request['slot'])}
+                   'operation': action, 'slot': slot}
         # Submit once. A lost response never authorizes a new physical request ID.
         operation = self.call(mr, 'submit', payload)['operation']
         deadline = time.monotonic() + timeout
@@ -139,13 +197,14 @@ class Unlocked:
         if calibrate:
             raise ValueError('Native pre-print calibration is not available through this screen yet')
         if not box.get('boxes') and set(mapping.values()) == {'E'}:
-            return mr.request('/printer/print/start', {'filename': path})
+            return self.profile.request(mr, 'print.start', {'filename': path})
         if box.get('print_mapping_version') != 1:
             raise ValueError('Native print mapping is unavailable; update the printer backend')
         if not path or any(char in path for char in '\n\r"\\'):
             raise ValueError('Filename cannot be passed to native print startup')
         targets = {('E' if slot.get('external') else '%d%s' % (slot['index'] // 4 + 1, 'ABCD'[slot['index'] % 4])): slot['index']
-                   for slot in box.get('slots', [])}
+                   for slot in box.get('slots', [])
+                   if slot.get('external') or self.slot_online(box, slot['index'])}
         if not mapping or any(slot not in targets for slot in mapping.values()):
             raise ValueError('Choose known native print slots')
         if any(type(tool) is not int or not 0 <= tool <= 255 for tool in mapping):
@@ -153,28 +212,70 @@ class Unlocked:
         pairs = ','.join('%d:%d' % (tool, targets[slot]) for tool, slot in sorted(mapping.items()))
         # Native handler checks fresh slots and file metadata, installs the mapping
         # on that exact file, and starts it atomically. Never use CFS_TOOL_MAP.
-        return self.gcode(mr, 'BOX_PRINT_START FILENAME="%s" MAP=%s' % (path, pairs), {})
+        return self.gcode(mr, self.profile.command(
+            "print.start_cfs", path=path, mapping=pairs), {})
 
     def fan(self, name, value):
-        if name == 'part':
-            return 'M106 S%d' % round(value * 2.55)
-        fan = {'side': 'auxiliary_fan', 'exhaust': 'exhaust_fan'}[name]
-        return 'SET_FAN_SPEED FAN=%s SPEED=%g' % (fan, value / 100)
+        setting = round(value * 2.55) if name == 'part' else value / 100
+        return self.profile.command('fan.' + name, value=setting)
+
+    @staticmethod
+    def slot_online(box, index):
+        if any(record.get('external') and record.get('index') == index
+               for record in box.get('slots', [])):
+            return True
+        for unit in box.get('boxes') or []:
+            if index in unit.get('slots', []):
+                return unit.get('online') is not False
+        return not any('slots' in unit for unit in box.get('boxes') or [])
+
+    def metadata_slot(self, status, value):
+        box = status.get('box') or {}
+        if not box.get('data_ready'):
+            raise ValueError('Native CFS data is still loading')
+        slot = self.slot(value)
+        for record in box.get('slots', []):
+            if (slot == 'external' if record.get('external') else record.get('index') == slot):
+                if not record.get('external') and not self.slot_online(box, record['index']):
+                    raise ValueError("This CFS unit is offline")
+                return record['index']
+        raise ValueError('Choose a known native filament slot')
+
+    def save_slot(self, mr, status, slot, material, color, temperature):
+        index = self.metadata_slot(status, slot)
+        name = material['name']
+        filament_type = material.get('type') or name
+        if not all(re.fullmatch(r'[A-Za-z0-9 _+.-]{1,80}', value)
+                   for value in (name, filament_type)):
+            raise ValueError('Invalid native filament profile name or material')
+        if not re.fullmatch(r'[0-9a-fA-F]{6}', color):
+            raise ValueError('Invalid filament color')
+        if not 170 <= temperature <= 350 or not temperature.is_integer():
+            raise ValueError('Native material temperature must be a whole number from 170 to 350 C')
+        # Klipper stores this temperature by material type across CFS slots.
+        kind = json.dumps(filament_type.upper())
+        current = ((status.get('box') or {}).get('materials') or {}).get(filament_type.upper(), {})
+        if current.get('target_temp') != temperature:
+            mr.run_gcode(self.profile.command(
+                'cfs.material_save', kind=kind, temperature=int(temperature)))
+        return mr.run_gcode(self.profile.command(
+            'cfs.slot_save', index=index, kind=kind, color=color,
+            name=json.dumps(name)))
+
+    def clear_slot(self, mr, status, slot):
+        return mr.run_gcode(self.profile.command(
+            'cfs.slot_clear', index=self.metadata_slot(status, slot)))
 
     def calibration(self, kind, settings, config=None):
-        commands = {'home': ('G28', None), 'tilt': ('Z_TILT_ADJUST', 'z_tilt'),
-                    'mesh': ('BED_MESH_CALIBRATE', 'bed_mesh'), 'shaper': ('SHAPER_CALIBRATE', 'resonance_tester')}
-        if kind not in commands:
-            raise ValueError('This calibration has no supported Unlocked API yet')
-        command, capability = commands[kind]
-        if capability and capability not in settings:
-            raise ValueError('Calibration is not configured')
-        return command
+        return self.profile.command('calibration.' + kind, settings)
 
     def availability(self, controls):
         controls=dict(controls)
-        for action in ('slot_save','slot_clear','calibration_result','plr','screw_wizard'):
-            controls[action]={'enabled':False,'reason':'Not available through the native Unlocked API yet'}
+        for action, route in (('calibration_result', 'calibration.result'),
+                              ('plr', 'power_loss.resume'),
+                              ('screw_wizard', 'calibration.screw_wizard')):
+            if reason := self.profile.actions[route].get('unsupported'):
+                controls[action] = {'enabled': False, 'reason': reason}
         return controls
 
     def screen_power(self, on, level, root=Path('/sys/class/backlight')):

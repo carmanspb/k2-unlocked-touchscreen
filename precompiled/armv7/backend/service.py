@@ -191,14 +191,20 @@ class Moonraker:
         return self.status_snapshot()["status"]
 
     def settings(self):
-        return self.request("/printer/objects/query?configfile=settings")["status"][
+        settings = self.request("/printer/objects/query?configfile=settings")["status"][
             "configfile"
         ]["settings"]
+        if getattr(self, "integration", None) and self.integration.native:
+            return self.integration.settings(settings)
+        return settings
 
     def run_gcode(self, script, timeout=600):
         return self.request("/printer/gcode/script", {"script": script}, timeout)
 
     def files(self, root="gcodes"):
+        if hasattr(self, "integration") and root in {"gcodes", "timelapse"}:
+            action = "files.list" if root == "gcodes" else "recordings.list"
+            return self.integration.profile.request(self, action)
         return self.request("/server/files/list?root=" + root)
 
     def metadata(self, path):
@@ -660,7 +666,7 @@ class Service:
                 raise action_policy.ActionBusy("Hotend tuning is not active")
             # Moonraker forwards this directly to Klipper's emergency endpoint.
             # A G-code command would wait behind the active PID_CALIBRATE.
-            self.mr.request("/printer/emergency_stop", {})
+            self.action_request("printer.emergency_stop")
             return
         if action == "screw_wizard" and request.get("verb") != "start":
             self.bed_screws.command(request)
@@ -1185,6 +1191,12 @@ class Service:
     def gcode(self, command):
         return self.integration.gcode(self.mr, command, self.settings)
 
+    def action_command(self, action, **values):
+        return self.integration.profile.command(action, **values)
+
+    def action_request(self, name, body=None, **values):
+        return self.integration.profile.request(self.mr, name, body, **values)
+
     def execute(self, r):
         action = r.get("action")
         if action == "cartographer":
@@ -1198,12 +1210,7 @@ class Service:
                 raise ValueError("Restart requires confirmation")
             if self.bed_screws.claimed:
                 self.bed_screws.abort()
-            self.mr.request(
-                "/printer/firmware_restart"
-                if action == "firmware_restart"
-                else "/printer/restart",
-                {},
-            )
+            self.action_request("printer." + action)
             return
         spec = action_policy.describe(r)
         local_actions = {
@@ -1238,9 +1245,9 @@ class Service:
                 status.get("toolhead", {}).get("homed_axes", "")
             ):
                 # Full homing lets the printer apply its Z-clearance/XY sequence.
-                self.gcode("G28")
+                self.gcode(self.action_command("motion.home", axes=""))
             else:
-                self.gcode("G28 " + " ".join(axis))
+                self.gcode(self.action_command("motion.home", axes=" " + " ".join(axis)))
         elif action in ("jog", "position"):
             axis = str(r["axis"]).lower()
             if (
@@ -1267,8 +1274,8 @@ class Service:
                     float(settings.get("printer", {}).get("max_z_velocity", 5)) * 60,
                 )
             self.gcode(
-                "SAVE_GCODE_STATE NAME=NATIVE_MOVE\nG90\nG1 %s%.4f F%.1f\nRESTORE_GCODE_STATE NAME=NATIVE_MOVE"
-                % (axis.upper(), value, speed)
+                self.action_command("motion.position", axis=axis.upper(),
+                                    value=value, speed=speed)
             )
         elif action == "extrude":
             value = float(r["value"])
@@ -1300,8 +1307,7 @@ class Service:
             if not math.isfinite(speed) or speed <= 0:
                 raise ValueError("Extrusion speed is unavailable")
             self.gcode(
-                "SAVE_GCODE_STATE NAME=NATIVE_EXTRUDE\nM83\nG1 E%.4f F%.1f\n"
-                "RESTORE_GCODE_STATE NAME=NATIVE_EXTRUDE" % (value, speed * 60)
+                self.action_command("motion.extrude", value=value, speed=speed * 60)
             )
         elif action == "motors":
             enable = r.get("enable")
@@ -1310,10 +1316,10 @@ class Service:
             if not enable:
                 if r.get("confirm") is not True:
                     raise ValueError("Unlocking motors requires confirmation")
-                self.gcode("M84")
+                self.gcode(self.action_command("motors.unlock"))
             else:
                 commands = [
-                    "SET_STEPPER_ENABLE STEPPER=%s ENABLE=1" % name
+                    self.action_command("motors.lock_axis", stepper=name)
                     for name in settings
                     if re.fullmatch(r"stepper_[xyz]\d*", name)
                 ]
@@ -1325,20 +1331,19 @@ class Service:
             limit = model.heater_limits(settings, heater)
             if not limit or not limit.contains(value):
                 raise ValueError("Temperature is outside configured limits")
-            commands = {
-                "extruder": "M104 S%g",
-                "heater_bed": "M140 S%g",
-                "chamber": "CHAMBER_HEAT TARGET=%g",
-            }
-            self.gcode(commands[heater] % value)
+            if heater == "chamber" and not self.integration.native:
+                self.gcode("CHAMBER_HEAT TARGET=%g" % value)
+            else:
+                kind = {"extruder": "extruder", "heater_bed": "bed", "chamber": "chamber"}[heater]
+                self.gcode(self.action_command("temperature." + kind, value=value))
         elif action == "heaters_off":
-            self.gcode("TURN_OFF_HEATERS")
+            self.gcode(self.action_command("temperature.off"))
         elif action == "light":
             if "output_pin chamber_led" not in settings:
                 raise ValueError("No controllable light configured")
             on = not bool(status.get("output_pin chamber_led", {}).get("value"))
             self.gcode(
-                "SET_PIN PIN=chamber_led VALUE=%d" % on
+                self.action_command("light.set", enabled=int(on))
                 + (
                     "\n_LIGHT_IDLE"
                     if on and "gcode_macro _light_idle" in {key.lower() for key in settings}
@@ -1364,9 +1369,7 @@ class Service:
                 action == "resume" and state != "paused"
             ):
                 raise ValueError("No matching print operation")
-            self.gcode(
-                {"pause": "PAUSE", "resume": "RESUME", "cancel": "CANCEL_PRINT"}[action]
-            )
+            self.gcode(self.action_command("print." + action))
         elif action == "tune":
             if not model.active(status):
                 raise ValueError("No print in progress")
@@ -1379,17 +1382,17 @@ class Service:
                     raise ValueError(
                         "Z entry may change the current offset by at most 0.1 mm"
                     )
-                self.gcode("SET_GCODE_OFFSET Z=%g MOVE=1" % value)
+                self.gcode(self.action_command("print.z_offset", value=value))
             elif key == "z":
                 if not math.isfinite(value) or abs(value) > 0.1:
                     raise ValueError("Invalid Z adjustment")
-                self.gcode("SET_GCODE_OFFSET Z_ADJUST=%g MOVE=1" % value)
+                self.gcode(self.action_command("print.z_adjust", value=value))
             else:
                 if not math.isfinite(value) or not model.TUNE_LIMITS.get(key, {}).get(
                     "minimum", 1
                 ) <= value <= model.TUNE_LIMITS.get(key, {}).get("maximum", 0):
                     raise ValueError("Invalid ratio")
-                self.gcode({"speed": "M220 S%g", "flow": "M221 S%g"}[key] % value)
+                self.gcode(self.action_command("print." + key, value=value))
         elif action in ("load", "unload"):
             self.filament_action(action, r, status)
         elif action == "slot_clear":
@@ -1398,7 +1401,10 @@ class Service:
                 slot != "E" and slot not in model.slots(status)
             ):
                 raise ValueError("Choose a known filament slot and confirm reset")
-            self.gcode("CFS_SLOT_CLEAR SLOT=%s" % slot)
+            if self.integration.native:
+                self.integration.clear_slot(self.mr, status, slot)
+            else:
+                self.gcode("CFS_SLOT_CLEAR SLOT=%s" % slot)
         elif action == "slot_save":
             self.save_slot(r, status, settings)
         elif action == "mesh_profile":
@@ -1426,9 +1432,9 @@ class Service:
             if name not in profiles:
                 raise ValueError("Mesh profile no longer exists")
             if operation == "load":
-                command = "BED_MESH_PROFILE LOAD=" + json.dumps(name)
+                command = self.action_command("mesh.load", name=json.dumps(name))
             elif operation == "delete":
-                command = "BED_MESH_PROFILE REMOVE=" + json.dumps(name)
+                command = self.action_command("mesh.remove", name=json.dumps(name))
             else:
                 target = new_name
                 if target == "default":
@@ -1445,19 +1451,19 @@ class Service:
                     )
                 commands = []
                 if current != name:
-                    commands.append("BED_MESH_PROFILE LOAD=" + json.dumps(name))
+                    commands.append(self.action_command("mesh.load", name=json.dumps(name)))
                 commands.extend(
                     [
-                        "BED_MESH_PROFILE SAVE=" + json.dumps(target),
-                        "BED_MESH_PROFILE LOAD=" + json.dumps(target),
-                        "BED_MESH_PROFILE REMOVE=" + json.dumps(name),
+                        self.action_command("mesh.save", name=json.dumps(target)),
+                        self.action_command("mesh.load", name=json.dumps(target)),
+                        self.action_command("mesh.remove", name=json.dumps(name)),
                     ]
                 )
                 if current != name:
                     commands.append(
-                        "BED_MESH_PROFILE LOAD=" + json.dumps(current)
+                        self.action_command("mesh.load", name=json.dumps(current))
                         if current
-                        else "BED_MESH_CLEAR"
+                        else self.action_command("mesh.clear")
                     )
                 command = "\n".join(commands)
             self.gcode(command)
@@ -1468,12 +1474,12 @@ class Service:
             if r["kind"] in {"tilt", "mesh", "shaper"} and not set("xyz") <= set(
                 status.get("toolhead", {}).get("homed_axes", "")
             ):
-                command = "G28\n" + command
+                command = self.action_command("motion.home", axes="") + "\n" + command
             self.gcode(command)
         elif action == "save_config":
             if r.get("confirm") is not True:
                 raise ValueError("Save requires confirmation")
-            self.gcode("SAVE_CONFIG")
+            self.gcode(self.action_command("config.save"))
         elif action == "exclude":
             known = {
                 o["name"] for o in status.get("exclude_object", {}).get("objects", [])
@@ -1487,7 +1493,8 @@ class Service:
             ):
                 raise ValueError("Invalid object exclusion")
             self.gcode(
-                "\n".join("EXCLUDE_OBJECT NAME=" + json.dumps(name) for name in names)
+                "\n".join(self.action_command("print.exclude", name=json.dumps(name))
+                          for name in names)
             )
         elif action == "files":
             # Files always browses Moonraker's configured G-code storage.
@@ -1526,7 +1533,6 @@ class Service:
             ):
                 raise RuntimeError("Cannot delete the file being printed")
             extensions = (".mp4", ".mkv") if recording else (".gcode", ".gco", ".g")
-            root = "timelapse" if recording else "gcodes"
             if (
                 not isinstance(path, str)
                 or not path
@@ -1541,9 +1547,9 @@ class Service:
                     row.get("path") == path for row in storage.list_recordings(self.mr)
                 ):
                     raise ValueError("Recording is no longer available")
-                self.mr.request(
-                    "/server/files/" + root + "/" + urllib.parse.quote(path, safe="/"),
-                    method="DELETE",
+                self.action_request(
+                    "recordings.delete" if recording else "files.delete",
+                    path=urllib.parse.quote(path, safe="/"),
                 )
                 if recording:
                     with self.lock:
@@ -1674,7 +1680,7 @@ class Service:
             self.event("Export complete", timed=True)
         elif action == "timelapse":
             value = bool(r["enabled"])
-            self.mr.request("/machine/timelapse/settings", {"enabled": value})
+            self.action_request("timelapse.set", {"enabled": value})
             self.platform["timelapse"]["enabled"] = value
         elif action == "plr":
             if r.get("confirm") is not True:
@@ -1718,6 +1724,8 @@ class Service:
         limit = model.heater_limits(settings, "extruder", True)
         if not limit or not limit.contains(temperature):
             raise ValueError("Filament temperature outside configured limits")
+        if self.integration.native:
+            return self.integration.save_slot(self.mr, status, slot, material, colour, temperature)
         name = material["name"].replace('"', "")
         self.gcode(
             'CFS_SLOT_SET SLOT=%s NAME="%s" COLOR=%s NOZZLE=%g'
@@ -1793,7 +1801,7 @@ class Service:
                     % bool(r.get("calibrate"))
                 )
             self.gcode(platform.tool_map_script(path, mapping))
-            self.mr.request("/printer/print/start", {"filename": path})
+            self.action_request("print.start", {"filename": path})
         except Exception:
             with self.lock:
                 self.platform.pop("starting_file", None)
@@ -1835,7 +1843,7 @@ class Service:
                 if not model.active(status):
                     self.gcode("_LIGHT_IDLE")
             elif key == "idle":
-                self.gcode("SET_IDLE_TIMEOUT TIMEOUT=%d" % (value or 86400))
+                self.gcode(self.action_command("printer.idle_timeout", value=value or 86400))
         elif key == "accent":
             if not re.fullmatch("#[0-9a-fA-F]{6}", str(value)):
                 raise ValueError("Invalid accent")
@@ -2255,7 +2263,7 @@ class Service:
                         "_LIGHT_IDLE",
                     ])
                 elif "idle_timeout" in self.settings:
-                    commands.append("SET_IDLE_TIMEOUT TIMEOUT=%d" % (value or 86400))
+                    commands.append(self.action_command("printer.idle_timeout", value=value or 86400))
             if not commands:
                 self.timer_preferences_pending = False
                 return
@@ -2710,7 +2718,17 @@ class Service:
         """Keep one separate catalogue file; slot changes remain live status."""
         if self.integration.native:
             with self.lock:
-                self.materials=list((self.status.get('box',{}).get('materials') or {}).values())
+                records = (self.status.get("box", {}).get("materials") or {})
+                materials = [
+                    {"name": name, "type": name, "nozzle_temp": record["target_temp"]}
+                    for name, record in sorted(records.items())
+                    if record.get("target_temp") is not None
+                ]
+                previous = self.catalogue.descriptor
+                self.catalogue.publish(materials)
+                self.materials = self.filaments = materials
+                if previous != self.catalogue.descriptor:
+                    self.notify_state()
             return
         with self.catalogue_lock:
             with self.lock:
@@ -2844,7 +2862,7 @@ class Service:
                     config_at = now
                     previous_timelapse = self.platform.get("timelapse")
                     try:
-                        timelapse = self.mr.request("/machine/timelapse/settings")
+                        timelapse = self.action_request("timelapse.get")
                         with self.lock:
                             self.platform["timelapse"] = timelapse
                             if not same_value(previous_timelapse, timelapse):
