@@ -20,8 +20,8 @@ for the tables and test conditions.
 
 K2 Unlocked Touchscreen is installed as part of the
 [K2 Unlocked firmware](https://github.com/carmanspb/k2-unlocked).
-If you'd like to try it on K2 OpenKlipper, see
-[Install on K2 OpenKlipper](#install-on-k2-openklipper) below.
+If you use K2 OpenKlipper, see
+[K2 OpenKlipper compatibility](#k2-openklipper-compatibility) for the archived build.
 
 Experimental bed screw adjustment remains in source and tests but is excluded
 from regular builds. See [the feature guide](features/bed_screw_adjust/README.md).
@@ -423,80 +423,19 @@ checked at screen startup, without periodic polling. See the
 
 ## K2 OpenKlipper compatibility
 
+> [!IMPORTANT]
+> K2 OpenKlipper support ended with [commit `55ee5f8`](https://github.com/carmanspb/k2-unlocked-touchscreen/commit/55ee5f8f73d6f7d48574c1b5ecac43e704cb0764).
+> Current touchscreen builds target K2 Unlocked.
+
 The touchscreen was originally developed for
 [K2 OpenKlipper](https://github.com/grant0013/K2-OpenKlipper). The
 [pre-migration snapshot](https://github.com/carmanspb/k2-unlocked-touchscreen/tree/36c2cacb7533d78ae8c162f6670c875033c3c09d)
-preserves that integration and includes ARM bundle `0.4.25-alpha.1+native.2e66e29797ae`.
+preserves that integration and includes
+[ARM bundle `0.4.25-alpha.1+native.2e66e29797ae`](https://github.com/carmanspb/k2-unlocked-touchscreen/tree/36c2cacb7533d78ae8c162f6670c875033c3c09d/precompiled/armv7).
 
-A separate build provides transitional OpenKlipper compatibility. The current
-profile still needs printer validation after the migration. New integration work
-targets mainstream Klipper/Moonraker and K2 Unlocked's native APIs.
-
-### Install on K2 OpenKlipper
-
-1. On a Linux build machine, install the [build dependencies](developer-tools/README.md#2-set-up-and-build-on-linux) and the ARM cross-compiler (`gcc-arm-linux-gnueabihf` on Debian or Ubuntu). Use a clean touchscreen checkout and a clean [K2 OpenKlipper checkout with the native touchscreen installer](https://github.com/carmanspb/K2-OpenKlipper/tree/fca9989bcb3d6087fc7a5fc17147047b1a9848f2).
-2. From the touchscreen checkout, set `OPENKLIPPER_CHECKOUT` to the absolute path of that K2 OpenKlipper checkout and build the compatibility package.
-
-   ```sh
-   OPENKLIPPER_CHECKOUT=/absolute/path/to/K2-OpenKlipper
-   sh developer-tools/build.sh arm --integration openklipper \
-     --integration-root "$OPENKLIPPER_CHECKOUT"
-   ```
-
-3. Assemble a fresh installer tree from the same two revisions. Put the compatibility package where the native installer looks for it.
-
-   ```sh
-   stage=$(mktemp -d)
-   bundle="$stage/openklipper-native"
-   mkdir -p "$bundle/touchscreen/precompiled"
-   git -C "$OPENKLIPPER_CHECKOUT" archive HEAD -- . ':(exclude)touchscreen' |
-     tar -xf - -C "$bundle"
-   git archive HEAD -- . ':(exclude)precompiled/armv7' |
-     tar -xf - -C "$bundle/touchscreen"
-   cp -a out/packages/openklipper/armv7 "$bundle/touchscreen/precompiled/"
-   python3 "$bundle/touchscreen/installation/validate_package.py" \
-     --source "$bundle/touchscreen" --package "$bundle/touchscreen/precompiled/armv7" \
-     --integration openklipper &&
-   tar -czf openklipper-native.tar.gz -C "$stage" openklipper-native
-   ```
-
-4. Copy `openklipper-native.tar.gz` to `/mnt/UDISK/` on the printer. Finish any print or printer operation, then unpack the archive over SSH as root into a fresh directory.
-
-   ```sh
-   install_dir=$(mktemp -d /mnt/UDISK/openklipper-install.XXXXXX)
-   tar -xzf /mnt/UDISK/openklipper-native.tar.gz -C "$install_dir"
-   cd "$install_dir/openklipper-native"
-   ```
-
-5. Run the installer from that directory. The full install can restart printer control. Once it completes, check that the native screen starts.
-
-   ```sh
-   sh install.sh
-   ```
-
-### Uninstall and return to HarkScreen
-
-The helper reinstalls upstream K2 OpenKlipper with HarkScreen, not Creality
-firmware. Finish prints and printer operations, then run over SSH on the printer:
-
-```sh
-sh /mnt/UDISK/openklipper-screen/uninstall.sh --check
-sh /mnt/UDISK/openklipper-screen/uninstall.sh
-```
-
-- `--check` verifies the replacement without stopping or removing the native screen.
-- Uninstall stops both native processes, performs a full upstream reinstall and
-  verifies HarkScreen before removing native runtime files and display settings.
-- Restores missing HarkScreen display settings from the newest available installer backups, then restarts HarkScreen to load them. Existing HarkScreen settings take priority.
-- Keeps the current system timezone; restored `auto` follows that timezone.
-- Printer configuration, G-code files and installer backups are retained.
-  If replacement fails, native files are kept.
-
-The helper prevents two interfaces drawing on the same display. It selects the
-latest public upstream release, including prereleases, and uses that same version
-for checking and installation. With no published releases, it uses upstream `main`.
-Pass `--ref <tag>` to choose a version. **The full reinstall can restart printer
-control; do not run it during a print.**
+For the transitional compatibility build, see the archived
+[installation instructions](https://github.com/carmanspb/k2-unlocked-touchscreen/blob/6e9b821b5e84b0ae3cf91b15d0c7121183d7a561/README.md#install-on-k2-openklipper)
+and [HarkScreen rollback instructions](https://github.com/carmanspb/k2-unlocked-touchscreen/blob/6e9b821b5e84b0ae3cf91b15d0c7121183d7a561/README.md#uninstall-and-return-to-harkscreen).
 
 ## License
 
