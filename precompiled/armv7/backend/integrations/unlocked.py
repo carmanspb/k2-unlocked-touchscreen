@@ -56,7 +56,9 @@ class Unlocked:
         # Preserve the renderer's existing chamber and exhaust fields.
         result = dict(settings)
         if "heater_generic chamber_heater" in settings:
-            result["hark_chamber"] = {"max_target": 60}
+            # Match the chamber target ceiling enforced by the shipped Klipper
+            # macros. Keep any stricter policy already supplied by the printer.
+            result.setdefault("hark_chamber", {"max_target": 60})
         if "temperature_fan_manual_floor chamber_exhaust_fans" in settings:
             result["fan_generic exhaust_fan"] = settings["temperature_fan_manual_floor chamber_exhaust_fans"]
         return result

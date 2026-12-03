@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "e0dc4f4e9f6bfa5d571d2001da52f2a194beb3af",
+  "built_from_commit": "c8bd3a900a12786fd9c6fcc9a646f96ea4d777a4",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728",
@@ -41,8 +41,8 @@
     "touchscreen/backend/gcode_metadata.py": "6ee21f68808fcbc36ba8bec8955268e3ab6cfe87137f736ed36f166af4a5f0ff",
     "touchscreen/backend/integrations/__init__.py": "485546874dab58ab05bcd5c97380772312191d3473542a379e21c2a2c5a2725f",
     "touchscreen/backend/integrations/action_profile.py": "813f804045480268888d846d79a1b535c1a4eaf8190fb186f79ec6dc612ccaab",
-    "touchscreen/backend/integrations/unlocked.py": "d6e1d59c889328128d471bff20a8e48caa6b3d49641b7c6135f196ae0b885327",
-    "touchscreen/backend/model.py": "e02ee38cb51feaa76f6ac143fce294e92642b587f64b8e3efac426dddcff0ced",
+    "touchscreen/backend/integrations/unlocked.py": "25fd1b372dab284c65251dae8f1e2539dbf573ff3695f8f84d7095d141e39874",
+    "touchscreen/backend/model.py": "28799e9b8f466894aa0f3a0a788e1b7651f18ad0e1a1e7526df1f45ff9fc3743",
     "touchscreen/backend/platform_services.py": "b573f42da0585721adc4aadae93de50c4e2d2bbf69634d3bc26fccbd4dc90552",
     "touchscreen/backend/service.py": "8cb033220240c74635e3f179dd81e2c8f83e337146542b7ecb0e796a3ae024ec",
     "touchscreen/backend/snapshot_codec.py": "6b41ad80d9cbdc2587bf1a2c0a3320744c1d4eb7c76f40e65038b717960ff1c0",
@@ -85,10 +85,10 @@
     "touchscreen/src/view_inputs.c": "0232f1ef08354704cc6553c3dea4b4cb48091b6f91c45acdf8c4bf14e5f293c4",
     "touchscreen/src/views.c": "fdbf54efb7917eed33a9ea15b59b48214baedde9b6c19d5a8bd5d3477663a185"
   },
-  "source_fingerprint": "e30c84b2911017329947da9e31ffba469d3c63dfadb791d1eda5fd47336644e3",
+  "source_fingerprint": "6aa421b28b52826014727b8bf854479eb10931f42d223255512537edf228d1cc",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "d69497a994e9cc6e7474f19efca6bc924aa6339c8a3818d8efca0a5cc47c4ba4",
+    "VERSION": "b51c1c69fd2b4bfabb9419693d2f9502ad55f60e059808fa490c4e7055ddad27",
     "assets/activity-24.png": "d9fb798d245bdb3bd4fc574f49484c7ed1a20bd02b634fc04b6e9c8592747850",
     "assets/arrow-big-up-28.png": "086133ee324a165a103a8f2a5fa8cce31c58a9cb3a5ebc01695bb8ee9e57bb5d",
     "assets/arrow-down-36.png": "7dd61cdbc605303f9ed4761ba4b3492177a21115e075571eb9640fff3a53fd22",
@@ -170,8 +170,8 @@
     "backend/gcode_metadata.py": "6ee21f68808fcbc36ba8bec8955268e3ab6cfe87137f736ed36f166af4a5f0ff",
     "backend/integrations/__init__.py": "485546874dab58ab05bcd5c97380772312191d3473542a379e21c2a2c5a2725f",
     "backend/integrations/action_profile.py": "813f804045480268888d846d79a1b535c1a4eaf8190fb186f79ec6dc612ccaab",
-    "backend/integrations/unlocked.py": "d6e1d59c889328128d471bff20a8e48caa6b3d49641b7c6135f196ae0b885327",
-    "backend/model.py": "e02ee38cb51feaa76f6ac143fce294e92642b587f64b8e3efac426dddcff0ced",
+    "backend/integrations/unlocked.py": "25fd1b372dab284c65251dae8f1e2539dbf573ff3695f8f84d7095d141e39874",
+    "backend/model.py": "28799e9b8f466894aa0f3a0a788e1b7651f18ad0e1a1e7526df1f45ff9fc3743",
     "backend/platform_services.py": "b573f42da0585721adc4aadae93de50c4e2d2bbf69634d3bc26fccbd4dc90552",
     "backend/service.py": "8cb033220240c74635e3f179dd81e2c8f83e337146542b7ecb0e796a3ae024ec",
     "backend/snapshot_codec.py": "6b41ad80d9cbdc2587bf1a2c0a3320744c1d4eb7c76f40e65038b717960ff1c0",
