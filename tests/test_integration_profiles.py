@@ -103,6 +103,17 @@ class Profiles(unittest.TestCase):
             mr.run_gcode.assert_called_with(
                 "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=0.25")
 
+    def test_unlocked_preserves_stricter_or_disabled_chamber_policy(self):
+        from model import heater_limits
+
+        profile = Unlocked()
+        settings = {"heater_generic chamber_heater": {"min_temp": -30, "max_temp": 80}}
+        self.assertEqual(heater_limits(profile.settings(settings), "chamber").maximum, 60)
+        settings["hark_chamber"] = {"max_target": 45}
+        self.assertEqual(heater_limits(profile.settings(settings), "chamber").maximum, 45)
+        settings["hark_chamber"]["enable"] = False
+        self.assertIsNone(heater_limits(profile.settings(settings), "chamber"))
+
     def test_native_jog_and_speed_match_standard_klipper(self):
         from service import Service
 
