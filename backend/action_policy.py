@@ -181,7 +181,7 @@ def reason(request, status, connected, operations):
                 return "Calibration in progress"
             if op.get("action") in ("load", "unload", "start"):
                 return op["label"] + " in progress"
-    homed = set(status.get("toolhead", {}).get("homed_axes", ""))
+    homed = set((status.get("toolhead", {}).get("homed_axes") or ""))
     if request.get("action") == "move_step" and not (
         "z" in homed or {"x", "y"} <= homed
     ):
@@ -198,7 +198,7 @@ def reason(request, status, connected, operations):
     if request.get("action") in ("jog", "position") and request.get("axis"):
         axis = str(request["axis"]).lower()
         needed = "xy" if axis in ("x", "y") else "z"
-        if not set(needed) <= set(status.get("toolhead", {}).get("homed_axes", "")):
+        if not set(needed) <= homed:
             return "Home XY first" if needed == "xy" else "Home Z first"
     if request.get("action") == "unload":
         sensor = status.get("filament_switch_sensor filament_sensor", {}).get(
@@ -318,7 +318,7 @@ def availability_inputs(status, connected, operations):
     return (
         connected,
         status.get("webhooks", {}).get("state", "ready"),
-        status.get("toolhead", {}).get("homed_axes", ""),
+        (status.get("toolhead", {}).get("homed_axes") or ""),
         status.get("print_stats", {}).get("state"),
         status.get("idle_timeout", {}).get("state"),
         status.get("k2_motor_bus", {}).get("motors_ready"),
