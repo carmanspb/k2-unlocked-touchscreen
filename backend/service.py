@@ -426,7 +426,13 @@ class Service:
         self.last_activity = time.monotonic()
         self.asleep = False
         self.power_lock = threading.Lock()
-        self.cache_path = self.config_path.parent / "native-screen-cache"
+        cache_dir = self.config.get("screen", "cache_dir", fallback="").strip()
+        self.cache_path = self.config_path.parent / (
+            Path(cache_dir).expanduser() if cache_dir else "native-screen-cache"
+        )
+        self.thumbnail_cache_path = (
+            self.cache_path / "thumbnails" if cache_dir else self.cache_path
+        )
         self.resources = ResourceFile(self.cache_path / "screen-resources.json")
         self.catalogue = ResourceFile(self.cache_path / "material-catalogue.json")
         self.catalogue_revision = None
@@ -1545,7 +1551,7 @@ class Service:
                 if embedded:
                     preview = storage.prepare_image(
                         io.BytesIO(embedded),
-                        self.cache_path,
+                        self.thumbnail_cache_path,
                         "selected-" + str(selection),
                         (328, 337),
                         trim=True,
@@ -2288,7 +2294,7 @@ class Service:
             if embedded:
                 preview = storage.prepare_image(
                     io.BytesIO(embedded),
-                    self.cache_path,
+                    self.thumbnail_cache_path,
                     "print-preview",
                     (446, 236),
                     trim=True,
@@ -2383,7 +2389,11 @@ class Service:
                 key = "file-list-" + hashlib.sha256(path.encode()).hexdigest()[:12]
                 if embedded:
                     ready = storage.prepare_image(
-                        io.BytesIO(embedded), self.cache_path, key, (96, 60), trim=True
+                        io.BytesIO(embedded),
+                        self.thumbnail_cache_path,
+                        key,
+                        (96, 60),
+                        trim=True,
                     )
                 else:
                     ready = self.prepare_thumbnail(path, meta, key, (96, 60))
@@ -2427,7 +2437,7 @@ class Service:
         if len(data) > 8 * 1024 * 1024:
             raise ValueError("Thumbnail is too large")
         ready = storage.prepare_image(
-            io.BytesIO(data), self.cache_path, key, bounds, trim=True
+            io.BytesIO(data), self.thumbnail_cache_path, key, bounds, trim=True
         )
         if publish:
             self.platform[key] = ready
