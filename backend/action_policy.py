@@ -56,6 +56,7 @@ ACTIONS = {
     "unload": rule(
         "Unloading filament", MACHINE | {"fan:part"}, idle=True, report=True
     ),
+    "rfid_refresh": rule("Reading RFID", MACHINE, idle=True),
     "calibrate": rule(
         "Calibrating", MACHINE | FANS | {"bed", "chamber"}, idle=True, report=True
     ),
@@ -221,17 +222,30 @@ def reason(request, status, connected, operations):
             return "Waiting for position update"
     if request.get("action") == "tune" and any(key not in move for key in ("speed_factor", "extrude_factor", "homing_origin")):
         return "Waiting for tuning update"
+    action = request.get("action")
+    slot_write = action in ("slot_save", "slot_clear")
+    cfs = status.get("k2_cfs", {})
+    scan = cfs.get("filament_activity") or {}
+    if scan.get("action") == "rfid_refresh":
+        if slot_write:
+            if request.get("slot") and request["slot"] == scan.get("slot"):
+                return "Wait for this slot’s RFID scan to finish"
+        elif not spec.interrupt and (spec.resources & MACHINE or "*" in spec.resources):
+            return "Wait for the RFID scan to finish"
     if (
         (
-            status.get("k2_cfs", {}).get("change_pending")
-            or (status.get("k2_cfs", {}).get("filament_activity") or {}).get("action")
-            in ("load", "unload")
+            cfs.get("change_pending")
+            or scan.get("action") in ("load", "unload")
         )
         and spec.resources & MACHINE
         and not spec.interrupt
     ):
         return "Wait for the filament change to finish"
     for operation in operations:
+        if slot_write and operation.get("action") == "rfid_refresh":
+            if request.get("slot") and request["slot"] == operation.get("slot"):
+                return "Wait for this slot’s RFID scan to finish"
+            continue
         held = set(operation["resources"])
         # Explicit restart/print-interruption commands must not wait behind a
         # long-running G-code HTTP request. Fresh state/confirmation still apply.

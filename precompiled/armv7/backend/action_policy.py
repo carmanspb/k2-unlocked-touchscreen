@@ -56,6 +56,7 @@ ACTIONS = {
     "unload": rule(
         "Unloading filament", MACHINE | {"fan:part"}, idle=True, report=True
     ),
+    "rfid_refresh": rule("Reading RFID", MACHINE, idle=True),
     "calibrate": rule(
         "Calibrating", MACHINE | FANS | {"bed", "chamber"}, idle=True, report=True
     ),
@@ -180,7 +181,7 @@ def reason(request, status, connected, operations):
                 return "Calibration in progress"
             if op.get("action") in ("load", "unload", "start"):
                 return op["label"] + " in progress"
-    homed = set((status.get("toolhead", {}).get("homed_axes") or ""))
+    homed = set(status.get("toolhead", {}).get("homed_axes", ""))
     if request.get("action") == "move_step" and not (
         "z" in homed or {"x", "y"} <= homed
     ):
@@ -197,7 +198,7 @@ def reason(request, status, connected, operations):
     if request.get("action") in ("jog", "position") and request.get("axis"):
         axis = str(request["axis"]).lower()
         needed = "xy" if axis in ("x", "y") else "z"
-        if not set(needed) <= homed:
+        if not set(needed) <= set(status.get("toolhead", {}).get("homed_axes", "")):
             return "Home XY first" if needed == "xy" else "Home Z first"
     if request.get("action") == "unload":
         sensor = status.get("filament_switch_sensor filament_sensor", {}).get(
@@ -221,17 +222,30 @@ def reason(request, status, connected, operations):
             return "Waiting for position update"
     if request.get("action") == "tune" and any(key not in move for key in ("speed_factor", "extrude_factor", "homing_origin")):
         return "Waiting for tuning update"
+    action = request.get("action")
+    slot_write = action in ("slot_save", "slot_clear")
+    cfs = status.get("k2_cfs", {})
+    scan = cfs.get("filament_activity") or {}
+    if scan.get("action") == "rfid_refresh":
+        if slot_write:
+            if request.get("slot") and request["slot"] == scan.get("slot"):
+                return "Wait for this slot’s RFID scan to finish"
+        elif not spec.interrupt and (spec.resources & MACHINE or "*" in spec.resources):
+            return "Wait for the RFID scan to finish"
     if (
         (
-            status.get("k2_cfs", {}).get("change_pending")
-            or (status.get("k2_cfs", {}).get("filament_activity") or {}).get("action")
-            in ("load", "unload")
+            cfs.get("change_pending")
+            or scan.get("action") in ("load", "unload")
         )
         and spec.resources & MACHINE
         and not spec.interrupt
     ):
         return "Wait for the filament change to finish"
     for operation in operations:
+        if slot_write and operation.get("action") == "rfid_refresh":
+            if request.get("slot") and request["slot"] == operation.get("slot"):
+                return "Wait for this slot’s RFID scan to finish"
+            continue
         held = set(operation["resources"])
         # Explicit restart/print-interruption commands must not wait behind a
         # long-running G-code HTTP request. Fresh state/confirmation still apply.
@@ -304,7 +318,7 @@ def availability_inputs(status, connected, operations):
     return (
         connected,
         status.get("webhooks", {}).get("state", "ready"),
-        (status.get("toolhead", {}).get("homed_axes") or ""),
+        status.get("toolhead", {}).get("homed_axes", ""),
         status.get("print_stats", {}).get("state"),
         status.get("idle_timeout", {}).get("state"),
         status.get("k2_motor_bus", {}).get("motors_ready"),

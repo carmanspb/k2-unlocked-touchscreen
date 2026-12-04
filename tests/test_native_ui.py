@@ -124,6 +124,24 @@ class NativeUI(unittest.TestCase):
             'route:refill':[673,398,64,68]}
   for action,rect in expected.items():self.assert_rect(items,action,rect)
 
+ def test_rfid_refresh_is_a_separate_per_slot_touch_target(self):
+  data=copy.deepcopy(self.data)
+  data['status']['k2_cfs']['rfid_supported']=True
+  next(slot for slot in data['slots'] if slot['slot']=='D')['rfid_identified']=True
+  items,_=self.render('filament',data=data)
+  controls={item['action']:item for item in items}
+  self.assertNotIn('rfid_refresh:D',controls)
+  self.assertNotIn('rfid_refresh:E',controls)
+  x,y,w,h=controls['rfid_refresh:C']['rect']
+  self.assertGreaterEqual(min(w,h),52)
+  _,commands=self.render('filament',[{'tap':[x+w//2,y+h//2]}],data)
+  self.assertEqual([(cmd['action'],cmd['slot']) for cmd in commands],[('rfid_refresh','C')])
+  items,commands=self.render('filament',['slot:D','rfid_details'],data)
+  actions={item['action'] for item in items}
+  self.assertIn('cancel_edit',actions)
+  self.assertFalse({'route:materials','route:colors','save_slot','reset_spool'} & actions)
+  self.assertEqual(commands,[])
+
  def test_actual_tab_touch_does_not_issue_commands_or_create_stray_controls(self):
   items,commands=self.render('move',[{'tap':[490,48]}])
   self.assertEqual(commands,[])

@@ -1220,7 +1220,7 @@ class Service:
             if axis not in ("", "X", "Y", "Z", "XY"):
                 raise ValueError("Unknown axis")
             if axis == "Z" and not set("xy") <= set(
-                (status.get("toolhead", {}).get("homed_axes") or "")
+                status.get("toolhead", {}).get("homed_axes", "")
             ):
                 # Full homing lets the printer apply its Z-clearance/XY sequence.
                 self.gcode(self.action_command("motion.home", axes=""))
@@ -1232,7 +1232,7 @@ class Service:
                 axis not in "xyz"
                 or len(axis) != 1
                 or not set("xy" if axis in "xy" else "z")
-                <= set((status.get("toolhead", {}).get("homed_axes") or ""))
+                <= set(status.get("toolhead", {}).get("homed_axes", ""))
             ):
                 raise ValueError("Home this axis first")
             value = float(r["value"])
@@ -1361,8 +1361,14 @@ class Service:
                 ) <= value <= model.TUNE_LIMITS.get(key, {}).get("maximum", 0):
                     raise ValueError("Invalid ratio")
                 self.gcode(self.action_command("print." + key, value=value))
-        elif action in ("load", "unload"):
-            self.filament_action(action, r, status)
+        elif action in ("load", "unload", "rfid_refresh"):
+            operation = self.filament_action(action, r, status)
+            if action == "rfid_refresh":
+                outcome = (operation.get("result") or {}).get("outcome")
+                if outcome == "no_tag":
+                    self.event("No RFID tag found", timed=True)
+                elif outcome == "applied":
+                    self.event("RFID read complete", timed=True)
         elif action == "slot_clear":
             slot = str(r.get("slot", ""))
             if r.get("confirm") is not True or (
@@ -1437,7 +1443,7 @@ class Service:
                 raise ValueError("Calibration unavailable or not confirmed")
             command = self.integration.calibration(r["kind"], settings, self.config)
             if r["kind"] in {"tilt", "mesh", "shaper"} and not set("xyz") <= set(
-                (status.get("toolhead", {}).get("homed_axes") or "")
+                status.get("toolhead", {}).get("homed_axes", "")
             ):
                 command = self.action_command("motion.home", axes="") + "\n" + command
             self.gcode(command)

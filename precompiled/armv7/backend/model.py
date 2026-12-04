@@ -230,7 +230,7 @@ def filament_activity(status, operations=()):
     sources = ([driver] if isinstance(driver, dict) else []) + list(operations)
     for operation in sources:
         action = operation.get("action")
-        if action not in ("load", "unload"):
+        if action not in ("load", "unload", "rfid_refresh"):
             continue
         slot = operation.get("slot", "")
         if action == "unload" and not slot:
@@ -264,7 +264,7 @@ def motion_state(status, use_live=True):
     machine = vector(status.get("toolhead", {}).get("position")) or vector(move.get("position"))
     live = vector(status.get("motion_report", {}).get("live_position")) if use_live else None
     current = [target[i] + live[i] - machine[i] for i in range(3)] if live and machine else target[:]
-    homed = (status.get("toolhead", {}).get("homed_axes") or "")
+    homed = status.get("toolhead", {}).get("homed_axes", "")
     return {
         "current": current,
         "target": target,

@@ -230,7 +230,7 @@ def filament_activity(status, operations=()):
     sources = ([driver] if isinstance(driver, dict) else []) + list(operations)
     for operation in sources:
         action = operation.get("action")
-        if action not in ("load", "unload"):
+        if action not in ("load", "unload", "rfid_refresh"):
             continue
         slot = operation.get("slot", "")
         if action == "unload" and not slot:

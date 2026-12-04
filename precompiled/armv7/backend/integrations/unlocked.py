@@ -107,6 +107,11 @@ class Unlocked:
         records = {}
         targets = []
         active = None
+        request_id = api.get('active_request_id')
+        scan = next((record.get('request') or {} for record in api.get('results') or []
+                     if request_id and record.get('request_id') == request_id), {})
+        scan_slot = scan.get('slot') if scan.get('operation') == 'rfid_refresh' else None
+        rfid_activity = {'action': 'rfid_refresh', 'slot': ''} if type(scan_slot) is int else None
         materials = box.get('materials') or {}
         for slot in slots:
             key = 'E' if slot.get('external') else '%d%s' % (slot['index'] // 4 + 1, 'ABCD'[slot['index'] % 4])
@@ -115,8 +120,12 @@ class Unlocked:
             if not slot.get('external') and not self.slot_online(box, slot['index']):
                 continue
             targets.append(key)
+            external = bool(slot.get('external'))
+            if rfid_activity is not None and not external and slot['index'] == scan_slot:
+                rfid_activity['slot'] = key
             material = slot.get('material', '')
             records[key] = dict(slot, type=material,
+                                rfid_identified=not external and self.rfid_identified(slot),
                                 name=slot.get('name') or material,
                                 nozzle_temp=materials.get(material, {}).get('target_temp', 0),
                                 loaded=bool(box.get('filament_detected')) if slot.get('external') else bool(slot.get('present')))
@@ -125,7 +134,12 @@ class Unlocked:
         online = box.get('data_ready') and (
             not units or any(unit.get('online') is not False for unit in units))
         cfs = {'fitted': bool(units), 'online': bool(online),
-               'active_slot': active, 'change_pending': bool(api.get('active_request_id')) or (box.get('operation') or {}).get('state')=='running'}
+               'active_slot': active,
+               'rfid_supported': api.get('backend_ready') is True
+                                 and 'rfid_refresh' in (api.get('capabilities') or {}).get('operations', []),
+               'filament_activity': rfid_activity,
+               'change_pending': (bool(request_id) and rfid_activity is None)
+                                 or (box.get('operation') or {}).get('state') == 'running'}
         return dict(delta, k2_cfs=cfs, hark_cfs_slots={'slots': records, 'map_targets': targets})
 
     def observe(self, status):
@@ -156,7 +170,18 @@ class Unlocked:
 
     def filament(self, mr, action, request, timeout=3600, status=None):
         slot = 'loaded' if action == 'unload' else self.slot(request['slot'])
-        box = (status or {}).get('box') or {}
+        status = status or {}
+        box = status.get('box') or {}
+        cfs = status.get('k2_cfs') or {}
+        if (cfs.get('filament_activity') or {}).get('action') == 'rfid_refresh':
+            raise ValueError('Wait for the RFID scan to finish')
+        if action == 'rfid_refresh':
+            record = next((record for record in box.get('slots', [])
+                           if not record.get('external') and record.get('index') == slot), {})
+            if not cfs.get('rfid_supported') or not record.get('present'):
+                raise ValueError('Choose an occupied CFS slot that supports RFID scanning')
+            if self.rfid_identified(record):
+                raise ValueError('This slot is already identified by RFID')
         target = box.get('loaded_slot') if action == 'unload' else slot
         if isinstance(target, int) and not self.slot_online(box, target):
             raise ValueError("This CFS unit is offline")
@@ -230,6 +255,11 @@ class Unlocked:
                 return unit.get('online') is not False
         return not any('slots' in unit for unit in box.get('boxes') or [])
 
+    @staticmethod
+    def rfid_identified(record):
+        # Remaining percentage is reported only when the CFS holds an RFID record.
+        return bool(record.get('present')) and type(record.get('rfid_percent')) is int
+
     def metadata_slot(self, status, value):
         box = status.get('box') or {}
         if not box.get('data_ready'):
@@ -239,6 +269,12 @@ class Unlocked:
             if (slot == 'external' if record.get('external') else record.get('index') == slot):
                 if not record.get('external') and not self.slot_online(box, record['index']):
                     raise ValueError("This CFS unit is offline")
+                if not record.get('external'):
+                    if self.rfid_identified(record):
+                        raise ValueError('RFID filament details are read-only')
+                    activity = (status.get('k2_cfs') or {}).get('filament_activity') or {}
+                    if activity.get('action') == 'rfid_refresh' and activity.get('slot') and self.slot(activity['slot']) == slot:
+                        raise ValueError('Wait for this slot’s RFID scan to finish')
                 return record['index']
         raise ValueError('Choose a known native filament slot')
 
