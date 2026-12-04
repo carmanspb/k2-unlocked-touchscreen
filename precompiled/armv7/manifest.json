@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "80abd39e5dd188ac4adb6b3533399670b43d5fff",
+  "built_from_commit": "0bdcd8e572cf47cb409303169106cb3958175ed6",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728",
@@ -34,7 +34,7 @@
     "touchscreen/assets/printer-spools.json": "93f7116b87870dca13268813f6a995bc5cd0b38ebbf6dda4f6ca36a6cf4907b3",
     "touchscreen/assets/printer-with-cfs.png": "1711c694cf22df5265d542f6f92d8b19dd4152035934f22cfa2cbd238832edd5",
     "touchscreen/assets/printer-without-cfs.png": "bdb49bdc2da2c8852fde4e9d26041897300bfb91b4c5f7d399b96485db81c8c2",
-    "touchscreen/assets/rfid-identified.svg": "bf448f6fd26c6ea7ab3b1f3195f4ffa1f970fc04906c8117cb1ca8a6071fb667",
+    "touchscreen/assets/rfid-identified.svg": "b30bdb8a89300b23bc301636bbb12290087f86777b59ca374dfd51093a27ba8e",
     "touchscreen/assets/rfid-refresh.svg": "53900748d28effb287d89902d39ebcfd6faa941e27f1e8baad879889b51d6104",
     "touchscreen/assets/skip-object.svg": "29c065e8a63a2ebac8e8528bfa490c672a158d091497b2efc73ef39437d071bc",
     "touchscreen/backend/action_policy.py": "d0540a32a661a2b66672089566ff703b98cdd749b6c5110abd784ab90939cb06",
@@ -85,12 +85,12 @@
     "touchscreen/src/screen.h": "466071cc126d5285f3a5c8d79cab13cbc329c6f76c3e365114212e377e806803",
     "touchscreen/src/ui.c": "98d20b4fffd3607afc7ddd2fbda72117de57e3d3cf761286048913b10909b81e",
     "touchscreen/src/view_inputs.c": "82e4c7cffc15a08769d22cb04d699cbe3c13904cb31886b82dbb90ba8ff8de90",
-    "touchscreen/src/views.c": "78cbe439d3e9a02008dd026b84f93400eacd778686a0f67919c8aec984490569"
+    "touchscreen/src/views.c": "5bdb122a4effebb9115c0a0a92eec7dd30550b17d978870caca42f64d1869580"
   },
-  "source_fingerprint": "9cb2e9b937e751210f5e18437a1e8e3d2d6a90081a0afec722d99b792122192d",
+  "source_fingerprint": "c452255a0ddc5b0e9bc033cca4ab81943f099b4d943b8cadf884cdf1932f0062",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "c2b234d776e1796f57477ad60019547b82c09e6301e1db497ef247713774e197",
+    "VERSION": "1c27708a78aef845b44ebc41eeab2ed1344f6193267f4f164db0dbd145f2ed4d",
     "assets/activity-24.png": "d9fb798d245bdb3bd4fc574f49484c7ed1a20bd02b634fc04b6e9c8592747850",
     "assets/arrow-big-up-28.png": "086133ee324a165a103a8f2a5fa8cce31c58a9cb3a5ebc01695bb8ee9e57bb5d",
     "assets/arrow-down-36.png": "7dd61cdbc605303f9ed4761ba4b3492177a21115e075571eb9640fff3a53fd22",
@@ -155,7 +155,7 @@
     "assets/printer-with-cfs.png": "1711c694cf22df5265d542f6f92d8b19dd4152035934f22cfa2cbd238832edd5",
     "assets/printer-without-cfs.png": "bdb49bdc2da2c8852fde4e9d26041897300bfb91b4c5f7d399b96485db81c8c2",
     "assets/refresh-cw-28.png": "38b0569a21806579411c045a07525951398e3646c9aef6c055b534762a200819",
-    "assets/rfid-identified-18.png": "144109246ae62ef8c0b4952ddf33cdb296736cf4f6d1ef3e6c192c414dfa8eeb",
+    "assets/rfid-identified-18.png": "a58c524bb630ee5061a7c11b87e0b45a63c2f1ff9e2ae1a1f77a1b82c48ca7c7",
     "assets/rfid-refresh-28.png": "ad761d6b5ed3fc886c5b843e640a468dd9bf60d77e314157a6a43b7ee9dc555d",
     "assets/save-28.png": "91d5431c4afd70dfbc926d987e5f0094096dc4abe80e73501632a8f14beb945e",
     "assets/settings-24.png": "d339175b671eebd05dabfe06820839e21631b515e26fd0184a3d05e8b911f7bb",
@@ -185,7 +185,7 @@
     "features/cartographer-toggle/cartographer_toggle.py": "82e2c99da08aa431e27e970107c75ebec0563f4f753d043eb583fe212f90e980",
     "features/cartographer-toggle/hardware_overrides.py": "f6f4534320b6f2ed48c21ed5ea5c7494aaa8b4add9525018b1dea8f190424b0c",
     "integration.json": "a6c797268f615a4b1a19d23091b2e453d3f490cccd68d7e338840686a665845e",
-    "k2-unlocked-screen": "d0a05c1aef77c91650241eaf70c11efc1a034d67d86a4717776f9394ab5677da",
+    "k2-unlocked-screen": "f82dbc5c09e8510511074614ae05eeae4481159188e544363c55d162263d88be",
     "launch.py": "3a19b0e966d51bee16eedc2e8b2a0f26059f435dc85392abcbf9c7fb1197bd87",
     "licenses/LVGL-LICENSE": "6a916130a36e83a79bb0dca6c6a7bfe60a67af7d118605e2b7b23bd5ad5c4eb0",
     "licenses/Liberation-LICENSE": "f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9",
