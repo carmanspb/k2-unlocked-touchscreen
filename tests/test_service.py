@@ -79,6 +79,27 @@ class ServiceTests(unittest.TestCase):
         self.s.connected = True
         self.s.materials = [{"name": "PLA", "type": "PLA", "nozzle_temp": 220}]
 
+    def test_cache_directory_configuration(self):
+        config = self.s.config_path
+        default = config.parent / "native-screen-cache"
+        absolute = config.parent / "managed" / "cache"
+        for value, root, thumbnails in (
+            (None, default, default),
+            ("", default, default),
+            ("relative/cache", config.parent / "relative/cache",
+             config.parent / "relative/cache/thumbnails"),
+            (str(absolute), absolute, absolute / "thumbnails"),
+        ):
+            with self.subTest(cache_dir=value):
+                setting = "" if value is None else f"cache_dir: {value}\n"
+                config.write_text("[screen]\n" + setting)
+                service = Service(config, self.mr)
+                self.assertEqual(service.cache_path, root)
+                self.assertEqual(service.thumbnail_cache_path, thumbnails)
+                service.resources.publish({"test": True})
+                self.assertTrue((root / "screen-resources.json").is_file())
+                self.assertEqual(service.prefs_path.parent, config.parent)
+
     def run_action(self, action, **kw):
         return self.s.execute(dict(action=action, **kw))
 

@@ -94,8 +94,14 @@ screen timezone change invalidates that cache immediately. Network, USB and free
 space remain live background reads. Failed print previews back off up to one
 minute; a new print retries immediately.
 
-Large static data is kept in atomic, versioned files under the installation's
-`native-screen-cache` directory:
+Set `cache_dir` in the `[screen]` section of the touchscreen configuration
+to choose where the backend stores generated files. Relative paths resolve
+against the configuration file's directory. With this setting, thumbnails go
+under `thumbnails/` and the backend writes versioned resource files at the
+cache root. If the setting is absent or blank, the backend keeps all generated
+files in `native-screen-cache/` beside the configuration file.
+
+The backend publishes these versioned resource files:
 
 - `screen-resources.json`: printer configuration and capabilities, time-zone
   lists and tuning limits. The renderer reads it on connection and when its
