@@ -134,6 +134,8 @@ static void spool_widget(lv_obj_t *parent, int x, int y, int size, const char *h
 /* All CFS representations consume the same backend-owned transition state. */
 static const char *filament_activity_label(void) {
     const char *action = S("filament_activity.action");
+    if (!strcmp(action, "rfid_refresh"))
+        return "Reading RFID…";
     return !strcmp(action, "load") ? "Loading…" : !strcmp(action, "unload") ? "Unloading…" : "";
 }
 static bool filament_slot_busy(const char *slot) {
@@ -893,8 +895,19 @@ static void filament_view(void) {
         char display_slot[64];
         snprintf(display_slot, sizeof(display_slot), "%s",
                  !strcmp(slot, "E") ? "Spool holder" : slot_label(slot));
-        centered(text(tile, display_slot, 4, content_y + 12, tile_width - 8, &font_ui_17, false));
-        bool present = !strcmp(slot, "E") ? feeding_slot("E") : jbool(r, "loaded", false);
+        bool rfid_supported = !external && B("status.k2_cfs.rfid_supported");
+        bool identified = !external && jbool(r, "rfid_identified", false);
+        bool present = external ? feeding_slot("E") : jbool(r, "loaded", false);
+        lv_obj_t *slot_name =
+            text(tile, display_slot, rfid_supported ? 12 : 4, rfid_supported ? 19 : content_y + 12,
+                 tile_width - (rfid_supported ? 68 : 8), &font_ui_17, false);
+        if (!rfid_supported)
+            centered(slot_name);
+        if (rfid_supported && present && !identified) {
+            char scan_action[50];
+            snprintf(scan_action, sizeof(scan_action), "rfid_refresh:%s", slot);
+            button_fixed(tile, "icon:rfid-refresh", tile_width - 56, 4, 52, 52, scan_action, false);
+        }
         const char *hex = present ? jstr(r, "color", "828b98") : "343e4b";
         lv_color_t ring = colour(hex);
         if (ring.ch.red < 25 && ring.ch.green < 25 && ring.ch.blue < 25)
@@ -912,12 +925,20 @@ static void filament_view(void) {
         lv_obj_set_style_border_width(hub, 2, 0);
         lv_obj_set_style_border_color(hub, ring, 0);
         const char *kind = present ? jstr(r, "type", "") : "";
-        centered(text(tile,
-                      *kind                ? kind
-                      : !strcmp(slot, "E") ? "Spool"
-                      : present            ? "Unknown"
-                                           : "Empty",
-                      4, content_y + 109, tile_width - 8, &font_ui_16, false));
+        const char *material = *kind ? kind : external ? "Spool" : present ? "Unknown" : "Empty";
+        if (identified) {
+            int material_width =
+                lv_txt_get_width(material, strlen(material), &font_ui_16, 0, LV_TEXT_FLAG_NONE);
+            if (material_width > tile_width - 34)
+                material_width = tile_width - 34;
+            int material_x = (tile_width - material_width - 22) / 2;
+            lv_obj_t *label = text(tile, material, material_x, content_y + 109, material_width,
+                                   &font_ui_16, false);
+            lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+            icon(tile, "rfid-identified", material_x + material_width + 4, content_y + 109, 18,
+                 colour("f0f3f7"));
+        } else
+            centered(text(tile, material, 4, content_y + 109, tile_width - 8, &font_ui_16, false));
         if (filament_slot_busy(slot)) {
             lv_obj_t *spinner = filament_spinner(tile, 0, 0, 30);
             lv_obj_align_to(spinner, spool, LV_ALIGN_CENTER, 0, 0);
@@ -974,7 +995,13 @@ static void filament_view(void) {
     const char *active = S("status.k2_cfs.active_slot");
     bool can_load = external || jbool(selected, "loaded", false);
     bool can_unload = !*active || slot_record(active);
-    button_fixed(app.content, "Edit", 44, 398, 110, 68, selected || external ? "edit_slot" : NULL,
+    bool identified = !external && jbool(selected, "rfid_identified", false);
+    bool scanning_selected = !strcmp(S("filament_activity.action"), "rfid_refresh") &&
+                             filament_slot_busy(app.selected_slot);
+    button_fixed(app.content, identified ? "Details" : "Edit", 44, 398, 110, 68,
+                 identified                                     ? "rfid_details"
+                 : (selected || external) && !scanning_selected ? "edit_slot"
+                                                                : NULL,
                  false);
     button_fixed(app.content, "Load", 166, 398, 190, 68, can_load ? "load" : NULL, false);
     button_fixed(app.content, "Unload", 368, 398, 190, 68, can_unload ? "unload" : NULL, false);
@@ -983,7 +1010,9 @@ static void filament_view(void) {
                      false);
 }
 static void edit_view(void) {
-    if (ui_unavailable("Filament editing", "editing filament"))
+    cJSON *slot = slot_record(app.selected_slot);
+    bool identified = jbool(slot, "rfid_identified", false);
+    if (!identified && ui_unavailable("Filament editing", "editing filament"))
         return;
     if (strcmp(app.selected_slot, "E") && !slot_record(app.selected_slot)) {
         center_message("CFS slot unavailable", "Reconnect the CFS before editing this slot.",
@@ -994,24 +1023,32 @@ static void edit_view(void) {
         app.draft = cJSON_Duplicate(slot_record(app.selected_slot), true);
     if (!app.draft)
         app.draft = cJSON_CreateObject();
+    cJSON *details = identified ? slot : app.draft;
     const char *labels[] = {"Material", "Color", "Nozzle temp"};
     const char *actions[] = {"route:materials", "route:colors", "draft_temperature"};
     char temperature[50];
-    snprintf(temperature, sizeof(temperature), "%.0f°C", jnum(app.draft, "nozzle_temp", 0));
-    const char *values[] = {jstr(app.draft, "name", "Choose material"),
-                            jstr(app.draft, "color", "Choose colour"), temperature};
+    snprintf(temperature, sizeof(temperature), "%.0f°C", jnum(details, "nozzle_temp", 0));
+    const char *values[] = {jstr(details, "name", "Choose material"),
+                            jstr(details, "color", "Choose colour"), temperature};
     for (int i = 0; i < 3; i++) {
-        lv_obj_t *field = button(app.content, "", 37, 104 + i * 90, 600, 76, actions[i], false);
+        lv_obj_t *field =
+            identified ? box(app.content, 37, 104 + i * 90, 600, 76, false)
+                       : button(app.content, "", 37, 104 + i * 90, 600, 76, actions[i], false);
         text(field, labels[i], 20, 26, 210, &font_ui_18, true);
         if (i == 1) {
             lv_obj_t *swatch = box(field, 506, 19, 36, 36, false);
             lv_obj_clear_flag(swatch, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_set_style_radius(swatch, 18, 0);
-            lv_obj_set_style_bg_color(swatch, colour(jstr(app.draft, "color", "828b98")), 0);
+            lv_obj_set_style_bg_color(swatch, colour(jstr(details, "color", "828b98")), 0);
             lv_obj_set_style_border_color(swatch, colour("a4aebb"), 0);
         } else
             right(text(field, values[i], 230, 25, 320, &font_ui_20, false));
-        icon(field, i == 2 ? "pencil" : "chevron-right", 560, 30, 16, colour("a4aebb"));
+        if (!identified)
+            icon(field, i == 2 ? "pencil" : "chevron-right", 560, 30, 16, colour("a4aebb"));
+    }
+    if (identified) {
+        button_fixed(app.content, "Back", 0, 402, 210, 64, "cancel_edit", false);
+        return;
     }
     button_fixed(app.content, "Cancel", 0, 402, 210, 64, "cancel_edit", false);
     button_fixed(app.content, "Reset", 232, 402, 210, 64, "reset_spool", false);
@@ -2989,9 +3026,10 @@ bool views_control_key(const char *action, char *key, size_t size) {
         snprintf(key, size, "%s", !strcmp(a, "screw:open") ? "screw_wizard" : "save_config");
         return true;
     }
-    const char *pairs[][2] = {{"jog:", "jog"},         {"position:", "position"},
-                              {"extrude:", "extrude"}, {"calibrate:", "calibrate"},
-                              {"tune:", "tune"},       {"tune_input:", "tune"}};
+    const char *pairs[][2] = {
+        {"jog:", "jog"},         {"position:", "position"},   {"rfid_refresh:", "rfid_refresh"},
+        {"extrude:", "extrude"}, {"calibrate:", "calibrate"}, {"tune:", "tune"},
+        {"tune_input:", "tune"}};
     for (unsigned i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++)
         if (!strncmp(a, pairs[i][0], strlen(pairs[i][0]))) {
             snprintf(key, size, "%s", pairs[i][1]);
@@ -3128,11 +3166,15 @@ void views_action(const char *a) {
     } else if (!strncmp(a, "slot:", 5)) {
         snprintf(app.selected_slot, sizeof(app.selected_slot), "%s", a + 5);
         app.dirty = true;
+    } else if (!strncmp(a, "rfid_refresh:", 13)) {
+        cJSON *r = request("rfid_refresh");
+        cJSON_AddStringToObject(r, "slot", a + 13);
+        ui_send(r);
     } else if (!strcmp(a, "reset_spool")) {
         cJSON *clear = request("slot_clear");
         cJSON_AddStringToObject(clear, "slot", app.selected_slot);
         confirmed("Resets saved filament details. Filament is not unloaded.", clear);
-    } else if (!strcmp(a, "edit_slot")) {
+    } else if (!strcmp(a, "edit_slot") || !strcmp(a, "rfid_details")) {
         cJSON_Delete(app.draft);
         app.draft = cJSON_Duplicate(slot_record(app.selected_slot), true);
         if (!app.draft)

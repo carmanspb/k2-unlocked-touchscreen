@@ -99,6 +99,8 @@ icons = {
     "video": (24,),
     "hard-drive": (24,),
     "refresh-cw": (28,),
+    "rfid-refresh": (28,),
+    "rfid-identified": (18,),
     "zoom-in": (28,),
     "zoom-out": (28,),
     "maximize": (28,),

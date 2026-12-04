@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'backend'))
+import action_policy
 from integrations import select
 from integrations.unlocked import Unlocked
 
@@ -169,6 +170,55 @@ class Profiles(unittest.TestCase):
         self.assertEqual(submit.args[1]['request']['topology'],'current')
         self.assertEqual(mr.request.call_count,2)  # completion arrived through the existing subscription
         mr.run_gcode.assert_not_called()
+
+    def test_rfid_state_locks_motion_and_keeps_other_untagged_slots_editable(self):
+        client = Unlocked()
+        box = {
+            "data_ready": True,
+            "boxes": [{"online": True, "slots": [0, 1, 2]}],
+            "slots": [
+                {"index": 0, "present": True},
+                {"index": 1, "present": True},
+                {"index": 2, "present": True, "rfid_percent": 0},
+            ],
+        }
+        api = {
+            "backend_ready": True,
+            "capabilities": {"operations": ["rfid_refresh"]},
+            "active_request_id": "session:1",
+            "results": [{"request_id": "session:1",
+                         "request": {"operation": "rfid_refresh", "slot": 0}}],
+        }
+        state = client.status({"box": box, "box_api": api}, {})
+        self.assertTrue(state["k2_cfs"]["rfid_supported"])
+        self.assertEqual(state["k2_cfs"]["filament_activity"],
+                         {"action": "rfid_refresh", "slot": "1A"})
+        self.assertTrue(state["hark_cfs_slots"]["slots"]["1C"]["rfid_identified"])
+        for action in ("load", "unload", "rfid_refresh"):
+            self.assertIn("RFID", action_policy.reason({"action": action}, state, True, ()))
+        mr = mock.Mock()
+        for slot in ("1A", "1C"):
+            with self.assertRaisesRegex(ValueError, "RFID"):
+                client.clear_slot(mr, state, slot)
+        mr.run_gcode.assert_not_called()
+        client.clear_slot(mr, state, "1B")
+        mr.run_gcode.assert_called_once_with("_BOX_SLOT_CLEAR SLOT=1")
+
+        api["active_request_id"] = None
+        idle = client.status({"box": box, "box_api": api}, {})
+        with self.assertRaisesRegex(ValueError, "already identified"):
+            client.filament(mr, "rfid_refresh", {"slot": "1C"}, status=idle)
+        mr.request.assert_not_called()
+
+        mr.request.side_effect = [
+            dict(api, ok=True, api_version=1, next_request_id="session:2", topology="current"),
+            {"ok": True, "api_version": 1,
+             "operation": {"terminal": True, "state": "succeeded", "result": {"outcome": "no_tag"}}},
+        ]
+        result = client.filament(mr, "rfid_refresh", {"slot": "1B"}, status=idle)
+        self.assertEqual(result["result"]["outcome"], "no_tag")
+        request = mr.request.call_args.args[1]["request"]
+        self.assertEqual((request["operation"], request["slot"]), ("rfid_refresh", 1))
 
     def test_native_errors_unknown_version_and_lost_response_never_fall_back(self):
         client=Unlocked()

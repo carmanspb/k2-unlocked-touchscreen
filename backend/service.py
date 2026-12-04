@@ -1355,8 +1355,14 @@ class Service:
                 ) <= value <= model.TUNE_LIMITS.get(key, {}).get("maximum", 0):
                     raise ValueError("Invalid ratio")
                 self.gcode(self.action_command("print." + key, value=value))
-        elif action in ("load", "unload"):
-            self.filament_action(action, r, status)
+        elif action in ("load", "unload", "rfid_refresh"):
+            operation = self.filament_action(action, r, status)
+            if action == "rfid_refresh":
+                outcome = (operation.get("result") or {}).get("outcome")
+                if outcome == "no_tag":
+                    self.event("No RFID tag found", timed=True)
+                elif outcome == "applied":
+                    self.event("RFID read complete", timed=True)
         elif action == "slot_clear":
             slot = str(r.get("slot", ""))
             if r.get("confirm") is not True or (
