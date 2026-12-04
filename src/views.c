@@ -895,57 +895,69 @@ static void filament_view(void) {
         char display_slot[64];
         bool rfid_supported = !external && B("status.k2_cfs.rfid_supported");
         snprintf(display_slot, sizeof(display_slot), "%s",
-                 external                             ? "Spool holder"
-                 : rfid_supported && strlen(slot) > 1 ? slot
-                                                      : slot_label(slot));
+                 strlen(slot) > 1 ? slot : slot_label(slot));
         bool identified = !external && jbool(r, "rfid_identified", false);
         bool present = external ? feeding_slot("E") : jbool(r, "loaded", false);
-        lv_obj_t *slot_name =
-            text(tile, display_slot, rfid_supported ? 12 : 4, rfid_supported ? 19 : content_y + 12,
-                 tile_width - (rfid_supported ? 68 : 8), &font_ui_17, false);
-        if (!rfid_supported)
-            centered(slot_name);
+        if (external)
+            centered(
+                text(tile, "Spool holder", 4, content_y + 10, tile_width - 8, &font_ui_17, false));
         if (rfid_supported && present && !identified) {
             char scan_action[50];
             snprintf(scan_action, sizeof(scan_action), "rfid_refresh:%s", slot);
-            lv_obj_t *refresh = button_fixed(tile, "icon:rfid-refresh", tile_width - 56, 4, 52, 52,
-                                             scan_action, false);
+            lv_obj_t *refresh =
+                button_fixed(tile, "", tile_width - 54, 4, 52, 52, scan_action, false);
             lv_obj_set_style_border_width(refresh, 0, LV_STATE_DEFAULT);
             lv_obj_set_style_bg_opa(refresh, LV_OPA_TRANSP, LV_STATE_DEFAULT);
             lv_obj_set_style_bg_opa(refresh, LV_OPA_COVER, LV_STATE_PRESSED);
+            icon(refresh, "rfid-refresh", 17, 8, 32, colour("f0f3f7"));
+            lv_obj_set_style_img_opa(lv_obj_get_child(refresh, -1), LV_OPA_80, LV_STATE_DEFAULT);
         }
         const char *hex = present ? jstr(r, "color", "828b98") : "343e4b";
         lv_color_t ring = colour(hex);
         if (ring.ch.red < 25 && ring.ch.green < 25 && ring.ch.blue < 25)
             ring = colour("2d3238");
-        lv_obj_t *spool = box(tile, (tile_width - 58) / 2, content_y + 43, 58, 58, false);
+        const int spool_size = 70;
+        lv_obj_t *spool =
+            box(tile, (tile_width - spool_size) / 2, content_y + 33, spool_size, spool_size, false);
         lv_obj_set_style_bg_opa(spool, 0, 0);
         lv_obj_clear_flag(spool, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_radius(spool, 29, 0);
+        lv_obj_set_style_radius(spool, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_border_width(spool, 5, 0);
         lv_obj_set_style_border_color(spool, ring, 0);
-        lv_obj_t *hub = box(spool, 9, 9, 28, 28, false);
-        lv_obj_clear_flag(hub, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_radius(hub, 14, 0);
-        lv_obj_set_style_bg_opa(hub, 0, 0);
-        lv_obj_set_style_border_width(hub, 2, 0);
-        lv_obj_set_style_border_color(hub, ring, 0);
+        if (external) {
+            lv_obj_t *hub = box(spool, 0, 0, 34, 34, false);
+            lv_obj_center(hub);
+            lv_obj_clear_flag(hub, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_radius(hub, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_opa(hub, 0, 0);
+            lv_obj_set_style_border_width(hub, 2, 0);
+            lv_obj_set_style_border_color(hub, ring, 0);
+        } else {
+            lv_obj_t *slot_name = text(spool, display_slot, 0, 0, 50, &font_ui_17, false);
+            centered(slot_name);
+            lv_obj_center(slot_name);
+        }
         const char *kind = present ? jstr(r, "type", "") : "";
         const char *material = *kind ? kind : external ? "Spool" : present ? "Unknown" : "Empty";
         if (identified) {
             int material_width =
                 lv_txt_get_width(material, strlen(material), &font_ui_16, 0, LV_TEXT_FLAG_NONE);
-            if (material_width > tile_width - 34)
-                material_width = tile_width - 34;
-            int material_x = (tile_width - material_width - 22) / 2;
-            icon(tile, "rfid-identified", material_x, content_y + 109, 18, colour("f0f3f7"));
-            lv_obj_t *label = text(tile, material, material_x + 22, content_y + 109, material_width,
-                                   &font_ui_16, false);
+            const int icon_size = 16;
+            const int icon_gap = 4;
+            const int material_y = content_y + 109;
+            if (material_width > tile_width - icon_size - icon_gap - 12)
+                material_width = tile_width - icon_size - icon_gap - 12;
+            int material_x = (tile_width - material_width - icon_size - icon_gap) / 2;
+            /* Match the visible glyphs, which sit below the line box center. */
+            int icon_y = material_y + (lv_font_get_line_height(&font_ui_16) - icon_size) / 2 + 1;
+            icon(tile, "rfid-identified", material_x, icon_y, icon_size, colour("f0f3f7"));
+            lv_obj_t *label = text(tile, material, material_x + icon_size + icon_gap, material_y,
+                                   material_width, &font_ui_16, false);
             lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
         } else
             centered(text(tile, material, 4, content_y + 109, tile_width - 8, &font_ui_16, false));
         if (filament_slot_busy(slot)) {
-            lv_obj_t *spinner = filament_spinner(tile, 0, 0, 30);
+            lv_obj_t *spinner = filament_spinner(tile, 0, 0, external ? 30 : 52);
             lv_obj_align_to(spinner, spool, LV_ALIGN_CENTER, 0, 0);
             centered(text(tile, filament_activity_label(), 2, content_y + 140, tile_width - 4,
                           &font_ui_14, false));

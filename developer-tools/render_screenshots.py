@@ -189,9 +189,10 @@ def main():
                     for axis in ("stepper_x", "stepper_y", "stepper_z")
                 }
             }
-            if name == "filament":
+            if name in ("filament", "two-cfs", "three-cfs", "multi-cfs"):
                 data["status"]["k2_cfs"]["rfid_supported"] = True
-                next(slot for slot in data["slots"] if slot["slot"] == "D")[
+                tagged_slot = "D" if name == "filament" else "1D"
+                next(slot for slot in data["slots"] if slot["slot"] == tagged_slot)[
                     "rfid_identified"
                 ] = True
             if name == "tune-loading":
