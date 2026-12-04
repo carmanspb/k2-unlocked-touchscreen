@@ -194,8 +194,25 @@ class Profiles(unittest.TestCase):
         self.assertEqual(state["k2_cfs"]["filament_activity"],
                          {"action": "rfid_refresh", "slot": "1A"})
         self.assertTrue(state["hark_cfs_slots"]["slots"]["1C"]["rfid_identified"])
-        for action in ("load", "unload", "rfid_refresh"):
-            self.assertIn("RFID", action_policy.reason({"action": action}, state, True, ()))
+        local_scan = {
+            "action": "rfid_refresh", "slot": "1A", "label": "Reading RFID",
+            "resources": action_policy.describe({"action": "rfid_refresh"}).resources,
+        }
+        for status, operations in ((state, ()), ({}, (local_scan,))):
+            for action in ("load", "unload", "rfid_refresh", "jog", "extrude", "home",
+                           "start", "motors", "save_config"):
+                with self.subTest(action=action, driver_reported=not operations):
+                    self.assertIn("RFID", action_policy.reason(
+                        {"action": action}, status, True, operations))
+            for action in ("slot_save", "slot_clear"):
+                self.assertIn("RFID", action_policy.reason(
+                    {"action": action, "slot": "1A"}, status, True, operations))
+                self.assertEqual(action_policy.reason(
+                    {"action": action, "slot": "1B"}, status, True, operations), "")
+            self.assertEqual(action_policy.reason(
+                {"action": "temperature", "heater": "heater_bed"}, status, True, operations), "")
+            self.assertEqual(action_policy.reason(
+                {"action": "firmware_restart"}, status, True, operations), "")
         mr = mock.Mock()
         for slot in ("1A", "1C"):
             with self.assertRaisesRegex(ValueError, "RFID"):
