@@ -189,6 +189,12 @@ def main():
                     for axis in ("stepper_x", "stepper_y", "stepper_z")
                 }
             }
+            if name in ("filament", "two-cfs", "three-cfs", "multi-cfs"):
+                data["status"]["k2_cfs"]["rfid_supported"] = True
+                tagged_slot = "D" if name == "filament" else "1D"
+                next(slot for slot in data["slots"] if slot["slot"] == tagged_slot)[
+                    "rfid_identified"
+                ] = True
             if name == "tune-loading":
                 data["status"].pop("gcode_move", None)
             if name.startswith("mesh-long-name"):

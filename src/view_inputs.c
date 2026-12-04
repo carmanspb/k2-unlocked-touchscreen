@@ -24,7 +24,7 @@ static const ViewSpec views[] = {
      {"slots", "materials", "metadata", "cfs_units", "status.k2_cfs.online", "status.k2_cfs.fitted",
       "status.k2_cfs.active_slot", "status.box.boxes",
       "status.filament_switch_sensor filament_sensor", "platform.file_thumbnail",
-      "filament_activity"}},
+      "filament_activity", "status.k2_cfs.rfid_supported"}},
     {"files|file",
      {"files", "files_refresh", "metadata", "file", "file_read", "platform.file_thumbnail",
       "platform.file_thumbnails", "slots", "settings"}},
