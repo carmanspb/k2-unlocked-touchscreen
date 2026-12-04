@@ -908,7 +908,11 @@ static void filament_view(void) {
         if (rfid_supported && present && !identified) {
             char scan_action[50];
             snprintf(scan_action, sizeof(scan_action), "rfid_refresh:%s", slot);
-            button_fixed(tile, "icon:rfid-refresh", tile_width - 56, 4, 52, 52, scan_action, false);
+            lv_obj_t *refresh = button_fixed(tile, "icon:rfid-refresh", tile_width - 56, 4, 52, 52,
+                                             scan_action, false);
+            lv_obj_set_style_border_width(refresh, 0, LV_STATE_DEFAULT);
+            lv_obj_set_style_bg_opa(refresh, LV_OPA_TRANSP, LV_STATE_DEFAULT);
+            lv_obj_set_style_bg_opa(refresh, LV_OPA_COVER, LV_STATE_PRESSED);
         }
         const char *hex = present ? jstr(r, "color", "828b98") : "343e4b";
         lv_color_t ring = colour(hex);
@@ -934,11 +938,10 @@ static void filament_view(void) {
             if (material_width > tile_width - 34)
                 material_width = tile_width - 34;
             int material_x = (tile_width - material_width - 22) / 2;
-            lv_obj_t *label = text(tile, material, material_x, content_y + 109, material_width,
+            icon(tile, "rfid-identified", material_x, content_y + 109, 18, colour("f0f3f7"));
+            lv_obj_t *label = text(tile, material, material_x + 22, content_y + 109, material_width,
                                    &font_ui_16, false);
             lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-            icon(tile, "rfid-identified", material_x + material_width + 4, content_y + 109, 18,
-                 colour("f0f3f7"));
         } else
             centered(text(tile, material, 4, content_y + 109, tile_width - 8, &font_ui_16, false));
         if (filament_slot_busy(slot)) {
