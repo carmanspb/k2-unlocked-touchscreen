@@ -56,7 +56,7 @@ ACTIONS = {
     "unload": rule(
         "Unloading filament", MACHINE | {"fan:part"}, idle=True, report=True
     ),
-    "rfid_refresh": rule("Reading RFID", {"filament"}, idle=True),
+    "rfid_refresh": rule("Reading RFID", MACHINE, idle=True),
     "calibrate": rule(
         "Calibrating", MACHINE | FANS | {"bed", "chamber"}, idle=True, report=True
     ),
@@ -227,15 +227,15 @@ def reason(request, status, connected, operations):
     cfs = status.get("k2_cfs", {})
     scan = cfs.get("filament_activity") or {}
     if scan.get("action") == "rfid_refresh":
-        if action in ("load", "unload", "rfid_refresh"):
+        if slot_write:
+            if request.get("slot") and request["slot"] == scan.get("slot"):
+                return "Wait for this slot’s RFID scan to finish"
+        elif not spec.interrupt and (spec.resources & MACHINE or "*" in spec.resources):
             return "Wait for the RFID scan to finish"
-        if slot_write and request.get("slot") and request["slot"] == scan.get("slot"):
-            return "Wait for this slot’s RFID scan to finish"
     if (
         (
             cfs.get("change_pending")
-            or (status.get("k2_cfs", {}).get("filament_activity") or {}).get("action")
-            in ("load", "unload")
+            or scan.get("action") in ("load", "unload")
         )
         and spec.resources & MACHINE
         and not spec.interrupt
