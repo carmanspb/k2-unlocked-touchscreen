@@ -3,6 +3,8 @@
 name: K2 Unlocked
 model:
 [screen]
+# Directory for generated resources and thumbnails. Relative paths use this file's directory.
+# cache_dir: /path/to/touchscreen-cache
 moonraker: http://127.0.0.1:7125
 rotate: 90
 touch_device: /dev/input/event0
