@@ -893,9 +893,11 @@ static void filament_view(void) {
                                 !strcmp(slot, app.selected_slot));
         int content_y = (tile_height - 166) / 2;
         char display_slot[64];
-        snprintf(display_slot, sizeof(display_slot), "%s",
-                 !strcmp(slot, "E") ? "Spool holder" : slot_label(slot));
         bool rfid_supported = !external && B("status.k2_cfs.rfid_supported");
+        snprintf(display_slot, sizeof(display_slot), "%s",
+                 external                             ? "Spool holder"
+                 : rfid_supported && strlen(slot) > 1 ? slot
+                                                      : slot_label(slot));
         bool identified = !external && jbool(r, "rfid_identified", false);
         bool present = external ? feeding_slot("E") : jbool(r, "loaded", false);
         lv_obj_t *slot_name =
