@@ -264,7 +264,7 @@ def motion_state(status, use_live=True):
     machine = vector(status.get("toolhead", {}).get("position")) or vector(move.get("position"))
     live = vector(status.get("motion_report", {}).get("live_position")) if use_live else None
     current = [target[i] + live[i] - machine[i] for i in range(3)] if live and machine else target[:]
-    homed = status.get("toolhead", {}).get("homed_axes", "")
+    homed = (status.get("toolhead", {}).get("homed_axes") or "")
     return {
         "current": current,
         "target": target,
