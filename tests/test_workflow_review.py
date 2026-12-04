@@ -18,6 +18,16 @@ class BackendReview(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
     run_action = test_service.ServiceTests.run_action
 
+    def test_null_homed_axes_are_treated_as_unhomed(self):
+        self.state["toolhead"]["homed_axes"] = None
+        reason = action_policy.reason(
+            {"action": "jog", "axis": "x"}, self.state, True, []
+        )
+        self.assertEqual(reason, "Home XY first")
+        self.assertEqual(
+            action_policy.availability_inputs(self.state, True, [])[2], ""
+        )
+
     def test_temperature_targets_stay_editable_and_latest_pending_target_wins(self):
         first = {"action": "temperature", "heater": "heater_bed", "value": 30}
         with mock.patch("service.threading.Thread"):

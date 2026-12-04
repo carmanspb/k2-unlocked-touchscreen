@@ -1214,7 +1214,7 @@ class Service:
             if axis not in ("", "X", "Y", "Z", "XY"):
                 raise ValueError("Unknown axis")
             if axis == "Z" and not set("xy") <= set(
-                status.get("toolhead", {}).get("homed_axes", "")
+                (status.get("toolhead", {}).get("homed_axes") or "")
             ):
                 # Full homing lets the printer apply its Z-clearance/XY sequence.
                 self.gcode(self.action_command("motion.home", axes=""))
@@ -1226,7 +1226,7 @@ class Service:
                 axis not in "xyz"
                 or len(axis) != 1
                 or not set("xy" if axis in "xy" else "z")
-                <= set(status.get("toolhead", {}).get("homed_axes", ""))
+                <= set((status.get("toolhead", {}).get("homed_axes") or ""))
             ):
                 raise ValueError("Home this axis first")
             value = float(r["value"])
@@ -1431,7 +1431,7 @@ class Service:
                 raise ValueError("Calibration unavailable or not confirmed")
             command = self.integration.calibration(r["kind"], settings, self.config)
             if r["kind"] in {"tilt", "mesh", "shaper"} and not set("xyz") <= set(
-                status.get("toolhead", {}).get("homed_axes", "")
+                (status.get("toolhead", {}).get("homed_axes") or "")
             ):
                 command = self.action_command("motion.home", axes="") + "\n" + command
             self.gcode(command)
