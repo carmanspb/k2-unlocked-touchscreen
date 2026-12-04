@@ -51,7 +51,7 @@ def prepare(repo, head, base):
     return git(repo, "rev-parse", "HEAD").stdout.strip()
 
 
-def install(repo, package, integration):
+def install(repo, package):
     # This script lives in the trusted workflow checkout. The write job must
     # never import the validator from the PR or execute artifact contents.
     spec = importlib.util.spec_from_file_location("trusted_package_check", ROOT / "installation/validate_package.py")
@@ -65,8 +65,8 @@ def install(repo, package, integration):
         if path.is_file():
             actual.add(path.relative_to(package).as_posix())
     # Artifact download does not retain Unix permissions.
-    (package / "openklipper-screen").chmod(0o755)
-    manifest = validator.validate(repo, package, integration)
+    (package / "k2-unlocked-screen").chmod(0o755)
+    manifest = validator.validate(repo, package)
     if actual != set(manifest["files"]) | {"manifest.json"}:
         raise ValueError("Artifact contains unexpected files")
     recorded = manifest.get("built_from_commit", "")
@@ -90,16 +90,15 @@ def main():
     parser.add_argument("--head")
     parser.add_argument("--base")
     parser.add_argument("--package", type=Path)
-    parser.add_argument("--integration-root", type=Path)
     args = parser.parse_args()
     if args.mode == "prepare":
         if not args.head or not args.base:
             parser.error("prepare needs --head and --base")
         sha = prepare(args.repo, args.head, args.base)
     else:
-        if not args.package or not args.integration_root:
-            parser.error("install needs --package and --integration-root")
-        sha = install(args.repo, args.package, args.integration_root)
+        if not args.package:
+            parser.error("install needs --package")
+        sha = install(args.repo, args.package)
     print(sha)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:

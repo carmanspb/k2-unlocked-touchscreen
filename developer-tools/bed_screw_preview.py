@@ -26,7 +26,7 @@ def main():
     parser.add_argument("--geometry", type=Path)
     parser.add_argument("--record-commands", type=Path)
     args = parser.parse_args()
-    binary = Path(os.environ.get("SCREEN_BINARY", ROOT / "out/host-experimental/openklipper-screen"))
+    binary = Path(os.environ.get("SCREEN_BINARY", ROOT / "out/host-experimental/k2-unlocked-screen"))
     if not binary.exists():
         parser.error("Build with -DBED_SCREW_PREVIEW=ON first; see developer-tools/BED-SCREW-PREVIEW.md")
     with tempfile.TemporaryDirectory(prefix="bed-screw-preview-") as tmp:

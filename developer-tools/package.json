@@ -1,6 +1,6 @@
 {
   "private": true,
-  "name": "openklipper-screen-assets",
+  "name": "k2-unlocked-screen-assets",
   "version": "0.1.0",
   "description": "Pinned build-only dependencies for the native screen assets",
   "dependencies": {

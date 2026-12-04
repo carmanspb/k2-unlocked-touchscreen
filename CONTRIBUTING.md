@@ -18,9 +18,9 @@ changes in an issue before implementing them.
 
 ## Development and validation
 
-Read the [developer guide](developer-tools/README.md) for the architecture,
-build instructions, simulator and tests. The current build and packaging tools
-assume this component is integrated into K2 OpenKlipper's `touchscreen/` folder.
+Read the [developer guide](docs/README.md) for the architecture,
+build instructions, simulator and tests. Run developer commands from this
+repository root.
 
 - Keep printer models, temperature limits and travel limits configuration-driven.
 - Preserve homing, temperature and operation safety checks.
@@ -88,6 +88,6 @@ a particular PR. Forks receive read-only validation and an artifact; their autho
 must commit any necessary main sync or package updates before the gate passes.
 No setting allowing Actions to create or approve pull requests is needed.
 
-New builds target K2 Unlocked. See [integration profiles](developer-tools/INTEGRATIONS.md)
-for native API boundaries, transitional OpenKlipper compatibility and explicit
-experimental builds. Long-term OpenKlipper support is not expected.
+New builds target K2 Unlocked. See [integration profiles](docs/INTEGRATIONS.md)
+for native API boundaries and the [action mapping](docs/ACTION-MAPPING.md)
+for the packaged command profile.

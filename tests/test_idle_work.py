@@ -161,15 +161,6 @@ class IdleWorkTests(unittest.TestCase):
             self.s.preload_print_preview(107)
             self.assertEqual(refresh.call_count, 3)
 
-    def test_missing_catalogue_does_not_query_each_poll(self):
-        self.mr.request.return_value = {'status': {'hark_cfs_slots': {}}}
-        with mock.patch('service.time.monotonic', return_value=100):
-            self.s.refresh_catalogue()
-            self.s.refresh_catalogue()
-        self.mr.request.assert_called_once()
-        self.s.status_epoch += 1
-        self.s.refresh_catalogue()
-        self.assertEqual(self.mr.request.call_count, 2)
 
     def test_live_file_events_allow_opening_cached_list_without_http(self):
         self.s.stream_connected = True
@@ -186,7 +177,7 @@ class IdleWorkTests(unittest.TestCase):
         import socket
         import subprocess
         from pathlib import Path
-        binary = Path(__file__).resolve().parents[1] / 'out/host/openklipper-screen'
+        binary = Path(__file__).resolve().parents[1] / 'out/host/k2-unlocked-screen'
         if not binary.exists():
             self.skipTest('Build the native application before IPC tests')
         path = str(self.s.config_path.parent / 'screen.sock')
@@ -279,7 +270,7 @@ class IdleWorkTests(unittest.TestCase):
         self.assertEqual(set(objects['toolhead']),{'homed_axes'})
         self.assertNotIn('estimated_print_time',objects['toolhead'])
         self.assertIn('can_extrude',objects['extruder'])
-        self.assertIsNone(objects['k2_cfs'])
+        self.assertIsNone(objects['box'])
         self.assertNotIn('motion_report',objects)
         self.s.visible_page='move'
         self.assertEqual(self.s.subscription_objects()['motion_report'],['live_position'])

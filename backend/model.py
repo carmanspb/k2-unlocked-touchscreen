@@ -37,7 +37,10 @@ def heater_limits(settings, heater, filament=False):
                 or str(supervisor.get("enable", True)).lower() in ("false", "0")
             ):
                 return None
-            maximum = min(maximum, float(supervisor["max_target"]))
+            target_limit = float(supervisor["max_target"])
+            if not math.isfinite(target_limit):
+                return None
+            maximum = min(maximum, target_limit, 60.)
         if not all(map(math.isfinite, (minimum, maximum))) or minimum > maximum:
             return None
         return Limits(minimum, maximum)

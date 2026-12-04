@@ -4,7 +4,7 @@ The Calibration tab ships with **Bed Screw Adjust (Beta)** on the left and Save
 configuration on the right. The native renderer reuses the reviewed layout; the
 Python touchscreen service owns the session, solver, commands, and measurements.
 No Klipper macro definitions, configuration includes, or module installations are
-introduced. Existing `NOZZLE_CLEAR`, homing, Z alignment and Cartographer preparation
+introduced. Existing `NOZZLE_CLEAN`, homing, Z alignment and Cartographer preparation
 routines are invoked when available; missing capabilities stop preflight.
 
 This implementation has offline fake-printer and native-renderer coverage. It has
@@ -77,9 +77,9 @@ section is required for stock reference profiles.
 2. Validate current ready/idle state, zero XYZ offsets, model/travel/mesh bounds,
    PR Touch support, cleaning routine, heater limits, and Cartographer mesh-only
    setup when selected. No movement occurs before these prerequisites pass.
-3. Save G-code mode state and clear compensation. Unload an active CFS slot
-   using the existing routine and verify the toolhead sensor cleared. Detected
-   filament without an active CFS slot requires manual unloading first.
+3. Save G-code mode state and clear compensation. With filament detected or
+   a loaded CFS slot reported, unload filament from the Filament screen before
+   starting the wizard.
    Start bed heating, home XYZ only if needed, and run existing nozzle cleaning.
    Lower the bed to Z50 while heating to the selected targets (defaults 50°C/140°C).
    The 90-second bed soak (or optional 10 minutes) starts when the bed is within
@@ -92,7 +92,7 @@ section is required for stock reference profiles.
    remains in the console instead of repeating the current checklist entry.
 4. Run existing Z tilt exactly once after soak, if configured, then use
    standard `G28 Z` for the contact reference. Homing implementation belongs to
-   the installed OpenKlipper fork. No tilt runs between knob turns.
+   the configured printer firmware. No tilt runs between knob turns.
 5. Contact-probe the center and four near-corner points within the configured mesh
    bounds, at conservative travel clearance. Repeat the center for stability.
    Excessive gross tilt stops with a preliminary manual alignment message;

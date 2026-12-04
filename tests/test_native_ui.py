@@ -11,7 +11,7 @@ from unittest import mock
 from test_service import Service, status, settings
 
 ROOT=Path(__file__).resolve().parents[1]
-BINARY=Path(os.environ.get('SCREEN_BINARY',ROOT/'out/host/openklipper-screen'))
+BINARY=Path(os.environ.get('SCREEN_BINARY',ROOT/'out/host/k2-unlocked-screen'))
 ASSETS=ROOT/'assets/generated'
 
 
@@ -53,6 +53,37 @@ class NativeUI(unittest.TestCase):
  def assert_rect(self,items,action,expected):
   actual=next(item['rect'] for item in items if item['action']==action)
   for got,want in zip(actual,expected):self.assertLessEqual(abs(got-want),1,(action,actual,expected))
+
+ def test_first_boot_blocks_controls_until_hardware_review(self):
+  profile=BINARY.parent/'integration.json'
+  if not profile.exists() or json.loads(profile.read_text())['profile']!='unlocked':
+   self.skipTest('K2 Unlocked first-boot UI')
+  pending=copy.deepcopy(self.data)
+  pending['boot_confirmation']={'attempt_id':'update-1','kind':'update','state':'pending'}
+  items,commands=self.render('home',['route:heat','setup_confirm'],data=pending)
+  self.assertEqual(items,[])
+  self.assertEqual(commands,[])
+  confirmed=copy.deepcopy(pending)
+  confirmed['boot_confirmation']['state']='confirmed'
+  items,commands=self.render('home',data=confirmed)
+  self.assertEqual({item['action'] for item in items},
+                   {'setup_later','setup_confirm','setup_dxc2','setup_micro_swiss','setup_cartographer'})
+  self.assertEqual(commands,[])
+  initial=(self.path/'screen.ppm').read_bytes()
+  _,commands=self.render('home',['setup_dxc2'],data=confirmed)
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),initial)
+  self.assertEqual(commands,[])
+  items,commands=self.render('home',['setup_confirm'],data=confirmed)
+  self.assertEqual(items,[])
+  self.assertEqual(commands,[])
+  failed=copy.deepcopy(pending)
+  failed['boot_confirmation']['state']='failed'
+  items,commands=self.render('home',['route:heat','setup_confirm'],data=failed)
+  self.assertEqual({item['action'] for item in items},{'setup_later'})
+  self.assertEqual(commands,[])
+  items,commands=self.render('home',['setup_later'],data=failed)
+  self.assertTrue(any(item['action']=='open_files' for item in items))
+  self.assertEqual(commands,[])
 
  def test_all_pages_build_without_issuing_commands(self):
   pages=['home','move','heat','fans','filament','tune','calibration','files','file','mapping','mapping_pick',
@@ -573,7 +604,7 @@ class NativeUI(unittest.TestCase):
   import importlib.util
   spec=importlib.util.spec_from_file_location('demo_snapshot',ROOT/'developer-tools/demo_snapshot.py')
   demo=importlib.util.module_from_spec(spec);spec.loader.exec_module(demo)
-  for name,action in [('error','error_ack'),('notice','notice_ack:1'),('recovery','plr:discard')]:
+  for name,action in [('error','error_ack'),('notice','notice_ack:1')]:
    items,commands=self.render(data=demo.preview_scenario(name))
    self.assertTrue(any(i['action']==action for i in items));self.assertEqual(commands,[])
   for name in ('loading','homing','meshing','load','unload'):

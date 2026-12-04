@@ -30,11 +30,11 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 [ -n "$MODE" ] || { usage >&2; exit 2; }
-if [ ! -x "$SRC/out/host/openklipper-screen" ]; then
+if [ ! -x "$SRC/out/host/k2-unlocked-screen" ]; then
     echo "Build the PC target first: sh $SRC/developer-tools/build.sh host" >&2
     exit 1
 fi
-WORK=$(mktemp -d /tmp/openklipper-preview-XXXXXX)
+WORK=$(mktemp -d /tmp/k2-unlocked-preview-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 if [ "$MODE" = file ]; then
     DEMO=$VALUE
@@ -54,7 +54,7 @@ print(preview.get("page", "home"))
 PY
 )
 PAGE=${PAGE:-$DEFAULT_PAGE}
-set -- "$SRC/out/host/openklipper-screen" --assets "$SRC/assets/generated" \
+set -- "$SRC/out/host/k2-unlocked-screen" --assets "$SRC/assets/generated" \
     --fixture "$DEMO" --page "$PAGE" --actions "$WORK/actions.json"
 if [ -n "$OUTPUT" ]; then
     mkdir -p -- "$(dirname -- "$OUTPUT")"

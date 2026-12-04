@@ -31,7 +31,7 @@ class Wifi:
     def cmd(self, command, timeout=5):
         import socket
 
-        local = "/tmp/openklipper_wpa_%d_%d" % (os.getpid(), threading.get_ident())
+        local = "/tmp/k2_unlocked_wpa_%d_%d" % (os.getpid(), threading.get_ident())
         s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         try:
             if os.path.exists(local):
@@ -153,17 +153,6 @@ def read_text(path):
         return ""
 
 
-def set_brightness(level):
-    if os.path.exists(BRIGHTNESS_SH):
-        try:
-            subprocess.call(
-                ["sh", BRIGHTNESS_SH, str(int(level))],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-            )
-        except Exception as e:
-            print("brightness: %s" % e, flush=True)
 
 
 def system_zone():
@@ -347,11 +336,3 @@ def file_filaments(meta):
         }
         for i in used
     ]
-
-
-def tool_map_script(path, mapping):
-    """CFS_TOOL_MAP for the print about to start from the screen."""
-    line = 'CFS_TOOL_MAP RESET=1 FILE="%s"' % path.replace('"', "")
-    for t in sorted(mapping):
-        line += " T%d=%s" % (t, mapping[t])
-    return line

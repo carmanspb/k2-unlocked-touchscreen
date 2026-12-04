@@ -1,0 +1,12 @@
+{
+  "description": "First boot after update, with confirmation pending.",
+  "scenario": "idle",
+  "page": "home",
+  "printer_image": "assets/demo-printer-combo.png",
+  "boot_confirmation": {
+    "attempt_id": "first-boot-update",
+    "kind": "update",
+    "state": "pending",
+    "message": "Checking printer configuration and required services."
+  }
+}

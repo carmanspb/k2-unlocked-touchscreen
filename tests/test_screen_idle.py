@@ -62,25 +62,9 @@ class ScreenIdleTests(unittest.TestCase):
 
     def test_snapshot_uses_loaded_timer_values(self):
         self.s.status["idle_timeout"]["idle_timeout"] = 3600
-        self.s.status["gcode_macro _LIGHT_IDLE"] = {"off_after": 600}
-        self.s.prefs.update(idle=1800, light_off=300)
+        self.s.prefs.update(idle=1800)
         prefs = self.s.snapshot()["prefs"]
         self.assertEqual(prefs["idle"], 3600)
-        self.assertEqual(prefs["light_off"], 600)
-
-    def test_light_preference_rearms_or_cancels_existing_countdown(self):
-        settings = dict(self.s.settings, **{"gcode_macro _LIGHT_IDLE": {}})
-        with mock.patch.object(self.s, "gcode") as gcode:
-            self.s.preference({"key": "light_off", "value": 0}, self.s.status, settings)
-            self.assertEqual(
-                gcode.call_args_list,
-                [
-                    mock.call(
-                        "SET_GCODE_VARIABLE MACRO=_LIGHT_IDLE VARIABLE=off_after VALUE=0"
-                    ),
-                    mock.call("_LIGHT_IDLE"),
-                ],
-            )
 
     def test_saved_never_does_not_override_actual_printer_timeout(self):
         self.s.prefs["idle"] = 0

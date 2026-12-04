@@ -84,40 +84,32 @@ class HardwareOverridesTests(unittest.TestCase):
             hardware_overrides.Override("micro-swiss-flowtech", self.root).inspect()["available"]
         )
 
-    def test_native_service_dispatch_and_openklipper_rejection(self):
+    def test_native_service_dispatch(self):
         profile = self.root / "screen.cfg"
         cls = hardware_overrides.Override
-        for integration in ("openklipper", "unlocked"):
-            profile.write_text(f"[integration]\nprofile: {integration}\n")
-            with mock.patch.object(
-                hardware_overrides, "Override", side_effect=lambda name: cls(name, self.root)
-            ) as factory:
-                service = Service(profile, self.mr)
-            service.status, service.settings, service.connected = status(), settings(), True
-            for name in ("dxc2", "micro_swiss"):
-                request = {"action": name, "enabled": True, "confirm": True}
-                if integration == "openklipper":
-                    factory.assert_not_called()
-                    with self.assertRaises(action_policy.ActionBusy):
-                        service.submit(request)
-                    self.assertFalse(service.snapshot()[name]["available"])
-                    self.assertNotIn(name, service.control_availability(service.status))
-                    continue
-                service.fresh = mock.Mock(return_value=(status(), settings()))
-                with (
-                    mock.patch.object(hardware_overrides, "verify_ready") as verify,
-                    mock.patch.object(hardware_overrides, "check_hotend_tune"),
-                    mock.patch.object(hardware_overrides, "tune_hotend") as tune,
-                ):
-                    service.execute(request)
-                    if name == "micro_swiss":
-                        tune.assert_called_once_with(self.mr, settings())
-                        service.execute(request)  # A duplicate confirmation must not heat again.
-                        tune.assert_called_once()
-                    else:
-                        tune.assert_not_called()
-                verify.assert_called_once_with(self.mr, name, True)
-                self.assertTrue(service.snapshot()[name]["enabled"])
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        with mock.patch.object(
+            hardware_overrides, "Override", side_effect=lambda name: cls(name, self.root)
+        ) as factory:
+            service = Service(profile, self.mr)
+        service.status, service.settings, service.connected = status(), settings(), True
+        for name in ("dxc2", "micro_swiss"):
+            request = {"action": name, "enabled": True, "confirm": True}
+            service.fresh = mock.Mock(return_value=(status(), settings()))
+            with (
+                mock.patch.object(hardware_overrides, "verify_ready") as verify,
+                mock.patch.object(hardware_overrides, "check_hotend_tune"),
+                mock.patch.object(hardware_overrides, "tune_hotend") as tune,
+            ):
+                service.execute(request)
+                if name == "micro_swiss":
+                    tune.assert_called_once_with(self.mr, settings())
+                    service.execute(request)  # A duplicate confirmation must not heat again.
+                    tune.assert_called_once()
+                else:
+                    tune.assert_not_called()
+            verify.assert_called_once_with(self.mr, name, True)
+            self.assertTrue(service.snapshot()[name]["enabled"])
 
 
     def test_emergency_stop_bypasses_the_active_tuning_operation(self):

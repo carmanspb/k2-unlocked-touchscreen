@@ -6,7 +6,7 @@ started=time.monotonic();next_sample=started;ready_at=None
 while time.monotonic()-started<1800:
  if stream is None:
   try:
-   stream=socket.socket(socket.AF_UNIX);stream.settimeout(2);stream.connect('/tmp/openklipper-screen.sock');stream.setblocking(False);buffer=b''
+   stream=socket.socket(socket.AF_UNIX);stream.settimeout(2);stream.connect('/tmp/k2-unlocked-screen.sock');stream.setblocking(False);buffer=b''
   except OSError:
    if stream:stream.close()
    stream=None
@@ -29,7 +29,7 @@ while time.monotonic()-started<1800:
  total=sum(system);idle=system[3]+system[4]
  entry={'elapsed_s':round(now-started,1),'epoch':time.time(),'cores':os.cpu_count(),'load':list(os.getloadavg()),'wizard':wizard}
  if last_sys and total>last_sys[0]:entry['system_busy_pct']=round(100*(1-(idle-last_sys[1])/(total-last_sys[0])),2)
- for name,pidfile in (('backend','openklipper-screen-service'),('ui','openklipper-screen')):
+ for name,pidfile in (('backend','k2-unlocked-screen-service'),('ui','k2-unlocked-screen')):
   try:
    pid=int(Path('/tmp/'+pidfile+'.pid').read_text());parts=Path('/proc/'+str(pid)+'/stat').read_text().split(') ',1)[1].split();ticks=int(parts[11])+int(parts[12]);previous=last_proc.get(name)
    entry[name]={'pid':pid,'rss_kib':int(parts[21])*os.sysconf('SC_PAGE_SIZE')//1024}

@@ -24,15 +24,6 @@ class FirmwareUpdatesTests(unittest.TestCase):
             "release": {"id": "release-1", "version": "1.5.0", "notes": "Do not push notes"},
         })
 
-    def test_openklipper_rejects_updates_without_reading_firmware_inventory(self):
-        config = self.root / "openklipper-screen.cfg"
-        config.write_text("[integration]\nprofile = openklipper\n")
-        with patch("firmware_updates.installed_components") as inventory:
-            service = Service(config)
-        inventory.assert_not_called()
-        self.assertNotIn("software", service.snapshot())
-        with self.assertRaisesRegex(ValueError, "require the K2 Unlocked touchscreen"):
-            service.submit({"action": "update_check", "request_id": 1})
 
     def test_subscription_does_not_read_details(self):
         with patch("firmware_updates.read_object") as read:

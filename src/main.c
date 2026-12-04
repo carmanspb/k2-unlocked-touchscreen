@@ -24,7 +24,7 @@ static char *read_file(const char *path) {
     return s;
 }
 int main(int argc, char **argv) {
-    const char *assets = "touchscreen/assets/generated", *socket = "/tmp/openklipper-screen.sock",
+    const char *assets = "touchscreen/assets/generated", *socket = "/tmp/k2-unlocked-screen.sock",
                *snapshot = NULL, *geometry = NULL, *actions = NULL, *record = NULL, *fixture = NULL,
                *route = "home", *input = NULL;
     bool fb = false, window = true;

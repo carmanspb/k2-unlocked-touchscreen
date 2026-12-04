@@ -29,7 +29,7 @@ class StaticResources(unittest.TestCase):
             self.assertFalse(p.with_suffix('.json.new').exists())
 
     def test_live_query_excludes_material_catalogue(self):
-        moonraker = Moonraker('http://127.0.0.1:7126')
+        moonraker = Moonraker('http://127.0.0.1:7125')
         with mock.patch.object(moonraker, 'request', return_value={}) as request:
             moonraker.status_snapshot()
         path = request.call_args.args[0]

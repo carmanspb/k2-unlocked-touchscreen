@@ -18,7 +18,7 @@ from service import Service
 
 
 def snapshot(printing=False):
-    with tempfile.TemporaryDirectory(prefix="openklipper-demo-") as directory:
+    with tempfile.TemporaryDirectory(prefix="k2-unlocked-demo-") as directory:
         config = Path(directory) / "screen.cfg"
         config.write_text("[brand]\nmodel: Demo 3D printer\n[screen]\n")
         service = Service(config)
@@ -174,7 +174,6 @@ SCENARIOS = (
     "load",
     "unload",
     "notice",
-    "recovery",
     "disconnected",
     "shutdown",
     "calibrating",
@@ -527,8 +526,6 @@ def preview_scenario(name="idle", printing=False):
                 "timed": name == "wifi-connected",
             }
         ]
-    elif name == "recovery":
-        data["status"]["hark_plr"] = {"available": True}
     elif name == "disconnected":
         data["connected"] = False
     data["wifi"].update(data["platform"]["wifi"])
@@ -598,6 +595,12 @@ def preview_case(name):
         data["availability"] = action_policy.availability(
             data["status"], data["connected"], []
         )
+    if "boot_confirmation" in recipe:
+        data["boot_confirmation"] = recipe["boot_confirmation"]
+        if "setup_preview_step" in recipe:
+            data["setup_preview_step"] = recipe["setup_preview_step"]
+        for device, enabled in recipe.get("setup_hardware", {}).items():
+            data[device] = {"available": True, "enabled": enabled}
     if "software" in recipe:
         data["software"] = recipe["software"]
     data["preview"] = {

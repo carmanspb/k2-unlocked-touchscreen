@@ -22,7 +22,7 @@ static const ViewSpec views[] = {
       "status.fan_generic exhaust_fan"}},
     {"filament|edit|materials|colors|mapping|mapping_pick",
      {"slots", "materials", "metadata", "cfs_units", "status.k2_cfs.online", "status.k2_cfs.fitted",
-      "status.k2_cfs.active_slot", "status.k2_cfs.temperature", "status.k2_cfs.humidity",
+      "status.k2_cfs.active_slot", "status.box.boxes",
       "status.filament_switch_sensor filament_sensor", "platform.file_thumbnail",
       "filament_activity"}},
     {"files|file",
@@ -40,15 +40,11 @@ static const ViewSpec views[] = {
     {"system|machine|language|help|restart|save",
      {"platform", "settings", "model", "status.toolhead.homed_axes",
       "status.k2_motor_bus.motors_ready"}},
-#ifdef SCREEN_UNLOCKED
     {"software|update",
      {"software", "software_pending", "operations", "status.print_stats.state",
       "status.k2_cfs.change_pending", "status.idle_timeout.state", "bed_screws.active"}},
-#else
-    {"software", {"platform.version", "platform.screen_version"}},
-#endif
     {"timezone", {"prefs.timezone", "platform.timezone", "timezone_presets"}},
-    {"calibration", {"settings", "status.hark_calib", "bed_screws.enabled"}},
+    {"calibration", {"settings", "bed_screws.enabled"}},
     {"history|errors", {"events", "operations"}},
     {"tune",
      {"status.gcode_move.speed_factor", "status.gcode_move.extrude_factor",

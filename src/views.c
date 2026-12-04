@@ -9,9 +9,7 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
-#ifdef SCREEN_UNLOCKED
 #include <unistd.h>
-#endif
 enum { HOME_MAIN = 470, HOME_SIDE_X = 488, HOME_SIDE_W = 190 };
 static bool calibrate_before;
 /* LVGL invalidates and reallocates even when the displayed text is unchanged. */
@@ -931,15 +929,24 @@ static void filament_view(void) {
 
     if (fitted()) {
         char temp[40], humidity[40];
-        /* The legacy driver publishes one unit's readings only. */
-        bool environment_known = boxes == 1 || !strcmp(app.cfs_unit, "1");
-        if (environment_known) {
-            snprintf(temp, sizeof(temp), "%.0f°C", N("status.k2_cfs.temperature"));
-            snprintf(humidity, sizeof(humidity), "%.0f%% RH", N("status.k2_cfs.humidity"));
-        } else {
-            snprintf(temp, sizeof(temp), "—°C");
-            snprintf(humidity, sizeof(humidity), "—%% RH");
+        cJSON *unit, *reading = NULL;
+        cJSON_ArrayForEach(unit, J("status.box.boxes")) {
+            if (jbool(unit, "online", false) &&
+                jnum(unit, "address", 0) == strtol(app.cfs_unit, NULL, 10)) {
+                reading = unit;
+                break;
+            }
         }
+        cJSON *temperature_value = jget(reading, "temp_c");
+        cJSON *humidity_value = jget(reading, "humidity_pct");
+        if (cJSON_IsNumber(temperature_value))
+            snprintf(temp, sizeof(temp), "%.0f°C", temperature_value->valuedouble);
+        else
+            snprintf(temp, sizeof(temp), "—°C");
+        if (cJSON_IsNumber(humidity_value))
+            snprintf(humidity, sizeof(humidity), "%.0f%% RH", humidity_value->valuedouble);
+        else
+            snprintf(humidity, sizeof(humidity), "—%% RH");
         lv_obj_t *environment = box(app.content, 0, 330, 1, 46, false);
         lv_obj_clear_flag(environment, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_bg_opa(environment, LV_OPA_50, 0);
@@ -962,11 +969,15 @@ static void filament_view(void) {
         int environment_width = boxes == 1 ? 674 : 524;
         lv_obj_set_pos(environment, (environment_width - lv_obj_get_width(environment)) / 2, 334);
     }
-    button_fixed(app.content, "Edit", 44, 398, 110, 68, "edit_slot", false);
     cJSON *selected = slot_record(app.selected_slot);
-    bool can_load = !strcmp(app.selected_slot, "E") || jbool(selected, "loaded", false);
+    bool external = !strcmp(app.selected_slot, "E");
+    const char *active = S("status.k2_cfs.active_slot");
+    bool can_load = external || jbool(selected, "loaded", false);
+    bool can_unload = !*active || slot_record(active);
+    button_fixed(app.content, "Edit", 44, 398, 110, 68, selected || external ? "edit_slot" : NULL,
+                 false);
     button_fixed(app.content, "Load", 166, 398, 190, 68, can_load ? "load" : NULL, false);
-    button_fixed(app.content, "Unload", 368, 398, 190, 68, "unload", false);
+    button_fixed(app.content, "Unload", 368, 398, 190, 68, can_unload ? "unload" : NULL, false);
     if (fitted())
         button_fixed(app.content, "icon:sliders-horizontal", 570, 398, 64, 68, "route:refill",
                      false);
@@ -974,6 +985,11 @@ static void filament_view(void) {
 static void edit_view(void) {
     if (ui_unavailable("Filament editing", "editing filament"))
         return;
+    if (strcmp(app.selected_slot, "E") && !slot_record(app.selected_slot)) {
+        center_message("CFS slot unavailable", "Reconnect the CFS before editing this slot.",
+                       "Back to filament", "route:filament");
+        return;
+    }
     if (!app.draft)
         app.draft = cJSON_Duplicate(slot_record(app.selected_slot), true);
     if (!app.draft)
@@ -1114,7 +1130,7 @@ static void calibration_view(void) {
                           "settings.bed_mesh",
                           "settings.resonance_tester",
                           "settings.k2_belt_tension",
-                          "settings.k2_cfs",
+                          "settings.motor_control",
                           NULL};
     int visible = 0;
     for (int i = 0; i < 7; i++) {
@@ -1490,16 +1506,13 @@ static void display_view(void) {
     }
 }
 static void timers_view(void) {
-    int light[] = {0, 300, 600, 1800}, idle[] = {900, 1800, 3600, 86400};
+    int idle[] = {900, 1800, 3600, 86400};
     int sleep[] = {120, 300, 600, 0};
     const char *sl[] = {"2 min", "5 min", "10 min", "Never"};
-    const char *ll[] = {"Never", "5 min", "10 min", "30 min"},
-               *il[] = {"15 min", "30 min", "1 hour", "24 hours"};
+    const char *il[] = {"15 min", "30 min", "1 hour", "24 hours"};
     choices(78, "Screen off", "sleep_after", sleep, sl, 4,
             (int)jnum(app.data, "prefs.sleep_after", 600));
-    choices(198, "Light off", "light_off", light, ll, 4,
-            (int)jnum(app.data, "prefs.light_off", 300));
-    choices(318, "Idle shutdown", "idle", idle, il, 4, (int)jnum(app.data, "prefs.idle", 1800));
+    choices(198, "Idle shutdown", "idle", idle, il, 4, (int)jnum(app.data, "prefs.idle", 1800));
 }
 
 static lv_obj_t *toggle_card(int y, int height, const char *title, const char *detail, bool enabled,
@@ -1561,6 +1574,11 @@ static void hardware_view(void) {
     const char *error = hardware_switch_error();
     if (*error)
         text(app.content, error, 16, y, 642, &font_ui_17, true);
+    if (!*error && !strcmp(S("boot_confirmation.state"), "confirmed") &&
+        y - SETTINGS_CARD_GAP <= 420) {
+        button_fixed(app.content, "Review self-check", 0, 420, 330, 52, "setup_resume", false);
+        return;
+    }
     if (y == top)
         text(app.content, "No supported hardware options are available.", 16, y, 642, &font_ui_20,
              true);
@@ -1574,6 +1592,192 @@ static void cfs_preference_switch(int y, const char *key, const char *label, boo
     free(action);
 }
 
+static const char *const setup_devices[] = {"dxc2", "micro_swiss", "cartographer"};
+static const char *const setup_labels[] = {"DXC2 extruder", "Micro Swiss FlowTech", "Cartographer"};
+static const char *const setup_actions[] = {"setup_dxc2", "setup_micro_swiss",
+                                            "setup_cartographer"};
+static char dismissed_setup[129], setup_attempt[129];
+static int setup_draft[] = {-1, -1, -1};
+static bool setup_running;
+
+static void reset_setup(const char *attempt) {
+    snprintf(setup_attempt, sizeof(setup_attempt), "%s", attempt);
+    for (size_t i = 0; i < sizeof(setup_draft) / sizeof(setup_draft[0]); i++)
+        setup_draft[i] = -1;
+    setup_running = false;
+}
+
+bool boot_setup_active(void) {
+    const char *attempt = S("boot_confirmation.attempt_id");
+    const char *state = S("boot_confirmation.state");
+    return *attempt && strcmp(attempt, dismissed_setup) != 0 &&
+           (!strcmp(state, "pending") || !strcmp(state, "confirmed") || !strcmp(state, "failed")) &&
+           !app.printing && !app.paused && (app.fixture || app.service_link);
+}
+
+static bool setup_device_enabled(size_t index) {
+    if (setup_draft[index] >= 0)
+        return setup_draft[index] != 0;
+    return jbool(J(setup_devices[index]), "enabled", false);
+}
+
+void boot_setup_action(const char *action) {
+    const char *state = S("boot_confirmation.state");
+    if (setup_running)
+        return;
+    if (!strcmp(action, "setup_later") &&
+        (!strcmp(state, "confirmed") || !strcmp(state, "failed"))) {
+        snprintf(dismissed_setup, sizeof(dismissed_setup), "%s", S("boot_confirmation.attempt_id"));
+        reset_setup("");
+        ui_route("home", false);
+        return;
+    }
+    if (strcmp(state, "confirmed") || ui_connection_mode() != CONNECTION_READY)
+        return;
+    for (size_t i = 0; i < sizeof(setup_actions) / sizeof(setup_actions[0]); i++) {
+        if (!strcmp(action, setup_actions[i])) {
+            setup_draft[i] = !setup_device_enabled(i);
+            app.dirty = true;
+            return;
+        }
+    }
+    if (app.fixture && !strcmp(action, "setup_confirm")) {
+        setup_running = true;
+        app.dirty = true;
+    }
+}
+
+static void setup_centered(const char *value, int y, const lv_font_t *font, bool muted) {
+    lv_obj_t *label = text(app.content, value, 64, y, 672, font, muted);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+}
+
+static void setup_hardware_switch(size_t index, int x, int y) {
+    bool enabled = setup_device_enabled(index);
+    lv_obj_t *card = button_fixed(app.content, "", x, y, 322, 66, setup_actions[index], false);
+    lv_obj_t *label = text(card, setup_labels[index], 0, 0, 224, &font_ui_18, false);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, 14, 0);
+    lv_obj_t *track = box(card, 0, 0, 62, 34, false);
+    lv_obj_align(track, LV_ALIGN_RIGHT_MID, -14, 0);
+    lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(track, 17, 0);
+    lv_obj_set_style_border_width(track, 0, 0);
+    lv_obj_set_style_bg_color(track, enabled ? app.accent : colour("596371"), 0);
+    lv_obj_t *thumb = box(track, 0, 0, 26, 26, false);
+    lv_obj_align(thumb, enabled ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, enabled ? -4 : 4, 0);
+    lv_obj_clear_flag(thumb, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(thumb, 13, 0);
+    lv_obj_set_style_border_width(thumb, 0, 0);
+    lv_obj_set_style_bg_color(thumb, colour("f0f3f7"), 0);
+}
+
+static void setup_progress(void) {
+    const char *art = S("platform.printer_image");
+    if (*art)
+        image_fit(app.content, art, 17, 36, 363, 408);
+    else
+        icon(app.content, "printer-3d", 178, 218, 44, colour("a4aebb"));
+    lv_obj_t *panel = lv_obj_create(app.content);
+    lv_obj_remove_style_all(panel);
+    lv_obj_set_pos(panel, 390, 36);
+    lv_obj_set_size(panel, 376, 408);
+    lv_obj_clear_flag(panel, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    text(panel, "Self-check and calibration", 22, 19, 331, &font_ui_24, false);
+    const char *steps[] = {"Klipper and motors",         "Nozzle and bed heating", "Cooling fans",
+                           "Homing and bed calibration", "Cutter calibration",     "Input shaping"};
+    int active = (int)N("setup_preview_step");
+    for (int i = 0; i < (int)(sizeof(steps) / sizeof(steps[0])); i++) {
+        int y = 73 + i * 50;
+        if (i < active)
+            icon(panel, "check", 22, y + 2, 24, colour("a4aebb"));
+        else if (i == active)
+            filament_spinner(panel, 22, y + 2, 23);
+        else {
+            lv_obj_t *pending = box(panel, 30, y + 9, 8, 8, false);
+            lv_obj_set_style_radius(pending, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(pending, colour("596371"), 0);
+            lv_obj_set_style_border_width(pending, 0, 0);
+        }
+        text(panel, steps[i], 62, y, 288, &font_ui_18, i > active);
+    }
+}
+
+void boot_setup_render(void) {
+    const char *attempt = S("boot_confirmation.attempt_id");
+    if (strcmp(attempt, setup_attempt))
+        reset_setup(attempt);
+    const char *state = S("boot_confirmation.state");
+    bool update = !strcmp(S("boot_confirmation.kind"), "update");
+    if (!strcmp(state, "failed")) {
+        const char *message = S("boot_confirmation.message");
+        const char *report = S("boot_confirmation.report_path");
+        setup_centered(update ? "Firmware update failed" : "Installation could not be verified", 52,
+                       &font_ui_30, false);
+        setup_centered(*message ? message : "A required startup check failed.", 114, &font_ui_20,
+                       true);
+        setup_centered(B("boot_confirmation.fallback_verified")
+                           ? "Power-cycle the printer to boot the selected fallback."
+                           : "The fallback boot selection could not be verified.",
+                       216, &font_ui_18, false);
+        if (*report) {
+            setup_centered("Failure details", 269, &font_ui_18, false);
+            setup_centered(report, 302, &font_ui_16, true);
+        }
+        button_fixed(app.content, "Stay on this firmware", 240, 373, 320, 64, "setup_later", false);
+        return;
+    }
+    bool waiting_for_printer =
+        !strcmp(state, "confirmed") && ui_connection_mode() != CONNECTION_READY;
+    if (!strcmp(state, "pending") || waiting_for_printer) {
+        lv_obj_t *spinner = lv_spinner_create(app.content, 900, 100);
+        lv_obj_set_size(spinner, 52, 52);
+        lv_obj_align(spinner, LV_ALIGN_TOP_MID, 0, 117);
+        lv_obj_set_style_arc_width(spinner, 5, LV_PART_MAIN);
+        lv_obj_set_style_arc_width(spinner, 5, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
+        setup_centered(waiting_for_printer ? "Waiting for printer control"
+                       : update            ? "Verifying update"
+                                           : "Verifying installation",
+                       198, &font_ui_30, false);
+        const char *message = S("boot_confirmation.message");
+        setup_centered(waiting_for_printer
+                           ? "Waiting for Klipper and the printer hardware to be ready."
+                       : *message ? message
+                                  : "Checking configuration and required services.",
+                       252, &font_ui_20, true);
+        if (waiting_for_printer && !setup_running)
+            button_fixed(app.content, "Do later", 260, 349, 280, 64, "setup_later", false);
+        return;
+    }
+    if (setup_running) {
+        setup_progress();
+        return;
+    }
+
+    setup_centered("Your K2 is almost ready", 40, &font_ui_30, false);
+    setup_centered("Next step: self-check and calibration", 90, &font_ui_20, true);
+    setup_centered("Turn on the upgrades installed on your printer.", 125, &font_ui_17, true);
+    setup_hardware_switch(0, 68, 170);
+    setup_hardware_switch(1, 410, 170);
+    setup_hardware_switch(2, 68, 252);
+    cJSON *cfs = J("status.k2_cfs");
+    bool cfs_waiting =
+        !app.fixture && cJSON_IsObject(J("settings.box")) && !B("status.box.data_ready");
+    const char *cfs_status = jbool(cfs, "online", false) && jbool(cfs, "fitted", false)
+                                 ? "Connected"
+                             : jbool(cfs, "fitted", false) ? "Not connected"
+                             : cfs_waiting                 ? "Checking…"
+                                                           : "Not detected";
+    lv_obj_t *card = box(app.content, 410, 252, 322, 66, false);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    text(card, "CFS", 14, 10, 292, &font_ui_18, false);
+    text(card, cfs_status, 14, 36, 292, &font_ui_16, true);
+
+    button_fixed(app.content, "Do later", 68, 378, 322, 67, "setup_later", false);
+    button_fixed(app.content, "Confirm and start", 410, 378, 322, 67,
+                 app.fixture ? "setup_confirm" : NULL, true);
+}
+
 static void refill_view(void) {
     if (ui_unavailable("CFS preferences", "changing CFS preferences"))
         return;
@@ -1582,7 +1786,6 @@ static void refill_view(void) {
         return;
     }
     int y = 90;
-#ifdef SCREEN_UNLOCKED
     const char *keys[] = {"cfs_auto_refill", "cfs_insertion_read", "cfs_startup_read"};
     const char *labels[] = {"Auto refill", "Read RFID on insertion", "Read RFID at startup"};
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
@@ -1593,16 +1796,7 @@ static void refill_view(void) {
             y += SETTINGS_ROW_PITCH;
         }
     }
-#else
-    cfs_preference_switch(y, "cfs_auto_refill", "Auto refill",
-                          jbool(app.data, "prefs.cfs_auto_refill", true));
-    y += SETTINGS_ROW_PITCH;
-#endif
     row(app.content, y, "Auto refill sequence", "›", "", "route:refill_sequence");
-#ifndef SCREEN_UNLOCKED
-    centered(text(app.content, "Filament details are requested after a spool is inserted.", 20, 314,
-                  634, &font_ui_18, true));
-#endif
 }
 static void refill_sequence(void) {
     lv_obj_t *list = scroll_area(88, 462);
@@ -1789,7 +1983,6 @@ static void usb_view(void) {
     row(app.content, 90 + SETTINGS_ROW_PITCH, "Available space", S("platform.usb_free"), "", NULL);
     footer("Eject USB", "{\"action\":\"usb_eject\"}", "Format USB…", "usb_format");
 }
-#ifdef SCREEN_UNLOCKED
 static const char *const software_title = "Software";
 
 static char software_notified[129], software_release[129];
@@ -2102,18 +2295,6 @@ static void software_overlay(void) {
         software_send("update_details", release);
     }
 }
-
-#else
-static const char *const software_title = "Software version";
-
-static void software_view(void) {
-    row(app.content, 90, "OpenKlipper",
-        *S("platform.version") ? S("platform.version") : "Installed custom fork", "", NULL);
-    row(app.content, 90 + SETTINGS_ROW_PITCH, "Touchscreen", "Native LVGL", "", NULL);
-    row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, "Build",
-        *S("platform.screen_version") ? S("platform.screen_version") : "Development", "", NULL);
-}
-#endif
 
 static void system_view(void) {
     ui_tabs(true, "system");
@@ -2445,10 +2626,8 @@ void views_render(void) {
         title = "Machine information";
     else if (!strcmp(p, "software"))
         title = software_title;
-#ifdef SCREEN_UNLOCKED
     else if (!strcmp(p, "update"))
         title = "Update";
-#endif
     else if (!strcmp(p, "timezone"))
         title = "Time zone";
     else if (!strcmp(p, "restart"))
@@ -2550,10 +2729,8 @@ void views_render(void) {
         row(app.content, 90 + SETTINGS_ROW_PITCH, "Firmware restart", "›", "", "restart:firmware");
     } else if (!strcmp(p, "software")) {
         software_view();
-#ifdef SCREEN_UNLOCKED
     } else if (!strcmp(p, "update")) {
         update_view();
-#endif
     } else if (!strcmp(p, "language")) {
         row(app.content, 90, "Language", "English", "", NULL);
     } else if (!strcmp(p, "help")) {
@@ -2773,10 +2950,6 @@ bool views_control_key(const char *action, char *key, size_t size) {
         snprintf(key, size, "%s", a);
         return true;
     }
-    if (!strncmp(a, "plr:", 4)) {
-        snprintf(key, size, "plr");
-        return true;
-    }
     if (!strcmp(a, "key_done") && !strcmp(app.keyboard_kind, "wifi")) {
         snprintf(key, size, "wifi_join");
         return true;
@@ -2855,10 +3028,14 @@ bool views_control_key(const char *action, char *key, size_t size) {
     return false;
 }
 void views_action(const char *a) {
-#ifdef SCREEN_UNLOCKED
+    if (!strcmp(a, "setup_resume") && !strcmp(S("boot_confirmation.state"), "confirmed") &&
+        !app.printing && !app.paused) {
+        dismissed_setup[0] = 0;
+        app.dirty = true;
+        return;
+    }
     if (software_action(a))
         return;
-#endif
     if (cartographer_action(a))
         return;
     if (mesh_action(a))
@@ -3297,10 +3474,6 @@ void views_action(const char *a) {
     } else if (!strcmp(a, "error_ack")) {
         snprintf(app.last_fault, sizeof(app.last_fault), "%s", S("error"));
         close_modal();
-    } else if (!strncmp(a, "plr:", 4)) {
-        cJSON *r = request("plr");
-        cJSON_AddBoolToObject(r, "resume", !strcmp(a + 4, "resume"));
-        confirmed("Only resume if the part is attached and the bed is clear.", r);
     }
 }
 /* Long fault text remains available in place, without a duplicate Details page. */
@@ -3360,14 +3533,5 @@ void views_overlay(void) {
         button(app.body, "OK", 160, 282, 240, 60, "error_ack", true);
         return;
     }
-    if (!app.overlay && !cJSON_IsObject(J("operation")) && B("status.hark_plr.available")) {
-        modal_frame("Interrupted print", 120, 60, 560, 360, true);
-        modal_message(
-            "An interrupted print can be recovered. Check the bed and part before continuing.");
-        button(app.body, "Discard", 24, 282, 230, 56, "plr:discard", false);
-        button(app.body, "Resume", 306, 282, 230, 56, "plr:resume", true);
-    }
-#ifdef SCREEN_UNLOCKED
     software_overlay();
-#endif
 }

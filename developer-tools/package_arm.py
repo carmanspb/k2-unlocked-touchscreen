@@ -55,24 +55,17 @@ def rootfs_archive(package, output):
                 if not source.is_file():continue
                 info=tarfile.TarInfo('usr/share/k2-unlocked-touchscreen/'+source.relative_to(package).as_posix())
                 info.size=source.stat().st_size
-                info.mode=0o755 if source.name in ('openklipper-screen','start.sh') else 0o644
+                info.mode=0o755 if source.name in ('k2-unlocked-screen','start.sh') else 0o644
                 with source.open('rb') as data:archive.addfile(info,data)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=ROOT / "out/arm")
-    parser.add_argument("--integration-root", type=Path, help="K2-OpenKlipper checkout when building the standalone touchscreen repository")
-    parser.add_argument("--integration", choices=("unlocked","openklipper"),default="unlocked")
     parser.add_argument("--output",type=Path)
     args = parser.parse_args()
-    if args.integration=="openklipper" and not args.integration_root:
-        parser.error("OpenKlipper packaging requires --integration-root")
-    if args.integration=="unlocked" and args.integration_root:
-        parser.error("Unlocked packages use component source, not an OpenKlipper installer context")
-    integration = args.integration_root.resolve() if args.integration_root else REPO
     component_repo = ROOT
-    binary = args.build / "openklipper-screen"
+    binary = args.build / "k2-unlocked-screen"
     header = binary.read_bytes()[:20]
     if (
         header[:6] != b"\x7fELF\x01\x01"
@@ -82,11 +75,10 @@ def main():
     revision = subprocess.check_output(
         ["git", "-C", str(component_repo), "rev-parse", "HEAD"], text=True
     ).strip()
-    inputs = source_inputs(ROOT, integration,args.integration)
+    inputs = source_inputs(ROOT)
     for name, digest in inputs.items():
-        context_file = name in ("VERSION", "install.sh")
-        repo = integration if context_file else component_repo
-        git_path = name.removeprefix("touchscreen/") if not context_file else name
+        repo = component_repo
+        git_path = name.removeprefix("touchscreen/")
         recorded = subprocess.run(
             ["git", "-C", str(repo), "show", "HEAD:" + git_path], capture_output=True, check=False
         )
@@ -99,9 +91,9 @@ def main():
         raise SystemExit("Reconfigure the build with an explicit experimental feature setting")
     bed_screws = "SCREEN_BED_SCREW_ADJUST:BOOL=ON" in cache
     profile=json.loads((args.build/"integration.json").read_text())
-    if profile.get("profile") != args.integration:
+    if profile.get("profile") != "unlocked":
         raise SystemExit("Build and package integration targets do not match; reconfigure CMake")
-    package = args.output or (ROOT/"precompiled/armv7" if args.integration=="unlocked" else ROOT/"out/packages/openklipper/armv7")
+    package = args.output or ROOT / "precompiled/armv7"
     if package.exists():
         shutil.rmtree(package)
     (package / "assets").mkdir(parents=True)
@@ -125,21 +117,21 @@ def main():
             "Dependency licences missing; reconfigure CMake before packaging"
         )
     digest = fingerprint(inputs)
-    version = ((ROOT if args.integration=="unlocked" else integration) / "VERSION").read_text().strip() + "+native." + digest[:12]
+    version = (ROOT / "VERSION").read_text().strip() + "+native." + digest[:12]
     (package / "VERSION").write_text(version + "\n")
     (package/"integration.json").write_text(json.dumps(profile,indent=2)+"\n")
-    shutil.copytree(ROOT/"backend",package/"backend",ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "backend", package / "backend",
+                    ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(ROOT/"features/cartographer-toggle",package/"features/cartographer-toggle",ignore=shutil.ignore_patterns("__pycache__","tests","screenshots","*.c","*.h","*.md"))
     if bed_screws:
         shutil.copytree(ROOT/"features/bed_screw_adjust",package/"features/bed_screw_adjust",ignore=shutil.ignore_patterns("__pycache__","verification","ui","*.md"))
         shutil.copy2(ROOT/"features/__init__.py",package/"features/__init__.py")
     for name in ("launch.py",):shutil.copy2(ROOT/"runtime"/name,package/name)
-    shutil.copy2(ROOT/"runtime"/("start-unlocked.sh" if args.integration=="unlocked" else "start.sh"),package/"start.sh")
-    cfg=(ROOT/"runtime"/("native-screen.cfg.example" if args.integration=="unlocked" else "openklipper-screen.cfg.example")).read_text()
-    cfg=cfg.replace('name: OpenKlipper','name: '+profile['brand']).replace('http://127.0.0.1:7126',profile['moonraker'])
-    (package/"native-screen.cfg.example").write_text(cfg)
+    shutil.copy2(ROOT / "runtime/start.sh", package / "start.sh")
+    shutil.copy2(ROOT / "runtime/native-screen.cfg.example",
+                 package / "native-screen.cfg.example")
     manifest = {
-        "integration": {"profile": args.integration,"api_version":1},
+        "integration": {"profile": "unlocked","api_version":1},
         "build_features": {"bed_screw_adjust": bed_screws},
         "format": 1,
         "built_from_commit": revision,
@@ -154,12 +146,11 @@ def main():
                 source.read_bytes()
             ).hexdigest()
     (package / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    validate(ROOT, package, integration,args.integration)
+    validate(ROOT, package)
     print(package)
-    if args.integration=="unlocked":
-        archive=ROOT/"out/packages/unlocked/touchscreen-rootfs.tar.gz"
-        rootfs_archive(package,archive)
-        print(archive)
+    archive = ROOT / "out/packages/unlocked/touchscreen-rootfs.tar.gz"
+    rootfs_archive(package, archive)
+    print(archive)
 
 
 if __name__ == "__main__":

@@ -270,7 +270,6 @@ def controls(status=None):
         "brightness",
         "accent",
         "sleep_after",
-        "light_off",
         "idle",
         "cfs_startup_read",
         "cfs_insertion_read",

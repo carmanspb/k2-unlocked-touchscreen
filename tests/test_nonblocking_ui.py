@@ -233,6 +233,7 @@ class FlowTests(unittest.TestCase):
         )
 
     def test_refill_switches_are_centered_in_their_rows(self):
+        self.data["prefs"]["cfs_auto_refill"] = True
         items, _ = self.render("refill")
         import json
 
@@ -270,6 +271,7 @@ class FlowTests(unittest.TestCase):
         self.assertIn("route:refill_sequence", actions)
 
     def test_cfs_switches_update_local_preview_like_timelapse(self):
+        self.data["prefs"]["cfs_auto_refill"] = True
         _, commands = self.render("refill", [{"tap": [700, 130]}, {"tap": [700, 130]}])
         self.assertEqual(
             commands,

@@ -93,7 +93,7 @@ class InstallTests(unittest.TestCase):
         self.head = ci.git(self.source, "rev-parse", "HEAD").stdout.strip()
         self.artifact = self.project / "download"
         shutil.copytree(self.package, self.artifact)
-        (self.artifact / "openklipper-screen").chmod(0o644)
+        (self.artifact / "k2-unlocked-screen").chmod(0o644)
 
     def update_artifact(self):
         path = self.artifact / "assets/nav-house-56.png"
@@ -103,22 +103,22 @@ class InstallTests(unittest.TestCase):
         (self.artifact / "manifest.json").write_text(json.dumps(manifest))
 
     def test_unchanged_package_is_a_noop_after_artifact_permission_loss(self):
-        self.assertEqual(ci.install(self.source, self.artifact, self.project), self.head)
+        self.assertEqual(ci.install(self.source, self.artifact), self.head)
         self.assertEqual(ci.git(self.source, "status", "--porcelain").stdout, "")
 
     def test_commit_contains_only_validated_package_changes(self):
         self.update_artifact()
-        result = ci.install(self.source, self.artifact, self.project)
+        result = ci.install(self.source, self.artifact)
         self.assertNotEqual(result, self.head)
         paths = ci.git(self.source, "diff", "--name-only", self.head, result).stdout.splitlines()
         self.assertTrue(paths)
         self.assertTrue(all(path.startswith(ci.PACKAGE + "/") for path in paths))
-        self.assertEqual(ci.install(self.source, self.artifact, self.project), result)
+        self.assertEqual(ci.install(self.source, self.artifact), result)
 
     def test_unexpected_artifact_files_are_rejected_without_modifying_checkout(self):
         (self.artifact / "payload.py").write_text("raise RuntimeError('must not execute')")
         with self.assertRaisesRegex(ValueError, "unexpected files"):
-            ci.install(self.source, self.artifact, self.project)
+            ci.install(self.source, self.artifact)
         self.assertEqual(ci.git(self.source, "status", "--porcelain").stdout, "")
 
     def test_symlinks_and_corrupted_payload_are_rejected(self):
@@ -126,15 +126,15 @@ class InstallTests(unittest.TestCase):
         icon.unlink()
         icon.symlink_to(self.project / "install.sh")
         with self.assertRaisesRegex(ValueError, "non-regular"):
-            ci.install(self.source, self.artifact, self.project)
+            ci.install(self.source, self.artifact)
         icon.unlink()
         icon.write_text("corrupted")
         with self.assertRaisesRegex(ValueError, "checksum"):
-            ci.install(self.source, self.artifact, self.project)
+            ci.install(self.source, self.artifact)
 
     def test_build_provenance_must_be_in_the_pr_history(self):
         manifest = json.loads((self.artifact / "manifest.json").read_text())
         manifest["built_from_commit"] = "0" * 40
         (self.artifact / "manifest.json").write_text(json.dumps(manifest))
         with self.assertRaisesRegex(ValueError, "PR history"):
-            ci.install(self.source, self.artifact, self.project)
+            ci.install(self.source, self.artifact)

@@ -15,17 +15,19 @@ from integrations.unlocked import Unlocked
 class Profiles(unittest.TestCase):
     def test_package_identity_selects_native_and_rejects_mismatched_config(self):
         with tempfile.TemporaryDirectory() as directory:
-            path=Path(directory);(path/'integration.json').write_text(json.dumps({'profile':'unlocked','api_version':1}))
+            path = Path(directory)
+            source = Path(__file__).resolve().parents[1] / "integration-profiles/unlocked.json"
+            (path / "integration.json").write_text(source.read_text())
             config=configparser.ConfigParser()
-            self.assertTrue(select(config,path).native)
-            config.read_dict({'integration':{'profile':'openklipper'}})
+            self.assertIsInstance(select(config, path), Unlocked)
+            config.read_dict({'integration':{'profile':'unknown'}})
             with self.assertRaisesRegex(ValueError,'do not match'):select(config,path)
             (path/'integration.json').write_text(json.dumps({'profile':'unlocked','api_version':2}))
             with self.assertRaises(ValueError):select(config,path)
 
-    def test_native_commands_do_not_accept_openklipper_macros(self):
+    def test_unmapped_commands_are_rejected(self):
         mr=mock.Mock();client=Unlocked()
-        for command in ('CFS_LOAD_SLOT SLOT=A CONFIRM=1','NOZZLE_CLEAR','CALIB_SET KIND=mesh','G28\nCFS_UNLOAD_ACTIVE CONFIRM=1'):
+        for command in ('UNKNOWN_MACRO', 'G28\nUNKNOWN_MACRO'):
             with self.assertRaises(ValueError):client.gcode(mr,command,{})
         mr.run_gcode.assert_not_called()
         client.gcode(mr,'G28\nBED_MESH_CALIBRATE',{})
@@ -70,6 +72,87 @@ class Profiles(unittest.TestCase):
                 service.preference({"key": "cfs_startup_read", "value": True}, service.status, {})
             mr.run_gcode.assert_not_called()
 
+    def test_native_chamber_and_exhaust_use_live_objects(self):
+        from service import Service
+
+        native = Unlocked()
+        settings = native.settings({
+            "heater_generic chamber_heater": {"min_temp": -30, "max_temp": 80},
+            "temperature_fan_manual_floor chamber_exhaust_fans": {},
+        })
+        objects = {"hark_chamber": None, "fan_generic exhaust_fan": None}
+        self.assertEqual(native.subscription(objects), {
+            "heater_generic chamber_heater": ["temperature", "target"],
+            "temperature_fan chamber_exhaust_fans": ["manual_speed"],
+        })
+        status = native.status({
+            "heater_generic chamber_heater": {"temperature": 23, "target": 42},
+            "temperature_fan chamber_exhaust_fans": {"manual_speed": .25},
+        }, {})
+        self.assertEqual(status["hark_chamber"]["requested"], 42)
+        self.assertEqual(status["fan_generic exhaust_fan"]["speed"], .25)
+        with tempfile.TemporaryDirectory() as directory:
+            mr = mock.Mock()
+            service = Service(Path(directory) / "screen.cfg", mr)
+            service.integration = native
+            service.fresh = mock.Mock(return_value=(status, settings))
+            service.execute({"action": "temperature", "heater": "chamber", "value": 42})
+            mr.run_gcode.assert_called_with(
+                "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=42")
+            service.execute({"action": "fan", "fan": "exhaust", "value": 25})
+            mr.run_gcode.assert_called_with(
+                "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=0.25")
+
+    def test_unlocked_preserves_stricter_or_disabled_chamber_policy(self):
+        from model import heater_limits
+
+        profile = Unlocked()
+        settings = {"heater_generic chamber_heater": {"min_temp": -30, "max_temp": 80}}
+        self.assertEqual(heater_limits(profile.settings(settings), "chamber").maximum, 60)
+        settings["hark_chamber"] = {"max_target": 45}
+        self.assertEqual(heater_limits(profile.settings(settings), "chamber").maximum, 45)
+        settings["hark_chamber"]["enable"] = False
+        self.assertIsNone(heater_limits(profile.settings(settings), "chamber"))
+
+    def test_native_jog_and_speed_match_standard_klipper(self):
+        from service import Service
+
+        settings = {"stepper_x": {"position_min": 0, "position_max": 350},
+                    "printer": {"max_velocity": 800}}
+        status = {"toolhead": {"homed_axes": "xy"},
+                  "gcode_move": {"position": [175, 175, 30],
+                                 "gcode_position": [175, 175, 30]},
+                  "print_stats": {"state": "standby"}}
+        with tempfile.TemporaryDirectory() as directory:
+            mr = mock.Mock()
+            service = Service(Path(directory) / "screen.cfg", mr)
+            service.integration = Unlocked()
+            service.fresh = mock.Mock(return_value=(status, settings))
+            service.execute({"action": "jog", "axis": "x", "value": 2})
+            self.assertIn("G1 X177.0000 F3000.0", mr.run_gcode.call_args.args[0])
+            status["toolhead"]["homed_axes"] = ""
+            with self.assertRaisesRegex(ValueError, "Home this axis"):
+                service.execute({"action": "jog", "axis": "x", "value": 2})
+            with self.assertRaisesRegex(ValueError, "No print in progress"):
+                service.execute({"action": "tune", "key": "speed", "value": 95})
+            status["print_stats"]["state"] = "printing"
+            service.execute({"action": "tune", "key": "speed", "value": 95})
+            mr.run_gcode.assert_called_with("M220 S95")
+
+    def test_native_filament_metadata_uses_native_commands_without_motion(self):
+        native = Unlocked()
+        mr = mock.Mock()
+        status = {"box": {"data_ready": True, "materials": {"PLA": {"target_temp": 220}},
+                          "slots": [{"index": 2}, {"index": 4, "external": True}]}}
+        native.save_slot(mr, status, "1C", {"name": "PLA", "type": "PLA"}, "112233", 220.)
+        mr.run_gcode.assert_called_once_with(
+            '_BOX_SLOT_SET SLOT=2 MATERIAL="PLA" COLOR=112233 NAME="PLA"')
+        native.clear_slot(mr, status, "E")
+        mr.run_gcode.assert_called_with("_BOX_SLOT_CLEAR SLOT=4")
+        with self.assertRaisesRegex(ValueError, "known native"):
+            native.clear_slot(mr, status, "2A")
+        self.assertEqual(mr.run_gcode.call_count, 2)
+
     def test_native_cfs_uses_backend_id_and_topology_and_submits_once(self):
         mr=mock.Mock();client=Unlocked()
         def reply(path,body=None):
@@ -108,6 +191,44 @@ class Profiles(unittest.TestCase):
         subscribed=client.subscription({'k2_cfs':None,'hark_cfs_slots':None,'toolhead':['homed_axes']})
         self.assertIn('box_api',subscribed);self.assertNotIn('k2_cfs',subscribed)
 
+    def test_native_status_hides_only_offline_cfs_slots_and_restores_on_reconnect(self):
+        client = Unlocked()
+        present = {
+            "data_ready": True, "loaded_slot": 4,
+            "boxes": [{"slots": [0], "online": True},
+                      {"slots": [4], "online": True}],
+            "slots": [{"index": 0, "present": True}, {"index": 4, "present": True},
+                      {"index": 16, "external": True}],
+        }
+        initial = client.status({"box": present}, {})
+        self.assertEqual(initial["hark_cfs_slots"]["map_targets"], ["1A", "2A", "E"])
+        offline = [{"slots": [0], "online": True}, {"slots": [4], "online": False}]
+        partial = client.status({"box": {"boxes": offline}}, {"box": present})
+        self.assertTrue(partial["k2_cfs"]["online"])
+        self.assertEqual(partial["k2_cfs"]["active_slot"], "2A")
+        self.assertEqual(partial["hark_cfs_slots"]["map_targets"], ["1A", "E"])
+        state = {"box": dict(present, boxes=offline)}
+        mr = mock.Mock()
+        for operation in (lambda: client.clear_slot(mr, state, "2A"),
+                          lambda: client.filament(mr, "load", {"slot": "2A"}, status=state)):
+            with self.assertRaisesRegex(ValueError, "offline"):
+                operation()
+        mr.request.assert_not_called()
+        mr.run_gcode.assert_not_called()
+        restored = client.status({"box": {"boxes": present["boxes"]}}, state)
+        self.assertEqual(restored["hark_cfs_slots"]["map_targets"], ["1A", "2A", "E"])
+
+    def test_action_profile_routes_commands_and_rejects_multiline_parameters(self):
+        profile = Unlocked().profile
+        self.assertEqual(profile.command("motion.home", axes=" X Y"), "G28 X Y")
+        with self.assertRaisesRegex(ValueError, "Multiline"):
+            profile.command("motion.home", axes=" X\nM112")
+        with self.assertRaisesRegex(ValueError, "not configured"):
+            profile.command("calibration.tilt", {})
+        mr = mock.Mock()
+        profile.request(mr, "files.delete", path="file.gcode")
+        mr.request.assert_called_once_with("/server/files/gcodes/file.gcode", method="DELETE")
+
     def test_native_fresh_queries_use_only_native_cfs_objects(self):
         from service import Moonraker
         mr=Moonraker('http://unused');mr.integration=Unlocked()
@@ -115,6 +236,21 @@ class Profiles(unittest.TestCase):
             mr.status_snapshot()
         path=request.call_args.args[0]
         self.assertIn('box_api',path);self.assertNotIn('k2_cfs',path);self.assertNotIn('hark_cfs_slots',path)
+
+    def test_native_motor_readiness_uses_motor_control(self):
+
+        client = Unlocked()
+        request = {'k2_motor_bus': None, 'webhooks': None}
+        self.assertEqual(
+            client.subscription(request),
+            {'motor_control': ['motor_ready'], 'webhooks': None},
+        )
+        for motor, ready in (({'motor_ready': True}, True), ({'motor_ready': False}, False), ({}, False)):
+            with self.subTest(motor=motor):
+                delta = {'motor_control': motor}
+                result = client.status(delta, {})
+                self.assertEqual(result['k2_motor_bus'], {'motors_ready': ready})
+                self.assertNotIn('k2_motor_bus', delta)
 
     def test_native_power_uses_mainline_backlight_abi(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -144,34 +280,7 @@ class Profiles(unittest.TestCase):
         service.merge_status({'box_api': {'session_id': 'wrong-epoch'}}, epoch=service.status_epoch + 1)
         self.assertEqual(service.integration.api_status['session_id'], 'current')
 
-    def test_profile_switch_routes_same_actions_to_distinct_commands(self):
-        from integrations.openklipper import OpenKlipper
-        legacy = OpenKlipper()
-        native = Unlocked()
-        self.assertEqual(legacy.fan('side', 50), 'M106 P2 S127')
-        self.assertEqual(native.fan('side', 50), 'SET_FAN_SPEED FAN=auxiliary_fan SPEED=0.5')
-        self.assertEqual(legacy.calibration('belt', {'k2_belt_tension': {}}), 'BELT_TENSION CONFIRM=1')
-        with self.assertRaises(ValueError):
-            native.calibration('belt', {'k2_belt_tension': {}})
-        mr = mock.Mock()
-        status = {'k2_cfs': {'active_slot': 'A'}}
-        legacy.filament(mr, 'unload', {}, status)
-        mr.run_gcode.assert_called_once_with('CFS_UNLOAD_ACTIVE CONFIRM=1')
-        for name in ('unlocked', 'openklipper'):
-            config = configparser.ConfigParser()
-            config.read_dict({'integration': {'profile': name}})
-            with tempfile.TemporaryDirectory() as directory:
-                self.assertEqual(select(config, Path(directory)).name, name)
 
-    def test_legacy_filament_guards_still_prevent_unsafe_loading(self):
-        from integrations.openklipper import OpenKlipper
-        mr = mock.Mock()
-        legacy = OpenKlipper()
-        with self.assertRaisesRegex(RuntimeError, 'Retract CFS'):
-            legacy.filament(mr, 'load', {'slot': 'E'}, {'k2_cfs': {'active_slot': 'A'}})
-        with self.assertRaisesRegex(ValueError, 'CFS slot unavailable'):
-            legacy.filament(mr, 'load', {'slot': 'A'}, {})
-        mr.run_gcode.assert_not_called()
 
     def test_native_slots_preserve_four_units_and_reverse_map_requests(self):
         client = Unlocked()
@@ -206,18 +315,6 @@ class Profiles(unittest.TestCase):
         mr.request.assert_called_once_with('/printer/print/start', {'filename': 'part.gcode'})
         mr.run_gcode.assert_not_called()
 
-    def test_native_service_does_not_poll_legacy_cfs_objects(self):
-        from test_service import ServiceTests
-        fixture = ServiceTests()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
-        service = fixture.s
-        service.integration = Unlocked()
-        service.visible_page = 'filament'
-        service.cfs_initializing = True
-        self.assertFalse(service.cfs_refresh_due(100))
-        service.refresh_cfs()
-        service.mr.request.assert_not_called()
 
     def test_service_native_print_does_not_require_legacy_map_tools(self):
         from test_service import ServiceTests
@@ -286,23 +383,6 @@ class Profiles(unittest.TestCase):
         commands = fixture.mr.run_gcode.call_args.args[0]
         self.assertIn('SET_STEPPER_ENABLE STEPPER=stepper_x ENABLE=1', commands)
 
-    def test_native_saved_rfid_preferences_never_invoke_legacy_policy_commands(self):
-        from test_service import ServiceTests
-        fixture = ServiceTests()
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
-        service = fixture.s
-        service.integration = Unlocked()
-        service.prefs.update(cfs_startup_read=True, cfs_insertion_read=True)
-        service.status.update(service.integration.status({'box': {
-            'boxes': [{}], 'data_ready': True, 'slots': [],
-        }}, {}))
-        with mock.patch('storage.time.monotonic', return_value=0):
-            service.read_policy.update(service, service.mr, service.status)
-        with mock.patch('storage.time.monotonic', return_value=4):
-            service.read_policy.update(service, service.mr, service.status)
-        service.mr.run_gcode.assert_not_called()
-        service.mr.query.assert_not_called()
 
     def test_native_idle_timeout_preference_is_sent_and_saved(self):
         from test_service import ServiceTests

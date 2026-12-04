@@ -13,125 +13,9 @@ import cartographer_toggle as feature
 from test_service import Service, settings, status
 
 
-class InstallationTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
-        self.integration = feature.Integration(self.root)
 
-    def write(self, path, text):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
 
-    def installed(self, enabled=True):
-        i = self.integration
-        self.write(i.repo / "plugin-lock.json", "{}")
-        for name in ("k2ctl.py", "setup.py", "usb.py", "bridge.py", "firmware.py"):
-            self.write(i.repo / "scripts" / name, "# test controller\n")
-        self.write(
-            i.repo / "config/lifecycle.json",
-            json.dumps({"hardware": "cartographer-v3", "runtime_serial": "TEST_ONLY"}),
-        )
-        self.override = self.root / "config/printer-overrides.cfg"
-        self.stub = self.root / "build/klippy/extras/cartographer.py"
-        self.write(
-            self.stub,
-            "# Managed by k2-openklipper-cartographer\nimport sys\nsys.path.insert(0, "
-            + repr(str(i.addon / "vendor"))
-            + ")\nfrom cartographer.extra import load_config\n",
-        )
-        self.write(
-            i.addon / "manifest.json",
-            json.dumps(
-                {
-                    "override": str(self.override),
-                    "stub": str(self.stub),
-                    "stub_sha256": hashlib.sha256(self.stub.read_bytes()).hexdigest(),
-                    "plugin": "test-version",
-                }
-            ),
-        )
-        self.write(i.addon / "vendor/cartographer/extra.py", "# installed plugin\n")
-        self.switch(enabled)
-
-    def switch(self, enabled, pending=False):
-        self.write(
-            self.integration.control / "lifecycle.json",
-            json.dumps({"enabled": enabled, "restart_pending": pending}),
-        )
-        line = (
-            "[include cartographer-mesh.cfg]" if enabled else "# Cartographer disabled"
-        )
-        self.write(
-            self.override, feature.BEGIN + "\n" + line + "\n" + feature.END + "\n"
-        )
-
-    def test_absent_and_foreign_installations_are_hidden(self):
-        self.assertEqual(self.integration.inspect(), {"available": False})
-        self.installed()
-        self.stub.write_text("# unmanaged installation")
-        self.assertFalse(self.integration.inspect()["available"])
-
-    def test_enabled_and_disabled_are_read_from_owned_configuration(self):
-        self.installed()
-        self.assertEqual(
-            self.integration.inspect(),
-            {"available": True, "enabled": True, "restart_pending": False},
-        )
-        self.switch(False)
-        self.assertFalse(self.integration.inspect()["enabled"])
-
-    def test_malformed_or_inconsistent_state_is_hidden(self):
-        self.installed()
-        self.write(self.integration.control / "lifecycle.json", "{")
-        self.assertFalse(self.integration.inspect()["available"])
-        self.switch(False)
-        self.write(self.integration.control / "lifecycle.json", '{"enabled":true}')
-        self.assertFalse(self.integration.inspect()["available"])
-
-    def test_missing_controller_is_hidden_but_addon_updates_are_accepted(self):
-        self.installed()
-        self.write(self.integration.repo / "scripts/k2ctl.py", "# updated controller")
-        manifest_path = self.integration.addon / "manifest.json"
-        manifest = json.loads(manifest_path.read_text())
-        manifest["plugin"] = "next-release"
-        manifest_path.write_text(json.dumps(manifest))
-        self.assertTrue(self.integration.inspect()["available"])
-        (self.integration.repo / "scripts/k2ctl.py").unlink()
-        self.assertFalse(self.integration.inspect()["available"])
-
-    def test_apply_uses_only_existing_lifecycle_command_and_checks_result(self):
-        self.installed()
-
-        def run(command, **kwargs):
-            self.assertEqual(command[2], "disable")
-            self.assertIn("--apply", command)
-            self.assertNotIn("shell", kwargs)
-            self.assertEqual(kwargs["timeout"], 110)
-            self.switch(False)
-            return mock.Mock(returncode=0)
-
-        with mock.patch.object(feature.subprocess, "run", side_effect=run) as run_mock:
-            result = self.integration.apply(False, "http://127.0.0.1:7126")
-        self.assertFalse(result["enabled"])
-        self.assertEqual(run_mock.call_count, 1)
-
-    def test_command_failure_and_pending_restart_are_not_success(self):
-        self.installed()
-        with mock.patch.object(
-            feature.subprocess,
-            "run",
-            return_value=mock.Mock(returncode=1, stderr="test failure", stdout=""),
-        ):
-            with self.assertRaisesRegex(RuntimeError, "test failure"):
-                self.integration.apply(False, "http://localhost")
-        self.switch(False, pending=True)
-        with mock.patch.object(
-            feature.subprocess, "run", return_value=mock.Mock(returncode=0)
-        ):
-            with self.assertRaisesRegex(RuntimeError, "could not be verified"):
-                self.integration.apply(False, "http://localhost")
+import hardware_overrides
 
 
 class PolicyTests(unittest.TestCase):
@@ -189,8 +73,8 @@ class ServiceTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         config = Path(self.tmp.name) / "native.cfg"
-        config.write_text("[brand]\nmodel: Test printer\n[screen]\n")
-        self.mr = mock.Mock(base="http://127.0.0.1:7126")
+        config.write_text("[brand]\nmodel: Test printer\n[screen]\n[integration]\nprofile: unlocked\n")
+        self.mr = mock.Mock(base="http://127.0.0.1:7125")
         self.s = Service(config, self.mr)
         self.s.status, self.s.settings, self.s.connected = status(), settings(), True
         self.s.cartographer = mock.Mock()
@@ -204,9 +88,9 @@ class ServiceTests(unittest.TestCase):
 
     def test_installation_is_checked_at_startup_not_on_navigation_or_snapshots(self):
         config = Path(self.tmp.name) / "startup.cfg"
-        config.write_text("[brand]\nmodel: Test printer\n[screen]\n")
+        config.write_text("[brand]\nmodel: Test printer\n[screen]\n[integration]\nprofile: unlocked\n")
         with mock.patch.object(
-            feature.Integration, "inspect", return_value={"available": False}
+            hardware_overrides.Override, "inspect", return_value={"available": False}
         ) as inspect:
             service = Service(config, self.mr)
             service.status, service.settings, service.connected = (
@@ -219,7 +103,7 @@ class ServiceTests(unittest.TestCase):
                 service.screen_snapshot()
                 service.submit({"action": "view", "page": "settings"})
                 service.submit({"action": "view", "page": "cartographer"})
-            self.assertEqual(inspect.call_count, 1)
+            self.assertEqual(inspect.call_count, 3)
 
     def test_busy_rejection_acknowledges_without_reserving_or_starting_operation(self):
         self.s.operation_id = 7
@@ -251,7 +135,8 @@ class ServiceTests(unittest.TestCase):
         self.s.cartographer.apply.assert_not_called()
 
     def test_success_is_published_only_after_runtime_verification(self):
-        def apply(enabled, _):
+        def apply(enabled, _, verify):
+            verify(enabled)
             self.assertTrue(self.s.snapshot()["cartographer"]["busy"])
             self.s.cartographer.inspect.return_value = {
                 "available": True,

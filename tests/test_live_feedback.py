@@ -203,16 +203,6 @@ class BackendFeedback(unittest.TestCase):
         )
         self.assertNotIn("file_thumbnail", self.s.platform)
 
-    def test_slot_reset_is_metadata_only_and_rejects_unknown_slots(self):
-        self.s.execute({"action": "slot_clear", "slot": "E", "confirm": True})
-        self.mr.run_gcode.assert_called_once_with("CFS_SLOT_CLEAR SLOT=E")
-        self.s.execute({"action": "slot_clear", "slot": "A", "confirm": True})
-        self.assertEqual(self.mr.run_gcode.call_args.args[0], "CFS_SLOT_CLEAR SLOT=A")
-        for slot, confirmed in (("Z", True), ("E", False)):
-            with self.assertRaises(ValueError):
-                self.s.execute(
-                    {"action": "slot_clear", "slot": slot, "confirm": confirmed}
-                )
 
     def test_embedded_preview_fetch_failure_remains_retryable(self):
         self.s.status["print_stats"] = {"state": "printing", "filename": "benchy.gcode"}

@@ -39,7 +39,7 @@ class FeatureLayout(unittest.TestCase):
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
         with tempfile.TemporaryDirectory() as directory:
             context=Path(directory);(context/'VERSION').write_text('test');(context/'install.sh').write_text('test')
-            files=module.source_inputs(ROOT,context)
+            files=module.source_inputs(ROOT)
         self.assertIn('touchscreen/features/bed_screw_adjust/solver.py',files)
         self.assertIn('touchscreen/features/bed_screw_adjust/ui/wizard.c',files)
         self.assertFalse(any('/verification/' in name for name in files))
