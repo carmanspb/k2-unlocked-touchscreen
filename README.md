@@ -1,4 +1,8 @@
-# K2 Unlocked Touchscreen
+![K2 Unlocked](https://raw.githubusercontent.com/carmanspb/k2-unlocked/main/assets/banner.png)
+
+<h1 align="center"> K2 Unlocked • Touchscreen </h1>
+
+
 
 A fast, responsive native LVGL interface for [K2 Unlocked](https://github.com/carmanspb/k2-unlocked).
 
