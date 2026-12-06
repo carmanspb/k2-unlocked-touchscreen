@@ -565,7 +565,7 @@ class Service:
                     value = self.snapshot()
                 finally:
                     self.use_input_revisions = False
-                for key in ("settings", "materials", "zones", "timezone_presets", "tune_limits"):
+                for key in ("settings", "zones", "timezone_presets", "tune_limits"):
                     value.pop(key, None)
                 self.presentation = value
                 self.presentation_deadline = self.next_snapshot_deadline()
@@ -2934,7 +2934,7 @@ class Service:
                     # The paired renderer receives only changed sections after
                     # the initial full state on every connection.
                     encoded = encoder.encode(value, immutable=(
-                        "heaters", "slots", "axes", "availability", "prefs", "bed_screws",
+                        "heaters", "slots", "axes", "availability", "prefs", "bed_screws", "materials",
                         "filament_activity", "refill", "wifi", "cartographer", "dxc2", "micro_swiss",
                     ), revisions={"files": self.file_generation, "events": self.history_id})
                 # Routine events coalesce within 200 ms; quiet clients block.

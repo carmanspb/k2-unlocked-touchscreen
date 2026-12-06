@@ -1,6 +1,7 @@
 """Native service behavior: guard actual printer actions and retire operation state."""
 
 import copy
+import json
 import time
 from pathlib import Path
 import sys
@@ -12,6 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 from service import Service, WebSocket
+from snapshot_codec import SnapshotEncoder
 import platform_services
 
 
@@ -87,7 +89,8 @@ class ServiceTests(unittest.TestCase):
         self.s.refresh_catalogue()
         self.s.refresh_catalogue()
         self.mr.request.assert_called_once_with(path)
-        self.assertEqual(self.s.materials[0]["name"], "Example PLA")
+        baseline = json.loads(SnapshotEncoder().encode(self.s.screen_snapshot()))
+        self.assertEqual(baseline["materials"][0]["name"], "Example PLA")
         self.assertFalse((self.s.cache_path / "material-catalogue.json").exists())
 
         self.s.printer_generation += 1
