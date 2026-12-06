@@ -23,6 +23,31 @@ class SystemWifiTests(unittest.TestCase):
             self.assertEqual(json.loads(connection.sendall.call_args.args[0]),
                              {"version": 1, "method": "wifi.status"})
 
+    def test_scan_uses_only_system_api_and_keeps_strongest_access_point(self):
+        networks = [
+            {"ssid": "Demo", "signal": -70, "flags": "[WPA2-PSK]"},
+            {"ssid": "Demo", "signal": -40, "flags": "[WPA2-PSK]"},
+            {"ssid": "Guest", "signal": -60, "flags": "[ESS]"},
+        ]
+        with mock.patch("system_api.socket.socket") as socket, mock.patch(
+            "platform_services.threading.Thread"
+        ) as thread:
+            thread.side_effect = lambda target, daemon: mock.Mock(start=target)
+            connection = socket.return_value.__enter__.return_value
+            payload = {"result": {"networks": networks}}
+            connection.makefile.return_value = io.BytesIO(
+                json.dumps(payload).encode() + b"\n"
+            )
+            wifi = Wifi()
+            wifi.scan()
+
+            socket.assert_called_once()
+            connection.connect.assert_called_once_with("/run/k2-unlocked/system.sock")
+            self.assertEqual(json.loads(connection.sendall.call_args.args[0]),
+                             {"version": 1, "method": "wifi.scan"})
+            self.assertEqual(wifi.networks, [("Demo", -40, True), ("Guest", -60, False)])
+            self.assertFalse(wifi.busy)
+
     def test_join_failure_clears_busy_and_notifies_waiter(self):
         api = mock.Mock()
         api.call.side_effect = RuntimeError("Could not associate")
