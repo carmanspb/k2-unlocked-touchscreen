@@ -1,6 +1,7 @@
 """Native service behavior: guard actual printer actions and retire operation state."""
 
 import copy
+import json
 import time
 from pathlib import Path
 import sys
@@ -12,6 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 from service import Service, WebSocket
+from snapshot_codec import SnapshotEncoder
 import platform_services
 
 
@@ -78,6 +80,25 @@ class ServiceTests(unittest.TestCase):
         self.s.settings = copy.deepcopy(self.config)
         self.s.connected = True
         self.s.materials = [{"name": "PLA", "type": "PLA", "nozzle_temp": 220}]
+
+    def test_filament_catalog_queries_once_and_uses_fallback_after_restart(self):
+        path = "/printer/objects/query?filament_catalog=presets"
+        self.mr.request.return_value = {"status": {"filament_catalog": {"presets": {
+            "example": {"name": "Example PLA", "material": "PLA", "target_temp": 215},
+        }}}}
+        self.s.refresh_catalogue()
+        self.s.refresh_catalogue()
+        self.mr.request.assert_called_once_with(path)
+        baseline = json.loads(SnapshotEncoder().encode(self.s.screen_snapshot()))
+        self.assertEqual(baseline["materials"][0]["name"], "Example PLA")
+        self.assertFalse((self.s.cache_path / "material-catalogue.json").exists())
+
+        self.s.printer_generation += 1
+        self.mr.request.return_value = {"status": {}}
+        self.s.refresh_catalogue()
+        self.assertEqual(self.mr.request.call_count, 2)
+        self.assertEqual({preset["type"] for preset in self.s.materials},
+                         {"PLA", "PETG", "ABS", "ASA"})
 
     def test_cache_directory_configuration(self):
         config = self.s.config_path

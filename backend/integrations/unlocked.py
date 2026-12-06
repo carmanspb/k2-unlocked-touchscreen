@@ -127,7 +127,7 @@ class Unlocked:
             records[key] = dict(slot, type=material,
                                 rfid_identified=not external and self.rfid_identified(slot),
                                 name=slot.get('name') or material,
-                                nozzle_temp=materials.get(material, {}).get('target_temp', 0),
+                                nozzle_temp=slot.get('target_temp') or materials.get(material, {}).get('target_temp', 0),
                                 loaded=bool(box.get('filament_detected')) if slot.get('external') else bool(slot.get('present')))
         # These names are the existing renderer DTO, not legacy printer objects.
         units = box.get('boxes') or []
@@ -278,7 +278,8 @@ class Unlocked:
                 return record['index']
         raise ValueError('Choose a known native filament slot')
 
-    def save_slot(self, mr, status, slot, material, color, temperature):
+    def save_slot(self, mr, status, slot, material, color, temperature,
+                  per_slot_temperature=False):
         index = self.metadata_slot(status, slot)
         name = material['name']
         filament_type = material.get('type') or name
@@ -289,15 +290,20 @@ class Unlocked:
             raise ValueError('Invalid filament color')
         if not 170 <= temperature <= 350 or not temperature.is_integer():
             raise ValueError('Native material temperature must be a whole number from 170 to 350 C')
-        # Klipper stores this temperature by material type across CFS slots.
+        # Old Klipper versions only support a temperature shared by the family.
         kind = json.dumps(filament_type.upper())
         current = ((status.get('box') or {}).get('materials') or {}).get(filament_type.upper(), {})
-        if current.get('target_temp') != temperature:
+        if not per_slot_temperature and current.get('target_temp') != temperature:
             mr.run_gcode(self.profile.command(
                 'cfs.material_save', kind=kind, temperature=int(temperature)))
-        return mr.run_gcode(self.profile.command(
-            'cfs.slot_save', index=index, kind=kind, color=color,
-            name=json.dumps(name)))
+        command = self.profile.command(
+            'cfs.slot_save', index=index, kind=kind, color=color, name=json.dumps(name))
+        if per_slot_temperature:
+            brand = material.get('brand', '')
+            if not re.fullmatch(r'[A-Za-z0-9 _+.-]{0,80}', brand):
+                raise ValueError('Invalid filament brand')
+            command += f' TARGET_TEMP={int(temperature)} BRAND={json.dumps(brand)}'
+        return mr.run_gcode(command)
 
     def clear_slot(self, mr, status, slot):
         return mr.run_gcode(self.profile.command(

@@ -57,6 +57,6 @@ fallback. Configuration and system information have separate background refreshe
 
 Screen updates are event-driven. Changed sections are sent without repeating the
 whole state; unchanged derived data and file lists are reused. Configuration,
-time zones and the material catalogue use cached files, and unchanged labels do
+time zones use cached files, the material catalog stays in memory, and unchanged labels do
 not redraw. Preparing cached configuration, limits and the file list during
 startup briefly raised screen CPU to 73.2% of one core in a one-second sample.

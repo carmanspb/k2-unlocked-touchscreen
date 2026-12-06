@@ -3215,8 +3215,8 @@ void views_action(const char *a) {
     } else if (!strncmp(a, "material:", 9)) {
         cJSON *material = cJSON_Parse(a + 9);
         if (material) {
-            const char *fields[] = {"name", "type", "nozzle_temp"};
-            for (int i = 0; i < 3; i++) {
+            const char *fields[] = {"id", "name", "type", "nozzle_temp"};
+            for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
                 cJSON *v = cJSON_GetObjectItemCaseSensitive(material, fields[i]);
                 if (v) {
                     cJSON_DeleteItemFromObject(app.draft, fields[i]);
