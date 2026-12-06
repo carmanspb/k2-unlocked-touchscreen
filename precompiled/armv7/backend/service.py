@@ -106,8 +106,7 @@ OBJECTS = (
     "k2_motor_bus",
 )
 
-# The catalogue is queried separately when its revision changes. Do not repeat
-# it in live status queries, subscriptions, comparisons or screen updates.
+# The filament catalog is queried separately from live slot telemetry.
 SLOT_FIELDS = (
     "slots", "revision", "tool_map", "tool_map_set", "tool_map_file",
     "tool_map_external", "map_tools", "map_targets",
@@ -412,7 +411,6 @@ class Service:
         self.timer_restore_token = None
         self.last_status_at = 0.0
         self.last_poll_warning = 0.0
-        self.filaments = []
         self.files_source = "gcodes"
         self.file_generation = 0
         self.file_lock = threading.RLock()
@@ -434,12 +432,11 @@ class Service:
             self.cache_path / "thumbnails" if cache_dir else self.cache_path
         )
         self.resources = ResourceFile(self.cache_path / "screen-resources.json")
-        self.catalogue = ResourceFile(self.cache_path / "material-catalogue.json")
-        self.catalogue_revision = None
-        self.catalogue_lock = threading.Lock()
+        self.catalogue_generation = None
+        self.catalogue_presets = {}
+        self.catalogue_materials = None
         self.print_file = ""
         self.preview_retry = (None, 0.0, 0)
-        self.catalogue_retry = (None, 0.0)
         self.artwork_key = None
         if isinstance(self.mr,Moonraker):self.mr.integration=self.integration
         self.bed_screws = BedScrewWizard(self.mr, self.config, self.lock, self.changed, self.config_path)
@@ -568,7 +565,7 @@ class Service:
                     value = self.snapshot()
                 finally:
                     self.use_input_revisions = False
-                for key in ("settings", "materials", "zones", "timezone_presets", "tune_limits"):
+                for key in ("settings", "zones", "timezone_presets", "tune_limits"):
                     value.pop(key, None)
                 self.presentation = value
                 self.presentation_deadline = self.next_snapshot_deadline()
@@ -1112,7 +1109,6 @@ class Service:
                 if self.visible_page == "move" else {},
                 "materials": self.materials,
                 "resources": self.resources.descriptor,
-                "catalogue": self.catalogue.descriptor,
                 "prefs": self.cached_presentation(
                     "prefs", (self.prefs, self.settings.get("idle_timeout"),
                               status.get("idle_timeout"),
@@ -1668,7 +1664,10 @@ class Service:
         if slot != "E" and slot not in model.slots(status):
             raise ValueError("Unknown slot")
         material = next(
-            (m for m in self.materials if m.get("name") == record.get("name")), None
+            (m for m in self.materials
+             if (m.get("id") == record["id"] if record.get("id")
+                 else m["name"] == record.get("name"))),
+            None,
         )
         if not material:
             raise ValueError("Unknown material")
@@ -1679,7 +1678,12 @@ class Service:
         limit = model.heater_limits(settings, "extruder", True)
         if not limit or not limit.contains(temperature):
             raise ValueError("Filament temperature outside configured limits")
-        return self.integration.save_slot(self.mr, status, slot, material, colour, temperature)
+        return self.integration.save_slot(
+            self.mr, status, slot, material, colour, temperature,
+            per_slot_temperature="target_temp" in (
+                status.get("box_api", {}).get("capabilities", {}).get("profile_write", [])
+            ),
+        )
 
     def start_print(self, r, status, settings):
         path = str(r["path"])
@@ -2564,23 +2568,60 @@ class Service:
         self.platform = info
 
     def refresh_catalogue(self):
-        """Keep one separate catalogue file; slot changes remain live status."""
+        """Fetch the shipped presets once per ready Klipper instance."""
         with self.lock:
-            records = (self.status.get("box", {}).get("materials") or {})
-            materials = [
-                {"name": name, "type": name, "nozzle_temp": record["target_temp"]}
-                for name, record in sorted(records.items())
-                if record.get("target_temp") is not None
+            generation = (
+                self.printer_generation,
+                self.status.get("box_api", {}).get("session_id"),
+            )
+            ready = self.status.get("webhooks", {}).get("state") == "ready"
+            fetch = ready and self.catalogue_generation != generation
+            if fetch:
+                self.catalogue_generation = generation
+        if fetch:
+            try:
+                objects = self.mr.request("/printer/objects/query?filament_catalog=presets")
+                if isinstance(objects, dict):
+                    catalogue = objects["status"].get("filament_catalog")
+                else:
+                    catalogue = None
+            except (OSError, RuntimeError, KeyError, ValueError):
+                catalogue = None
+            with self.lock:
+                if self.printer_generation == generation[0]:
+                    self.catalogue_presets = (catalogue or {}).get("presets") or {}
+                    self.catalogue_materials = None
+
+        with self.lock:
+            records = self.status.get("box", {}).get("materials") or {}
+            limit = model.heater_limits(self.settings, "extruder", True)
+            inputs = (records, limit)
+            if inputs == self.catalogue_materials:
+                return
+            self.catalogue_materials = inputs
+            # Preserve editable family defaults alongside the shipped products.
+            families = {"PLA": 220, "PETG": 245, "ABS": 245, "ASA": 245}
+            if self.catalogue_presets:
+                families = {}
+            families.update({name: record.get("target_temp")
+                             for name, record in records.items()})
+            presets = [
+                {"id": key, "name": record["name"], "type": record["material"],
+                 "brand": record.get("brand", ""), "nozzle_temp": record["target_temp"]}
+                for key, record in self.catalogue_presets.items()
+                if key != "generic-" + record["material"].lower()
+                or record["material"] not in families
             ]
-            previous = self.catalogue.descriptor
-            self.catalogue.publish(materials)
-            self.materials = self.filaments = materials
-            if previous != self.catalogue.descriptor:
-                self.notify_state()
-        return
-
-
-
+            presets.extend({"id": "family:" + name, "name": name, "type": name,
+                            "nozzle_temp": temp}
+                           for name, temp in families.items() if temp is not None)
+            self.materials = sorted(
+                (preset for preset in presets
+                 if 170 <= preset["nozzle_temp"] <= 350
+                 and (limit is None or limit.contains(preset["nozzle_temp"]))),
+                key=lambda preset: preset["name"].casefold(),
+            )
+            self.notify_state()
 
     def poll(self):
         config_at = platform_at = alerts_at = 0
@@ -2893,7 +2934,7 @@ class Service:
                     # The paired renderer receives only changed sections after
                     # the initial full state on every connection.
                     encoded = encoder.encode(value, immutable=(
-                        "heaters", "slots", "axes", "availability", "prefs", "bed_screws",
+                        "heaters", "slots", "axes", "availability", "prefs", "bed_screws", "materials",
                         "filament_activity", "refill", "wifi", "cartographer", "dxc2", "micro_swiss",
                     ), revisions={"files": self.file_generation, "events": self.history_id})
                 # Routine events coalesce within 200 ms; quiet clients block.
