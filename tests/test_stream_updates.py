@@ -81,12 +81,7 @@ class StreamUpdates(unittest.TestCase):
         self.render('fans', [{'snapshot': patch}])
         self.assertEqual(self.pixels(), expected)
 
-    def test_catalogue_is_read_when_chooser_opens_and_bad_resource_blocks_controls(self):
-        import json
-        materials = self.data.pop('materials')
-        catalogue = self.path / 'materials.json'
-        catalogue.write_text(json.dumps(materials))
-        self.data['catalogue'] = {'path': str(catalogue), 'revision': 'first'}
+    def test_material_choices_arrive_in_snapshot_and_bad_resource_blocks_controls(self):
         items, _ = self.render('filament', ['edit_slot','route:materials'])
         self.assertTrue(any(i['action'].startswith('material:{') for i in items))
         self.data.pop('settings')

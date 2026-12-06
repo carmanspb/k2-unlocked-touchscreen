@@ -106,12 +106,10 @@ The backend publishes these versioned resource files:
 - `screen-resources.json`: printer configuration and capabilities, time-zone
   lists and tuning limits. The renderer reads it on connection and when its
   content revision changes.
-- `material-catalogue.json`: the printer's built-in and custom material records.
-  The renderer reads it only when the material chooser is opened. The backend
-  builds this file from the native CFS material data and updates it when the
-  catalogue changes.
 
-The backend keeps the material catalogue in the static resources cache for the material chooser. Slot types, colours, presence and active-feed state remain live.
+The backend fetches material presets from Klipper through Moonraker once per
+Klipper session and passes them to the renderer in memory. Slot material,
+color, presence, and active-feed state remain live.
 `backend/snapshot_codec.py` caches the remaining section encoding. Status objects
 are immutable between updates: `merge_status()` replaces changed objects, and
 optimistic targets create presentation copies. Do not edit retained status

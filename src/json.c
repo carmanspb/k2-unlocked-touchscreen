@@ -67,24 +67,6 @@ void ui_resources_load(cJSON *update) {
     cJSON_Delete(data);
 }
 
-bool ui_catalogue_load(void) {
-    const char *path = S("catalogue.path"), *revision = S("catalogue.revision");
-    if (!*path || !*revision)
-        return false;
-    if (!strcmp(app.catalogue_revision, revision) && cJSON_IsArray(J("materials")))
-        return false;
-    cJSON *data = resource_read(path);
-    bool valid = cJSON_IsArray(data);
-    if (!valid) {
-        cJSON_Delete(data);
-        data = cJSON_CreateArray();
-    }
-    resource_set(app.data, "materials", data);
-    if (valid)
-        snprintf(app.catalogue_revision, sizeof(app.catalogue_revision), "%s", revision);
-    return true;
-}
-
 /* Patches replace top-level sections or individual status objects. Null is a value, not a deletion;
  * explicit removals keep reconnects and cleared data unambiguous. */
 const cJSON *json_update_value(const cJSON *previous, const cJSON *update, const char *path) {

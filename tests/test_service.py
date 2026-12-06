@@ -79,6 +79,24 @@ class ServiceTests(unittest.TestCase):
         self.s.connected = True
         self.s.materials = [{"name": "PLA", "type": "PLA", "nozzle_temp": 220}]
 
+    def test_filament_catalog_queries_once_and_uses_fallback_after_restart(self):
+        path = "/printer/objects/query?filament_catalog=presets"
+        self.mr.request.return_value = {"status": {"filament_catalog": {"presets": {
+            "example": {"name": "Example PLA", "material": "PLA", "target_temp": 215},
+        }}}}
+        self.s.refresh_catalogue()
+        self.s.refresh_catalogue()
+        self.mr.request.assert_called_once_with(path)
+        self.assertEqual(self.s.materials[0]["name"], "Example PLA")
+        self.assertFalse((self.s.cache_path / "material-catalogue.json").exists())
+
+        self.s.printer_generation += 1
+        self.mr.request.return_value = {"status": {}}
+        self.s.refresh_catalogue()
+        self.assertEqual(self.mr.request.call_count, 2)
+        self.assertEqual({preset["type"] for preset in self.s.materials},
+                         {"PLA", "PETG", "ABS", "ASA"})
+
     def test_cache_directory_configuration(self):
         config = self.s.config_path
         default = config.parent / "native-screen-cache"

@@ -798,8 +798,6 @@ void ui_route(const char *route, bool back) {
     tune_entered_at = lv_tick_get();
     snprintf(app.route, sizeof(app.route), "%s", route);
     report_visible_page();
-    if (!strcmp(route, "materials"))
-        ui_catalogue_load();
     if (enter_files) {
         cJSON *r = cJSON_CreateObject();
         cJSON_AddStringToObject(r, "action", "files");
@@ -1023,8 +1021,6 @@ void ui_data(cJSON *data) {
     bool old_fitted = B("status.k2_cfs.fitted");
     app.data = json_update(app.data, data);
     data = app.data;
-    if (!strcmp(app.route, "materials") && ui_catalogue_load())
-        app.dirty = true;
     if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy"))
         app.nav_dirty = true;
     if (app.file_waiting && !strcmp(S("file"), app.file) && B("file_read.busy"))
