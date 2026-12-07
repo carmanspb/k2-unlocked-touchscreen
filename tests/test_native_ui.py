@@ -892,6 +892,20 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
   self.assertTrue(any(item['action']=='open_files' for item in items))
 
+ def test_discarding_unsaved_filament_edits_keeps_recovery_and_settings_reachable(self):
+  lost=copy.deepcopy(self.data);lost['connected']=False
+  shutdown=copy.deepcopy(self.data);shutdown['status']['webhooks']['state']='shutdown'
+  for state in (lost,shutdown):
+   for page in ('edit','materials','colors'):
+    with self.subTest(state=state['connected'],page=page):
+     steps=['edit_slot','route:colors','color:5035ce','route:'+page,{'snapshot':state}]
+     items,commands=self.render('filament',steps+['route:settings','close','route:settings','confirmed'])
+     self.assertIn('route:display',{item['action'] for item in items})
+     self.assertEqual(commands,[])
+     items,commands=self.render('filament',steps+['route:printer_status','confirmed'])
+     self.assertIn('restart:firmware',{item['action'] for item in items})
+     self.assertEqual(commands,[])
+
  def test_mapping_uses_header_space_and_retains_footer_navigation(self):
   items,_=self.render('file',['review_mapping'])
   self.assertFalse(any(item['action']=='back' and item['rect'][1]<80 for item in items))

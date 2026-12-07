@@ -824,10 +824,12 @@ void ui_action(const char *action) {
         strcmp(action, "stop_hotend_tuning"))
         return;
     bool navigating = !strncmp(action, "route:", 6) || !strcmp(action, "back");
+    bool discarding =
+        !strcmp(action, "confirmed") && app.overlay && !strcmp(app.confirm, "discard");
     if (!app.service_link && !navigating && strcmp(action, "close"))
         return;
     if (stage != PRESENTATION_HARDWARE_WORKFLOW && presentation_blocks_page(app.route) &&
-        !navigating && strcmp(action, "close"))
+        !navigating && !discarding && strcmp(action, "close"))
         return;
     if (tune_entry_pending && strcmp(rendered_route, app.route) && strncmp(action, "route:", 6) &&
         strcmp(action, "back"))
