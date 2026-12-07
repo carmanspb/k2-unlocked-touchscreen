@@ -215,6 +215,8 @@ class NativeUI(unittest.TestCase):
   steps=[{'snapshot':fault},{'tap':[42,425]}]
   items,commands=self.render(actions=steps)
   self.assertTrue({'route:home','route:settings','restart:firmware','restart:klipper'} <= {i['action'] for i in items})
+  self.assert_rect(items,'restart:klipper',[103,391,296,70])
+  self.assert_rect(items,'restart:firmware',[481,391,296,70])
   self.assertEqual(commands,[])
   for action,command in [('restart:firmware','firmware_restart'),('restart:klipper','restart')]:
    _,commands=self.render(actions=steps+[action,'close'])
@@ -241,9 +243,7 @@ class NativeUI(unittest.TestCase):
   data['settings']['bed_mesh']={}
   items,_=self.render('move',data=data)
   rectangles=[item['rect'] for item in items if item['action'] in ('route:home','route:mesh') and item['rect'][0]>=103]
-  self.assertEqual(len(rectangles),2)
-  self.assertEqual(rectangles[0][1:],rectangles[1][1:])
-  self.assertLess(rectangles[0][0],rectangles[1][0])
+  self.assertEqual(rectangles,[[103,391,296,70],[481,391,296,70]])
 
  def test_wifi_scan_remains_available_without_klipper(self):
   starting=copy.deepcopy(self.data);starting['connected']=False

@@ -352,6 +352,13 @@ void center_message(const char *title, const char *detail, const char *label, co
     if (label)
         button(app.content, label, 212, 344, 250, 60, action, true);
 }
+static void presentation_dialog(const char *title, const char *detail, const char *left,
+                                const char *left_action, const char *right,
+                                const char *right_action) {
+    center_message(title, detail, NULL, NULL);
+    button_fixed(app.content, left, 0, 391, 296, 70, left_action, false);
+    button_fixed(app.content, right, 378, 391, 296, 70, right_action, true);
+}
 bool ui_unavailable(const char *title, const char *verb) {
     const PresentationPolicy *policy = presentation_policy();
     if (policy->stage != PRESENTATION_PRINTING)
@@ -360,9 +367,11 @@ bool ui_unavailable(const char *title, const char *verb) {
     snprintf(heading, sizeof(heading), "%s %s", title, policy->title);
     snprintf(detail, sizeof(detail), "%s %s.", policy->detail, verb);
     bool mesh = !strcmp(app.route, "move") && J("settings.bed_mesh");
-    center_message(heading, detail, mesh ? NULL : "Back to print", "route:home");
     if (mesh)
-        footer("Back to print", "route:home", "Bed mesh", "route:mesh");
+        presentation_dialog(heading, detail, "Back to print", "route:home", "Bed mesh",
+                            "route:mesh");
+    else
+        center_message(heading, detail, "Back to print", "route:home");
     return true;
 }
 void ui_tabs(bool settings, const char *selected) {
@@ -1335,9 +1344,11 @@ static void printer_status_view(const PresentationPolicy *policy) {
     } else if (policy->surface == PROGRESS) {
         detail = "The touchscreen will update when initialization finishes.";
     }
-    center_message(policy->title, detail, NULL, NULL);
     if (presentation_firmware_recovery())
-        footer("Restart Klipper", "restart:klipper", "Restart firmware", "restart:firmware");
+        presentation_dialog(policy->title, detail, "Restart Klipper", "restart:klipper",
+                            "Restart firmware", "restart:firmware");
+    else
+        center_message(policy->title, detail, NULL, NULL);
 }
 
 void ui_render(void) {
