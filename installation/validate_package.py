@@ -8,11 +8,13 @@ import os
 import struct
 from pathlib import Path
 
+OPENRC_SERVICES = ("k2-touchscreen", "k2-touchscreen-backend")
+
 
 def source_inputs(source):
     source = Path(source)
     paths = []
-    for folder in ("src", "backend", "features", "runtime", "build", "installation", "assets", "integration-profiles"):
+    for folder in ("src", "backend", "features", "runtime", "build", "installation", "assets", "integration-profiles", "openrc"):
         paths.extend(
             p
             for p in (source / folder).rglob("*")
@@ -101,6 +103,8 @@ def validate(source, package):
         "licenses/Noto-LICENSE",
         "licenses/Lucide-LICENSE",
     }
+    service_paths = {f"openrc/{service}/init" for service in OPENRC_SERVICES}
+    required.update(service_paths)
     if not required <= files.keys():
         raise ValueError("Incomplete touchscreen runtime package")
     for name, expected in files.items():
@@ -115,6 +119,12 @@ def validate(source, package):
             raise ValueError("Invalid package path")
         if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             raise ValueError("Package checksum mismatch: " + name)
+    for name in service_paths:
+        path = package / name
+        if not os.access(path, os.X_OK):
+            raise ValueError("OpenRC service is not executable: " + name)
+        if path.read_bytes() != (source / name).read_bytes():
+            raise ValueError("OpenRC service differs from its source: " + name)
     if not os.access(package / "k2-unlocked-screen", os.X_OK):
         raise ValueError("Native touchscreen binary is not executable")
     header = (package / "k2-unlocked-screen").read_bytes()[:20]

@@ -48,6 +48,11 @@ class PackageChecks(unittest.TestCase):
             destination = self.source / path
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_text("source input\n")
+        for service in package_check.OPENRC_SERVICES:
+            path = self.source / "openrc" / service / "init"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("#!/sbin/openrc-run\n")
+            path.chmod(0o755)
         (self.source / "VERSION").write_text("1.0\n")
         files = (
             "k2-unlocked-screen",
@@ -100,10 +105,29 @@ class PackageChecks(unittest.TestCase):
             "actions": {"motion.home": {"gcode": "G28"}},
         }))
         self.manifest["files"]["integration.json"] = hashlib.sha256(profile.read_bytes()).hexdigest()
+        for service in package_check.OPENRC_SERVICES:
+            name = f"openrc/{service}/init"
+            destination = self.package / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes((self.source / name).read_bytes())
+            destination.chmod(0o755)
+            self.manifest["files"][name] = hashlib.sha256(destination.read_bytes()).hexdigest()
         self.write_manifest()
 
     def write_manifest(self):
         (self.package / "manifest.json").write_text(json.dumps(self.manifest))
+
+    def test_openrc_services_are_source_matched_and_executable(self):
+        for service in package_check.OPENRC_SERVICES:
+            with self.subTest(service=service):
+                name = f"openrc/{service}/init"
+                self.assertIn("touchscreen/" + name, self.manifest["source_inputs"])
+                path = self.package / name
+                path.chmod(0o644)
+                with self.assertRaisesRegex(ValueError, "OpenRC service is not executable"):
+                    package_check.validate(self.source, self.package)
+                path.chmod(0o755)
+        package_check.validate(self.source, self.package)
 
     def test_component_inputs_are_self_contained(self):
         (self.source/'VERSION').write_text('0.1.0-dev')

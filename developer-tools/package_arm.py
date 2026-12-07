@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parent
 sys.path.insert(0, str(ROOT / "installation"))
-from validate_package import fingerprint, source_inputs, validate
+from validate_package import OPENRC_SERVICES, fingerprint, source_inputs, validate
 
 
 def copy_png(source, destination):
@@ -53,9 +53,12 @@ def rootfs_archive(package, output):
         with tarfile.open(fileobj=compressed,mode='w') as archive:
             for source in sorted(package.rglob('*')):
                 if not source.is_file():continue
-                info=tarfile.TarInfo('usr/share/k2-unlocked-touchscreen/'+source.relative_to(package).as_posix())
-                info.size=source.stat().st_size
-                info.mode=0o755 if source.name in ('k2-unlocked-screen','start.sh') else 0o644
+                relative = source.relative_to(package).as_posix()
+                service = next((name for name in OPENRC_SERVICES if relative == f"openrc/{name}/init"), None)
+                destination = f"etc/init.d/{service}" if service else f"usr/share/k2-unlocked-touchscreen/{relative}"
+                info = tarfile.TarInfo(destination)
+                info.size = source.stat().st_size
+                info.mode = 0o755 if service or source.name in ('k2-unlocked-screen', 'start.sh') else 0o644
                 with source.open('rb') as data:archive.addfile(info,data)
 
 
@@ -130,6 +133,12 @@ def main():
     shutil.copy2(ROOT / "runtime/start.sh", package / "start.sh")
     shutil.copy2(ROOT / "runtime/native-screen.cfg.example",
                  package / "native-screen.cfg.example")
+    for service in OPENRC_SERVICES:
+        relative = Path("openrc") / service / "init"
+        destination = package / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / relative, destination)
+        destination.chmod(0o755)
     manifest = {
         "integration": {"profile": "unlocked","api_version":1},
         "build_features": {"bed_screw_adjust": bed_screws},
