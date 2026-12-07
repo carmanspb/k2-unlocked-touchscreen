@@ -1865,7 +1865,7 @@ static bool software_automatic_prompt;
 
 static bool software_idle(void) {
     const char *state = S("status.print_stats.state");
-    return app.connected && !strcmp(S("status.webhooks.state"), "ready") &&
+    return presentation_printer_ready() && !presentation_motors_pending() &&
            (!strcmp(state, "standby") || !strcmp(state, "complete") ||
             !strcmp(state, "cancelled")) &&
            !app.printing && !app.paused && strcmp(S("status.idle_timeout.state"), "Printing") &&
@@ -3360,8 +3360,12 @@ void views_action(const char *a) {
 /* Long fault text remains available in place, without a duplicate Details page. */
 
 void views_overlay(void) {
-    if (presentation_policy()->surface != NORMAL)
+    PresentationSurface surface = presentation_policy()->surface;
+    if (surface != NORMAL) {
+        if (app.service_link && (surface == PROGRESS || surface == WARNING))
+            software_overlay();
         return;
+    }
     if (app.overlay && !app.printer_fault_open) {
         software_overlay();
         return;

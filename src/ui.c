@@ -1172,7 +1172,7 @@ void ui_data(cJSON *data) {
     }
     if (!app.overlay)
         ui_update();
-    if (app.rendered)
+    if (app.rendered || app.overlay)
         views_overlay();
 }
 

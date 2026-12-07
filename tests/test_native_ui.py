@@ -293,6 +293,91 @@ class NativeUI(unittest.TestCase):
   joins=[command for command in commands if command['action']=='wifi_join']
   self.assertEqual(joins,[{'action':'wifi_join','ssid':'Demo network','password':'abcdefgh'}])
 
+ def test_software_update_responses_complete_during_startup_and_fault(self):
+  import socket
+  import struct
+  path=str(self.path/'screen.sock')
+  touch=self.path/'touch.fifo'
+  os.mkfifo(touch)
+  fd=os.open(touch,os.O_RDWR|os.O_NONBLOCK)
+  self.addCleanup(os.close,fd)
+  server=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+  self.addCleanup(server.close)
+  server.bind(path);server.listen(1);server.settimeout(5)
+  process=subprocess.Popen([str(BINARY),'--headless','--socket',path,'--page','update',
+                            '--assets',str(ASSETS),'--input',str(touch),'--rotate','0',
+                            '--touch-max-x','800','--touch-max-y','480'],
+                           stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+  def stop():
+   process.terminate()
+   try:
+    process.communicate(timeout=5)
+   except subprocess.TimeoutExpired:
+    process.kill();process.communicate()
+  self.addCleanup(stop)
+  connection,_=server.accept()
+  self.addCleanup(connection.close)
+  connection.settimeout(5)
+  reader=connection.makefile('rb')
+  self.addCleanup(reader.close)
+  def await_action(action):
+   for _ in range(20):
+    message=reader.readline()
+    self.assertTrue(message)
+    request=json.loads(message)
+    if request.get('action')==action:
+     return request
+   self.fail('Renderer did not send '+action)
+  def tap(x,y):
+   events=((3,0,x),(3,1,y),(1,330,1),(0,0,0),(1,330,0),(0,0,0))
+   os.write(fd,b''.join(struct.pack('@llHHi',0,0,*event) for event in events))
+  def publish():
+   connection.sendall(json.dumps(data).encode()+b'\n')
+   self.assertEqual(await_action('view')['page'],'update')
+  data=copy.deepcopy(self.data)
+  data['connected']=False
+  data['software']={'connected':True,'automatic':False}
+  data['software_pending']=False
+  publish()
+  tap(400,317)
+  first=await_action('update_check')
+  data['software_response']={'request_id':first['request_id'],'action':'update_check'}
+  publish()
+  tap(400,372)
+  await_action('activity')  # Touch press.
+  await_action('activity')  # The response dialog's OK action.
+  tap(400,317)
+  second=await_action('update_check')
+  self.assertNotEqual(first['request_id'],second['request_id'])
+  data['connected']=True
+  data['status']['webhooks']={'state':'shutdown'}
+  data['software_response']={'request_id':second['request_id'],'action':'update_check'}
+  publish()
+  tap(400,372)
+  await_action('activity')
+  await_action('activity')
+  tap(400,317)
+  third=await_action('update_check')
+  self.assertNotEqual(second['request_id'],third['request_id'])
+
+ def test_software_install_and_automatic_prompt_wait_for_motor_initialization(self):
+  data=copy.deepcopy(self.data)
+  data['status']['k2_motor_bus']={'motors_ready':False}
+  data['software']={'connected':True,'automatic':True,'release_id':'test-release',
+                    'version':'1.5.0','fixture_notes':'Example notes'}
+  items,_=self.render('update',data=data)
+  self.assertFalse(any(item['action']=='update_install' for item in items))
+  items,commands=self.render('update',['update_details','update_install'],data)
+  self.assertFalse(next(item['enabled'] for item in items if item['action']=='update_install'))
+  self.assertEqual(commands,[])
+  ready=copy.deepcopy(data)
+  ready['status']['k2_motor_bus']['motors_ready']=True
+  items,_=self.render('update',data=ready)
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='update_install'))
+  items,commands=self.render('update',[{'snapshot':data},'update_install'],ready)
+  self.assertFalse(next(item['enabled'] for item in items if item['action']=='update_install'))
+  self.assertEqual(commands,[])
+
  def test_motor_timeout_has_its_own_warning_and_interlock(self):
   data=copy.deepcopy(self.data)
   data['status']['k2_motor_bus']={'motors_ready':False}
