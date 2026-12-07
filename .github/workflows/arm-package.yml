@@ -130,7 +130,7 @@ jobs:
         working-directory: component
         run: |
           if ! python installation/validate_package.py --source . \
-              --package precompiled/armv7; then
+              --package precompiled/armv7 --require-ancestor; then
             python3 ../automation/developer-tools/ci_dependencies.py arm
             cmake -S build -B out/arm -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_TOOLCHAIN_FILE="$PWD/build/arm-linux.cmake" -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
@@ -138,7 +138,7 @@ jobs:
             python developer-tools/package_arm.py --build out/arm
           fi
           python installation/validate_package.py --source . \
-            --package precompiled/armv7
+            --package precompiled/armv7 --require-ancestor
           git diff --exit-code -- . ':!precompiled/armv7'
           if git diff --quiet -- precompiled/armv7; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
