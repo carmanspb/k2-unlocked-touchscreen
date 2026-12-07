@@ -559,11 +559,8 @@ static bool axis_homed(char axis) {
 }
 static void move_view(void) {
     ui_tabs(false, "move");
-    if (ui_unavailable("Movement", "moving the axes")) {
-        if (has("settings.bed_mesh"))
-            button_fixed(app.content, "Bed mesh", 212, 410, 250, 60, "route:mesh", false);
+    if (ui_unavailable("Movement", "moving the axes"))
         return;
-    }
     const char *icons[] = {"arrow-up", "arrow-left", "house", "arrow-right", "arrow-down"};
     int xs[] = {80, 0, 80, 160, 80}, ys[] = {108, 192, 192, 192, 276};
     const char *actions[] = {"jog:Y:1", "jog:X:-1", "{\"action\":\"home\",\"axis\":\"XY\"}",

@@ -67,25 +67,22 @@ bool presentation_motors_pending(void) {
            cJSON_IsObject(J("status.k2_motor_bus")) && !B("status.k2_motor_bus.motors_ready");
 }
 
-bool presentation_firmware_recovery(void) {
-    const char *state = S("status.webhooks.state");
-    return app.service_link && app.connected &&
-           (!strcmp(state, "error") || !strcmp(state, "shutdown")) &&
-           (!app.restart_waiting || app.restart_expired);
-}
-
 static PresentationStage printer_stage(void) {
+    const char *state = S("status.webhooks.state");
     if (app.restart_waiting && !app.restart_expired && !presentation_motors_pending())
         return PRESENTATION_RESTARTING;
-    if (presentation_firmware_recovery())
-        return PRESENTATION_PRINTER_FAULT;
+    if (!strcmp(state, "error") || !strcmp(state, "shutdown"))
+        return PRESENTATION_PRINTER_LOST;
     if (presentation_motors_pending())
-        return app.restart_expired ? PRESENTATION_MOTOR_TIMEOUT : PRESENTATION_MOTORS;
+        return app.restart_expired ? PRESENTATION_PRINTER_LOST : PRESENTATION_MOTORS;
     if (presentation_printer_ready())
         return app.printing || app.paused ? PRESENTATION_PRINTING : PRESENTATION_READY;
-    if (app.restart_expired)
-        return app.restart_waiting ? PRESENTATION_RESTART_TIMEOUT : PRESENTATION_TIMEOUT;
-    return app.ever_ready ? PRESENTATION_PRINTER_LOST : PRESENTATION_STARTING;
+    return app.restart_expired || app.ever_ready ? PRESENTATION_PRINTER_LOST
+                                                 : PRESENTATION_STARTING;
+}
+
+bool presentation_firmware_recovery(void) {
+    return app.service_link && printer_stage() == PRESENTATION_PRINTER_LOST;
 }
 
 const PresentationPolicy *presentation_policy(void) {
@@ -131,8 +128,6 @@ bool presentation_allows_command(const char *name) {
                                         "preference",
                                         "timezone",
                                         "timelapse",
-                                        "files",
-                                        "file",
                                         "recordings",
                                         "delete_recording",
                                         "export",
@@ -153,7 +148,8 @@ bool presentation_allows_command(const char *name) {
         return false;
     if (listed(name, local, sizeof(local) / sizeof(*local)))
         return true;
-    if (presentation_firmware_recovery() && !strcmp(name, "firmware_restart"))
+    if (presentation_firmware_recovery() &&
+        (!strcmp(name, "firmware_restart") || !strcmp(name, "restart")))
         return true;
     return presentation_printer_ready() &&
            (!presentation_motors_pending() || !listed(name, motor, sizeof(motor) / sizeof(*motor)));

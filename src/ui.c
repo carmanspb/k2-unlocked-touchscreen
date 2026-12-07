@@ -170,6 +170,9 @@ const char *ui_control_reason(const char *action) {
     char key[160], path[200];
     if (!action)
         return "";
+    if ((!strcmp(action, "open_files") || !strcmp(action, "route:files")) &&
+        !presentation_printer_ready())
+        return "Printer unavailable";
     if (!views_control_key(action, key, sizeof(key)))
         return "";
     snprintf(path, sizeof(path), "availability.%s", key);
@@ -356,7 +359,10 @@ bool ui_unavailable(const char *title, const char *verb) {
     char heading[200], detail[350];
     snprintf(heading, sizeof(heading), "%s %s", title, policy->title);
     snprintf(detail, sizeof(detail), "%s %s.", policy->detail, verb);
-    center_message(heading, detail, "Back to print", "route:home");
+    bool mesh = !strcmp(app.route, "move") && J("settings.bed_mesh");
+    center_message(heading, detail, mesh ? NULL : "Back to print", "route:home");
+    if (mesh)
+        footer("Back to print", "route:home", "Bed mesh", "route:mesh");
     return true;
 }
 void ui_tabs(bool settings, const char *selected) {
@@ -1298,9 +1304,7 @@ static void navigation(void) {
     if (progress)
         lv_obj_set_style_opa(control, LV_OPA_COVER, 0);
     if (warning) {
-        lv_obj_set_style_bg_color(control, lv_color_hex(0x7a2931), 0);
-        lv_obj_set_style_bg_opa(control, LV_OPA_COVER, 0);
-        text(control, "!", 27, 4, 28, &font_ui_24, false);
+        icon(control, "printer-unavailable", 22, 0, 32, lv_color_hex(0xe44747));
     } else {
         lv_obj_t *spinner = lv_spinner_create(control, 1000, 60);
         lv_obj_set_pos(spinner, 26, 6);
@@ -1320,14 +1324,10 @@ static void navigation(void) {
 static void printer_status_view(const PresentationPolicy *policy) {
     ui_header("Printer status");
     const char *detail = policy->detail;
-    if (policy->stage == PRESENTATION_PRINTER_FAULT) {
-        const char *reason = S("status.webhooks.state_message");
-        if (!*reason)
-            reason = S("error");
-        if (*reason)
-            detail = reason;
-        if ((!strcmp(S("result.action"), "firmware_restart")) && !B("result.success") &&
-            *S("result.error"))
+    if (policy->surface == WARNING) {
+        if ((!strcmp(S("result.action"), "firmware_restart") ||
+             !strcmp(S("result.action"), "restart")) &&
+            !B("result.success") && *S("result.error"))
             detail = S("result.error");
     } else if (policy->surface == NORMAL) {
         center_message("Printer ready", "Printer control is connected.", NULL, NULL);
@@ -1335,9 +1335,9 @@ static void printer_status_view(const PresentationPolicy *policy) {
     } else if (policy->surface == PROGRESS) {
         detail = "The touchscreen will update when initialization finishes.";
     }
-    center_message(policy->title, detail,
-                   presentation_firmware_recovery() ? "Restart firmware" : NULL,
-                   "restart:firmware");
+    center_message(policy->title, detail, NULL, NULL);
+    if (presentation_firmware_recovery())
+        footer("Restart Klipper", "restart:klipper", "Restart firmware", "restart:firmware");
 }
 
 void ui_render(void) {

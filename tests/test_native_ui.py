@@ -214,12 +214,36 @@ class NativeUI(unittest.TestCase):
   fault['status']['webhooks']={'state':'shutdown','state_message':'Example controller error'}
   steps=[{'snapshot':fault},{'tap':[42,425]}]
   items,commands=self.render(actions=steps)
-  self.assertTrue({'route:home','route:settings','restart:firmware'} <= {i['action'] for i in items})
+  self.assertTrue({'route:home','route:settings','restart:firmware','restart:klipper'} <= {i['action'] for i in items})
   self.assertEqual(commands,[])
-  _,commands=self.render(actions=steps+['restart:firmware','close'])
+  for action,command in [('restart:firmware','firmware_restart'),('restart:klipper','restart')]:
+   _,commands=self.render(actions=steps+[action,'close'])
+   self.assertEqual(commands,[])
+   _,commands=self.render(actions=steps+[action,'confirmed'])
+   self.assertEqual(commands,[{'action':command,'confirm':True}])
+
+ def test_startup_disables_file_entry_points_and_interlocks_files(self):
+  starting=copy.deepcopy(self.data);starting['connected']=False
+  items,commands=self.render('home',['open_files','route:files'],starting)
+  buttons={item['action']:item for item in items}
+  for action in ('open_files','route:files'):
+   self.assertFalse(buttons[action]['enabled'])
   self.assertEqual(commands,[])
-  _,commands=self.render(actions=steps+['restart:firmware','confirmed'])
-  self.assertEqual(commands,[{'action':'firmware_restart','confirm':True}])
+  items,commands=self.render('files',data=starting)
+  self.assertFalse(any(item['action'].startswith(('file_open:','refresh_files')) for item in items))
+  self.assertEqual(commands,[])
+  items,_=self.render(actions=['restart:klipper','confirmed'])
+  self.assertFalse(next(item['enabled'] for item in items if item['action']=='open_files'))
+
+ def test_printing_move_interlock_uses_aligned_footer(self):
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats']['state']='printing'
+  data['settings']['bed_mesh']={}
+  items,_=self.render('move',data=data)
+  rectangles=[item['rect'] for item in items if item['action'] in ('route:home','route:mesh') and item['rect'][0]>=103]
+  self.assertEqual(len(rectangles),2)
+  self.assertEqual(rectangles[0][1:],rectangles[1][1:])
+  self.assertLess(rectangles[0][0],rectangles[1][0])
 
  def test_wifi_scan_remains_available_without_klipper(self):
   starting=copy.deepcopy(self.data);starting['connected']=False
@@ -252,12 +276,13 @@ class NativeUI(unittest.TestCase):
   data['platform']['printer_image']=str(ASSETS/'printer-without-cfs-display.png')
   items,_=self.render(data=data)
   self.assertFalse(any(i['action']=='route:printer_status' for i in items))
-  before=Image.open(self.path/'screen.ppm').crop((120,50,540,360)).tobytes()
+  before=Image.open(self.path/'screen.ppm').copy()
   discovered=copy.deepcopy(self.data)
   discovered['platform']['printer_image']=str(ASSETS/'printer-with-cfs-base.png')
   self.render(actions=[{'snapshot':discovered}],data=data)
-  after=Image.open(self.path/'screen.ppm').crop((120,50,540,360)).tobytes()
-  self.assertNotEqual(before,after)
+  after=Image.open(self.path/'screen.ppm')
+  self.assertNotEqual(before.crop((120,50,540,150)).tobytes(),after.crop((120,50,540,150)).tobytes())
+  self.assertEqual(before.crop((120,180,540,360)).tobytes(),after.crop((120,180,540,360)).tobytes())
 
  def test_restart_waits_for_reconnection_and_hides_retry_buttons(self):
   for action in ('restart','firmware_restart'):
@@ -300,7 +325,7 @@ class NativeUI(unittest.TestCase):
   items,commands=self.render(actions=steps)
   actions={i['action'] for i in items}
   self.assertTrue({'route:home','route:printer_status'} <= actions)
-  self.assertFalse(any(a.startswith('restart:') for a in actions))
+  self.assertTrue({'restart:klipper','restart:firmware'} <= actions)
   self.assertEqual(commands,[{'action':'restart','confirm':True}])
   lost=copy.deepcopy(self.data);lost['connected']=False
   items,_=self.render(actions=steps+[{'snapshot':lost},{'snapshot':self.data},'route:home'])
@@ -311,7 +336,7 @@ class NativeUI(unittest.TestCase):
   items,commands=self.render(data=starting,actions=[{'advance_ms':60001},'route:printer_status'])
   actions={i['action'] for i in items}
   self.assertTrue({'route:home','route:printer_status','route:settings'} <= actions)
-  self.assertFalse(any(a.startswith('restart:') for a in actions))
+  self.assertTrue({'restart:klipper','restart:firmware'} <= actions)
   self.assertEqual(commands,[])
 
  def test_restart_failure_restores_controls_immediately(self):
