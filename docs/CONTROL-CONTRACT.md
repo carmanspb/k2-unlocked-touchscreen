@@ -184,8 +184,9 @@ readiness before executing a request that requires it.
 
 Ordinary G-code failures with ready Klipper remain dismissible notices. Printer
 disconnection or shutdown interlocks dependent pages and exposes recovery actions
-through the sidebar. Confirmed restart requests and independent local actions
-remain available. A lost backend socket triggers a full-screen reconnecting
+through the sidebar. The recovery page displays a fault message supplied by
+connected Klipper in an error or shutdown state. Confirmed restart requests and
+independent local actions remain available. A lost backend socket triggers a full-screen reconnecting
 message without firmware controls. Recovery restores control availability without
 issuing motion.
 

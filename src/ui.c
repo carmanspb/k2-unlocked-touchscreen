@@ -355,7 +355,16 @@ void center_message(const char *title, const char *detail, const char *label, co
 static void presentation_dialog(const char *title, const char *detail, const char *left,
                                 const char *left_action, const char *right,
                                 const char *right_action) {
-    center_message(title, detail, NULL, NULL);
+    lv_point_t size;
+    lv_txt_get_size(&size, detail, &font_ui_18, 0, 0, 604, LV_TEXT_FLAG_NONE);
+    if (size.y > 129) {
+        center_message(title, "", NULL, NULL);
+        lv_obj_t *area = scroll_area(252, 381);
+        lv_obj_t *label = text(area, detail, 35, 0, 604, &font_ui_18, true);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    } else {
+        center_message(title, detail, NULL, NULL);
+    }
     button_fixed(app.content, left, 0, 391, 296, 70, left_action, false);
     button_fixed(app.content, right, 378, 391, 296, 70, right_action, true);
 }
@@ -1334,6 +1343,11 @@ static void printer_status_view(const PresentationPolicy *policy) {
     ui_header("Printer status");
     const char *detail = policy->detail;
     if (policy->surface == WARNING) {
+        const char *state = S("status.webhooks.state");
+        const char *fault = S("status.webhooks.state_message");
+        if (app.service_link && app.connected &&
+            (!strcmp(state, "error") || !strcmp(state, "shutdown")) && *fault)
+            detail = fault;
         if ((!strcmp(S("result.action"), "firmware_restart") ||
              !strcmp(S("result.action"), "restart")) &&
             !B("result.success") && *S("result.error"))

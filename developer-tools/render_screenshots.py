@@ -278,6 +278,9 @@ def main():
                 data["settings"] = {}
                 data["heaters"] = []
                 data["slots"] = []
+            if name == "shutdown":
+                data["status"]["webhooks"].pop("state_message", None)
+                data["error"] = ""
             if name == "connection-lost":
                 actions = [{"snapshot": preview_scenario("disconnected")}]
             if name == "restart-waiting":

@@ -224,6 +224,40 @@ class NativeUI(unittest.TestCase):
    _,commands=self.render(actions=steps+[action,'confirmed'])
    self.assertEqual(commands,[{'action':command,'confirm':True}])
 
+ def test_recovery_shows_authoritative_fault_detail_but_ignores_disconnected_status(self):
+  from PIL import Image
+  for state in ('error','shutdown'):
+   with self.subTest(state=state):
+    generic=copy.deepcopy(self.data)
+    generic['status']['webhooks']={'state':state}
+    self.render('printer_status',data=generic)
+    region=(138,252,742,381)
+    before=Image.open(self.path/'screen.ppm').crop(region).tobytes()
+    fault=copy.deepcopy(generic)
+    fault['status']['webhooks']['state_message']='Heater verification failed. Inspect the heater.'
+    items,_=self.render('printer_status',data=fault)
+    detail=Image.open(self.path/'screen.ppm').crop(region).tobytes()
+    self.assertTrue(detail!=before,'Authoritative fault text should change the recovery body')
+    self.assert_rect(items,'restart:klipper',[103,391,296,70])
+    self.assert_rect(items,'restart:firmware',[481,391,296,70])
+    stale=copy.deepcopy(fault);stale['connected']=False
+    self.render('printer_status',[{'snapshot':stale}],fault)
+    self.assertTrue(Image.open(self.path/'screen.ppm').crop(region).tobytes()==before,'Disconnected status must restore the generic body')
+
+ def test_long_recovery_fault_keeps_restart_buttons_clear(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['webhooks']={'state':'shutdown'}
+  self.render('printer_status',data=data)
+  buttons=(103,391,777,461)
+  before=Image.open(self.path/'screen.ppm').crop(buttons).tobytes()
+  data['status']['webhooks']['state_message']='Heater verification failed. Inspect the heater. '*40
+  items,commands=self.render('printer_status',data=data)
+  self.assertEqual(commands,[])
+  self.assert_rect(items,'restart:klipper',[103,391,296,70])
+  self.assert_rect(items,'restart:firmware',[481,391,296,70])
+  self.assertTrue(Image.open(self.path/'screen.ppm').crop(buttons).tobytes()==before,'Long detail overlaps the restart buttons')
+
  def test_startup_disables_file_entry_points_and_interlocks_files(self):
   starting=copy.deepcopy(self.data);starting['connected']=False
   items,commands=self.render('home',['open_files','route:files'],starting)
