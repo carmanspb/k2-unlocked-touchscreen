@@ -27,6 +27,26 @@ class ShippedBuildPrivacy(unittest.TestCase):
         self.assertNotIn(str(ROOT).encode(), binary)
 
 
+class PackageProvenance(unittest.TestCase):
+    def test_stale_squash_merged_package_is_rejected_before_reuse(self):
+        source = Path("/fixture")
+        manifest = {"built_from_commit": "a" * 40}
+        with mock.patch.object(package_check.subprocess, "run") as git:
+            git.return_value.returncode = 0
+            package_check.validate_provenance(source, manifest)
+            git.return_value.returncode = 1
+            with self.assertRaisesRegex(ValueError, "current source history"):
+                package_check.validate_provenance(source, manifest)
+            git.assert_called_with(["git", "-C", str(source), "merge-base", "--is-ancestor",
+                                    "a" * 40, "HEAD"], capture_output=True, check=False)
+
+    def test_invalid_provenance_is_rejected_without_running_git(self):
+        with mock.patch.object(package_check.subprocess, "run") as git:
+            with self.assertRaisesRegex(ValueError, "Missing exact package source commit"):
+                package_check.validate_provenance(Path("/fixture"), {"built_from_commit": "main"})
+            git.assert_not_called()
+
+
 class PackageChecks(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

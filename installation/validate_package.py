@@ -5,7 +5,9 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import struct
+import subprocess
 from pathlib import Path
 
 OPENRC_SERVICES = ("k2-touchscreen", "k2-touchscreen-backend")
@@ -141,13 +143,29 @@ def validate(source, package):
     return manifest
 
 
+def validate_provenance(source, manifest):
+    """Reject a matching but stale package from a squashed or unrelated branch."""
+    revision = manifest.get("built_from_commit", "")
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Missing exact package source commit")
+    result = subprocess.run(
+        ["git", "-C", str(source), "merge-base", "--is-ancestor", revision, "HEAD"],
+        capture_output=True, check=False,
+    )
+    if result.returncode:
+        raise ValueError("Package was not built from the current source history")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--package", type=Path, required=True)
+    parser.add_argument("--require-ancestor", action="store_true", help="Require package provenance in the local Git history")
     args = parser.parse_args()
     try:
         manifest = validate(args.source, args.package)
+        if args.require_ancestor:
+            validate_provenance(args.source, manifest)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, "Native touchscreen package invalid: " + str(error) + "\n")
     print("Precompiled touchscreen verified: " + manifest["source_fingerprint"][:12])
