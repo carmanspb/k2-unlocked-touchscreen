@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Reviewed release tag (vX.Y.Z)
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate committed ARM package
+        run: python3 installation/validate_package.py --source . --package precompiled/armv7
+      - name: Assemble touchscreen payload
+        run: |
+          mkdir -p payload/runtime release-assets
+          cp -a precompiled/armv7/. payload/runtime/
+          for service in k2-touchscreen k2-touchscreen-backend; do
+            mv "payload/runtime/openrc/$service" "payload/$service.init"
+          done
+          rmdir payload/runtime/openrc
+          tar -C payload -czf release-assets/k2-unlocked-touchscreen.tar.gz .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: component-release
+          path: release-assets
+
+  publish:
+    needs: package
+    permissions:
+      contents: write
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/publish-component-release.yml@main
+    with:
+      version: ${{ inputs.version }}
+      base-branch: main
+      architecture: armv7
