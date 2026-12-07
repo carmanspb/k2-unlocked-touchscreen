@@ -110,8 +110,8 @@ jobs:
       - name: Check formatting and build the host simulator
         working-directory: component
         run: |
-          sh -n openrc/k2-touchscreen/init
-          sh -n openrc/k2-touchscreen-backend/init
+          sh -n openrc/k2-touchscreen
+          sh -n openrc/k2-touchscreen-backend
           sh developer-tools/format.sh --check
           cmake -S build -B out/host -DCMAKE_BUILD_TYPE=Release -DSCREEN_X11=OFF -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
           cmake --build out/host --parallel 4

@@ -49,7 +49,7 @@ class PackageChecks(unittest.TestCase):
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_text("source input\n")
         for service in package_check.OPENRC_SERVICES:
-            path = self.source / "openrc" / service / "init"
+            path = self.source / "openrc" / service
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("#!/sbin/openrc-run\n")
             path.chmod(0o755)
@@ -106,7 +106,7 @@ class PackageChecks(unittest.TestCase):
         }))
         self.manifest["files"]["integration.json"] = hashlib.sha256(profile.read_bytes()).hexdigest()
         for service in package_check.OPENRC_SERVICES:
-            name = f"openrc/{service}/init"
+            name = f"openrc/{service}"
             destination = self.package / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes((self.source / name).read_bytes())
@@ -120,7 +120,7 @@ class PackageChecks(unittest.TestCase):
     def test_openrc_services_are_source_matched_and_executable(self):
         for service in package_check.OPENRC_SERVICES:
             with self.subTest(service=service):
-                name = f"openrc/{service}/init"
+                name = f"openrc/{service}"
                 self.assertIn("touchscreen/" + name, self.manifest["source_inputs"])
                 path = self.package / name
                 path.chmod(0o644)

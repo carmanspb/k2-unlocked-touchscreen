@@ -103,7 +103,7 @@ def validate(source, package):
         "licenses/Noto-LICENSE",
         "licenses/Lucide-LICENSE",
     }
-    service_paths = {f"openrc/{service}/init" for service in OPENRC_SERVICES}
+    service_paths = {f"openrc/{service}" for service in OPENRC_SERVICES}
     required.update(service_paths)
     if not required <= files.keys():
         raise ValueError("Incomplete touchscreen runtime package")
