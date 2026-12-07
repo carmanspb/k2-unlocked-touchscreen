@@ -1,0 +1,15 @@
+name: Build component candidate payload
+description: Assemble the existing component payload without publishing a release
+inputs:
+  version:
+    description: Selected release tag
+    required: true
+runs:
+  using: composite
+  steps:
+  - name: Assemble verified touchscreen payload
+    run: |
+      mkdir -p release-assets
+      python3 installation/package_release.py --source . \
+        --output release-assets/k2-unlocked-touchscreen.tar.gz
+    shell: bash
