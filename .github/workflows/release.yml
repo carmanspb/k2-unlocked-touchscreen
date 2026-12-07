@@ -20,17 +20,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Validate committed ARM package
-        run: python3 installation/validate_package.py --source . --package precompiled/armv7
-      - name: Assemble touchscreen payload
+      - name: Assemble verified touchscreen payload
         run: |
-          mkdir -p payload/runtime release-assets
-          cp -a precompiled/armv7/. payload/runtime/
-          for service in k2-touchscreen k2-touchscreen-backend; do
-            mv "payload/runtime/openrc/$service" "payload/$service.init"
-          done
-          rmdir payload/runtime/openrc
-          tar -C payload -czf release-assets/k2-unlocked-touchscreen.tar.gz .
+          mkdir release-assets
+          python3 installation/package_release.py --source . \
+            --output release-assets/k2-unlocked-touchscreen.tar.gz
       - uses: actions/upload-artifact@v7
         with:
           name: component-release
