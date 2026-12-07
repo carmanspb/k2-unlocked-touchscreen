@@ -111,7 +111,7 @@ class SidebarActivity(unittest.TestCase):
     def test_network_progress_is_only_suppressed_on_its_own_progress_page(self):
         for action, page, message in (
             ("wifi_scan", "networks", "Scanning"),
-            ("wifi_join", "networks", "Connecting to Demo"),
+            ("wifi_join", "wifi", "Connecting to Demo"),
         ):
             data = self.state(action)
             data["wifi"].update(busy=True, message=message)

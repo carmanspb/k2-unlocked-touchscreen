@@ -10,7 +10,7 @@ import test_service
 class WifiServiceTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
-    def test_success_updates_address_without_a_notice(self):
+    def test_success_updates_address_and_shows_a_timed_confirmation(self):
         self.s.wifi.message = "Connected to Demo network (192.0.2.21)"
         self.s.wifi.status = mock.Mock(
             return_value={"ssid": "Demo network", "ip_address": "192.0.2.21"}
@@ -23,7 +23,8 @@ class WifiServiceTests(unittest.TestCase):
         )
         self.assertTrue(self.s.result["success"])
         self.assertEqual(self.s.platform["wifi"]["ip_address"], "192.0.2.21")
-        self.assertFalse(self.s.notices)
+        self.assertEqual(self.s.notices[0]["title"], "Wi-Fi connected")
+        self.assertTrue(self.s.notices[0]["timed"])
         self.mr.run_gcode.assert_not_called()
 
     def test_failed_connection_shows_error_without_success_confirmation(self):
@@ -44,6 +45,23 @@ class WifiUITests(unittest.TestCase):
     setUp = test_native_ui.NativeUI.setUp
     render = test_native_ui.NativeUI.render
 
+    def test_first_boot_does_not_open_wifi_settings_when_disconnected(self):
+        first_boot = dict(self.data)
+        first_boot["wifi"] = {"wpa_state": "DISCONNECTED", "ssid": "", "ip_address": ""}
+        first_boot["boot_confirmation"] = {
+            "attempt_id": "first-install",
+            "kind": "install",
+            "state": "confirmed",
+        }
+        items, commands = self.render("home", data=first_boot)
+        self.assertTrue(any(item["action"] == "setup_later" for item in items))
+        self.assertEqual(commands, [])
+
+        items, commands = self.render("home", ["setup_later"], data=first_boot)
+        self.assertTrue(any(item["action"] == "open_files" for item in items))
+        self.assertFalse(any(item["action"] == "scan_wifi" for item in items))
+        self.assertEqual(commands, [])
+
     def test_secured_network_opens_password_form_and_submits_to_connect(self):
         select = 'wifi_select:{"ssid":"Demo network","secured":true}'
         items, commands = self.render("networks", [select])
@@ -60,26 +78,6 @@ class WifiUITests(unittest.TestCase):
             [{"action": "wifi_join", "ssid": "Demo network", "password": "testpass"}],
         )
         self.assertFalse(any(i["action"] == "scan_wifi" for i in items))
-
-    def test_successful_join_stays_on_the_network_list(self):
-        select = 'wifi_select:{"ssid":"Demo network","secured":true}'
-        outcome = dict(self.data)
-        outcome["wifi"] = {
-            "ssid": "Demo network",
-            "wpa_state": "COMPLETED",
-            "ip_address": "192.0.2.21",
-            "networks": [["Demo network", -52, True]],
-        }
-        outcome["results"] = [{"id": 1, "action": "wifi_join", "success": True}]
-        items, commands = self.render(
-            "networks", [select] + ["key:" + letter for letter in "testpass"]
-            + ["key_done", {"snapshot": outcome}]
-        )
-        self.assertTrue(any(i["action"].startswith("wifi_select:") for i in items))
-        self.assertEqual(
-            commands,
-            [{"action": "wifi_join", "ssid": "Demo network", "password": "testpass"}],
-        )
 
     def test_single_symbols_page_covers_printable_password_characters_without_more(
         self,
