@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "screen.h"
+#include "presentation_policy.h"
 #include "bed_screw_wizard.h"
 #include "../features/cartographer-toggle/cartographer_toggle.h"
 #include <math.h>
@@ -123,30 +124,9 @@ void icon(lv_obj_t *parent, const char *name, int x, int y, int size, lv_color_t
     lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE);
 }
 /* Connection handling owns the whole screen, independently of page layout. */
-static ConnectionMode connection_state(void) {
-    if (!app.service_link && app.ever_service)
-        return CONNECTION_SERVICE_LOST;
-    const char *state = S("status.webhooks.state");
-    bool complete = app.connected && !strcmp(state, "ready") &&
-                    cJSON_GetArraySize(J("settings")) > 0 && cJSON_GetArraySize(J("heaters")) > 0;
-    if (complete &&
-        ((!app.restart_waiting && app.ever_ready) || !cJSON_IsObject(J("status.k2_motor_bus")) ||
-         B("status.k2_motor_bus.motors_ready")))
-        return CONNECTION_READY;
-    return app.ever_ready || !strcmp(state, "error") || !strcmp(state, "shutdown")
-               ? CONNECTION_LOST
-               : CONNECTION_STARTING;
-}
-ConnectionMode ui_connection_mode(void) {
-    ConnectionMode mode = connection_state();
-    if ((app.restart_waiting || (mode == CONNECTION_STARTING && app.restart_expired)) &&
-        mode != CONNECTION_SERVICE_LOST)
-        return CONNECTION_LOST;
-    return mode;
-}
 static void restart_begin(const char *action) {
     app.restart_waiting = true;
-    app.restart_seen_disconnect = connection_state() != CONNECTION_READY;
+    app.restart_seen_disconnect = presentation_connection_state() != CONNECTION_READY;
     app.restart_expired = false;
     app.restart_started = lv_tick_get();
     app.restart_generation = (uint64_t)N("printer_generation");
@@ -190,6 +170,9 @@ const char *ui_control_reason(const char *action) {
     char key[160], path[200];
     if (!action)
         return "";
+    if ((!strcmp(action, "open_files") || !strcmp(action, "route:files")) &&
+        !presentation_printer_ready())
+        return "Printer unavailable";
     if (!views_control_key(action, key, sizeof(key)))
         return "";
     snprintf(path, sizeof(path), "availability.%s", key);
@@ -369,24 +352,35 @@ void center_message(const char *title, const char *detail, const char *label, co
     if (label)
         button(app.content, label, 212, 344, 250, 60, action, true);
 }
-bool ui_locked(void) {
-    return app.printing || app.paused || !app.connected ||
-           strcmp(S("status.webhooks.state"), "ready") != 0;
+static void presentation_dialog(const char *title, const char *detail, const char *left,
+                                const char *left_action, const char *right,
+                                const char *right_action) {
+    lv_point_t size;
+    lv_txt_get_size(&size, detail, &font_ui_18, 0, 0, 604, LV_TEXT_FLAG_NONE);
+    if (size.y > 129) {
+        center_message(title, "", NULL, NULL);
+        lv_obj_t *area = scroll_area(252, 381);
+        lv_obj_t *label = text(area, detail, 35, 0, 604, &font_ui_18, true);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    } else {
+        center_message(title, detail, NULL, NULL);
+    }
+    button_fixed(app.content, left, 0, 391, 296, 70, left_action, false);
+    button_fixed(app.content, right, 378, 391, 296, 70, right_action, true);
 }
 bool ui_unavailable(const char *title, const char *verb) {
-    if (!ui_locked())
+    const PresentationPolicy *policy = presentation_policy();
+    if (policy->stage != PRESENTATION_PRINTING)
         return false;
     char heading[200], detail[350];
-    snprintf(heading, sizeof(heading), "%s unavailable during printing", title);
-    snprintf(detail, sizeof(detail), "Finish or stop the print before %s.", verb);
-    if (!app.connected) {
-        snprintf(heading, sizeof(heading), "Printer disconnected");
-        snprintf(detail, sizeof(detail), "Waiting for the connection to Moonraker.");
-    } else if (strcmp(S("status.webhooks.state"), "ready")) {
-        snprintf(heading, sizeof(heading), "Printer stopped");
-        snprintf(detail, sizeof(detail), "Resolve the printer error before %s.", verb);
-    }
-    center_message(heading, detail, "Back to print", "route:home");
+    snprintf(heading, sizeof(heading), "%s %s", title, policy->title);
+    snprintf(detail, sizeof(detail), "%s %s.", policy->detail, verb);
+    bool mesh = !strcmp(app.route, "move") && J("settings.bed_mesh");
+    if (mesh)
+        presentation_dialog(heading, detail, "Back to print", "route:home", "Bed mesh",
+                            "route:mesh");
+    else
+        center_message(heading, detail, "Back to print", "route:home");
     return true;
 }
 void ui_tabs(bool settings, const char *selected) {
@@ -590,9 +584,10 @@ static void fixture_action(const char *command) {
 void ui_command(const char *command) {
     if (app.restart_waiting && !app.restart_expired && recovery_action(command))
         return;
-    if (ui_connection_mode() != CONNECTION_READY &&
-        (ui_connection_mode() != CONNECTION_LOST || command[0] != '{' ||
-         !recovery_action(command) || !app.service_link))
+    cJSON *request = cJSON_Parse(command);
+    bool allowed = request && presentation_allows_command(jstr(request, "action", ""));
+    cJSON_Delete(request);
+    if (!allowed)
         return;
     if (*ui_control_reason(command))
         return;
@@ -817,37 +812,31 @@ void ui_route(const char *route, bool back) {
             snprintf(app.settings_tab, sizeof(app.settings_tab), "%s", route);
     app.dirty = true;
 }
-static bool bed_screw_navigation_locked(void) {
-#ifdef SCREEN_BED_SCREW_ADJUST
-    if (!strcmp(app.route, "bed_screw") || B("bed_screws.active"))
-        return true;
-    cJSON *op;
-    cJSON_ArrayForEach(op, J("operations")) {
-        const char *action = jstr(op, "action", "");
-        if (!strcmp(action, "screw_wizard"))
-            return true;
-    }
-    return false;
-#else
-    return false;
-#endif
-}
 void ui_action(const char *action) {
     if (bed_screw_navigation_locked() && !strncmp(action, "route:", 6))
         return;
     if (app.fixture && !*ui_control_reason(action) && bed_screw_wizard_action(action))
         return;
-    ConnectionMode mode = ui_connection_mode();
-    if (mode == CONNECTION_STARTING || mode == CONNECTION_SERVICE_LOST)
+    PresentationStage stage = presentation_policy()->stage;
+    if (stage == PRESENTATION_BACKEND_LOST)
         return;
-    if (mode == CONNECTION_LOST && strcmp(action, "close") && !recovery_action(action))
+    if (stage == PRESENTATION_HARDWARE_WORKFLOW && strcmp(action, "cartographer_dismiss") &&
+        strcmp(action, "stop_hotend_tuning"))
+        return;
+    bool navigating = !strncmp(action, "route:", 6) || !strcmp(action, "back");
+    bool discarding =
+        !strcmp(action, "confirmed") && app.overlay && !strcmp(app.confirm, "discard");
+    if (!app.service_link && !navigating && strcmp(action, "close"))
+        return;
+    if (stage != PRESENTATION_HARDWARE_WORKFLOW && presentation_blocks_page(app.route) &&
+        !navigating && !discarding && strcmp(action, "close"))
         return;
     if (tune_entry_pending && strcmp(rendered_route, app.route) && strncmp(action, "route:", 6) &&
         strcmp(action, "back"))
         return; /* Old page stays visible during the grace period, but cannot submit controls. */
     if (*ui_control_reason(action))
         return;
-    if (!app.fixture) {
+    if (!app.fixture && app.service_link) {
         if (!platform_send("{\"action\":\"activity\"}")) {
             ui_transport_lost();
             return;
@@ -899,7 +888,7 @@ void ui_action(const char *action) {
 }
 void ui_init(const char *assets, const char *socket) {
     memset(&app, 0, sizeof(app));
-    app.restart_started = lv_tick_get();
+    app.restart_started = app.backend_started = lv_tick_get();
     snprintf(app.assets, sizeof(app.assets), "%s", assets);
     snprintf(app.socket, sizeof(app.socket), "%s", socket);
     snprintf(app.route, sizeof(app.route), "home");
@@ -985,7 +974,8 @@ void ui_data(cJSON *data) {
     ui_resources_load(data);
     static uint64_t result_ids[32];
     static unsigned result_cursor;
-    ConnectionMode previous_connection = ui_connection_mode();
+    PresentationStage previous_stage = presentation_policy()->stage;
+    bool previous_motors = presentation_motors_pending();
     bool previous_link = app.service_link;
     bool view_changed = ui_view_changed(app.data, data);
     bool policy_changed =
@@ -1028,11 +1018,7 @@ void ui_data(cJSON *data) {
     if (!previous_link || !patch)
         report_visible_page();
     app.ever_service = true;
-    ConnectionMode actual = connection_state();
-    const char *printer_state = S("status.webhooks.state");
-    if (!cartographer_waiting() && !app.restart_waiting && app.ever_ready &&
-        (!strcmp(printer_state, "startup") || (!*printer_state && !app.connected)))
-        restart_begin("");
+    ConnectionMode actual = presentation_connection_state();
     if (app.restart_waiting) {
         if (actual != CONNECTION_READY)
             app.restart_seen_disconnect = true;
@@ -1045,17 +1031,32 @@ void ui_data(cJSON *data) {
         }
     }
     ConnectionMode connection = ui_connection_mode();
-    if (connection == CONNECTION_READY)
+    if (connection == CONNECTION_READY && !presentation_motors_pending()) {
         app.ever_ready = true;
-    if (connection != previous_connection || !previous_link) {
-        platform_cancel_touch();
-        /* The backend retains unacknowledged notices across reconnects. */
-        app.last_notice = 0;
-        app.rendered = false;
-        close_modal();
-        app.dirty = true;
+        app.restart_expired = false;
     }
-    if (view_changed)
+    if (!previous_motors && presentation_motors_pending() && !app.restart_waiting) {
+        app.restart_started = lv_tick_get();
+        app.restart_expired = false;
+    }
+    if (previous_stage != presentation_policy()->stage || !previous_link) {
+        app.nav_dirty = true;
+        app.dirty = true;
+        if (!previous_link || presentation_blocks_page(app.route) ||
+            (previous_motors != presentation_motors_pending() && app.number_open)) {
+            platform_cancel_touch();
+            close_modal();
+        }
+        if (presentation_policy()->surface == WARNING && app.number_open)
+            close_modal();
+        if (presentation_policy()->surface != NORMAL && !strcmp(modal_kind, "fault"))
+            close_modal();
+        if (presentation_policy()->surface != NORMAL) {
+            app.last_notice = 0;
+            app.rendered = false;
+        }
+    }
+    if (view_changed || !strcmp(app.route, "printer_status"))
         app.dirty = true;
     if (policy_changed) {
         sync_availability(app.screen);
@@ -1173,7 +1174,7 @@ void ui_data(cJSON *data) {
     }
     if (!app.overlay)
         ui_update();
-    if (app.rendered)
+    if (app.rendered || app.overlay)
         views_overlay();
 }
 
@@ -1268,12 +1269,13 @@ static const ActivitySpec *sidebar_activity(void) {
     return selected;
 }
 
-static void navigation(bool interactive) {
+static void navigation(void) {
     app.nav_dirty = false;
     if (app.nav)
         lv_obj_del(app.nav);
     app.nav = NULL;
-    if (bed_screw_navigation_locked())
+    const PresentationPolicy *policy = presentation_policy();
+    if (policy->surface == EXCLUSIVE || policy->surface == EXCEPTION)
         return;
     app.nav = lv_obj_create(app.screen);
     lv_obj_remove_style_all(app.nav);
@@ -1293,11 +1295,12 @@ static void navigation(bool interactive) {
                      !strcmp(app.route, "mesh") || !strcmp(app.route, "bed_screw"))
                       ? 1
                       : 3;
+    if (!strcmp(app.route, "printer_status"))
+        current = -1;
     for (int i = 0; i < 4; i++) {
         char action[70];
         snprintf(action, sizeof(action), "route:%s", routes[i]);
-        lv_obj_t *b =
-            button(app.nav, "", 8, 48 + i * 82, 67, 70, interactive ? action : NULL, i == current);
+        lv_obj_t *b = button(app.nav, "", 8, 48 + i * 82, 67, 70, action, i == current);
         lv_obj_set_style_border_width(b, 0, 0);
         if (i != current)
             lv_obj_set_style_bg_opa(b, 0, 0);
@@ -1305,92 +1308,63 @@ static void navigation(bool interactive) {
         snprintf(nav_icon, sizeof(nav_icon), "nav-%s", names[i]);
         icon(b, nav_icon, 5, 6, 56, i == current ? app.accent : fg);
     }
-    const ActivitySpec *activity = interactive ? sidebar_activity() : NULL;
-    if (!activity)
+    const ActivitySpec *activity = sidebar_activity();
+    bool warning = policy->surface == WARNING;
+    bool progress = policy->surface == PROGRESS;
+    if (!warning && !progress && !activity)
         return;
-    lv_obj_t *control = button_fixed(app.nav, "", 4, 391, 76, 70, "route:history", false);
-    lv_obj_set_style_bg_opa(control, 0, 0);
+    const char *caption = warning || progress ? policy->caption : activity->caption;
+    lv_obj_t *control = button_fixed(app.nav, "", 4, 391, 76, 70,
+                                     warning    ? "route:printer_status"
+                                     : progress ? NULL
+                                                : "route:history",
+                                     false);
+    lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(control, 0, 0);
-    lv_obj_t *spinner = lv_spinner_create(control, 1000, 60);
-    lv_obj_set_pos(spinner, 26, 6);
-    lv_obj_set_size(spinner, 24, 24);
-    lv_obj_set_style_arc_width(spinner, 3, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(spinner, 3, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(spinner, edge, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
-    lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *label = text(control, activity->caption, 2, 36, 72, &font_ui_12, false);
+    if (progress)
+        lv_obj_set_style_opa(control, LV_OPA_COVER, 0);
+    if (warning) {
+        icon(control, "printer-unavailable", 22, 0, 32, lv_color_hex(0xe44747));
+    } else {
+        lv_obj_t *spinner = lv_spinner_create(control, 1000, 60);
+        lv_obj_set_pos(spinner, 26, 6);
+        lv_obj_set_size(spinner, 24, 24);
+        lv_obj_set_style_arc_width(spinner, 3, LV_PART_MAIN);
+        lv_obj_set_style_arc_width(spinner, 3, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(spinner, edge, LV_PART_MAIN);
+        lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
+        lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
+    }
+    lv_obj_t *label = text(control, caption, 2, 36, 72, &font_ui_12, false);
     lv_obj_set_height(label, 32);
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 }
 
-static void connection_center(lv_obj_t *label) {
-    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-}
-static void connection_screen(ConnectionMode mode, int width) {
-    bool starting = connection_state() == CONNECTION_STARTING;
-    bool waiting = !app.restart_expired && (app.restart_waiting || starting);
-    bool timeout = app.restart_expired && (app.restart_waiting || starting);
-    bool service_lost = mode == CONNECTION_SERVICE_LOST;
-    bool syncing =
-        !starting && !service_lost && app.connected && !strcmp(S("status.webhooks.state"), "ready");
-    int group_width = width - 80;
-    lv_obj_t *group = box(app.content, 0, 0, group_width, 1, false);
-    lv_obj_clear_flag(group, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_opa(group, 0, 0);
-    lv_obj_set_style_border_width(group, 0, 0);
-    lv_obj_set_height(group, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(group, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(group, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(group, 20, 0);
-    lv_obj_t *spinner = lv_spinner_create(group, 1000, 60);
-    lv_obj_set_size(spinner, 64, 64);
-    lv_obj_set_style_arc_width(spinner, 5, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(spinner, 5, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(spinner, edge, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
-    lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-    connection_center(
-        text(group,
-             waiting && *app.restart_action
-                 ? (!strcmp(app.restart_action, "firmware_restart") ? "Restarting firmware…"
-                                                                    : "Restarting Klipper…")
-             : timeout      ? "Printer control hasn’t reconnected yet"
-             : starting     ? "Printer is starting up"
-             : service_lost ? "Cannot connect to touchscreen service"
-             : syncing      ? "Updating printer settings"
-                            : "Printer connection lost",
-             0, 0, group_width, &font_ui_30, false));
-    const char *state = S("status.webhooks.state");
-    bool fatal = !strcmp(state, "error") || !strcmp(state, "shutdown");
-    const char *detail =
-        waiting && app.restart_waiting ? "Waiting for printer control to reconnect…"
-        : timeout      ? "You can retry a restart. Reconnection checks are continuing."
-        : service_lost ? "Waiting for the local touchscreen service to reconnect…"
-        : starting     ? "Waiting for printer control to become ready…"
-        : syncing      ? "Printer is connected. Loading its settings…"
-        : fatal && *S("status.webhooks.state_message") ? S("status.webhooks.state_message")
-        : !app.connected ? "Waiting for the connection to printer control to return."
-        : *S("error")    ? S("error")
-                         : "Printer control is restarting. Waiting for reconnection…";
-    const char *result_action = S("result.action");
-    if (!starting && !service_lost && !B("result.success") && *S("result.error") &&
-        (!strcmp(result_action, "restart") || !strcmp(result_action, "firmware_restart")))
-        detail = S("result.error");
-    lv_obj_t *message = text(group, detail, 0, 0, group_width - 40, &font_ui_20, true);
-    connection_center(message);
-    lv_obj_set_style_max_height(message, 100, 0);
-    lv_label_set_long_mode(message, LV_LABEL_LONG_DOT);
-    lv_obj_update_layout(group);
-    lv_obj_align(group, LV_ALIGN_CENTER, 0,
-                 waiting || service_lost || (syncing && !timeout) ? 0 : -45);
-    if (waiting || service_lost || (syncing && !timeout))
+static void printer_status_view(const PresentationPolicy *policy) {
+    ui_header("Printer status");
+    const char *detail = policy->detail;
+    if (policy->surface == WARNING) {
+        const char *state = S("status.webhooks.state");
+        const char *fault = S("status.webhooks.state_message");
+        if (app.service_link && app.connected &&
+            (!strcmp(state, "error") || !strcmp(state, "shutdown")) && *fault)
+            detail = fault;
+        if ((!strcmp(S("result.action"), "firmware_restart") ||
+             !strcmp(S("result.action"), "restart")) &&
+            !B("result.success") && *S("result.error"))
+            detail = S("result.error");
+    } else if (policy->surface == NORMAL) {
+        center_message("Printer ready", "Printer control is connected.", NULL, NULL);
         return;
-    int left = (width - 652) / 2;
-    button_fixed(app.content, "Restart Klipper", left, 352, 312, 70, "restart:klipper", false);
-    button_fixed(app.content, "Firmware restart", left + 340, 352, 312, 70, "restart:firmware",
-                 false);
+    } else if (policy->surface == PROGRESS) {
+        detail = "The touchscreen will update when initialization finishes.";
+    }
+    if (presentation_firmware_recovery())
+        presentation_dialog(policy->title, detail, "Restart Klipper", "restart:klipper",
+                            "Restart firmware", "restart:firmware");
+    else
+        center_message(policy->title, detail, NULL, NULL);
 }
 
 void ui_render(void) {
@@ -1415,33 +1389,29 @@ void ui_render(void) {
     app.extrusion_temp = NULL;
     app.status_label = app.time_label = app.layer_label = app.progress = app.percent = NULL;
     lv_obj_clean(app.content);
-    if (app.service_link && cartographer_screen()) {
+    const PresentationPolicy *policy = presentation_policy();
+    if (policy->stage == PRESENTATION_HARDWARE_WORKFLOW) {
+        cartographer_screen();
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;
     }
-    ConnectionMode connection = ui_connection_mode();
-    if (connection != CONNECTION_READY) {
-        if (app.nav) {
-            lv_obj_del(app.nav);
-            app.nav = NULL;
-        }
-        bool home = !strcmp(app.route, "home");
-        int width = home ? 678 : WIDTH;
-        lv_obj_set_pos(app.content, home ? LEFT : 0, 0);
-        lv_obj_set_size(app.content, width, HEIGHT);
-        if (home)
-            navigation(false);
-        connection_screen(connection, width);
+    if (policy->surface == EXCEPTION) {
+        navigation();
+        lv_obj_set_pos(app.content, 61, 0);
+        lv_obj_set_size(app.content, 678, HEIGHT);
+        center_message(policy->title, policy->detail, NULL, NULL);
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;
     }
     lv_obj_set_pos(app.content, LEFT, 0);
     lv_obj_set_size(app.content, 678, 480);
-    navigation(true);
+    navigation();
     if (!strcmp(app.route, "home"))
         view_home();
+    else if (!strcmp(app.route, "printer_status"))
+        printer_status_view(policy);
     else
         views_render();
     restore_scroll();
@@ -1453,20 +1423,28 @@ void ui_render(void) {
     lv_obj_update_layout(app.screen);
 }
 void ui_update(void) {
-    if (ui_connection_mode() == CONNECTION_READY)
+    PresentationSurface surface = presentation_policy()->surface;
+    if (surface != EXCEPTION && surface != EXCLUSIVE)
         views_refresh();
 }
 void ui_tick(void) {
     cartographer_tick();
+    if (!app.service_link && !app.ever_service && app.nav &&
+        presentation_policy()->surface == EXCEPTION)
+        app.dirty = true;
     if (!app.restart_expired &&
-        (app.restart_waiting || connection_state() == CONNECTION_STARTING) &&
-        (uint32_t)(lv_tick_get() - app.restart_started) >= 60000) {
+        (app.restart_waiting || presentation_motors_pending() ||
+         presentation_connection_state() == CONNECTION_STARTING) &&
+        (uint32_t)(lv_tick_get() - app.restart_started) >= PRINTER_STARTUP_TIMEOUT_MS) {
         app.restart_expired = true;
+        app.nav_dirty = true;
         app.dirty = true;
     }
+    if (presentation_policy()->surface == EXCEPTION && app.overlay)
+        close_modal();
     bool pressing = platform_pressed();
-    if (app.nav_dirty && !pressing && !app.overlay && ui_connection_mode() == CONNECTION_READY) {
-        navigation(true);
+    if (app.nav_dirty && !pressing && app.nav && (!app.dirty || app.overlay)) {
+        navigation();
         app.nav_dirty = false;
     }
     if ((app.dirty || rebuild) && !pressing && !app.overlay && !defer_tune_render())

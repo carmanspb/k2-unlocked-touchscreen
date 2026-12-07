@@ -1,0 +1,156 @@
+#include "screen.h"
+#include "../features/cartographer-toggle/cartographer_toggle.h"
+#include "presentation_policy.h"
+#include <string.h>
+
+static const PresentationPolicy policies[] = {
+#define POLICY(name, surface, caption, title, detail)                                              \
+    [PRESENTATION_##name] = {PRESENTATION_##name, surface, caption, title, detail},
+#include "presentation_policy.def"
+#undef POLICY
+};
+
+#define POLICY(name, surface, caption, title, detail)                                              \
+    _Static_assert(((surface) != PROGRESS && (surface) != WARNING) || sizeof(caption) > 1,         \
+                   #name " requires a sidebar caption");                                           \
+    _Static_assert(((surface) != EXCEPTION && (surface) != WARNING && (surface) != PROGRESS) ||    \
+                       (sizeof(title) > 1 && sizeof(detail) > 1),                                  \
+                   #name " requires an explanation");
+#include "presentation_policy.def"
+#undef POLICY
+
+ConnectionMode presentation_connection_state(void) {
+    if (!app.service_link && app.ever_service)
+        return CONNECTION_SERVICE_LOST;
+    const char *state = S("status.webhooks.state");
+    bool complete = app.connected && !strcmp(state, "ready") &&
+                    cJSON_GetArraySize(J("settings")) > 0 && cJSON_GetArraySize(J("heaters")) > 0;
+    if (complete &&
+        ((!app.restart_waiting && app.ever_ready) || !cJSON_IsObject(J("status.k2_motor_bus")) ||
+         B("status.k2_motor_bus.motors_ready")))
+        return CONNECTION_READY;
+    return app.ever_ready || !strcmp(state, "error") || !strcmp(state, "shutdown")
+               ? CONNECTION_LOST
+               : CONNECTION_STARTING;
+}
+ConnectionMode ui_connection_mode(void) {
+    ConnectionMode mode = presentation_connection_state();
+    if ((app.restart_waiting || (mode == CONNECTION_STARTING && app.restart_expired)) &&
+        mode != CONNECTION_SERVICE_LOST)
+        return CONNECTION_LOST;
+    return mode;
+}
+bool bed_screw_navigation_locked(void) {
+#ifdef SCREEN_BED_SCREW_ADJUST
+    if (!strcmp(app.route, "bed_screw") || B("bed_screws.active"))
+        return true;
+    cJSON *op;
+    cJSON_ArrayForEach(op, J("operations")) {
+        const char *action = jstr(op, "action", "");
+        if (!strcmp(action, "screw_wizard"))
+            return true;
+    }
+    return false;
+#else
+    return false;
+#endif
+}
+
+bool presentation_printer_ready(void) {
+    return app.connected && !strcmp(S("status.webhooks.state"), "ready") &&
+           cJSON_GetArraySize(J("settings")) > 0 && cJSON_GetArraySize(J("heaters")) > 0 &&
+           !app.restart_waiting;
+}
+
+bool presentation_motors_pending(void) {
+    return app.connected && !strcmp(S("status.webhooks.state"), "ready") &&
+           cJSON_IsObject(J("status.k2_motor_bus")) && !B("status.k2_motor_bus.motors_ready");
+}
+
+static PresentationStage printer_stage(void) {
+    const char *state = S("status.webhooks.state");
+    if (app.restart_waiting && !app.restart_expired && !presentation_motors_pending())
+        return PRESENTATION_RESTARTING;
+    if (!strcmp(state, "error") || !strcmp(state, "shutdown"))
+        return PRESENTATION_PRINTER_LOST;
+    if (presentation_motors_pending())
+        return app.restart_expired ? PRESENTATION_PRINTER_LOST : PRESENTATION_MOTORS;
+    if (presentation_printer_ready())
+        return app.printing || app.paused ? PRESENTATION_PRINTING : PRESENTATION_READY;
+    return app.restart_expired || app.ever_ready ? PRESENTATION_PRINTER_LOST
+                                                 : PRESENTATION_STARTING;
+}
+
+bool presentation_firmware_recovery(void) {
+    return app.service_link && printer_stage() == PRESENTATION_PRINTER_LOST;
+}
+
+const PresentationPolicy *presentation_policy(void) {
+    if (!app.service_link && (app.ever_service || (uint32_t)(lv_tick_get() - app.backend_started) >=
+                                                      BACKEND_STARTUP_GRACE_MS))
+        return &policies[PRESENTATION_BACKEND_LOST];
+    if (app.service_link && cartographer_screen_active())
+        return &policies[PRESENTATION_HARDWARE_WORKFLOW];
+    if (bed_screw_navigation_locked())
+        return &policies[PRESENTATION_WIZARD];
+    return &policies[printer_stage()];
+}
+
+static bool listed(const char *value, const char *const *entries, size_t count) {
+    for (size_t i = 0; i < count; i++)
+        if (!strcmp(value, entries[i]))
+            return true;
+    return false;
+}
+
+enum PageScope { PRINTER, MOTORS };
+
+bool presentation_blocks_page(const char *route) {
+    static const struct {
+        const char *route;
+        enum PageScope scope;
+    } pages[] = {
+#define PAGE_SCOPE(route, scope) {route, scope},
+#include "presentation_policy.def"
+#undef PAGE_SCOPE
+    };
+    for (size_t i = 0; i < sizeof(pages) / sizeof(*pages); i++) {
+        if (!strcmp(route, pages[i].route))
+            return !presentation_printer_ready() ||
+                   (pages[i].scope == MOTORS && presentation_motors_pending());
+    }
+    return false;
+}
+
+bool presentation_allows_command(const char *name) {
+    static const char *const local[] = {"wifi_scan",
+                                        "wifi_join",
+                                        "preference",
+                                        "timezone",
+                                        "timelapse",
+                                        "recordings",
+                                        "delete_recording",
+                                        "export",
+                                        "usb_eject",
+                                        "usb_format",
+                                        "ack",
+                                        "file_window",
+                                        "stop_hotend_tuning",
+                                        "update_inventory",
+                                        "update_check",
+                                        "update_details",
+                                        "update_automatic"};
+    static const char *const motor[] = {
+        "home",         "jog",          "position",     "motors",    "extrude",
+        "load",         "unload",       "rfid_refresh", "calibrate", "calibration_result",
+        "mesh_profile", "screw_wizard", "start",        "resume"};
+    if (!app.service_link || presentation_policy()->surface == EXCEPTION)
+        return false;
+    if (listed(name, local, sizeof(local) / sizeof(*local)))
+        return true;
+    if (presentation_firmware_recovery() &&
+        (!strcmp(name, "firmware_restart") || !strcmp(name, "restart")))
+        return true;
+    return presentation_printer_ready() &&
+           (!presentation_motors_pending() || !listed(name, motor, sizeof(motor) / sizeof(*motor)));
+}

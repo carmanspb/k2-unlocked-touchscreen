@@ -52,6 +52,7 @@ typedef struct {
     uint64_t last_notice, filament_notice_id;
     uint64_t restart_generation, restart_result_after;
     uint32_t restart_started;
+    uint32_t backend_started;
     bool restart_waiting, restart_seen_disconnect, restart_expired;
     char restart_action[24];
     char last_fault[4096], last_static_stamp[80];
@@ -115,7 +116,6 @@ void ui_confirm(const char *, const char *);
 void ui_number(const char *, const char *, const char *, double, double, double);
 void ui_close(void);
 void ui_keyboard(const char *, const char *, const char *);
-bool ui_locked(void);
 bool ui_unavailable(const char *, const char *);
 bool ui_view_changed(const cJSON *previous, const cJSON *current);
 bool json_equal(const cJSON *left, const cJSON *right);

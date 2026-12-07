@@ -1,0 +1,40 @@
+/* Stage, surface, sidebar caption, interlock title, explanation.
+ * This table is compiled into the native touchscreen. */
+#ifdef POLICY
+POLICY(READY, NORMAL, "", "", "")
+POLICY(PRINTING, NORMAL, "", "unavailable during printing", "Finish or stop the print before")
+POLICY(STARTING, PROGRESS, "Starting\nprinter…", "Printer is starting", "Please wait while the printer gets ready.")
+POLICY(MOTORS, PROGRESS, "Initializing\nmotors…", "Waiting for initialization", "Please wait while the printer prepares for movement.")
+POLICY(RESTARTING, PROGRESS, "Restarting\nprinter…", "Printer is restarting", "Please wait while the printer gets ready.")
+POLICY(PRINTER_LOST, WARNING, "Printer\nunavailable", "Printer unavailable", "Printer controls are unavailable. You can try restarting the printer control software.")
+POLICY(BACKEND_LOST, EXCEPTION, "", "Touchscreen service unavailable", "Trying to reconnect to the service that runs the touchscreen.")
+POLICY(HARDWARE_WORKFLOW, EXCLUSIVE, "", "", "")
+POLICY(WIZARD, EXCLUSIVE, "", "", "")
+#endif
+
+#ifdef PAGE_SCOPE
+PAGE_SCOPE("move", MOTORS)
+PAGE_SCOPE("filament", MOTORS)
+PAGE_SCOPE("calibration", MOTORS)
+PAGE_SCOPE("mesh", MOTORS)
+PAGE_SCOPE("heat", PRINTER)
+PAGE_SCOPE("fans", PRINTER)
+PAGE_SCOPE("tune", PRINTER)
+PAGE_SCOPE("files", PRINTER)
+PAGE_SCOPE("file", PRINTER)
+PAGE_SCOPE("mapping", PRINTER)
+PAGE_SCOPE("mapping_pick", PRINTER)
+PAGE_SCOPE("objects", PRINTER)
+PAGE_SCOPE("edit", PRINTER)
+PAGE_SCOPE("materials", PRINTER)
+PAGE_SCOPE("colors", PRINTER)
+PAGE_SCOPE("refill", PRINTER)
+PAGE_SCOPE("refill_sequence", PRINTER)
+PAGE_SCOPE("save", PRINTER)
+PAGE_SCOPE("cartographer", PRINTER)
+#endif
+
+#ifdef POLICY_TIMEOUT
+POLICY_TIMEOUT(BACKEND_STARTUP_GRACE, 5000)
+POLICY_TIMEOUT(PRINTER_STARTUP_TIMEOUT, 60000)
+#endif

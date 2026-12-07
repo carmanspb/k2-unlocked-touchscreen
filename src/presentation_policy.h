@@ -1,0 +1,36 @@
+#ifndef PRESENTATION_POLICY_H
+#define PRESENTATION_POLICY_H
+
+#include "screen.h"
+
+typedef enum { NORMAL, PROGRESS, WARNING, EXCEPTION, EXCLUSIVE } PresentationSurface;
+typedef enum {
+#define POLICY(name, surface, caption, title, detail) PRESENTATION_##name,
+#include "presentation_policy.def"
+#undef POLICY
+} PresentationStage;
+
+enum {
+#define POLICY_TIMEOUT(name, milliseconds) name##_MS = milliseconds,
+#include "presentation_policy.def"
+#undef POLICY_TIMEOUT
+};
+
+typedef struct {
+    PresentationStage stage;
+    PresentationSurface surface;
+    const char *caption;
+    const char *title;
+    const char *detail;
+} PresentationPolicy;
+
+ConnectionMode presentation_connection_state(void);
+const PresentationPolicy *presentation_policy(void);
+bool presentation_printer_ready(void);
+bool presentation_motors_pending(void);
+bool presentation_blocks_page(const char *route);
+bool presentation_allows_command(const char *name);
+bool presentation_firmware_recovery(void);
+bool bed_screw_navigation_locked(void);
+
+#endif

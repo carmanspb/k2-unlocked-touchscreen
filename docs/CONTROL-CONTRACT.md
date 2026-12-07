@@ -175,15 +175,20 @@ motion limits are embedded in the service.
 
 ## Connection lifecycle
 
-`ui_connection_mode()` is the single page-level gate: initial startup, ready, or
-connection lost. Startup waits for connected Klipper, ready webhooks, populated
-settings/heaters and the initial motor handshake when that capability exists.
-Ordinary G-code failures with ready Klipper remain dismissible notices. Shutdown
-or disconnection replaces the whole page and dismisses obsolete open dialogs.
-Only restart actions and their confirmation/cancellation are available; commands
-for navigation, movement, filament or temperature are rejected by the UI guard.
-If the backend socket is unavailable, a separate service-reconnection screen
-hides restart buttons until the service reconnects. Recovery returns to the previous route without issuing motion.
+The presentation coordinator selects the stages in
+`src/presentation_policy.def`. The interface opens on Home before the first
+snapshot. Printer-dependent controls wait for connected Klipper, ready webhooks,
+and populated settings and heaters. Motor-dependent controls also wait for the
+motor bus when that capability exists. The backend independently checks motor
+readiness before executing a request that requires it.
+
+Ordinary G-code failures with ready Klipper remain dismissible notices. Printer
+disconnection or shutdown interlocks dependent pages and exposes recovery actions
+through the sidebar. The recovery page displays a fault message supplied by
+connected Klipper in an error or shutdown state. Confirmed restart requests and
+independent local actions remain available. A lost backend socket triggers a full-screen reconnecting
+message without firmware controls. Recovery restores control availability without
+issuing motion.
 
 ## Live state and recoverable errors
 

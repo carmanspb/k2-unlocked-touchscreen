@@ -169,13 +169,14 @@ bool cartographer_action(const char *action) {
     }
     return false;
 }
-bool cartographer_screen(void) {
+bool cartographer_screen_active(void) {
+    return cartographer_waiting() || (!dismissed && (failed || *error_text(active)) &&
+                                      ui_connection_mode() != CONNECTION_READY);
+}
+void cartographer_screen(void) {
     if (B("micro_swiss.tuning"))
         active = &switches[2];
     bool waiting = cartographer_waiting();
-    bool error = !dismissed && (failed || *error_text(active));
-    if (!waiting && (!error || ui_connection_mode() == CONNECTION_READY))
-        return false;
     if (app.nav) {
         lv_obj_del(app.nav);
         app.nav = NULL;
@@ -220,5 +221,4 @@ bool cartographer_screen(void) {
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
         button_fixed(app.content, "Close", 260, 370, 280, 64, "cartographer_dismiss", false);
     }
-    return true;
 }

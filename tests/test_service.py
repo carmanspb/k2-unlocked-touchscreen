@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 from service import Service, WebSocket
 from snapshot_codec import SnapshotEncoder
 import platform_services
+import action_policy
 
 
 def status():
@@ -80,6 +81,23 @@ class ServiceTests(unittest.TestCase):
         self.s.settings = copy.deepcopy(self.config)
         self.s.connected = True
         self.s.materials = [{"name": "PLA", "type": "PLA", "nozzle_temp": 220}]
+
+    def test_motor_startup_blocks_motion_and_leaves_independent_actions_available(self):
+        state = status()
+        state["k2_motor_bus"] = {"motors_ready": False}
+        for action in ("home", "jog", "start", "resume", "calibrate"):
+            with self.subTest(action=action):
+                self.assertEqual(
+                    action_policy.reason({"action": action}, state, True, ()),
+                    "Waiting for motors to initialize",
+                )
+        self.assertEqual(action_policy.reason({"action": "wifi_scan"}, state, True, ()), "")
+        self.assertEqual(
+            action_policy.reason({"action": "temperature", "heater": "heater_bed"}, state, True, ()),
+            "",
+        )
+        state["k2_motor_bus"]["motors_ready"] = True
+        self.assertEqual(action_policy.reason({"action": "home"}, state, True, ()), "")
 
     def test_filament_catalog_queries_once_and_uses_fallback_after_restart(self):
         path = "/printer/objects/query?filament_catalog=presets"

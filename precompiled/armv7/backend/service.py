@@ -1011,7 +1011,7 @@ class Service:
             )
             now = status.get(key, {}) if key != "chamber" else status.get("temperature_sensor chamber_temperature", {})
             target = status.get(key, {}).get("target", 0) if key != "chamber" else status.get("hark_chamber", {}).get("requested", 0)
-            heaters.append({"key": key, "label": label, "current": now.get("temperature", 0),
+            heaters.append({"key": key, "label": label, "current": now.get("temperature"),
                             "target": target, "limits": vars(limits) if limits else None})
         return heaters
 
@@ -1202,6 +1202,9 @@ class Service:
             status, settings = self.status, self.settings
         else:
             status, settings = self.fresh(spec.idle_only)
+        motor_reason = action_policy.motor_interlock(r, status)
+        if motor_reason:
+            raise action_policy.ActionBusy(motor_reason)
         if action == "screw_wizard":
             name = self.config.get("brand", "model", fallback="")
             self.bed_screws.run(r, settings, name)
@@ -2267,13 +2270,14 @@ class Service:
         cfs = model.fitted(self.status)
         filename = "printer-with-cfs.png" if cfs else "printer-without-cfs.png"
         path = Path(__file__).resolve().parents[1] / "assets" / filename
-        base = path.with_name("printer-with-cfs-base.png")
+        base = path.with_name("printer-with-cfs-base.png" if cfs else "printer-without-cfs-display.png")
         if not base.exists():
             base = path.parent / "generated" / base.name
-        layered = cfs and base.exists()
-        signature = (str(path), (base if layered else path).stat().st_mtime)
+        prepared = base.exists()
+        layered = cfs and prepared
+        signature = (str(path), (base if prepared else path).stat().st_mtime)
         if signature != self.artwork_key:
-            self.platform["printer_image"] = str(base) if layered else storage.prepare_image(
+            self.platform["printer_image"] = str(base) if prepared else storage.prepare_image(
                 path, self.cache_path, "printer", (400, 286), lighten=True
             )
             self.platform["printer_spools"] = layered

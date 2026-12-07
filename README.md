@@ -117,14 +117,17 @@ from regular builds. See [the feature guide](features/bed_screw_adjust/README.md
 | --- | --- |
 | ![Recent errors](screenshots/errors.png) | ![Printer startup](screenshots/startup.png) |
 
-Startup waits for printer control and initial state. After a requested restart,
-the waiting screen includes motor initialization before restoring the previous
-page. Lost Klipper/MCU connections offer recovery actions; a lost local screen
-service has its own reconnecting screen. The previous page returns after reconnection.
+Home opens while printer control starts. Settings and Wi-Fi remain available
+once the touchscreen backend connects. The sidebar shows startup or motor
+initialization progress, and each printer-dependent page explains why its controls
+are unavailable. If printer control disconnects or startup takes longer than 60
+seconds, tap the **Printer unavailable** warning for restart options. If the
+touchscreen backend disconnects, a full-screen message shows reconnection progress.
+The previous page becomes usable again as its dependencies recover.
 
-| Printer connection lost | MCU or Klipper shutdown |
+| Printer connection lost | Printer recovery options |
 | --- | --- |
-| ![Printer connection lost](screenshots/connection-lost.png) | ![MCU or Klipper shutdown](screenshots/shutdown.png) |
+| ![Printer connection lost](screenshots/connection-lost.png) | ![Printer recovery options](screenshots/shutdown.png) |
 
 | Screen service unavailable | Restarting firmware |
 | --- | --- |
