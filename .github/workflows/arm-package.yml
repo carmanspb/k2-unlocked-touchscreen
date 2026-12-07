@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       pr_number:
-        description: Pull request number targeting develop or main
+        description: Pull request number to validate
         required: true
         type: string
 
@@ -42,7 +42,7 @@ jobs:
             const { data: pr } = await github.rest.pulls.get({
               ...context.repo, pull_number: Number(process.env.PR_NUMBER)
             });
-            const active = pr.state === 'open' && ['develop', 'main'].includes(pr.base.ref) && !pr.draft;
+            const active = pr.state === 'open' && !pr.draft;
             const base = active ? (await github.rest.git.getRef({
               ...context.repo, ref: `heads/${pr.base.ref}`
             })).data.object.sha : '';
@@ -159,7 +159,8 @@ jobs:
   publish:
     name: Update the same PR branch
     needs: [metadata, build]
-    if: needs.metadata.outputs.same_repo == 'true'
+    # Release branches are changed only through reviewed PRs.
+    if: needs.metadata.outputs.same_repo == 'true' && needs.metadata.outputs.branch != 'develop' && needs.metadata.outputs.branch != 'main'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
@@ -258,6 +259,7 @@ jobs:
           PUBLISH_RESULT: ${{ needs.publish.result }}
           CHANGED: ${{ needs.publish.outputs.changed }}
           SAME_REPO: ${{ needs.metadata.outputs.same_repo }}
+          HEAD_BRANCH: ${{ needs.metadata.outputs.branch }}
           SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
           PACKAGE_CHANGED: ${{ needs.build.outputs.package_changed }}
         with:
@@ -274,7 +276,12 @@ jobs:
               ...context.repo, ref: `heads/${process.env.EXPECTED_BASE_REF}`
             });
             if (base.object.sha !== process.env.EXPECTED_BASE) return;
-            const branchIsFinal = process.env.SAME_REPO === 'true'
+            const protectedHead = process.env.SAME_REPO === 'true' &&
+              ['develop', 'main'].includes(process.env.HEAD_BRANCH);
+            // Test the proposed merge, but never back-merge or refresh a protected head.
+            const branchIsFinal = protectedHead
+              ? process.env.PUBLISH_RESULT === 'skipped' && process.env.PACKAGE_CHANGED === 'false'
+              : process.env.SAME_REPO === 'true'
               ? process.env.PUBLISH_RESULT === 'success' && process.env.CHANGED === 'false'
               : process.env.SOURCE_SHA === pr.head.sha && process.env.PACKAGE_CHANGED === 'false';
             const success = process.env.BUILD_RESULT === 'success' && branchIsFinal;

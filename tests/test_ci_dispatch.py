@@ -80,3 +80,6 @@ new AsyncFunction('github', 'context', input.script)(github, context)
 
     def test_develop_documentation_pr_reports_success(self):
         self.assertEqual(self.dispatch("push", files=[{"filename": "README.md"}], base="develop"), ["success"])
+
+    def test_stacked_dependency_pr_dispatches_validation(self):
+        self.assertEqual(self.dispatch("pull_request_target", "synchronize", base="feature/dependency"), ["pending", "16"])

@@ -55,7 +55,7 @@ new AsyncFunction('github', 'context', 'core', script)(github, context, core)
         self.assertEqual(outputs["base_ref"], "develop")
         self.assertTrue(outputs["active"])
 
-    def test_unsupported_target_is_inactive(self):
+    def test_stacked_dependency_target_is_active(self):
         outputs = self.metadata("other")
-        self.assertFalse(outputs["active"])
-        self.assertEqual(outputs["base"], "")
+        self.assertTrue(outputs["active"])
+        self.assertEqual(outputs["base"], "c" * 40)

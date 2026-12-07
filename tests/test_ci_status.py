@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required to exercise workflow JavaScript")
 class StatusReportingTests(unittest.TestCase):
-    def report(self, build="success", publish="success", *, changed="false", moved=False, stale_pr_base=False, main_moved=False, base_ref="main", retargeted=False):
+    def report(self, build="success", publish="success", *, changed="false", moved=False, stale_pr_base=False, main_moved=False, base_ref="main", retargeted=False, head_branch="fix/change", package_changed="false"):
         workflow = (ROOT / ".github/workflows/arm-package.yml").read_text()
         report_job = workflow.split("\n  report:\n", 1)[1]
         script = textwrap.dedent(report_job.split("          script: |\n", 1)[1])
@@ -21,7 +21,8 @@ class StatusReportingTests(unittest.TestCase):
             "script": script,
             "env": {"PR_NUMBER": "16", "EXPECTED_HEAD": head, "EXPECTED_BASE": base, "EXPECTED_BASE_REF": base_ref,
                     "BUILD_RESULT": build, "PUBLISH_RESULT": publish,
-                    "CHANGED": changed, "SAME_REPO": "true"},
+                    "CHANGED": changed, "SAME_REPO": "true",
+                    "HEAD_BRANCH": head_branch, "PACKAGE_CHANGED": package_changed},
             "pr": {"state": "open", "head": {"sha": "c" * 40 if moved else head},
                    "base": {"ref": "other" if retargeted else base_ref, "sha": "c" * 40 if stale_pr_base else base}},
             "main": "c" * 40 if main_moved else base, "base_ref": base_ref,
@@ -79,3 +80,15 @@ new AsyncFunction('github', 'context', input.script)(github, context)
 
     def test_retargeted_pr_does_not_receive_stale_status(self):
         self.assertEqual(self.report(retargeted=True), [])
+
+    def test_protected_promotion_validates_without_mutating_develop(self):
+        statuses = self.report(publish="skipped", head_branch="develop")
+        self.assertEqual(statuses[0]["state"], "success")
+
+    def test_protected_head_with_stale_package_requires_feature_pr_update(self):
+        statuses = self.report(publish="skipped", head_branch="develop", package_changed="true")
+        self.assertEqual(statuses[0]["state"], "failure")
+
+    def test_skipped_publication_does_not_bypass_feature_branch_refresh(self):
+        statuses = self.report(publish="skipped")
+        self.assertEqual(statuses[0]["state"], "failure")

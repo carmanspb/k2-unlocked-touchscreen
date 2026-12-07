@@ -19,3 +19,13 @@ Upstream branches such as `master` retain their existing synchronization procedu
 Continue using the existing release preparation workflow until the coordinated
 candidate workflow is installed. Its source branch restrictions are independent
 of these branch protection checks.
+
+The stable ruleset accepts checks on the reviewed development head without
+requiring `main` to be merged back into `develop` after each promotion. Keep
+merge commits for promotions so the released development commits remain in
+the stable history. Development PRs still require an up-to-date base.
+
+Package validation tests the proposed merge for protected `develop` and `main`
+heads without pushing commits to them. If the package is stale, refresh it in
+a feature PR before promotion. Ordinary feature PRs retain automatic package
+refresh and validation on the final bot commit.
