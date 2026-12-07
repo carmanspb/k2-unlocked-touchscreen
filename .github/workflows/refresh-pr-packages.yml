@@ -30,13 +30,15 @@ jobs:
             const pulls = context.eventName === 'pull_request_target'
               ? [(await github.rest.pulls.get({ ...context.repo, pull_number: context.payload.pull_request.number })).data]
               : await github.paginate(github.rest.pulls.list, { ...context.repo, state: 'open', base: 'main', per_page: 100 });
-            for (const pr of pulls) {
+            for (const listed of pulls) {
+              const pr = context.eventName === 'pull_request_target' ? listed :
+                (await github.rest.pulls.get({ ...context.repo, pull_number: listed.number })).data;
               if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.draft) continue;
               if (context.eventName !== 'workflow_dispatch') {
                 const files = await github.paginate(github.rest.pulls.listFiles, {
                   ...context.repo, pull_number: pr.number, per_page: 100
                 });
-                const documentation = path => /^(docs|\.agents)\//.test(path) || path.endsWith('.md');
+                const documentation = path => /^(docs|\.agents)\//.test(path) || (!path.includes('/') && path.endsWith('.md'));
                 const docsOnly = files.length > 0 && files.length === pr.changed_files &&
                   files.every(file => documentation(file.filename) &&
                     (!file.previous_filename || documentation(file.previous_filename)));
