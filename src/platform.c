@@ -26,6 +26,7 @@ static lv_disp_drv_t display;
 static lv_indev_drv_t input_driver;
 static int fb = -1, input = -1, ipc = -1, rotation = 90;
 static uint8_t *memory;
+static bool framebuffer_owned;
 static size_t memory_size, stride;
 static bool closed, pressed, delivered_pressed, raw_delivered_pressed, wake_touch;
 static int tx, ty, raw_x, raw_y;
@@ -87,6 +88,23 @@ static void stop(int sig) {
     (void)sig;
     closed = true;
 }
+static void write_pixel(int x, int y, uint32_t value) {
+    int px = x, py = y;
+    if (rotation == 90) {
+        px = HEIGHT - 1 - y;
+        py = x;
+    } else if (rotation == 270) {
+        px = y;
+        py = WIDTH - 1 - x;
+    } else if (rotation == 180) {
+        px = WIDTH - 1 - x;
+        py = HEIGHT - 1 - y;
+    }
+    size_t offset = (size_t)py * stride + (size_t)px * 4;
+    if (offset + 4 <= memory_size)
+        memcpy(memory + offset, &value, 4);
+}
+
 static void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *colours) {
     for (int y = area->y1; y <= area->y2; y++)
         for (int x = area->x1; x <= area->x2; x++) {
@@ -95,23 +113,20 @@ static void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *colo
             if (x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT)
                 continue;
             pixels[y * WIDTH + x] = value;
-            if (memory) {
-                int px = x, py = y;
-                if (rotation == 90) {
-                    px = HEIGHT - 1 - y;
-                    py = x;
-                } else if (rotation == 270) {
-                    px = y;
-                    py = WIDTH - 1 - x;
-                } else if (rotation == 180) {
-                    px = WIDTH - 1 - x;
-                    py = HEIGHT - 1 - y;
-                }
-                size_t offset = (size_t)py * stride + (size_t)px * 4;
-                if (offset + 4 <= memory_size)
-                    memcpy(memory + offset, &value, 4);
-            }
+            if (framebuffer_owned)
+                write_pixel(x, y, value);
         }
+
+    if (memory && !framebuffer_owned && lv_disp_flush_is_last(driver)) {
+        if (display_handoff("/run/k2-unlocked/display.sock", fb)) {
+            perror("Boot splash display handoff");
+            exit(EXIT_FAILURE);
+        }
+        framebuffer_owned = true;
+        for (int y = 0; y < HEIGHT; y++)
+            for (int x = 0; x < WIDTH; x++)
+                write_pixel(x, y, pixels[y * WIDTH + x]);
+    }
 #ifdef SCREEN_X11
     if (xd && lv_disp_flush_is_last(driver)) {
         XPutImage(xd, window, gc, xi, 0, 0, 0, 0, WIDTH, HEIGHT);

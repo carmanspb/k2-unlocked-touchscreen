@@ -87,6 +87,7 @@ bool mesh_action(const char *);
 bool mesh_control_key(const char *, char *, size_t);
 void platform_test_touch(int, int, bool);
 void platform_touch_config(int, int, bool, bool, bool);
+int display_handoff(const char *path, int framebuffer);
 void platform_init(bool framebuffer, const char *input, int rotation, bool window);
 void platform_pump(void);
 bool platform_closed(void);
