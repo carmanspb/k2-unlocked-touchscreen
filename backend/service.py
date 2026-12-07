@@ -70,7 +70,6 @@ from static_resources import ResourceFile
 from state_updates import WakeChannel
 import platform_services as platform
 import firmware_updates
-import boot_confirmation
 import storage
 
 cartographer_toggle = action_policy.cartographer_toggle
@@ -351,7 +350,6 @@ class Service:
                 version, Path(__file__).resolve().parents[1]
             ),
         }
-        self.boot_confirmation = {}
         self.software_response = {}
         self.software_pending = False
         self.state_revision = 0
@@ -1129,7 +1127,6 @@ class Service:
                 "result": self.result,
                 "platform": self.platform,
                 **({
-                    "boot_confirmation": self.boot_confirmation,
                     "software": self.software_summary,
                     "software_response": self.software_response,
                     "software_pending": self.software_pending,
@@ -2832,12 +2829,6 @@ class Service:
             raise ValueError("Release details are unavailable")
         return {"release_id": release_id, "version": version[:80], "notes": notes[:8192]}
 
-    def publish_boot_confirmation(self, status):
-        with self.lock:
-            if status != self.boot_confirmation:
-                self.boot_confirmation = status
-                self.notify_state()
-
     def serve(self, path):
         target = Path(path)
         if target.exists():
@@ -2855,11 +2846,6 @@ class Service:
         server.bind(path)
         os.chmod(path, 0o600)
         server.listen(2)
-        threading.Thread(
-            target=boot_confirmation.watch,
-            args=(self.publish_boot_confirmation,),
-            daemon=True,
-        ).start()
         if self.software_summary.get("supported"):
             threading.Thread(target=self.follow_software, daemon=True).start()
         for function in (self.poll, self.stream):

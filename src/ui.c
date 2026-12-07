@@ -190,8 +190,6 @@ const char *ui_control_reason(const char *action) {
     char key[160], path[200];
     if (!action)
         return "";
-    if (boot_verification_blocks_controls() && strncmp(action, "setup_", 6))
-        return "Waiting for firmware verification";
     if (!views_control_key(action, key, sizeof(key)))
         return "";
     snprintf(path, sizeof(path), "availability.%s", key);
@@ -835,10 +833,6 @@ static bool bed_screw_navigation_locked(void) {
 #endif
 }
 void ui_action(const char *action) {
-    if ((boot_setup_active() || boot_verification_blocks_controls()) && !app.printer_fault_open) {
-        boot_setup_action(action);
-        return;
-    }
     if (bed_screw_navigation_locked() && !strncmp(action, "route:", 6))
         return;
     if (app.fixture && !*ui_control_reason(action) && bed_screw_wizard_action(action))
@@ -994,16 +988,6 @@ void ui_data(cJSON *data) {
     ConnectionMode previous_connection = ui_connection_mode();
     bool previous_link = app.service_link;
     bool view_changed = ui_view_changed(app.data, data);
-    view_changed |= !json_equal(J("boot_confirmation"),
-                                json_update_value(app.data, data, "boot_confirmation")) ||
-                    !json_equal(J("setup_preview_step"),
-                                json_update_value(app.data, data, "setup_preview_step"));
-    if (boot_setup_active())
-        view_changed |=
-            !json_equal(J("status.k2_cfs"), json_update_value(app.data, data, "status.k2_cfs")) ||
-            !json_equal(J("cartographer"), json_update_value(app.data, data, "cartographer")) ||
-            !json_equal(J("dxc2"), json_update_value(app.data, data, "dxc2")) ||
-            !json_equal(J("micro_swiss"), json_update_value(app.data, data, "micro_swiss"));
     bool policy_changed =
         !json_equal(J("availability"), json_update_value(app.data, data, "availability"));
     bool activity_changed =
@@ -1093,9 +1077,6 @@ void ui_data(cJSON *data) {
         app.dirty = true;
     app.printing = !strcmp(S("status.print_stats.state"), "printing");
     app.paused = !strcmp(S("status.print_stats.state"), "paused");
-    if (app.overlay &&
-        (boot_verification_blocks_controls() || (!app.printer_fault_open && boot_setup_active())))
-        close_modal();
     const char *accent = jstr(data, "prefs.accent", "#3d8bfd");
     lv_color_t previous = app.accent;
     if (strlen(accent) == 7)
@@ -1192,7 +1173,7 @@ void ui_data(cJSON *data) {
     }
     if (!app.overlay)
         ui_update();
-    if (app.rendered && !boot_setup_active() && !boot_verification_blocks_controls())
+    if (app.rendered)
         views_overlay();
 }
 
@@ -1434,27 +1415,6 @@ void ui_render(void) {
     app.extrusion_temp = NULL;
     app.status_label = app.time_label = app.layer_label = app.progress = app.percent = NULL;
     lv_obj_clean(app.content);
-    if (boot_setup_active()) {
-        if (app.nav) {
-            lv_obj_del(app.nav);
-            app.nav = NULL;
-        }
-        lv_obj_set_pos(app.content, 0, 0);
-        lv_obj_set_size(app.content, WIDTH, HEIGHT);
-        boot_setup_render();
-        app.rendered = true;
-        lv_obj_update_layout(app.screen);
-        return;
-    }
-    if (boot_verification_blocks_controls()) {
-        lv_obj_set_pos(app.content, LEFT, 0);
-        lv_obj_set_size(app.content, 678, HEIGHT);
-        navigation(false);
-        boot_status_render();
-        app.rendered = true;
-        lv_obj_update_layout(app.screen);
-        return;
-    }
     if (app.service_link && cartographer_screen()) {
         app.rendered = true;
         lv_obj_update_layout(app.screen);
@@ -1505,8 +1465,7 @@ void ui_tick(void) {
         app.dirty = true;
     }
     bool pressing = platform_pressed();
-    if (app.nav_dirty && !pressing && !app.overlay && ui_connection_mode() == CONNECTION_READY &&
-        !boot_setup_active() && !boot_verification_blocks_controls()) {
+    if (app.nav_dirty && !pressing && !app.overlay && ui_connection_mode() == CONNECTION_READY) {
         navigation(true);
         app.nav_dirty = false;
     }
