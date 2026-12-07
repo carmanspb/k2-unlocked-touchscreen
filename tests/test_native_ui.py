@@ -54,36 +54,15 @@ class NativeUI(unittest.TestCase):
   actual=next(item['rect'] for item in items if item['action']==action)
   for got,want in zip(actual,expected):self.assertLessEqual(abs(got-want),1,(action,actual,expected))
 
- def test_first_boot_blocks_controls_until_hardware_review(self):
-  profile=BINARY.parent/'integration.json'
-  if not profile.exists() or json.loads(profile.read_text())['profile']!='unlocked':
-   self.skipTest('K2 Unlocked first-boot UI')
-  pending=copy.deepcopy(self.data)
-  pending['boot_confirmation']={'attempt_id':'update-1','kind':'update','state':'pending'}
-  items,commands=self.render('home',['route:heat','setup_confirm'],data=pending)
-  self.assertEqual(items,[])
-  self.assertEqual(commands,[])
-  confirmed=copy.deepcopy(pending)
-  confirmed['boot_confirmation']['state']='confirmed'
-  items,commands=self.render('home',data=confirmed)
-  self.assertEqual({item['action'] for item in items},
-                   {'setup_later','setup_confirm','setup_dxc2','setup_micro_swiss','setup_cartographer'})
-  self.assertEqual(commands,[])
-  initial=(self.path/'screen.ppm').read_bytes()
-  _,commands=self.render('home',['setup_dxc2'],data=confirmed)
-  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),initial)
-  self.assertEqual(commands,[])
-  items,commands=self.render('home',['setup_confirm'],data=confirmed)
-  self.assertEqual(items,[])
-  self.assertEqual(commands,[])
-  failed=copy.deepcopy(pending)
-  failed['boot_confirmation']['state']='failed'
-  items,commands=self.render('home',['route:heat','setup_confirm'],data=failed)
-  self.assertEqual({item['action'] for item in items},{'setup_later'})
-  self.assertEqual(commands,[])
-  items,commands=self.render('home',['setup_later'],data=failed)
-  self.assertTrue(any(item['action']=='open_files' for item in items))
-  self.assertEqual(commands,[])
+ def test_boot_confirmation_does_not_replace_home(self):
+  for state in ('pending','confirmed','failed'):
+   with self.subTest(state=state):
+    data=copy.deepcopy(self.data)
+    data['boot_confirmation']={'attempt_id':'update-1','kind':'update','state':state}
+    items,commands=self.render('home',data=data)
+    self.assertTrue(any(item['action']=='open_files' for item in items))
+    self.assertFalse(any(item['action'].startswith('setup_') for item in items))
+    self.assertEqual(commands,[])
 
  def test_all_pages_build_without_issuing_commands(self):
   pages=['home','move','heat','fans','filament','tune','calibration','files','file','mapping','mapping_pick',

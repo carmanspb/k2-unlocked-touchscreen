@@ -595,12 +595,6 @@ def preview_case(name):
         data["availability"] = action_policy.availability(
             data["status"], data["connected"], []
         )
-    if "boot_confirmation" in recipe:
-        data["boot_confirmation"] = recipe["boot_confirmation"]
-        if "setup_preview_step" in recipe:
-            data["setup_preview_step"] = recipe["setup_preview_step"]
-        for device, enabled in recipe.get("setup_hardware", {}).items():
-            data[device] = {"available": True, "enabled": enabled}
     if "software" in recipe:
         data["software"] = recipe["software"]
     data["preview"] = {

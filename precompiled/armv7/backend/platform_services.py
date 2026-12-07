@@ -4,6 +4,9 @@ No framebuffer, Pillow or UI imports. Long operations run only in service worker
 """
 
 import os, re, json, time, threading, subprocess, shutil
+from ipaddress import ip_interface
+
+from system_api import SystemAPI
 
 USB_DEV = "sda"
 USB_DEV_RE = r"^sd[a-z]$"
@@ -17,49 +20,29 @@ ZONEINFO = "/usr/share/zoneinfo"
 
 
 class Wifi:
-    """wpa_supplicant over its control socket (the K2 has no wpa_cli)."""
+    """Adapt the local K2 System Wi-Fi API to the touchscreen state."""
 
-    CTRL = "/etc/wifi/wpa_supplicant/sockets/wlan0"
-
-    def __init__(self, on_change=None):
+    def __init__(self, on_change=None, api=None):
         self.on_change = on_change or (lambda: None)
-        self.networks = []  # (ssid, dbm, secured), strongest first
+        self.api = api or SystemAPI()
+        self.networks = []
         self.busy = False
         self.message = ""
-        self.lock = threading.Lock()
-
-    def cmd(self, command, timeout=5):
-        import socket
-
-        local = "/tmp/k2_unlocked_wpa_%d_%d" % (os.getpid(), threading.get_ident())
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-        try:
-            if os.path.exists(local):
-                os.unlink(local)
-            s.bind(local)
-            s.settimeout(timeout)
-            s.sendto(command.encode(), self.CTRL)
-            return s.recv(16384).decode(errors="replace")
-        finally:
-            s.close()
-            try:
-                os.unlink(local)
-            except OSError:
-                pass
 
     def status(self):
         try:
-            st = dict(
-                l.split("=", 1) for l in self.cmd("STATUS").splitlines() if "=" in l
-            )
-            sig = dict(
-                l.split("=", 1)
-                for l in self.cmd("SIGNAL_POLL").splitlines()
-                if "=" in l
-            )
-            st["rssi"] = sig.get("RSSI", "")
-            return st
-        except Exception:
+            state = self.api.call("wifi.status", timeout=2)
+            addresses = [ip_interface(value) for value in state.get("addresses") or []]
+            address = next((str(item.ip) for item in addresses if item.version == 4), "")
+            result = {
+                "wpa_state": state.get("state", ""),
+                "ssid": state.get("ssid", ""),
+                "ip_address": address,
+            }
+            if type(state.get("rssi")) is int:
+                result["rssi"] = str(state["rssi"])
+            return result
+        except (OSError, ValueError, RuntimeError):
             return {}
 
     def scan(self):
@@ -68,79 +51,52 @@ class Wifi:
 
         def run():
             try:
-                self.cmd("SCAN")
-                time.sleep(4)
+                result = self.api.call("wifi.scan")
                 best = {}
-                for line in self.cmd("SCAN_RESULTS").splitlines()[1:]:
-                    parts = line.split("\t")
-                    if len(parts) < 5 or not parts[4]:
-                        continue
-                    ssid, dbm = parts[4], int(parts[2])
-                    secured = any(k in parts[3] for k in ("WPA", "WEP", "SAE"))
-                    if ssid not in best or dbm > best[ssid][1]:
-                        best[ssid] = (ssid, dbm, secured)
-                self.networks = sorted(best.values(), key=lambda n: -n[1])
+                for network in result["networks"]:
+                    ssid = network["ssid"]
+                    signal = network["signal"]
+                    secured = any(flag in network["flags"] for flag in ("WPA", "WEP", "SAE"))
+                    if ssid and (ssid not in best or signal > best[ssid][1]):
+                        best[ssid] = (ssid, signal, secured)
+                self.networks = sorted(best.values(), key=lambda network: -network[1])
                 self.message = "%d networks found" % len(self.networks)
-            except Exception as e:
-                self.message = "Scan failed: %s" % e
-            self.busy = False
-            self.on_change()
+            except (OSError, ValueError, RuntimeError, KeyError) as error:
+                self.networks = []
+                self.message = "Scan failed: %s" % error
+            finally:
+                self.busy = False
+                self.on_change()
 
         threading.Thread(target=run, daemon=True).start()
 
     def connect(self, ssid, password, on_done=None):
-        """Add and switch to ssid; roll back to the old network on failure."""
+        self.busy, self.message = True, "Connecting to %s..." % ssid
+        self.on_change()
 
         def run():
-            self.busy, self.message = True, "Connecting to %s..." % ssid
-            self.on_change()
-            old = [l.split("\t")[0] for l in self.cmd("LIST_NETWORKS").splitlines()[1:]]
-            nid = self.cmd("ADD_NETWORK").strip()
-            ok = False
+            connected = False
             try:
-                self.cmd("SET_NETWORK %s ssid %s" % (nid, ssid.encode().hex()))
-                if password:
-                    self.cmd("SET_NETWORK %s psk %s" % (nid, json.dumps(password)))
-                else:
-                    self.cmd("SET_NETWORK %s key_mgmt NONE" % nid)
-                self.cmd("SELECT_NETWORK %s" % nid)
-                deadline = time.time() + 25
-                while time.time() < deadline:
-                    time.sleep(1)
-                    st = self.status()
-                    if st.get("wpa_state") == "COMPLETED" and st.get("ssid") == ssid:
-                        subprocess.call(["killall", "-USR1", "udhcpc"])
-                        for _ in range(10):
-                            time.sleep(1)
-                            if self.status().get("ip_address"):
-                                ok = True
-                                break
-                        break
-            except Exception as e:
-                self.message = "Error: %s" % e
-            if ok:
-                # Keep the old networks as fallbacks; drop an older copy of
-                # this ssid.
-                for line in self.cmd("LIST_NETWORKS").splitlines()[1:]:
-                    parts = line.split("\t")
-                    if parts[0] != nid and len(parts) > 1 and parts[1] == ssid:
-                        self.cmd("REMOVE_NETWORK %s" % parts[0])
-                self.cmd("ENABLE_NETWORK all")
-                self.cmd("SAVE_CONFIG")
-                self.message = "Connected to %s (%s)" % (
-                    ssid,
-                    self.status().get("ip_address", "?"),
+                result = self.api.call(
+                    "wifi.connect", {"ssid": ssid, "password": password}, timeout=43
                 )
-            else:
-                self.cmd("REMOVE_NETWORK %s" % nid)
-                self.cmd("ENABLE_NETWORK all")
-                self.cmd("REASSOCIATE")
-                subprocess.call(["killall", "-USR1", "udhcpc"])
-                self.message = "Could not join %s; back on the previous network" % ssid
-            self.busy = False
-            self.on_change()
-            if on_done:
-                on_done(ok)
+                connected = result.get("connected") is True
+                if connected:
+                    address = result.get("address")
+                    self.message = (
+                        "Connected to %s (%s)" % (ssid, address)
+                        if address
+                        else "Joined %s; no IP address yet" % ssid
+                    )
+                else:
+                    self.message = "Could not join %s" % ssid
+            except (OSError, ValueError, RuntimeError) as error:
+                self.message = "Could not join %s: %s" % (ssid, error)
+            finally:
+                self.busy = False
+                if on_done:
+                    on_done(connected)
+                self.on_change()
 
         threading.Thread(target=run, daemon=True).start()
 

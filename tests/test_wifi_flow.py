@@ -45,6 +45,20 @@ class WifiUITests(unittest.TestCase):
     setUp = test_native_ui.NativeUI.setUp
     render = test_native_ui.NativeUI.render
 
+    def test_first_boot_does_not_open_wifi_settings_when_disconnected(self):
+        first_boot = dict(self.data)
+        first_boot["wifi"] = {"wpa_state": "DISCONNECTED", "ssid": "", "ip_address": ""}
+        first_boot["boot_confirmation"] = {
+            "attempt_id": "first-install",
+            "kind": "install",
+            "state": "confirmed",
+        }
+        items, commands = self.render("home", data=first_boot)
+        self.assertTrue(any(item["action"] == "open_files" for item in items))
+        self.assertFalse(any(item["action"] == "setup_later" for item in items))
+        self.assertFalse(any(item["action"] == "scan_wifi" for item in items))
+        self.assertEqual(commands, [])
+
     def test_secured_network_opens_password_form_and_submits_to_connect(self):
         select = 'wifi_select:{"ssid":"Demo network","secured":true}'
         items, commands = self.render("networks", [select])
