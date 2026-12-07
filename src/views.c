@@ -1919,6 +1919,12 @@ static void page_progress(const char *title, const char *detail) {
     lv_obj_align(group, LV_ALIGN_CENTER, 0, 20);
 }
 static void wifi_view(void) {
+    row(app.content, 90, "Network", *S("wifi.ssid") ? S("wifi.ssid") : "Not connected", "", NULL);
+    row(app.content, 90 + SETTINGS_ROW_PITCH, "IP address", S("wifi.ip_address"), "", NULL);
+    row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, "Signal", S("wifi.rssi"), "", NULL);
+    footer(NULL, NULL, "Connect to Wi-Fi", "scan_wifi");
+}
+static void wifi_networks(void) {
     cJSON *join = active_operation("wifi_join");
     if (app.wifi_joining || join ||
         (B("wifi.busy") && !strncmp(S("wifi.message"), "Connecting", 10))) {
@@ -1928,12 +1934,6 @@ static void wifi_view(void) {
         page_progress("Connecting to Wi-Fi", detail);
         return;
     }
-    row(app.content, 90, "Network", *S("wifi.ssid") ? S("wifi.ssid") : "Not connected", "", NULL);
-    row(app.content, 90 + SETTINGS_ROW_PITCH, "IP address", S("wifi.ip_address"), "", NULL);
-    row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, "Signal", S("wifi.rssi"), "", NULL);
-    footer(NULL, NULL, "Connect to Wi-Fi", "scan_wifi");
-}
-static void wifi_networks(void) {
     if (active_operation("wifi_scan") ||
         (B("wifi.busy") && !strncmp(S("wifi.message"), "Scanning", 8))) {
         page_progress("Scanning available networks", "Please wait…");
@@ -3444,7 +3444,7 @@ void views_action(const char *a) {
             cJSON_AddStringToObject(r, "ssid", app.keyboard_title);
             cJSON_AddStringToObject(r, "password", app.keyboard_value);
             ui_send(r);
-            ui_route("wifi", false);
+            app.dirty = true;
         } else if (!strcmp(app.keyboard_kind, "color")) {
             const char *hex = app.keyboard_value;
             if (*hex == '#')
