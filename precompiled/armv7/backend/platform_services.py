@@ -34,11 +34,14 @@ class Wifi:
             state = self.api.call("wifi.status", timeout=2)
             addresses = [ip_interface(value) for value in state.get("addresses") or []]
             address = next((str(item.ip) for item in addresses if item.version == 4), "")
-            return {
+            result = {
                 "wpa_state": state.get("state", ""),
                 "ssid": state.get("ssid", ""),
                 "ip_address": address,
             }
+            if type(state.get("rssi")) is int:
+                result["rssi"] = str(state["rssi"])
+            return result
         except (OSError, ValueError, RuntimeError):
             return {}
 
@@ -79,7 +82,7 @@ class Wifi:
                 )
                 connected = result.get("connected") is True
                 if connected:
-                    address = self.status().get("ip_address")
+                    address = result.get("address")
                     self.message = (
                         "Connected to %s (%s)" % (ssid, address)
                         if address
