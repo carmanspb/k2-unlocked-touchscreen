@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "repository": "carmanspb/k2-unlocked-touchscreen",
+  "release_tag": "v1.0.1-alpha.1",
+  "starting_tag": "",
+  "commit": "e69a55620804ef2c61fd1ce8c44c5769bb9558f7",
+  "requires": [
+    {
+      "consumer": "k2-unlocked-touchscreen",
+      "provider": "k2-unlocked-platform-services/k2-bootsplash",
+      "pull_request": 18
+    },
+    {
+      "consumer": "k2-unlocked-touchscreen",
+      "provider": "k2-unlocked-platform-services/k2-system",
+      "pull_request": 16
+    }
+  ]
+}
