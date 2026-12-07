@@ -54,11 +54,8 @@ class WifiUITests(unittest.TestCase):
             "state": "confirmed",
         }
         items, commands = self.render("home", data=first_boot)
-        self.assertTrue(any(item["action"] == "setup_later" for item in items))
-        self.assertEqual(commands, [])
-
-        items, commands = self.render("home", ["setup_later"], data=first_boot)
         self.assertTrue(any(item["action"] == "open_files" for item in items))
+        self.assertFalse(any(item["action"] == "setup_later" for item in items))
         self.assertFalse(any(item["action"] == "scan_wifi" for item in items))
         self.assertEqual(commands, [])
 

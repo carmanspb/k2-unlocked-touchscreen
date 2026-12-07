@@ -54,7 +54,7 @@ class NativeUI(unittest.TestCase):
   actual=next(item['rect'] for item in items if item['action']==action)
   for got,want in zip(actual,expected):self.assertLessEqual(abs(got-want),1,(action,actual,expected))
 
- def test_first_boot_blocks_controls_until_hardware_review(self):
+ def test_first_boot_opens_home_and_keeps_hardware_review_optional(self):
   profile=BINARY.parent/'integration.json'
   if not profile.exists() or json.loads(profile.read_text())['profile']!='unlocked':
    self.skipTest('K2 Unlocked first-boot UI')
@@ -66,22 +66,25 @@ class NativeUI(unittest.TestCase):
   confirmed=copy.deepcopy(pending)
   confirmed['boot_confirmation']['state']='confirmed'
   items,commands=self.render('home',data=confirmed)
+  self.assertTrue(any(item['action']=='open_files' for item in items))
+  self.assertFalse(any(item['action']=='setup_later' for item in items))
+  items,commands=self.render('home',['setup_resume'],data=confirmed)
   self.assertEqual({item['action'] for item in items},
                    {'setup_later','setup_confirm','setup_dxc2','setup_micro_swiss','setup_cartographer'})
   self.assertEqual(commands,[])
   initial=(self.path/'screen.ppm').read_bytes()
-  _,commands=self.render('home',['setup_dxc2'],data=confirmed)
+  _,commands=self.render('home',['setup_resume','setup_dxc2'],data=confirmed)
   self.assertNotEqual((self.path/'screen.ppm').read_bytes(),initial)
   self.assertEqual(commands,[])
-  items,commands=self.render('home',['setup_confirm'],data=confirmed)
+  items,commands=self.render('home',['setup_resume','setup_confirm'],data=confirmed)
   self.assertEqual(items,[])
   self.assertEqual(commands,[])
   failed=copy.deepcopy(pending)
   failed['boot_confirmation']['state']='failed'
   items,commands=self.render('home',['route:heat','setup_confirm'],data=failed)
-  self.assertEqual({item['action'] for item in items},{'setup_later'})
+  self.assertEqual({item['action'] for item in items},{'setup_resume'})
   self.assertEqual(commands,[])
-  items,commands=self.render('home',['setup_later'],data=failed)
+  items,commands=self.render('home',['setup_resume','setup_later'],data=failed)
   self.assertTrue(any(item['action']=='open_files' for item in items))
   self.assertEqual(commands,[])
 

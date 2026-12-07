@@ -15,6 +15,7 @@
   },
   "setup_preview_step": 1,
   "actions": [
+    "setup_resume",
     "setup_confirm"
   ]
 }

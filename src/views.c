@@ -1652,7 +1652,7 @@ static const char *const setup_actions[] = {"setup_dxc2", "setup_micro_swiss",
                                             "setup_cartographer"};
 static char dismissed_setup[129], setup_attempt[129];
 static int setup_draft[] = {-1, -1, -1};
-static bool setup_running;
+static bool setup_running, setup_requested;
 
 static void reset_setup(const char *attempt) {
     snprintf(setup_attempt, sizeof(setup_attempt), "%s", attempt);
@@ -1661,12 +1661,20 @@ static void reset_setup(const char *attempt) {
     setup_running = false;
 }
 
-bool boot_setup_active(void) {
+static bool boot_setup_available(void) {
     const char *attempt = S("boot_confirmation.attempt_id");
     const char *state = S("boot_confirmation.state");
     return *attempt && strcmp(attempt, dismissed_setup) != 0 &&
            (!strcmp(state, "pending") || !strcmp(state, "confirmed") || !strcmp(state, "failed")) &&
            !app.printing && !app.paused && (app.fixture || app.service_link);
+}
+
+bool boot_setup_active(void) {
+    return setup_requested && boot_setup_available();
+}
+
+bool boot_verification_blocks_controls(void) {
+    return boot_setup_available() && strcmp(S("boot_confirmation.state"), "confirmed") != 0;
 }
 
 static bool setup_device_enabled(size_t index) {
@@ -1677,12 +1685,20 @@ static bool setup_device_enabled(size_t index) {
 
 void boot_setup_action(const char *action) {
     const char *state = S("boot_confirmation.state");
+    if (!strcmp(action, "setup_resume") && boot_setup_available() &&
+        (!strcmp(state, "confirmed") || !strcmp(state, "failed"))) {
+        reset_setup(S("boot_confirmation.attempt_id"));
+        setup_requested = true;
+        app.dirty = true;
+        return;
+    }
     if (setup_running)
         return;
     if (!strcmp(action, "setup_later") &&
         (!strcmp(state, "confirmed") || !strcmp(state, "failed"))) {
         snprintf(dismissed_setup, sizeof(dismissed_setup), "%s", S("boot_confirmation.attempt_id"));
         reset_setup("");
+        setup_requested = false;
         ui_route("home", false);
         return;
     }
@@ -1702,8 +1718,25 @@ void boot_setup_action(const char *action) {
 }
 
 static void setup_centered(const char *value, int y, const lv_font_t *font, bool muted) {
-    lv_obj_t *label = text(app.content, value, 64, y, 672, font, muted);
+    lv_obj_t *label =
+        text(app.content, value, 32, y, lv_obj_get_width(app.content) - 64, font, muted);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+}
+
+void boot_status_render(void) {
+    bool failed = !strcmp(S("boot_confirmation.state"), "failed");
+    bool update = !strcmp(S("boot_confirmation.kind"), "update");
+    const char *title =
+        failed ? (update ? "Firmware update failed" : "Installation could not be verified")
+               : (update ? "Verifying update" : "Verifying installation");
+    const char *message = S("boot_confirmation.message");
+    setup_centered(title, 132, &font_ui_30, false);
+    setup_centered(*message ? message
+                            : (failed ? "A required startup check failed."
+                                      : "Checking configuration and required services."),
+                   200, &font_ui_20, true);
+    if (failed)
+        button_fixed(app.content, "Review details", 179, 340, 320, 64, "setup_resume", false);
 }
 
 static void setup_hardware_switch(size_t index, int x, int y) {
@@ -3083,10 +3116,9 @@ bool views_control_key(const char *action, char *key, size_t size) {
     return false;
 }
 void views_action(const char *a) {
-    if (!strcmp(a, "setup_resume") && !strcmp(S("boot_confirmation.state"), "confirmed") &&
-        !app.printing && !app.paused) {
+    if (!strcmp(a, "setup_resume")) {
         dismissed_setup[0] = 0;
-        app.dirty = true;
+        boot_setup_action(a);
         return;
     }
     if (software_action(a))

@@ -188,7 +188,11 @@ static bool recovery_action(const char *action) {
 }
 const char *ui_control_reason(const char *action) {
     char key[160], path[200];
-    if (!action || !views_control_key(action, key, sizeof(key)))
+    if (!action)
+        return "";
+    if (boot_verification_blocks_controls() && strncmp(action, "setup_", 6))
+        return "Waiting for firmware verification";
+    if (!views_control_key(action, key, sizeof(key)))
         return "";
     snprintf(path, sizeof(path), "availability.%s", key);
     cJSON *value = J(path);
@@ -831,7 +835,7 @@ static bool bed_screw_navigation_locked(void) {
 #endif
 }
 void ui_action(const char *action) {
-    if (boot_setup_active() && !app.printer_fault_open) {
+    if ((boot_setup_active() || boot_verification_blocks_controls()) && !app.printer_fault_open) {
         boot_setup_action(action);
         return;
     }
@@ -1089,7 +1093,8 @@ void ui_data(cJSON *data) {
         app.dirty = true;
     app.printing = !strcmp(S("status.print_stats.state"), "printing");
     app.paused = !strcmp(S("status.print_stats.state"), "paused");
-    if (app.overlay && !app.printer_fault_open && boot_setup_active())
+    if (app.overlay &&
+        (boot_verification_blocks_controls() || (!app.printer_fault_open && boot_setup_active())))
         close_modal();
     const char *accent = jstr(data, "prefs.accent", "#3d8bfd");
     lv_color_t previous = app.accent;
@@ -1187,7 +1192,7 @@ void ui_data(cJSON *data) {
     }
     if (!app.overlay)
         ui_update();
-    if (app.rendered && !boot_setup_active())
+    if (app.rendered && !boot_setup_active() && !boot_verification_blocks_controls())
         views_overlay();
 }
 
@@ -1282,7 +1287,7 @@ static const ActivitySpec *sidebar_activity(void) {
     return selected;
 }
 
-static void navigation(void) {
+static void navigation(bool interactive) {
     app.nav_dirty = false;
     if (app.nav)
         lv_obj_del(app.nav);
@@ -1310,7 +1315,8 @@ static void navigation(void) {
     for (int i = 0; i < 4; i++) {
         char action[70];
         snprintf(action, sizeof(action), "route:%s", routes[i]);
-        lv_obj_t *b = button(app.nav, "", 8, 48 + i * 82, 67, 70, action, i == current);
+        lv_obj_t *b =
+            button(app.nav, "", 8, 48 + i * 82, 67, 70, interactive ? action : NULL, i == current);
         lv_obj_set_style_border_width(b, 0, 0);
         if (i != current)
             lv_obj_set_style_bg_opa(b, 0, 0);
@@ -1318,7 +1324,7 @@ static void navigation(void) {
         snprintf(nav_icon, sizeof(nav_icon), "nav-%s", names[i]);
         icon(b, nav_icon, 5, 6, 56, i == current ? app.accent : fg);
     }
-    const ActivitySpec *activity = sidebar_activity();
+    const ActivitySpec *activity = interactive ? sidebar_activity() : NULL;
     if (!activity)
         return;
     lv_obj_t *control = button_fixed(app.nav, "", 4, 391, 76, 70, "route:history", false);
@@ -1341,14 +1347,15 @@ static void navigation(void) {
 static void connection_center(lv_obj_t *label) {
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 }
-static void connection_screen(ConnectionMode mode) {
+static void connection_screen(ConnectionMode mode, int width) {
     bool starting = connection_state() == CONNECTION_STARTING;
     bool waiting = !app.restart_expired && (app.restart_waiting || starting);
     bool timeout = app.restart_expired && (app.restart_waiting || starting);
     bool service_lost = mode == CONNECTION_SERVICE_LOST;
     bool syncing =
         !starting && !service_lost && app.connected && !strcmp(S("status.webhooks.state"), "ready");
-    lv_obj_t *group = box(app.content, 0, 0, 720, 1, false);
+    int group_width = width - 80;
+    lv_obj_t *group = box(app.content, 0, 0, group_width, 1, false);
     lv_obj_clear_flag(group, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_opa(group, 0, 0);
     lv_obj_set_style_border_width(group, 0, 0);
@@ -1373,7 +1380,7 @@ static void connection_screen(ConnectionMode mode) {
              : service_lost ? "Cannot connect to touchscreen service"
              : syncing      ? "Updating printer settings"
                             : "Printer connection lost",
-             0, 0, 720, &font_ui_30, false));
+             0, 0, group_width, &font_ui_30, false));
     const char *state = S("status.webhooks.state");
     bool fatal = !strcmp(state, "error") || !strcmp(state, "shutdown");
     const char *detail =
@@ -1390,7 +1397,7 @@ static void connection_screen(ConnectionMode mode) {
     if (!starting && !service_lost && !B("result.success") && *S("result.error") &&
         (!strcmp(result_action, "restart") || !strcmp(result_action, "firmware_restart")))
         detail = S("result.error");
-    lv_obj_t *message = text(group, detail, 0, 0, 680, &font_ui_20, true);
+    lv_obj_t *message = text(group, detail, 0, 0, group_width - 40, &font_ui_20, true);
     connection_center(message);
     lv_obj_set_style_max_height(message, 100, 0);
     lv_label_set_long_mode(message, LV_LABEL_LONG_DOT);
@@ -1399,8 +1406,10 @@ static void connection_screen(ConnectionMode mode) {
                  waiting || service_lost || (syncing && !timeout) ? 0 : -45);
     if (waiting || service_lost || (syncing && !timeout))
         return;
-    button_fixed(app.content, "Restart Klipper", 74, 352, 312, 70, "restart:klipper", false);
-    button_fixed(app.content, "Firmware restart", 414, 352, 312, 70, "restart:firmware", false);
+    int left = (width - 652) / 2;
+    button_fixed(app.content, "Restart Klipper", left, 352, 312, 70, "restart:klipper", false);
+    button_fixed(app.content, "Firmware restart", left + 340, 352, 312, 70, "restart:firmware",
+                 false);
 }
 
 void ui_render(void) {
@@ -1437,6 +1446,15 @@ void ui_render(void) {
         lv_obj_update_layout(app.screen);
         return;
     }
+    if (boot_verification_blocks_controls()) {
+        lv_obj_set_pos(app.content, LEFT, 0);
+        lv_obj_set_size(app.content, 678, HEIGHT);
+        navigation(false);
+        boot_status_render();
+        app.rendered = true;
+        lv_obj_update_layout(app.screen);
+        return;
+    }
     if (app.service_link && cartographer_screen()) {
         app.rendered = true;
         lv_obj_update_layout(app.screen);
@@ -1448,16 +1466,20 @@ void ui_render(void) {
             lv_obj_del(app.nav);
             app.nav = NULL;
         }
-        lv_obj_set_pos(app.content, 0, 0);
-        lv_obj_set_size(app.content, 800, 480);
-        connection_screen(connection);
+        bool home = !strcmp(app.route, "home");
+        int width = home ? 678 : WIDTH;
+        lv_obj_set_pos(app.content, home ? LEFT : 0, 0);
+        lv_obj_set_size(app.content, width, HEIGHT);
+        if (home)
+            navigation(false);
+        connection_screen(connection, width);
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;
     }
     lv_obj_set_pos(app.content, LEFT, 0);
     lv_obj_set_size(app.content, 678, 480);
-    navigation();
+    navigation(true);
     if (!strcmp(app.route, "home"))
         view_home();
     else
@@ -1484,8 +1506,8 @@ void ui_tick(void) {
     }
     bool pressing = platform_pressed();
     if (app.nav_dirty && !pressing && !app.overlay && ui_connection_mode() == CONNECTION_READY &&
-        !boot_setup_active()) {
-        navigation();
+        !boot_setup_active() && !boot_verification_blocks_controls()) {
+        navigation(true);
         app.nav_dirty = false;
     }
     if ((app.dirty || rebuild) && !pressing && !app.overlay && !defer_tune_render())
