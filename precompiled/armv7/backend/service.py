@@ -1602,12 +1602,6 @@ class Service:
             if not done.wait(45) or not outcome or not outcome[0]:
                 raise RuntimeError(self.wifi.message or "Wi-Fi connection timed out")
             self.platform["wifi"] = self.wifi.status()
-            has_address = bool(self.platform["wifi"].get("ip_address"))
-            self.event(
-                "Wi-Fi connected" if has_address else "Wi-Fi joined",
-                self.wifi.message or "Connected to " + ssid,
-                timed=True,
-            )
         elif action == "timezone":
             name = r["name"]
             if name not in storage.timezones():
