@@ -1011,7 +1011,7 @@ class Service:
             )
             now = status.get(key, {}) if key != "chamber" else status.get("temperature_sensor chamber_temperature", {})
             target = status.get(key, {}).get("target", 0) if key != "chamber" else status.get("hark_chamber", {}).get("requested", 0)
-            heaters.append({"key": key, "label": label, "current": now.get("temperature", 0),
+            heaters.append({"key": key, "label": label, "current": now.get("temperature"),
                             "target": target, "limits": vars(limits) if limits else None})
         return heaters
 
@@ -1202,6 +1202,9 @@ class Service:
             status, settings = self.status, self.settings
         else:
             status, settings = self.fresh(spec.idle_only)
+        motor_reason = action_policy.motor_interlock(r, status)
+        if motor_reason:
+            raise action_policy.ActionBusy(motor_reason)
         if action == "screw_wizard":
             name = self.config.get("brand", "model", fallback="")
             self.bed_screws.run(r, settings, name)

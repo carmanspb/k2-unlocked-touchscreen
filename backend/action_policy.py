@@ -135,6 +135,16 @@ def describe(request):
     return spec
 
 
+def motor_interlock(request, status):
+    """Require a ready motor bus for actions that can actuate the machine."""
+    action = request.get("action")
+    if (status.get("k2_motor_bus") or {}).get("motors_ready") is not False:
+        return ""
+    if action in ("resume", "plr") or "motion" in describe(request).resources or action == "screw_wizard":
+        return "Waiting for motors to initialize"
+    return ""
+
+
 def reason(request, status, connected, operations):
     spec = describe(request)
     operations = tuple(operations)
@@ -195,6 +205,9 @@ def reason(request, status, connected, operations):
         not connected or status.get("webhooks", {}).get("state", "ready") != "ready"
     ):
         return "Printer is not ready"
+    motor_reason = motor_interlock(request, status)
+    if motor_reason:
+        return motor_reason
     if request.get("action") in ("jog", "position") and request.get("axis"):
         axis = str(request["axis"]).lower()
         needed = "xy" if axis in ("x", "y") else "z"

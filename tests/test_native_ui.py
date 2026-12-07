@@ -164,7 +164,7 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
   self.assertTrue(any(i['action'].startswith('jog:') for i in items))
 
- def test_startup_hides_all_pages_until_a_complete_ready_snapshot(self):
+ def test_startup_interlocks_move_but_keeps_navigation(self):
   for mutation in ('disconnected','starting','settings','heaters','motors'):
    data=copy.deepcopy(self.data)
    if mutation=='disconnected':data['connected']=False
@@ -173,7 +173,8 @@ class NativeUI(unittest.TestCase):
    elif mutation=='heaters':data['heaters']=[]
    else:data['status']['k2_motor_bus']={'motors_ready':False}
    items,commands=self.render('move',data=data)
-   self.assertEqual(items,[])
+   self.assertIn('route:settings',{i['action'] for i in items})
+   self.assertFalse(any(i['action'].startswith('jog:') for i in items))
    self.assertEqual(commands,[])
    items,_=self.render('move',[{'snapshot':self.data}],data)
    self.assertTrue(any(i['action'].startswith('jog:') for i in items))
@@ -198,35 +199,78 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(i['action']=='open_files' for i in items))
   self.assertTrue(any(i['action']=='notice_ack:1' for i in items))
 
- def test_connection_loss_replaces_the_page_and_blocks_non_restart_actions(self):
+ def test_connection_loss_keeps_sidebar_and_interlocks_move(self):
   lost=copy.deepcopy(self.data);lost['connected']=False
   items,commands=self.render('filament',[{'snapshot':lost},'route:move','load','edit_slot'])
-  self.assertEqual({i['action'] for i in items},{'restart:klipper','restart:firmware'})
+  actions={i['action'] for i in items}
+  self.assertTrue({'route:home','route:settings','route:printer_status','route:heat'} <= actions)
+  self.assertFalse(any(a.startswith(('jog:','restart:')) for a in actions))
   self.assertEqual(commands,[])
   items,_=self.render('filament',[{'snapshot':lost},{'snapshot':self.data}])
   self.assertTrue(any(i['action']=='edit_slot' for i in items))
 
- def test_loss_dismisses_open_dialog_and_restart_requires_confirmation(self):
-  lost=copy.deepcopy(self.data);lost['connected']=False
-  items,commands=self.render(actions=['temperature:extruder',{'snapshot':lost},'temp_set'])
-  self.assertEqual({i['action'] for i in items},{'restart:klipper','restart:firmware'})
+ def test_klipper_fault_recovery_requires_confirmation(self):
+  fault=copy.deepcopy(self.data)
+  fault['status']['webhooks']={'state':'shutdown','state_message':'Example controller error'}
+  steps=[{'snapshot':fault},{'tap':[42,425]}]
+  items,commands=self.render(actions=steps)
+  self.assertTrue({'route:home','route:settings','restart:firmware'} <= {i['action'] for i in items})
   self.assertEqual(commands,[])
-  for choice,key in [('klipper','restart'),('firmware','firmware_restart')]:
-   items,commands=self.render(actions=[{'snapshot':lost},'restart:'+choice,'close'])
-   self.assertEqual(commands,[])
-   items,commands=self.render(actions=[{'snapshot':lost},'restart:'+choice,'confirmed'])
-   self.assertEqual(commands,[{'action':key,'confirm':True}])
+  _,commands=self.render(actions=steps+['restart:firmware','close'])
+  self.assertEqual(commands,[])
+  _,commands=self.render(actions=steps+['restart:firmware','confirmed'])
+  self.assertEqual(commands,[{'action':'firmware_restart','confirm':True}])
+
+ def test_wifi_scan_remains_available_without_klipper(self):
+  starting=copy.deepcopy(self.data);starting['connected']=False
+  items,commands=self.render('wifi',['scan_wifi'],starting)
+  self.assertIn('route:home',{i['action'] for i in items})
+  self.assertIn({'action':'wifi_scan'},commands)
+
+ def test_wifi_keyboard_survives_printer_disconnect_and_recovery(self):
+  lost=copy.deepcopy(self.data);lost['connected']=False
+  select='wifi_select:{"ssid":"Demo network","secured":true}'
+  steps=[select,'key:abcd',{'snapshot':lost},'key:efgh',{'snapshot':self.data},'key_done']
+  _,commands=self.render('networks',steps)
+  joins=[command for command in commands if command['action']=='wifi_join']
+  self.assertEqual(joins,[{'action':'wifi_join','ssid':'Demo network','password':'abcdefgh'}])
+
+ def test_motor_timeout_has_its_own_warning_and_interlock(self):
+  data=copy.deepcopy(self.data)
+  data['status']['k2_motor_bus']={'motors_ready':False}
+  items,commands=self.render('move',[{'advance_ms':60001},
+                                     '{"action":"home","axis":"XY"}'],data)
+  actions={i['action'] for i in items}
+  self.assertTrue({'route:settings','route:printer_status'} <= actions)
+  self.assertFalse(any(a.startswith('jog:') for a in actions))
+  self.assertEqual(commands,[])
+
+ def test_cfs_discovery_updates_home_without_delaying_printer_readiness(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['k2_cfs']={'fitted':False,'online':False}
+  data['platform']['printer_image']=str(ASSETS/'printer-without-cfs-display.png')
+  items,_=self.render(data=data)
+  self.assertFalse(any(i['action']=='route:printer_status' for i in items))
+  before=Image.open(self.path/'screen.ppm').crop((120,50,540,360)).tobytes()
+  discovered=copy.deepcopy(self.data)
+  discovered['platform']['printer_image']=str(ASSETS/'printer-with-cfs-base.png')
+  self.render(actions=[{'snapshot':discovered}],data=data)
+  after=Image.open(self.path/'screen.ppm').crop((120,50,540,360)).tobytes()
+  self.assertNotEqual(before,after)
 
  def test_restart_waits_for_reconnection_and_hides_retry_buttons(self):
   for action in ('restart','firmware_restart'):
    choice='klipper' if action=='restart' else 'firmware'
    steps=['restart:'+choice,'confirmed']
-   items,commands=self.render(actions=steps)
-   self.assertEqual(items,[])
+   items,commands=self.render('move',steps)
+   self.assertFalse(any(i['action'].startswith('jog:') for i in items))
+   self.assertIn('route:home',{i['action'] for i in items})
    self.assertEqual(commands,[{'action':action,'confirm':True}])
    # The pre-restart ready snapshot must not expose controls again.
-   items,_=self.render(actions=steps+[{'snapshot':self.data}])
-   self.assertEqual(items,[])
+   items,_=self.render('move',steps+[{'snapshot':self.data}])
+   self.assertFalse(any(i['action'].startswith('jog:') for i in items))
+   self.assertIn('route:home',{i['action'] for i in items})
    lost=copy.deepcopy(self.data);lost['connected']=False
    items,_=self.render(actions=steps+[{'snapshot':lost},{'snapshot':self.data}])
    self.assertTrue(any(i['action']=='open_files' for i in items))
@@ -242,30 +286,33 @@ class NativeUI(unittest.TestCase):
    initializing=copy.deepcopy(self.data)
    initializing['printer_generation']=1
    initializing['status']['k2_motor_bus']={'motors_ready':False}
-   items,_=self.render(actions=steps+[{'snapshot':lost},{'snapshot':initializing}])
-   self.assertEqual(items,[])
+   items,_=self.render('move',steps+[{'snapshot':lost},{'snapshot':initializing}])
+   self.assertFalse(any(i['action'].startswith('jog:') for i in items))
+   self.assertIn('route:home',{i['action'] for i in items})
    initialized=copy.deepcopy(initializing)
    initialized['status']['k2_motor_bus']['motors_ready']=True
    items,_=self.render(actions=steps+[{'snapshot':lost},{'snapshot':initializing},
                                     {'snapshot':initialized}])
    self.assertTrue(any(i['action']=='open_files' for i in items))
 
- def test_restart_timeout_offers_retry_and_still_recovers(self):
-  steps=['restart:klipper','confirmed',{'advance_ms':60001}]
-  items,_=self.render(actions=steps)
-  self.assertEqual({i['action'] for i in items},{'restart:klipper','restart:firmware'})
-  items,commands=self.render(actions=steps+['restart:firmware','confirmed'])
-  self.assertEqual(items,[])
-  self.assertEqual([c['action'] for c in commands],['restart','firmware_restart'])
+ def test_restart_timeout_warns_and_still_recovers(self):
+  steps=['restart:klipper','confirmed',{'advance_ms':60001},'route:printer_status']
+  items,commands=self.render(actions=steps)
+  actions={i['action'] for i in items}
+  self.assertTrue({'route:home','route:printer_status'} <= actions)
+  self.assertFalse(any(a.startswith('restart:') for a in actions))
+  self.assertEqual(commands,[{'action':'restart','confirm':True}])
   lost=copy.deepcopy(self.data);lost['connected']=False
-  items,_=self.render(actions=steps+[{'snapshot':lost},{'snapshot':self.data}])
+  items,_=self.render(actions=steps+[{'snapshot':lost},{'snapshot':self.data},'route:home'])
   self.assertTrue(any(i['action']=='open_files' for i in items))
 
- def test_initial_startup_timeout_allows_restart(self):
+ def test_initial_startup_timeout_exposes_status_with_sidebar(self):
   starting=copy.deepcopy(self.data);starting['connected']=False
-  items,commands=self.render(data=starting,actions=[{'advance_ms':60001},'restart:klipper','confirmed'])
-  self.assertEqual(commands,[{'action':'restart','confirm':True}])
-  self.assertEqual(items,[])
+  items,commands=self.render(data=starting,actions=[{'advance_ms':60001},'route:printer_status'])
+  actions={i['action'] for i in items}
+  self.assertTrue({'route:home','route:printer_status','route:settings'} <= actions)
+  self.assertFalse(any(a.startswith('restart:') for a in actions))
+  self.assertEqual(commands,[])
 
  def test_restart_failure_restores_controls_immediately(self):
   failed=copy.deepcopy(self.data)
@@ -548,6 +595,13 @@ class NativeUI(unittest.TestCase):
   items,commands=self.render('mesh',data=data)
   self.assertFalse(any(i['action'] in ('calibrate:mesh','mesh_reset') for i in items))
   self.assertEqual(commands,[])
+
+ def test_first_frame_without_a_backend_snapshot_shows_home(self):
+  output=self.path/'screen.ppm';geometry=self.path/'geometry.json'
+  subprocess.run([str(BINARY),'--assets',str(ASSETS),'--geometry',str(geometry),
+                  '--snapshot',str(output)],check=True,timeout=20)
+  actions={item['action'] for item in json.loads(geometry.read_text())}
+  self.assertTrue({'route:home','route:settings','open_files'} <= actions)
 
  def test_socket_loss_has_its_own_screen_without_restart_actions(self):
   items,commands=self.render('move',[{'transport_lost':True},'restart:klipper','confirmed'])
@@ -856,7 +910,8 @@ class NativeUI(unittest.TestCase):
  def test_initial_printer_fault_is_visible_and_resolves_after_restart(self):
   fault=copy.deepcopy(self.data);fault['error']='Test shutdown';fault['status']['webhooks']['state']='shutdown'
   items,_=self.render(data=fault)
-  self.assertEqual({item['action'] for item in items},{'restart:klipper','restart:firmware'})
+  self.assertIn('route:printer_status',{item['action'] for item in items})
+  self.assertNotIn('restart:firmware',{item['action'] for item in items})
   items,_=self.render(actions=[{'snapshot':fault},{'snapshot':self.data}])
   self.assertFalse(any(item['action']=='error_ack' for item in items))
   self.assertTrue(any(item['action']=='open_files' for item in items))

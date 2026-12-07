@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Rasterize compact tint masks and generate their shared C layout constants."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,9 @@ def build():
     sys.path.insert(0, str(ROOT / 'backend'))
     from storage import prepare_image
     with tempfile.TemporaryDirectory(prefix='spool-base-') as directory:
+        external = prepare_image(ROOT / 'assets/printer-without-cfs.png', directory,
+                                 'external-spool', (400, 286), lighten=True)
+        shutil.copyfile(external, out / 'printer-without-cfs-display.png')
         base = prepare_image(ROOT / 'assets/printer-with-cfs.png', directory,
                              'printer', (400, 286), lighten=True)
         x, y, width, height = layout['neutral_region']

@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "screen.h"
+#include "presentation_policy.h"
 #include "bed_screw_wizard.h"
 #include "../features/cartographer-toggle/cartographer_toggle.h"
 #include <math.h>
@@ -346,10 +347,12 @@ void view_home(void) {
                false);
     } else {
         const char *art = S("platform.printer_image");
-        if (*art)
-            home_image(art, 19, 362);
-        else
-            icon(app.content, "printer-3d", (HOME_MAIN - 44) / 2, 178, 44, colour("a4aebb"));
+        char fallback[sizeof(app.assets) + 40];
+        if (!*art) {
+            snprintf(fallback, sizeof(fallback), "%s/printer-without-cfs-display.png", app.assets);
+            art = fallback;
+        }
+        home_image(art, 19, 362);
         const char *blocked = ui_control_reason("open_files");
         const char *caption = strstr(blocked, "Calibration") ? blocked : "Print a file";
         button_with_icon(app.content, "folder-open", caption, 0, 391, HOME_MAIN, 70, "open_files",
@@ -358,6 +361,8 @@ void view_home(void) {
     int count = cJSON_GetArraySize(J("heaters"));
     if (count > 3)
         count = 3;
+    if (!count)
+        count = 3;
     int rows = count + 1;
     int height = rows ? (350 - (rows - 1) * 10) / rows : 0;
     for (int i = 0; i < count; i++) {
@@ -365,8 +370,11 @@ void view_home(void) {
         char act[100];
         snprintf(act, sizeof(act), "temperature:%s", jstr(heater, "key", ""));
         lv_obj_t *tile = button(app.content, "", HOME_SIDE_X, 19 + i * (height + 10), HOME_SIDE_W,
-                                height, act, false);
-        const char *key = jstr(heater, "key", "");
+                                height, presentation_printer_ready() && heater ? act : NULL, false);
+        if (!heater)
+            lv_obj_set_style_opa(tile, LV_OPA_COVER, 0);
+        const char *const defaults[] = {"extruder", "heater_bed", "chamber"};
+        const char *key = jstr(heater, "key", defaults[i]);
         icon(tile,
              !strcmp(key, "extruder")     ? "nozzle"
              : !strcmp(key, "heater_bed") ? "bed"
@@ -417,7 +425,11 @@ void views_refresh(void) {
                 app.shown_temperature[i] = (int)floor(measured + .5);
                 app.temperature_shown[i] = true;
             }
-            snprintf(value, sizeof(value), "%d°", app.shown_temperature[i]);
+            if (app.connected && !strcmp(S("status.webhooks.state"), "ready") &&
+                cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(heater, "current")))
+                snprintf(value, sizeof(value), "%d°", app.shown_temperature[i]);
+            else
+                snprintf(value, sizeof(value), "—");
             label_update(app.current[i], value);
         }
         if (app.target[i]) {
@@ -425,7 +437,8 @@ void views_refresh(void) {
             label_update(app.target[i], value);
         }
         if (app.temperature_arrow[i]) {
-            bool approaching = target > 0 && fabs(jnum(heater, "current", 0) - target) > 1.0;
+            bool approaching = app.connected && !strcmp(S("status.webhooks.state"), "ready") &&
+                               target > 0 && fabs(jnum(heater, "current", 0) - target) > 1.0;
             bool thermals = !strcmp(app.route, "heat");
             const lv_font_t *font = thermals ? &font_ui_30 : &font_ui_24;
             lv_point_t current_size, target_size;
@@ -2507,6 +2520,15 @@ void views_render(void) {
         title = "Print objects";
     else if (!strcmp(p, "language"))
         title = "Language";
+    if (presentation_blocks_page(p)) {
+        const PresentationPolicy *policy = presentation_policy();
+        ui_header(title);
+        if (!strcmp(p, "move") || !strcmp(p, "heat") || !strcmp(p, "fans") ||
+            !strcmp(p, "filament") || !strcmp(p, "tune") || !strcmp(p, "calibration"))
+            ui_tabs(false, p);
+        center_message(policy->title, policy->detail, NULL, NULL);
+        return;
+    }
     char edit_title[80];
     if (!strcmp(p, "edit")) {
         snprintf(edit_title, sizeof(edit_title), !strcmp(app.selected_slot, "E") ? "%s" : "Slot %s",
@@ -3341,8 +3363,12 @@ void views_action(const char *a) {
 /* Long fault text remains available in place, without a duplicate Details page. */
 
 void views_overlay(void) {
-    if (ui_connection_mode() != CONNECTION_READY)
+    if (presentation_policy()->surface != NORMAL)
         return;
+    if (app.overlay && !app.printer_fault_open) {
+        software_overlay();
+        return;
+    }
     const char *error = S("error");
     if (!*error && app.connected && !strcmp(S("status.webhooks.state"), "ready")) {
         app.last_fault[0] = 0;
