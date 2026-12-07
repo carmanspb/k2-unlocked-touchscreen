@@ -12,19 +12,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required to exercise workflow JavaScript")
 class StatusReportingTests(unittest.TestCase):
-    def report(self, build="success", publish="success", *, changed="false", moved=False, stale_pr_base=False, main_moved=False):
+    def report(self, build="success", publish="success", *, changed="false", moved=False, stale_pr_base=False, main_moved=False, base_ref="main", retargeted=False):
         workflow = (ROOT / ".github/workflows/arm-package.yml").read_text()
         report_job = workflow.split("\n  report:\n", 1)[1]
         script = textwrap.dedent(report_job.split("          script: |\n", 1)[1])
         head, base = "a" * 40, "b" * 40
         payload = {
             "script": script,
-            "env": {"PR_NUMBER": "16", "EXPECTED_HEAD": head, "EXPECTED_BASE": base,
+            "env": {"PR_NUMBER": "16", "EXPECTED_HEAD": head, "EXPECTED_BASE": base, "EXPECTED_BASE_REF": base_ref,
                     "BUILD_RESULT": build, "PUBLISH_RESULT": publish,
                     "CHANGED": changed, "SAME_REPO": "true"},
             "pr": {"state": "open", "head": {"sha": "c" * 40 if moved else head},
-                   "base": {"sha": "c" * 40 if stale_pr_base else base}},
-            "main": "c" * 40 if main_moved else base,
+                   "base": {"ref": "other" if retargeted else base_ref, "sha": "c" * 40 if stale_pr_base else base}},
+            "main": "c" * 40 if main_moved else base, "base_ref": base_ref,
         }
         harness = r'''
 const fs = require('node:fs');
@@ -33,7 +33,7 @@ Object.assign(process.env, input.env);
 const statuses = [];
 const github = {rest: {
   pulls: {get: async () => ({data: input.pr})},
-  git: {getRef: async () => ({data: {object: {sha: input.main}}})},
+  git: {getRef: async args => { if (args.ref !== `heads/${input.base_ref}`) throw Error('wrong base ref'); return {data: {object: {sha: input.main}}}; }},
   repos: {createCommitStatus: async status => statuses.push(status)}
 }};
 const context = {repo: {owner: 'owner', repo: 'repo'}, serverUrl: 'https://github.com', runId: 123};
@@ -73,3 +73,9 @@ new AsyncFunction('github', 'context', input.script)(github, context)
 
     def test_real_main_advance_suppresses_stale_report(self):
         self.assertEqual(self.report(main_moved=True), [])
+
+    def test_develop_uses_live_develop_ref(self):
+        self.assertEqual(self.report(base_ref="develop")[0]["state"], "success")
+
+    def test_retargeted_pr_does_not_receive_stale_status(self):
+        self.assertEqual(self.report(retargeted=True), [])

@@ -12,16 +12,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required to exercise workflow JavaScript")
 class DispatchTests(unittest.TestCase):
-    def dispatch(self, event, action=None, changes=None, files=None, changed_files=None):
+    def dispatch(self, event, action=None, changes=None, files=None, changed_files=None, base="main"):
         source = (ROOT / ".github/workflows/refresh-pr-packages.yml").read_text()
         script = textwrap.dedent(source.split("          script: |\n", 1)[1])
-        payload = {"script": script, "event": event, "action": action, "changes": changes, "files": files, "changed_files": changed_files}
+        payload = {"script": script, "event": event, "action": action, "changes": changes, "files": files, "changed_files": changed_files, "base": base}
         harness = r'''
 const fs = require('node:fs');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 const calls = [];
 const files = input.files || [{filename: 'src/view.c'}];
-const pr = {changed_files: input.changed_files ?? files.length, number: 16, state: 'open', draft: false, base: {ref: 'main'}, head: {sha: 'a'.repeat(40)}};
+const pr = {changed_files: input.changed_files ?? files.length, number: 16, state: 'open', draft: false, base: {ref: input.base}, head: {sha: 'a'.repeat(40)}};
 const github = {
   paginate: async method => method === github.rest.pulls.listFiles ? files : [{number: pr.number}],
   rest: {
@@ -74,3 +74,9 @@ new AsyncFunction('github', 'context', input.script)(github, context)
 
     def test_main_push_fetches_detail_for_documentation_pr(self):
         self.assertEqual(self.dispatch("push", files=[{"filename": "README.md"}]), ["success"])
+
+    def test_develop_pr_dispatches_validation(self):
+        self.assertEqual(self.dispatch("pull_request_target", "synchronize", base="develop"), ["pending", "16"])
+
+    def test_develop_documentation_pr_reports_success(self):
+        self.assertEqual(self.dispatch("push", files=[{"filename": "README.md"}], base="develop"), ["success"])

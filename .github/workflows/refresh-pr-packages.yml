@@ -2,10 +2,10 @@ name: Request PR package validation
 
 on:
   pull_request_target:
-    branches: [main]
+    branches: [develop, main]
     types: [opened, reopened, synchronize, ready_for_review, edited]
   push:
-    branches: [main]
+    branches: [develop, main]
   workflow_dispatch:
 
 permissions:
@@ -29,11 +29,11 @@ jobs:
                 context.payload.action === 'edited' && !context.payload.changes?.base) return;
             const pulls = context.eventName === 'pull_request_target'
               ? [(await github.rest.pulls.get({ ...context.repo, pull_number: context.payload.pull_request.number })).data]
-              : await github.paginate(github.rest.pulls.list, { ...context.repo, state: 'open', base: 'main', per_page: 100 });
+              : await github.paginate(github.rest.pulls.list, { ...context.repo, state: 'open', per_page: 100 });
             for (const listed of pulls) {
               const pr = context.eventName === 'pull_request_target' ? listed :
                 (await github.rest.pulls.get({ ...context.repo, pull_number: listed.number })).data;
-              if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.draft) continue;
+              if (pr.state !== 'open' || !['develop', 'main'].includes(pr.base.ref) || pr.draft) continue;
               if (context.eventName !== 'workflow_dispatch') {
                 const files = await github.paginate(github.rest.pulls.listFiles, {
                   ...context.repo, pull_number: pr.number, per_page: 100
@@ -52,7 +52,7 @@ jobs:
               }
               await github.rest.repos.createCommitStatus({
                 ...context.repo, sha: pr.head.sha, context: 'touchscreen/package',
-                state: 'pending', description: 'Preparing current main and validating the PR package'
+                state: 'pending', description: 'Preparing target branch and validating the PR package'
               });
               await github.rest.actions.createWorkflowDispatch({
                 ...context.repo, workflow_id: 'arm-package.yml', ref: 'main',

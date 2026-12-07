@@ -47,7 +47,7 @@ def prepare(repo, head, base):
     # should be resolved. Restoring the old package also handles deleted assets.
     git(repo, "restore", "--source=HEAD", "--staged", "--worktree", "--", PACKAGE)
     timestamp = max(int(git(repo, "show", "-s", "--format=%ct", sha).stdout) for sha in (head, base))
-    commit(repo, f"Merge main before touchscreen package validation\n\nHead: {head}\nBase: {base}", timestamp)
+    commit(repo, f"Merge target branch before touchscreen package validation\n\nHead: {head}\nBase: {base}", timestamp)
     return git(repo, "rev-parse", "HEAD").stdout.strip()
 
 
