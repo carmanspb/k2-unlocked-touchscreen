@@ -66,6 +66,10 @@ def install(repo, package):
             actual.add(path.relative_to(package).as_posix())
     # Artifact download does not retain Unix permissions.
     (package / "k2-unlocked-screen").chmod(0o755)
+    for service in validator.OPENRC_SERVICES:
+        path = package / "openrc" / service
+        if path.is_file():
+            path.chmod(0o755)
     manifest = validator.validate(repo, package)
     if actual != set(manifest["files"]) | {"manifest.json"}:
         raise ValueError("Artifact contains unexpected files")

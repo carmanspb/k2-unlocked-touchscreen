@@ -106,6 +106,23 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(ci.install(self.source, self.artifact), self.head)
         self.assertEqual(ci.git(self.source, "status", "--porcelain").stdout, "")
 
+    def test_downloaded_openrc_permissions_are_restored_before_validation(self):
+        package_tests.PackageChecks.add_openrc_services(self)
+        ci.git(self.source, "add", ".")
+        ci.commit(self.source, "add OpenRC service inputs")
+        self.manifest["built_from_commit"] = ci.git(self.source, "rev-parse", "HEAD").stdout.strip()
+        self.write_manifest()
+        ci.git(self.source, "add", ".")
+        ci.commit(self.source, "record OpenRC package provenance")
+        head = ci.git(self.source, "rev-parse", "HEAD").stdout.strip()
+        shutil.rmtree(self.artifact)
+        shutil.copytree(self.package, self.artifact)
+        for service in package_tests.package_check.OPENRC_SERVICES:
+            (self.artifact / "openrc" / service).chmod(0o644)
+        self.assertEqual(ci.install(self.source, self.artifact), head)
+        for service in package_tests.package_check.OPENRC_SERVICES:
+            self.assertEqual((self.artifact / "openrc" / service).stat().st_mode & 0o777, 0o755)
+
     def test_commit_contains_only_validated_package_changes(self):
         self.update_artifact()
         result = ci.install(self.source, self.artifact)

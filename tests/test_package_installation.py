@@ -48,11 +48,6 @@ class PackageChecks(unittest.TestCase):
             destination = self.source / path
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_text("source input\n")
-        for service in package_check.OPENRC_SERVICES:
-            path = self.source / "openrc" / service
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("#!/sbin/openrc-run\n")
-            path.chmod(0o755)
         (self.source / "VERSION").write_text("1.0\n")
         files = (
             "k2-unlocked-screen",
@@ -105,19 +100,29 @@ class PackageChecks(unittest.TestCase):
             "actions": {"motion.home": {"gcode": "G28"}},
         }))
         self.manifest["files"]["integration.json"] = hashlib.sha256(profile.read_bytes()).hexdigest()
-        for service in package_check.OPENRC_SERVICES:
-            name = f"openrc/{service}"
-            destination = self.package / name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes((self.source / name).read_bytes())
-            destination.chmod(0o755)
-            self.manifest["files"][name] = hashlib.sha256(destination.read_bytes()).hexdigest()
         self.write_manifest()
 
     def write_manifest(self):
         (self.package / "manifest.json").write_text(json.dumps(self.manifest))
 
+    def add_openrc_services(self):
+        for service in package_check.OPENRC_SERVICES:
+            name = f"openrc/{service}"
+            source = self.source / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text("#!/sbin/openrc-run\n")
+            source.chmod(0o755)
+            destination = self.package / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(source.read_bytes())
+            destination.chmod(0o755)
+            self.manifest["files"][name] = hashlib.sha256(destination.read_bytes()).hexdigest()
+        self.manifest["source_inputs"] = package_check.source_inputs(self.source)
+        self.manifest["source_fingerprint"] = package_check.fingerprint(self.manifest["source_inputs"])
+        self.write_manifest()
+
     def test_openrc_services_are_source_matched_and_executable(self):
+        self.add_openrc_services()
         for service in package_check.OPENRC_SERVICES:
             with self.subTest(service=service):
                 name = f"openrc/{service}"
@@ -128,6 +133,26 @@ class PackageChecks(unittest.TestCase):
                     package_check.validate(self.source, self.package)
                 path.chmod(0o755)
         package_check.validate(self.source, self.package)
+
+    def test_openrc_manifest_cannot_substitute_an_unmatched_service(self):
+        self.add_openrc_services()
+        name = f"openrc/{package_check.OPENRC_SERVICES[0]}"
+        path = self.package / name
+        path.write_text("different definition\n")
+        self.manifest["files"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, "differs from its source"):
+            package_check.validate(self.source, self.package)
+
+    def test_openrc_source_requires_both_known_services(self):
+        self.add_openrc_services()
+        name = f"openrc/{package_check.OPENRC_SERVICES[0]}"
+        (self.source / name).unlink()
+        self.manifest["source_inputs"] = package_check.source_inputs(self.source)
+        self.manifest["source_fingerprint"] = package_check.fingerprint(self.manifest["source_inputs"])
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, "Incomplete OpenRC source"):
+            package_check.validate(self.source, self.package)
 
     def test_component_inputs_are_self_contained(self):
         (self.source/'VERSION').write_text('0.1.0-dev')

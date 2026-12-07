@@ -104,7 +104,11 @@ def validate(source, package):
         "licenses/Lucide-LICENSE",
     }
     service_paths = {f"openrc/{service}" for service in OPENRC_SERVICES}
-    required.update(service_paths)
+    source_services = {name for name in service_paths if f"touchscreen/{name}" in inputs}
+    if source_services and source_services != service_paths:
+        raise ValueError("Incomplete OpenRC source definitions")
+    if service_paths.intersection(files) != source_services:
+        raise ValueError("Package OpenRC services do not match source definitions")
     if not required <= files.keys():
         raise ValueError("Incomplete touchscreen runtime package")
     for name, expected in files.items():
@@ -119,7 +123,7 @@ def validate(source, package):
             raise ValueError("Invalid package path")
         if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             raise ValueError("Package checksum mismatch: " + name)
-    for name in service_paths:
+    for name in source_services:
         path = package / name
         if not os.access(path, os.X_OK):
             raise ValueError("OpenRC service is not executable: " + name)
