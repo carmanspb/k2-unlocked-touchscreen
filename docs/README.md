@@ -357,14 +357,18 @@ for a disconnect/ready cycle or a new printer generation. Unchanged cached ready
 status does not complete a restart. After 60 seconds, offer retry while continuing
 to reconnect; a failed request releases the wait immediately.
 
-Connection state is owned by `ui_connection_mode()` above all page layouts.
-Before the first complete ready snapshot, show the startup screen. After a usable
-connection, loss or Klipper shutdown replaces the entire page with recovery
-controls. Only confirmed restart requests may pass the UI action guard in that
-state; backend policy still validates requests. `platform_linked()` detects a lost
-local socket so stale snapshots cannot leave controls enabled. Local service loss has its own reconnecting screen without firmware controls.
-Reconnection restores the previous route. Fixture actions support `{"transport_lost": true}`
-for testing socket-loss UI behavior without touching a real service.
+The presentation coordinator in `src/presentation_policy.c` uses the named
+stages, page dependencies, and timeouts in `src/presentation_policy.def`, which
+the build embeds in the native binary. Home and the sidebar appear on the first
+frame. Printer-dependent pages interlock until Klipper, settings, and heaters
+are ready. Motor-dependent pages also interlock during motor initialization.
+Settings and Wi-Fi remain usable once the local backend connects.
+Printer faults, connection loss, and timeouts show a tappable sidebar warning
+that opens the recovery page. The backend still validates every command.
+`platform_linked()` detects a lost local socket and the presentation policy shows
+a full-screen reconnecting message without firmware controls. Reconnection makes
+the previous route available again. In fixtures, use `{"transport_lost": true}`
+to test local socket loss without touching a real service.
 
 Keep state distinctions explicit: a spool being present differs from filament
 feeding the nozzle; the nozzle marker requires the extruder sensor and active

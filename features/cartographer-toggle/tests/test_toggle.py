@@ -303,9 +303,9 @@ class NativeToggleTests(unittest.TestCase):
         lost = copy.deepcopy(self.data)
         lost["connected"] = False
         items, _ = self.ui.render("cartographer", [{"snapshot": lost}], self.data)
-        self.assertEqual(
-            {i["action"] for i in items}, {"restart:klipper", "restart:firmware"}
-        )
+        actions = {i["action"] for i in items}
+        self.assertTrue({"route:home", "route:settings", "route:printer_status"} <= actions)
+        self.assertFalse(any(action.startswith("restart:") for action in actions))
 
     def test_failed_operation_has_specific_recovery_and_timeout_is_bounded(self):
         failed = copy.deepcopy(self.data)

@@ -154,6 +154,7 @@ def main():
             ("restart-firmware", "restart", "idle", ["restart:firmware"]),
             ("save", "save", "idle", []),
             ("calibrate-printing", "calibration", "printing", []),
+            ("move-printing", "move", "printing", []),
             (
                 "delete-file",
                 "files",
@@ -162,10 +163,10 @@ def main():
             ),
             ("stop-print", "home", "printing", ["cancel_print"]),
             ("unlock-motors", "move", "heated", ["motor_toggle"]),
-            ("startup", "home", "disconnected", []),
-            ("restart-waiting", "restart", "idle", []),
+            ("startup", "home", "no-cfs", []),
+            ("restart-waiting", "home", "idle", []),
             ("connection-lost", "filament", "idle", []),
-            ("shutdown", "home", "shutdown", []),
+            ("shutdown", "printer_status", "shutdown", []),
             ("service-lost", "filament", "idle", [{"transport_lost": True}]),
             ("calibrating", "home", "calibrating", []),
             ("refreshing-files", "files", "refreshing-files", []),
@@ -271,6 +272,15 @@ def main():
                         "fault": False,
                     },
                 ]
+            if name == "startup":
+                data["connected"] = False
+                data["status"] = {}
+                data["settings"] = {}
+                data["heaters"] = []
+                data["slots"] = []
+            if name == "shutdown":
+                data["status"]["webhooks"].pop("state_message", None)
+                data["error"] = ""
             if name == "connection-lost":
                 actions = [{"snapshot": preview_scenario("disconnected")}]
             if name == "restart-waiting":

@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import tempfile
+from PIL import Image
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,6 +19,8 @@ def build():
     sys.path.insert(0, str(ROOT / 'backend'))
     from storage import prepare_image
     with tempfile.TemporaryDirectory(prefix='spool-base-') as directory:
+        external = prepare_image(ROOT / 'assets/printer-without-cfs.png', directory,
+                                 'external-spool', (400, 286), lighten=True)
         base = prepare_image(ROOT / 'assets/printer-with-cfs.png', directory,
                              'printer', (400, 286), lighten=True)
         x, y, width, height = layout['neutral_region']
@@ -25,6 +28,13 @@ def build():
         subprocess.run(['convert', base, '-region', region, '-modulate', '100,0,100',
                         '+region', 'PNG32:'+str(out/'printer-with-cfs-base.png')],
                        check=True, capture_output=True)
+        # Both pictures have the same 400×286 canvas and roof geometry.
+        # Reuse the CFS image's chassis below the roof so discovery changes
+        # only the CFS and its immediate contact area, pixel for pixel.
+        with Image.open(external) as printer, Image.open(out / 'printer-with-cfs-base.png') as combo:
+            printer = printer.convert('RGBA')
+            printer.paste(combo.crop((0, 96, 400, 286)), (0, 96))
+            printer.save(out / 'printer-without-cfs-display.png')
     entries = []
     for layer in layout['spools']:
         name = layer['name']

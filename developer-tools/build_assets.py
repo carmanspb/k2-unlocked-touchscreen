@@ -112,6 +112,7 @@ icons = {
     "chamber": (28,),
     "cfs": (24, 28),
     "printer-3d": (44,),
+    "printer-unavailable": (32,),
     "extruder": (36,),
 }
 for icon, sizes in icons.items():

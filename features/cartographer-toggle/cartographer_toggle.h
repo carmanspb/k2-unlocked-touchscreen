@@ -7,5 +7,6 @@ bool cartographer_action(const char *action);
 void cartographer_sent(const cJSON *request);
 void cartographer_tick(void);
 bool cartographer_waiting(void);
-bool cartographer_screen(void);
+bool cartographer_screen_active(void);
+void cartographer_screen(void);
 #endif
