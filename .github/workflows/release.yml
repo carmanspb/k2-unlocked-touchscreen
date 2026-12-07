@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Reviewed release tag (vX.Y.Z)
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Assemble verified touchscreen payload
+        run: |
+          mkdir release-assets
+          python3 installation/package_release.py --source . \
+            --output release-assets/k2-unlocked-touchscreen.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: component-release
+          path: release-assets
+
+  publish:
+    needs: package
+    permissions:
+      contents: write
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/publish-component-release.yml@main
+    with:
+      version: ${{ inputs.version }}
+      base-branch: main
+      architecture: armv7
