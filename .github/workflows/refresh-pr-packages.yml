@@ -32,6 +32,22 @@ jobs:
               : await github.paginate(github.rest.pulls.list, { ...context.repo, state: 'open', base: 'main', per_page: 100 });
             for (const pr of pulls) {
               if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.draft) continue;
+              if (context.eventName !== 'workflow_dispatch') {
+                const files = await github.paginate(github.rest.pulls.listFiles, {
+                  ...context.repo, pull_number: pr.number, per_page: 100
+                });
+                const documentation = path => /^(docs|\.agents)\//.test(path) || path.endsWith('.md');
+                const docsOnly = files.length > 0 && files.length === pr.changed_files &&
+                  files.every(file => documentation(file.filename) &&
+                    (!file.previous_filename || documentation(file.previous_filename)));
+                if (docsOnly) {
+                  await github.rest.repos.createCommitStatus({
+                    ...context.repo, sha: pr.head.sha, context: 'touchscreen/package',
+                    state: 'success', description: 'Documentation-only change; package inputs unchanged'
+                  });
+                  continue;
+                }
+              }
               await github.rest.repos.createCommitStatus({
                 ...context.repo, sha: pr.head.sha, context: 'touchscreen/package',
                 state: 'pending', description: 'Preparing current main and validating the PR package'

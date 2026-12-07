@@ -12,20 +12,21 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required to exercise workflow JavaScript")
 class DispatchTests(unittest.TestCase):
-    def dispatch(self, event, action=None, changes=None):
+    def dispatch(self, event, action=None, changes=None, files=None, changed_files=None):
         source = (ROOT / ".github/workflows/refresh-pr-packages.yml").read_text()
         script = textwrap.dedent(source.split("          script: |\n", 1)[1])
-        payload = {"script": script, "event": event, "action": action, "changes": changes}
+        payload = {"script": script, "event": event, "action": action, "changes": changes, "files": files, "changed_files": changed_files}
         harness = r'''
 const fs = require('node:fs');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 const calls = [];
-const pr = {number: 16, state: 'open', draft: false, base: {ref: 'main'}, head: {sha: 'a'.repeat(40)}};
+const files = input.files || [{filename: 'src/view.c'}];
+const pr = {changed_files: input.changed_files ?? files.length, number: 16, state: 'open', draft: false, base: {ref: 'main'}, head: {sha: 'a'.repeat(40)}};
 const github = {
-  paginate: async () => [pr],
+  paginate: async method => method === github.rest.pulls.listFiles ? files : [pr],
   rest: {
-    pulls: {get: async () => ({data: pr}), list: () => {}},
-    repos: {createCommitStatus: async () => calls.push('pending')},
+    pulls: {get: async () => ({data: pr}), list: () => {}, listFiles: () => {}},
+    repos: {createCommitStatus: async data => calls.push(data.state)},
     actions: {createWorkflowDispatch: async data => calls.push(data.inputs.pr_number)}
   }
 };
@@ -53,3 +54,17 @@ new AsyncFunction('github', 'context', input.script)(github, context)
 
     def test_every_main_push_dispatches_validation(self):
         self.assertEqual(self.dispatch("push"), ["pending", "16"])
+
+    def test_documentation_only_reports_required_success_without_build(self):
+        files = [{"filename": "README.md"}, {"filename": "docs/guide.txt"}]
+        self.assertEqual(self.dispatch("pull_request_target", "synchronize", files=files), ["success"])
+
+    def test_source_rename_to_docs_still_builds(self):
+        files = [{"filename": "docs/view.c", "previous_filename": "src/view.c"}]
+        self.assertEqual(self.dispatch("pull_request_target", "synchronize", files=files), ["pending", "16"])
+
+    def test_manual_dispatch_forces_documentation_build(self):
+        self.assertEqual(self.dispatch("workflow_dispatch", files=[{"filename": "README.md"}]), ["pending", "16"])
+
+    def test_incomplete_file_list_still_builds(self):
+        self.assertEqual(self.dispatch("push", files=[{"filename": "README.md"}], changed_files=2), ["pending", "16"])
