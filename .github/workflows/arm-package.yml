@@ -97,7 +97,7 @@ jobs:
           path: |
             component/out
             component/assets/generated
-          key: pr-${{ needs.metadata.outputs.number }}-ubuntu24-x64-v1-${{ hashFiles('component/src/**', 'component/backend/**', 'component/build/**', 'component/assets/**', 'component/features/**', 'component/runtime/**', 'component/installation/**', 'component/developer-tools/**', 'component/tests/**') }}
+          key: pr-${{ needs.metadata.outputs.number }}-ubuntu24-x64-v1-${{ hashFiles('component/src/**', 'component/backend/**', 'component/build/**', 'component/assets/**', 'component/features/**', 'component/runtime/**', 'component/openrc/**', 'component/installation/**', 'component/developer-tools/**', 'component/tests/**') }}
       - name: Use runner tools and install missing host dependencies
         run: python3 automation/developer-tools/ci_dependencies.py host
       - name: Generate assets on a native cache miss
@@ -110,6 +110,8 @@ jobs:
       - name: Check formatting and build the host simulator
         working-directory: component
         run: |
+          sh -n openrc/k2-touchscreen
+          sh -n openrc/k2-touchscreen-backend
           sh developer-tools/format.sh --check
           cmake -S build -B out/host -DCMAKE_BUILD_TYPE=Release -DSCREEN_X11=OFF -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
           cmake --build out/host --parallel 4

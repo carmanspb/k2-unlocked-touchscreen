@@ -50,11 +50,33 @@ class PngPackageTests(unittest.TestCase):
             root=Path(directory);package=root/'package';package.mkdir()
             (package/'start.sh').write_text('startup')
             (package/'VERSION').write_text('test')
+            for relative in ('launch.py', 'backend/service.py', 'k2-unlocked-screen', 'assets/icon.png'):
+                path = package / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(relative)
+            for service in packager.OPENRC_SERVICES:
+                path = package / 'openrc' / service
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('#!/sbin/openrc-run\n')
             first=root/'first.tar.gz';second=root/'second.tar.gz'
             packager.rootfs_archive(package,first);packager.rootfs_archive(package,second)
             self.assertEqual(first.read_bytes(),second.read_bytes())
             with tarfile.open(first) as archive:
-                self.assertEqual(set(archive.getnames()),{'usr/share/k2-unlocked-touchscreen/start.sh','usr/share/k2-unlocked-touchscreen/VERSION'})
+                self.assertEqual(set(archive.getnames()), {
+                    'usr/lib/k2-unlocked/touchscreen/start.sh',
+                    'usr/lib/k2-unlocked/touchscreen/VERSION',
+                    'usr/lib/k2-unlocked/touchscreen/launch.py',
+                    'usr/lib/k2-unlocked/touchscreen/backend/service.py',
+                    'usr/lib/k2-unlocked/touchscreen/k2-unlocked-screen',
+                    'usr/lib/k2-unlocked/touchscreen/assets/icon.png',
+                    'etc/init.d/k2-touchscreen',
+                    'etc/init.d/k2-touchscreen-backend',
+                })
+                for service in packager.OPENRC_SERVICES:
+                    member = archive.getmember(f'etc/init.d/{service}')
+                    self.assertEqual(member.mode, 0o755)
+                    self.assertEqual(archive.extractfile(member).read(), b'#!/sbin/openrc-run\n')
+                self.assertEqual(archive.getmember('usr/lib/k2-unlocked/touchscreen/k2-unlocked-screen').mode, 0o755)
                 self.assertTrue(all(item.uid==0 and item.gid==0 and item.mtime==0 for item in archive))
 
     def test_only_time_metadata_changes_and_encoded_pixels_are_preserved(self):
