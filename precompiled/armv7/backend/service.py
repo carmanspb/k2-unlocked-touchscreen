@@ -130,7 +130,7 @@ LIVE_FIELDS = {
     "stepper_enable": ("steppers",),
 }
 TUNING_FIELDS = ("speed_factor", "extrude_factor", "homing_origin")
-NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks"))
+NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine"))
 
 
 PRESENTATION_OBJECTS = {
@@ -377,6 +377,7 @@ class Service:
         self.operation_id = 0
         self.history_id = 0
         self.wifi = platform.Wifi(on_change=self.notify_state)
+        self.network = platform.Network()
         self.platform = {}
         self.presentation_cache = {}
         self.network_at = None
@@ -2453,12 +2454,16 @@ class Service:
         if not self.network_lock.acquire(blocking=False):
             return
         try:
-            identity = storage.system_identity()
+            network = self.network.status()
             wifi = self.wifi.status()
+            serial = storage.system_serial()
             with self.lock:
-                changed = any(not same_value(self.platform.get(key), value) for key, value in identity.items())
+                changed = any(not same_value(self.platform.get(key), value) for key, value in network.items())
                 changed |= not same_value(self.platform.get("wifi"), wifi)
-                self.platform.update(identity)
+                if serial:
+                    changed |= self.platform.get("serial") != serial
+                    self.platform["serial"] = serial
+                self.platform.update(network)
                 self.platform["wifi"] = wifi
                 self.network_at = time.monotonic()
                 if changed:
