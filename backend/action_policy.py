@@ -37,10 +37,11 @@ def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report
     return ActionSpec(label, frozenset(resources), idle, ready, interrupt, report)
 
 
-HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss")
+HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss", "hardware_apply")
 
 
 ACTIONS = {
+    "hardware_apply": rule("Applying hardware settings", {"*"}, idle=True),
     "screw_wizard": rule("Bed screw adjustment", {"*"}, idle=True),
     "micro_swiss": rule("Changing Micro Swiss FlowTech", {"*"}, idle=True),
     "dxc2": rule("Changing DXC2 extruder", {"*"}, idle=True),

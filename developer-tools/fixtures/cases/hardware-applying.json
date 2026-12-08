@@ -1,0 +1,7 @@
+{
+  "description": "Hardware settings progress screen during a Klipper restart.",
+  "scenario": "idle",
+  "page": "hardware",
+  "printer_image": "assets/demo-printer-combo.png",
+  "hardware_progress": true
+}

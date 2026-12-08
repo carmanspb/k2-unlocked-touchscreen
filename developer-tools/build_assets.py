@@ -61,6 +61,7 @@ for family, sizes, source in (
 icons = {
     "bed-mesh": (36,),
     "circle-arrow-up": (28,),
+    "pending": (24,),
     "motor-on": (36,),
     "motor-off": (36,),
     "droplets": (24,),

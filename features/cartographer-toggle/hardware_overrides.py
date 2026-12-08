@@ -36,8 +36,32 @@ def stop_uncertain_tuning(mr):
         time.sleep(2)
 
 
+def require_unloaded(mr):
+    status = mr.query()
+    if status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected") is not False:
+        raise ValueError("Unload filament in the Filament screen before hotend calibration")
+    return status
+
+
+def prepare_hotend_tune(mr, settings):
+    check_hotend_tune(mr, settings)
+    status = require_unloaded(mr)
+    if float(status.get("extruder", {}).get("temperature", 999)) >= 150:
+        raise ValueError("Let the nozzle cool below 150 °C before homing")
+    mr.run_gcode("G28 X Y Z")
+    mr.run_gcode("G90")
+    mr.run_gcode("G1 Z100 F300")
+    status = mr.query()
+    if not set("xyz") <= set(status.get("toolhead", {}).get("homed_axes", "")):
+        raise RuntimeError("Homing did not complete")
+    if float(status.get("toolhead", {}).get("position", [0, 0, 0])[2]) < 100:
+        raise RuntimeError("The bed did not lower to Z 100")
+    require_unloaded(mr)
+
+
 def tune_hotend(mr, settings):
     check_hotend_tune(mr, settings)
+    require_unloaded(mr)
     try:
         mr.run_gcode(f"PID_CALIBRATE HEATER=extruder TARGET={HOTEND_PID_TARGET}")
     except OSError as error:
@@ -49,7 +73,7 @@ def tune_hotend(mr, settings):
         raise RuntimeError("Review the pending calibration before saving it.")
     mr.run_gcode("SAVE_CONFIG")
 
-    deadline = time.monotonic() + 25
+    deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         try:
             status = mr.query()
