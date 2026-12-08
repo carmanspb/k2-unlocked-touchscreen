@@ -1692,6 +1692,14 @@ static void refill_sequence(void) {
              "have the same material and colour.",
              20, 60, 620, &font_ui_20, true);
 }
+static void connected_badge(int y) {
+    lv_obj_t *badge = box(app.content, 604, y, 18, 18, false);
+    lv_obj_set_style_bg_color(badge, app.accent, 0);
+    lv_obj_set_style_border_width(badge, 0, 0);
+    lv_obj_set_style_radius(badge, 9, 0);
+    lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+    icon(badge, "check", 1, 1, 16, lv_color_white());
+}
 static void network_view(void) {
     ui_tabs(true, "network");
     const char *lan = S("platform.interfaces.ethernet.address");
@@ -1700,18 +1708,15 @@ static void network_view(void) {
                            : *lan                                    ? lan
                                                                      : "Waiting for IP address";
     row(app.content, 100, "Ethernet", "›", ethernet, "route:ethernet");
-    if (B("platform.interfaces.ethernet.link"))
-        icon(app.content, "network", 588, 134, 28, app.accent);
+    if (B("platform.interfaces.ethernet.link")) {
+        icon(app.content, "network", 585, 134, 28, colour("f4f7fb"));
+        connected_badge(148);
+    }
     const char *wifi = S("wifi.ssid");
     row(app.content, 212, "Wi-Fi", "›", *wifi ? wifi : "Not connected", "route:wifi");
     if (!strcmp(S("wifi.wpa_state"), "COMPLETED")) {
         icon(app.content, "wifi", 585, 246, 28, colour("f4f7fb"));
-        lv_obj_t *badge = box(app.content, 604, 260, 18, 18, false);
-        lv_obj_set_style_bg_color(badge, app.accent, 0);
-        lv_obj_set_style_border_width(badge, 0, 0);
-        lv_obj_set_style_radius(badge, 9, 0);
-        lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
-        icon(badge, "check", 1, 1, 16, lv_color_white());
+        connected_badge(260);
     }
 }
 static void ethernet_view(void) {
