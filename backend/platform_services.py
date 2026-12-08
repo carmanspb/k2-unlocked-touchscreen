@@ -18,6 +18,16 @@ LOGS_LINK = "/mnt/UDISK/printer_data_mainline/logs"
 BRIGHTNESS_SH = "/usr/bin/brightness.sh"
 ZONEINFO = "/usr/share/zoneinfo"
 
+WIFI_CONNECTION_ERRORS = {
+    "invalid SSID or WPA passphrase length": "Check the network name and password, then try again.",
+    "WPA passphrase must use printable ASCII": "The password contains an unsupported character.",
+    "the selected Wi-Fi network did not associate": "Could not connect to this network. Try again.",
+    "could not restore the previous Wi-Fi state": "Wi-Fi settings could not be restored. Restart the printer before trying again.",
+    "another platform change is in progress": "Another change is in progress. Try again in a few seconds.",
+    "request parameters are missing or invalid": "Could not start the connection. Try again.",
+    "the local operation failed": "Connection failed. Try again.",
+}
+
 
 class Wifi:
     """Adapt the local K2 System Wi-Fi API to the touchscreen state."""
@@ -89,9 +99,11 @@ class Wifi:
                         else "Joined %s; no IP address yet" % ssid
                     )
                 else:
-                    self.message = "Could not join %s" % ssid
+                    self.message = "Could not connect to this network. Try again."
             except (OSError, ValueError, RuntimeError) as error:
-                self.message = "Could not join %s: %s" % (ssid, error)
+                self.message = WIFI_CONNECTION_ERRORS.get(
+                    str(error), "Connection failed. Try again."
+                )
             finally:
                 self.busy = False
                 if on_done:

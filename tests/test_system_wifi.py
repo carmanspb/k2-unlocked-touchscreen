@@ -61,7 +61,27 @@ class SystemWifiTests(unittest.TestCase):
         )
         done.assert_called_once_with(False)
         self.assertFalse(wifi.busy)
-        self.assertIn("Could not associate", wifi.message)
+        self.assertEqual(wifi.message, "Connection failed. Try again.")
+
+    def test_join_translates_system_errors_for_the_screen(self):
+        cases = {
+            "invalid SSID or WPA passphrase length": "Check the network name and password, then try again.",
+            "WPA passphrase must use printable ASCII": "The password contains an unsupported character.",
+            "the selected Wi-Fi network did not associate": "Could not connect to this network. Try again.",
+            "could not restore the previous Wi-Fi state": "Wi-Fi settings could not be restored. Restart the printer before trying again.",
+            "another platform change is in progress": "Another change is in progress. Try again in a few seconds.",
+            "request parameters are missing or invalid": "Could not start the connection. Try again.",
+            "the local operation failed": "Connection failed. Try again.",
+        }
+        with mock.patch("platform_services.threading.Thread") as thread:
+            thread.side_effect = lambda target, daemon: mock.Mock(start=target)
+            for service_error, expected in cases.items():
+                with self.subTest(service_error=service_error):
+                    api = mock.Mock()
+                    api.call.side_effect = RuntimeError(service_error)
+                    wifi = Wifi(api=api)
+                    wifi.connect("Demo", "testpass")
+                    self.assertEqual(wifi.message, expected)
 
     def test_join_reports_the_address_confirmed_by_dhcp(self):
         api = mock.Mock()

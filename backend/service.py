@@ -1590,7 +1590,7 @@ class Service:
                 or len(ssid.encode()) > 32
                 or (password and not 8 <= len(password) <= 63)
             ):
-                raise ValueError("Invalid network name or password")
+                raise ValueError("Check the network name and password, then try again.")
             done = threading.Event()
             outcome = []
 
@@ -1600,7 +1600,7 @@ class Service:
 
             self.wifi.connect(ssid, password, joined)
             if not done.wait(45) or not outcome or not outcome[0]:
-                raise RuntimeError(self.wifi.message or "Wi-Fi connection timed out")
+                raise RuntimeError(self.wifi.message or "Connection failed. Try again.")
             self.platform["wifi"] = self.wifi.status()
             has_address = bool(self.platform["wifi"].get("ip_address"))
             self.event(
