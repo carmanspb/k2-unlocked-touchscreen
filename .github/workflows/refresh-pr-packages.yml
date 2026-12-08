@@ -33,6 +33,8 @@ jobs:
               const pr = context.eventName === 'pull_request_target' ? listed :
                 (await github.rest.pulls.get({ ...context.repo, pull_number: listed.number })).data;
               if (pr.state !== 'open' || pr.draft) continue;
+              const packageContext = ['main', 'develop'].includes(pr.base.ref)
+                ? `touchscreen/package/${pr.base.ref}` : `touchscreen/package/pr-${pr.number}`;
               if (context.eventName !== 'workflow_dispatch') {
                 const files = await github.paginate(github.rest.pulls.listFiles, {
                   ...context.repo, pull_number: pr.number, per_page: 100
@@ -43,14 +45,14 @@ jobs:
                     (!file.previous_filename || documentation(file.previous_filename)));
                 if (docsOnly) {
                   await github.rest.repos.createCommitStatus({
-                    ...context.repo, sha: pr.head.sha, context: 'touchscreen/package',
+                    ...context.repo, sha: pr.head.sha, context: packageContext,
                     state: 'success', description: 'Documentation-only change; package inputs unchanged'
                   });
                   continue;
                 }
               }
               await github.rest.repos.createCommitStatus({
-                ...context.repo, sha: pr.head.sha, context: 'touchscreen/package',
+                ...context.repo, sha: pr.head.sha, context: packageContext,
                 state: 'pending', description: 'Preparing target branch and validating the PR package'
               });
               await github.rest.actions.createWorkflowDispatch({
