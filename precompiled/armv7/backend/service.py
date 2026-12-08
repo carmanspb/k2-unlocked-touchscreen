@@ -1618,10 +1618,9 @@ class Service:
             else:
                 self.system.eject_usb(disk["id"])
             updated = self.system.usb_drive()
-            if updated and updated["id"] == disk["id"]:
+            if action == "usb_eject" and updated and updated["id"] == disk["id"]:
                 updated["mounted"] = False
-                if action == "usb_eject":
-                    updated["ejected"] = True
+                updated["ejected"] = True
             with self.lock:
                 self.platform["usb"] = updated
                 self.changed()

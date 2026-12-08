@@ -7,30 +7,11 @@ import threading
 from system_api import SystemAPI, SystemAPIError
 
 
-MESSAGES = {
-    "busy": "Another system change is in progress. Try again in a few seconds.",
-    "drive_changed": "The USB drive changed. Select it again.",
-    "ambiguous_drive": "More than one USB drive is connected. Leave one drive connected and try again.",
-    "drive_in_use": "The USB drive is in use. Stop using its files before ejecting or formatting it.",
-    "drive_unmounted": "Mount the USB drive before exporting files.",
-    "unsupported_drive": "This USB drive cannot be formatted as FAT32. Use a drive from 256 MB to 2 TB.",
-    "confirmation_required": "Confirm the USB format before continuing.",
-    "file_unavailable": "The selected file is no longer available in Moonraker.",
-    "file_too_large": "The file is too large to export (512 MiB limit).",
-    "operation_failed": "The system could not complete this change. Try again.",
-    "not_connected": "Could not connect to this network. Try again.",
-    "rollback_failed": "Wi-Fi settings could not be restored. Restart the printer before trying again.",
-    "not_installed": "This hardware option is not installed on the printer.",
-    "printer_busy": "Wait until the printer is ready and idle.",
-    "rolled_back": "The hardware change failed and the previous configuration was restored.",
-}
-
-
 class K2SystemAdapter:
     def __init__(self, api=None):
         self.api = api or SystemAPI()
 
-    def _call(self, method, params=None, *, invalid=None, timeout=None):
+    def _call(self, method, params=None, *, timeout=None):
         try:
             if timeout is not None:
                 if params is None:
@@ -40,12 +21,8 @@ class K2SystemAdapter:
                 return self.api.call(method)
             return self.api.call(method, params)
         except SystemAPIError as error:
-            if error.code == "rollback_failed" and method == "hardware.set":
-                message = "The hardware change failed and the previous configuration could not be verified. Restart the printer before trying again."
-            else:
-                message = invalid if error.code == "invalid_params" else MESSAGES.get(error.code)
-            raise RuntimeError(message or "The system could not complete this change. Try again.") from error
-        except (OSError, ValueError, TimeoutError) as error:
+            raise RuntimeError(str(error)) from error
+        except (OSError, ValueError, RuntimeError) as error:
             raise RuntimeError("K2 System is unavailable. Try again in a moment.") from error
 
     def wifi_status(self):
@@ -56,7 +33,6 @@ class K2SystemAdapter:
 
     def wifi_connect(self, ssid, password):
         return self._call("wifi.connect", {"ssid": ssid, "password": password},
-                          invalid="Check the network name and password, then try again.",
                           timeout=43)
 
     def ethernet_status(self):
@@ -78,7 +54,7 @@ class K2SystemAdapter:
         return self._call("timezone.get")["zone"]
 
     def set_timezone(self, zone):
-        return self._call("timezone.set", {"zone": zone}, invalid="This time zone is unavailable.")["zone"]
+        return self._call("timezone.set", {"zone": zone})["zone"]
 
     def usb_drive(self):
         drive = self._call("usb.get")["drive"]
@@ -96,11 +72,11 @@ class K2SystemAdapter:
 
     def export_usb(self, drive_id, kind, name):
         self._call("usb.export", {"id": drive_id, "kind": kind, "name": name},
-                   invalid="This file cannot be exported to USB.", timeout=50)
+                   timeout=50)
 
     def set_backlight(self, *, percent=None, on=None):
         params = {"percent": percent} if percent is not None else {"on": on}
-        self._call("backlight.set", params, invalid="This brightness setting is unavailable.")
+        self._call("backlight.set", params)
 
 
 class Wifi:
@@ -147,7 +123,7 @@ class Wifi:
                 self.message = "%d networks found" % len(self.networks)
             except (OSError, ValueError, RuntimeError, KeyError) as error:
                 self.networks = []
-                self.message = "Scan failed: %s" % error
+                self.message = str(error)
             finally:
                 self.busy = False
                 self.on_change()
