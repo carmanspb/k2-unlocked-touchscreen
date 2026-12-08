@@ -19,6 +19,31 @@ BRIGHTNESS_SH = "/usr/bin/brightness.sh"
 ZONEINFO = "/usr/share/zoneinfo"
 
 
+def ethernet_status(api=None):
+    """Return the K2 System Ethernet link and first assigned IPv4 address."""
+    try:
+        state = (api or SystemAPI()).call("ethernet.status", timeout=2)
+        link = state.get("link")
+        addresses = state.get("addresses")
+        if type(link) is not bool or not isinstance(addresses, list):
+            return {}
+        address = ""
+        if link:
+            for value in addresses:
+                if not isinstance(value, str):
+                    continue
+                try:
+                    item = ip_interface(value)
+                except ValueError:
+                    continue
+                if item.version == 4:
+                    address = str(item.ip)
+                    break
+        return {"link": link, "address": address}
+    except (OSError, ValueError, RuntimeError):
+        return {}
+
+
 class Wifi:
     """Adapt the local K2 System Wi-Fi API to the touchscreen state."""
 
