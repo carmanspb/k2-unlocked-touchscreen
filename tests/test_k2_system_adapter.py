@@ -86,6 +86,16 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.assertEqual(self.s.platform["usb"], disk)
         self.assertEqual(self.s.platform["free"], 123)
 
+    def test_timezone_query_failure_keeps_static_refresh_running(self):
+        self.s.static_platform["timezone"] = "America/Detroit"
+        self.s.static_platform_at = float("-inf")
+        self.s.system.timezone = mock.Mock(side_effect=RuntimeError("K2 System unavailable"))
+        with mock.patch("storage.free_space", return_value=321):
+            self.s.refresh_platform()
+        self.assertEqual(self.s.platform["timezone"], "America/Detroit")
+        self.assertEqual(self.s.platform["free"], 321)
+        self.assertNotEqual(self.s.static_platform_at, float("-inf"))
+
     def test_export_uses_service_and_printer_log_names(self):
         self.s.system.usb_drive = mock.Mock(return_value={"id": "selected", "mounted": True})
         self.s.system.export_usb = mock.Mock()

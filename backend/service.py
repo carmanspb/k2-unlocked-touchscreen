@@ -2540,7 +2540,10 @@ class Service:
                 self.notify_state()
 
     def refresh_static_platform(self):
-        self.static_platform["timezone"] = self.system.timezone()
+        try:
+            self.static_platform["timezone"] = self.system.timezone()
+        except RuntimeError:
+            pass
         version = Path(__file__).resolve().parents[1] / "VERSION"
         if version.exists():
             self.static_platform["screen_version"] = version.read_text().strip()
