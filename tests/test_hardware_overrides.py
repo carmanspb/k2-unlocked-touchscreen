@@ -58,8 +58,11 @@ class HardwareOverridesTests(unittest.TestCase):
         service = Service(profile, self.mr)
         service.status, service.settings, service.connected = status(), settings(), True
         service.fresh = mock.Mock(return_value=(status(), settings()))
-        service.system.hardware = mock.Mock(return_value={"enabled": False})
-        service.system.set_hardware = mock.Mock()
+        applied = {"enabled": False}
+        service.system.hardware = mock.Mock(side_effect=lambda _: dict(applied))
+        service.system.set_hardware = mock.Mock(
+            side_effect=lambda _, enabled: applied.update(enabled=enabled)
+        )
         with (mock.patch.object(hardware_overrides, "check_hotend_tune"),
               mock.patch.object(hardware_overrides, "tune_hotend",
                                 side_effect=RuntimeError("PID failed")),
@@ -67,6 +70,7 @@ class HardwareOverridesTests(unittest.TestCase):
             service.set_hardware("micro_swiss", {"enabled": True, "confirm": True})
         self.assertFalse(service.micro_swiss_state["tuning"])
         self.assertFalse(service.micro_swiss_state["busy"])
+        self.assertTrue(service.micro_swiss_state["enabled"])
 
     def test_hardware_request_retries_discovery_after_startup_failure(self):
         profile = self.root / "screen.cfg"

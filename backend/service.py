@@ -521,9 +521,17 @@ class Service:
                 setattr(self, state_name, dict(state, busy=False))
                 self.changed()
         except Exception as error:
+            try:
+                applied = self.system.hardware(hardware_id)
+            except RuntimeError:
+                applied = None
             with self.lock:
-                setattr(self, state_name, dict(getattr(self, state_name), busy=False,
-                                               tuning=False, error=str(error)))
+                state = dict(getattr(self, state_name))
+                if applied is not None:
+                    state.update(applied)
+                    state["available"] = True
+                setattr(self, state_name, dict(state, busy=False, tuning=False,
+                                               error=str(error)))
                 self.changed()
             raise
 
