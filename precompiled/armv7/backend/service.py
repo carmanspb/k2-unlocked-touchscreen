@@ -1584,13 +1584,7 @@ class Service:
             self.wifi.scan()
         elif action == "wifi_join":
             password = r.get("password", "")
-            ssid = str(r["ssid"])
-            if (
-                not ssid
-                or len(ssid.encode()) > 32
-                or (password and not 8 <= len(password) <= 63)
-            ):
-                raise ValueError("Invalid network name or password")
+            ssid = r.get("ssid", "")
             done = threading.Event()
             outcome = []
 
