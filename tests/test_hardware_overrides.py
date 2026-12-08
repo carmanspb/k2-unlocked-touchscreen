@@ -52,6 +52,33 @@ class HardwareOverridesTests(unittest.TestCase):
                 if action == "micro_swiss":
                     tune.assert_called_once_with(self.mr, settings())
 
+    def test_failed_pid_tune_clears_waiting_state(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        service.status, service.settings, service.connected = status(), settings(), True
+        service.fresh = mock.Mock(return_value=(status(), settings()))
+        service.system.hardware = mock.Mock(return_value={"enabled": False})
+        service.system.set_hardware = mock.Mock()
+        with (mock.patch.object(hardware_overrides, "check_hotend_tune"),
+              mock.patch.object(hardware_overrides, "tune_hotend",
+                                side_effect=RuntimeError("PID failed")),
+              self.assertRaisesRegex(RuntimeError, "PID tuning could not be completed")):
+            service.set_hardware("micro_swiss", {"enabled": True, "confirm": True})
+        self.assertFalse(service.micro_swiss_state["tuning"])
+        self.assertFalse(service.micro_swiss_state["busy"])
+
+    def test_hardware_request_retries_discovery_after_startup_failure(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        service.status, service.settings, service.connected = status(), settings(), True
+        service.system.hardware = mock.Mock(return_value={"enabled": False})
+        service.run_operation = mock.Mock()
+        service.submit({"action": "dxc2", "enabled": True, "confirm": True})
+        self.assertTrue(service.dxc2_state["available"])
+        service.system.hardware.assert_called_with("dxc2")
+
     def test_emergency_stop_bypasses_the_active_tuning_operation(self):
         profile = self.root / "screen.cfg"
         profile.write_text("[integration]\nprofile: unlocked\n")

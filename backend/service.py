@@ -522,7 +522,8 @@ class Service:
                 self.changed()
         except Exception as error:
             with self.lock:
-                setattr(self, state_name, dict(getattr(self, state_name), busy=False, error=str(error)))
+                setattr(self, state_name, dict(getattr(self, state_name), busy=False,
+                                               tuning=False, error=str(error)))
                 self.changed()
             raise
 
@@ -716,6 +717,11 @@ class Service:
                 raise ValueError("Bed screw adjustment was excluded from this build")
             self.refresh_cartographer()
         spec = action_policy.describe(request)
+        if action in action_policy.HARDWARE_ACTIONS:
+            with self.lock:
+                unavailable = not getattr(self, action + "_state").get("available")
+            if unavailable:
+                self.refresh_hardware(action)
         with self.lock:
             blocked = action_policy.reason(
                 request, self.status, self.connected, self.operations.values()
