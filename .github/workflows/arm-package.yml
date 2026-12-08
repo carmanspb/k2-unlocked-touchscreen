@@ -231,11 +231,18 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:
           PR_NUMBER: ${{ needs.metadata.outputs.number }}
+          PR_BRANCH: ${{ needs.metadata.outputs.branch }}
         with:
           script: |
             await github.rest.actions.createWorkflowDispatch({
               ...context.repo, workflow_id: 'arm-package.yml', ref: 'main',
               inputs: { pr_number: process.env.PR_NUMBER }
+            });
+            // GITHUB_TOKEN pushes do not trigger ordinary push workflows.
+            // Refresh child PRs whose target is this newly updated branch.
+            await github.rest.actions.createWorkflowDispatch({
+              ...context.repo, workflow_id: 'refresh-pr-packages.yml', ref: 'main',
+              inputs: {target_branch: process.env.PR_BRANCH}
             });
 
   report:

@@ -12,10 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required to exercise workflow JavaScript")
 class DispatchTests(unittest.TestCase):
-    def dispatch(self, event, action=None, changes=None, files=None, changed_files=None, base="main", contexts=False):
+    def dispatch(self, event, action=None, changes=None, files=None, changed_files=None, base="main", contexts=False, pushed=None, deleted=False, target_branch=None, run_repository="owner/repo", run_event="push", conclusion="success"):
         source = (ROOT / ".github/workflows/refresh-pr-packages.yml").read_text()
         script = textwrap.dedent(source.split("          script: |\n", 1)[1])
-        payload = {"script": script, "event": event, "action": action, "changes": changes, "files": files, "changed_files": changed_files, "base": base, "contexts": contexts}
+        payload = {"script": script, "event": event, "action": action, "changes": changes, "files": files, "changed_files": changed_files, "base": base, "contexts": contexts, "pushed": pushed or base, "deleted": deleted, "target_branch": target_branch, "run_repository": run_repository, "run_event": run_event, "conclusion": conclusion}
         harness = r'''
 const fs = require('node:fs');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -31,7 +31,10 @@ const github = {
   }
 };
 const context = {eventName: input.event, repo: {owner: 'owner', repo: 'repo'},
-  payload: {action: input.action, changes: input.changes, pull_request: {number: 16}}};
+  payload: {action: input.action, changes: input.changes, pull_request: {number: 16},
+            ref: 'refs/heads/' + input.pushed, deleted: input.deleted, inputs: {target_branch: input.target_branch},
+            workflow_run: {event: input.run_event, conclusion: input.conclusion,
+              head_branch: input.pushed, head_repository: {full_name: input.run_repository}}}};
 const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
 new AsyncFunction('github', 'context', input.script)(github, context)
   .then(() => process.stdout.write(JSON.stringify(calls)))
@@ -54,6 +57,54 @@ new AsyncFunction('github', 'context', input.script)(github, context)
 
     def test_every_main_push_dispatches_validation(self):
         self.assertEqual(self.dispatch("push"), ["pending", "16"])
+
+    def test_stacked_target_push_refreshes_child_pr(self):
+        self.assertEqual(self.dispatch("workflow_run", base="feature/dependency",
+                                       pushed="feature/dependency"), ["pending", "16"])
+
+    def test_unrelated_branch_push_does_not_refresh_pr(self):
+        self.assertEqual(self.dispatch("push", base="feature/dependency", pushed="develop"), [])
+        self.assertEqual(self.dispatch("push", base="main", pushed="fix/other"), [])
+
+    def test_dependency_notification_is_scoped_and_trusted(self):
+        self.assertEqual(self.dispatch("workflow_run", base="feature/dependency", pushed="feature/other"), [])
+        self.assertEqual(self.dispatch("workflow_run", base="feature/dependency", run_repository="fork/repo"), [])
+        self.assertEqual(self.dispatch("workflow_run", base="feature/dependency", run_event="pull_request"), [])
+        self.assertEqual(self.dispatch("workflow_run", base="feature/dependency", conclusion="failure"), ["pending", "16"])
+
+    def test_deleted_target_branch_does_not_dispatch(self):
+        self.assertEqual(self.dispatch("push", base="feature/dependency", deleted=True), [])
+
+    def test_bot_target_refresh_respects_scope_and_paths(self):
+        self.assertEqual(self.dispatch("workflow_dispatch", base="feature/dependency",
+            target_branch="feature/dependency"), ["pending", "16"])
+        self.assertEqual(self.dispatch("workflow_dispatch", base="feature/dependency",
+            target_branch="main"), [])
+        self.assertEqual(self.dispatch("workflow_dispatch", base="feature/dependency",
+            target_branch="feature/dependency", files=[{"filename": "README.md"}]), ["success"])
+
+    def test_bot_package_commit_dispatches_parent_and_stacked_children(self):
+        source = (ROOT / ".github/workflows/arm-package.yml").read_text()
+        step = source.split("      - name: Validate the final bot commit in a fresh run\n", 1)[1]
+        script = textwrap.dedent(step.split("          script: |\n", 1)[1].split("\n  report:", 1)[0])
+        harness = r"""
+const fs = require('node:fs');
+const calls = [];
+const github = {rest: {actions: {createWorkflowDispatch: async data => calls.push(data)}}};
+const context = {repo: {owner: 'owner', repo: 'repo'}};
+process.env.PR_NUMBER = '16';
+process.env.PR_BRANCH = 'feature/dependency';
+const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
+new AsyncFunction('github', 'context', fs.readFileSync(0, 'utf8'))(github, context)
+  .then(() => process.stdout.write(JSON.stringify(calls)))
+  .catch(error => {console.error(error); process.exitCode = 1;});
+"""
+        result = subprocess.run(["node", "-e", harness], input=script,
+                                capture_output=True, text=True, check=True)
+        calls = json.loads(result.stdout)
+        self.assertEqual([(row["workflow_id"], row["inputs"]) for row in calls],
+                         [("arm-package.yml", {"pr_number": "16"}),
+                          ("refresh-pr-packages.yml", {"target_branch": "feature/dependency"})])
 
     def test_documentation_only_reports_required_success_without_build(self):
         files = [{"filename": "README.md"}, {"filename": "docs/guide.txt"}]

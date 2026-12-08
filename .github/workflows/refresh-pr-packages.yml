@@ -5,7 +5,15 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, edited]
   push:
     branches: [develop, main]
+  workflow_run:
+    workflows: [Release branch checks]
+    types: [completed]
   workflow_dispatch:
+    inputs:
+      target_branch:
+        description: Refresh only PRs targeting this branch (blank forces all open PRs)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -26,16 +34,27 @@ jobs:
             // Only a base change alters the source that needs validation.
             if (context.eventName === 'pull_request_target' &&
                 context.payload.action === 'edited' && !context.payload.changes?.base) return;
+            if (context.eventName === 'push' &&
+                (context.payload.deleted || !context.payload.ref?.startsWith('refs/heads/'))) return;
+            const upstreamRun = context.payload.workflow_run;
+            // Dependency branches notify this trusted default-branch workflow through a read-only run.
+            if (context.eventName === 'workflow_run' &&
+                (upstreamRun?.event !== 'push' ||
+                 upstreamRun.head_repository?.full_name !== `${context.repo.owner}/${context.repo.repo}` ||
+                 !upstreamRun.head_branch || ['main', 'develop'].includes(upstreamRun.head_branch))) return;
+            const target = context.eventName === 'push' ? context.payload.ref.slice('refs/heads/'.length)
+              : context.eventName === 'workflow_run' ? upstreamRun.head_branch
+              : context.eventName === 'workflow_dispatch' ? context.payload.inputs?.target_branch || '' : '';
             const pulls = context.eventName === 'pull_request_target'
               ? [(await github.rest.pulls.get({ ...context.repo, pull_number: context.payload.pull_request.number })).data]
               : await github.paginate(github.rest.pulls.list, { ...context.repo, state: 'open', per_page: 100 });
             for (const listed of pulls) {
               const pr = context.eventName === 'pull_request_target' ? listed :
                 (await github.rest.pulls.get({ ...context.repo, pull_number: listed.number })).data;
-              if (pr.state !== 'open' || pr.draft) continue;
+              if (pr.state !== 'open' || pr.draft || (target && pr.base.ref !== target)) continue;
               const packageContext = ['main', 'develop'].includes(pr.base.ref)
                 ? `touchscreen/package/${pr.base.ref}` : `touchscreen/package/pr-${pr.number}`;
-              if (context.eventName !== 'workflow_dispatch') {
+              if (context.eventName !== 'workflow_dispatch' || target) {
                 const files = await github.paginate(github.rest.pulls.listFiles, {
                   ...context.repo, pull_number: pr.number, per_page: 100
                 });
