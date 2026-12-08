@@ -5,8 +5,8 @@ changes in an issue before implementing them.
 
 ## Pull requests
 
-- Create a branch or fork and open a pull request targeting `main`.
-- Every change to `main`, including maintainer changes, must go through a PR.
+- Create a branch or fork and open a pull request targeting `develop`.
+- Every change to `develop` and `main`, including maintainer changes, must go through a PR. Promote `develop` to `main` through a separate owner-reviewed PR.
   Direct pushes, force pushes and deletion of `main` are blocked.
 - @carmanspb owns all files and reviews and approves external contributions.
   Code-owner approval is required, and review conversations must be resolved.
@@ -35,17 +35,17 @@ repository root.
 
 ## Package validation before merging
 
-`Request PR package validation` dispatches validation when a PR changes or main
+`Request PR package validation` dispatches validation when a PR changes or a target branch
 advances. Title and description edits do not dispatch package validation; base-
 branch edits still do. Its `pull_request_target` job handles GitHub metadata only; it never
 checks out PR code. The dispatched workflow is always loaded from main.
 
-`Prepare and validate PR package` merges the current main into the PR branch,
+`Prepare and validate PR package` merges the current target branch into the PR branch,
 resolves only generated-package conflicts, runs formatting and both test suites,
 and rebuilds the package when its source fingerprints are stale. Packaging strips
 PNG build timestamps without re-encoding pixels, so unchanged images remain
 byte-identical across PRs. Source conflicts
-stop the run for manual resolution. Successful preparation commits the main sync
+stop the run for manual resolution. Successful preparation commits the target branch sync
 and package update to the same PR branch. It never opens a binary-only PR,
 approves a PR, merges a PR or pushes directly to main.
 

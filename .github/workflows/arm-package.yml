@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       pr_number:
-        description: Pull request number targeting main
+        description: Pull request number to validate
         required: true
         type: string
 
@@ -28,6 +28,7 @@ jobs:
       number: ${{ steps.pr.outputs.number }}
       head: ${{ steps.pr.outputs.head }}
       base: ${{ steps.pr.outputs.base }}
+      base_ref: ${{ steps.pr.outputs.base_ref }}
       branch: ${{ steps.pr.outputs.branch }}
       same_repo: ${{ steps.pr.outputs.same_repo }}
     steps:
@@ -38,17 +39,19 @@ jobs:
         with:
           script: |
             if (!/^[1-9][0-9]*$/.test(process.env.PR_NUMBER)) throw new Error('Invalid PR number');
-            const [pull, main] = await Promise.all([
-              github.rest.pulls.get({ ...context.repo, pull_number: Number(process.env.PR_NUMBER) }),
-              github.rest.git.getRef({ ...context.repo, ref: 'heads/main' })
-            ]);
-            const pr = pull.data;
-            const active = pr.state === 'open' && pr.base.ref === 'main' && !pr.draft;
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo, pull_number: Number(process.env.PR_NUMBER)
+            });
+            const active = pr.state === 'open' && !pr.draft;
+            const base = active ? (await github.rest.git.getRef({
+              ...context.repo, ref: `heads/${pr.base.ref}`
+            })).data.object.sha : '';
             core.setOutput('active', active);
             core.setOutput('number', pr.number);
             core.setOutput('head', pr.head.sha);
             // The PR's base SHA can lag the live branch tip.
-            core.setOutput('base', main.data.object.sha);
+            core.setOutput('base', base);
+            core.setOutput('base_ref', pr.base.ref);
             core.setOutput('branch', pr.head.ref);
             core.setOutput('same_repo', pr.head.repo?.full_name === `${context.repo.owner}/${context.repo.repo}`);
 
@@ -75,7 +78,7 @@ jobs:
           fetch-depth: 0
           path: component
           persist-credentials: false
-      - name: Prepare the merge with main
+      - name: Prepare the merge with the target branch
         id: prepare
         env:
           PR_HEAD: ${{ needs.metadata.outputs.head }}
@@ -156,7 +159,8 @@ jobs:
   publish:
     name: Update the same PR branch
     needs: [metadata, build]
-    if: needs.metadata.outputs.same_repo == 'true'
+    # Release branches are changed only through reviewed PRs.
+    if: needs.metadata.outputs.same_repo == 'true' && needs.metadata.outputs.branch != 'develop' && needs.metadata.outputs.branch != 'main'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
@@ -199,7 +203,7 @@ jobs:
         run: |
           python3 automation/developer-tools/ci_prepare_package.py install \
             --repo component --package package-artifact
-      - name: Push only if main and the PR have not moved
+      - name: Push only if the target branch and PR have not moved
         id: push
         env:
           GH_TOKEN: ${{ github.token }}
@@ -208,10 +212,11 @@ jobs:
           PR_HEAD: ${{ needs.metadata.outputs.head }}
           PR_BRANCH: ${{ needs.metadata.outputs.branch }}
           BASE_SHA: ${{ needs.metadata.outputs.base }}
+          BASE_REF: ${{ needs.metadata.outputs.base_ref }}
         working-directory: component
         run: |
-          test "$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq 'select(.state == "open" and .base.ref == "main" and .draft == false) | .head.sha')" = "$PR_HEAD"
-          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$BASE_SHA"
+          test "$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" | jq -r --arg base "$BASE_REF" 'select(.state == "open" and .base.ref == $base and .draft == false) | .head.sha')" = "$PR_HEAD"
+          test "$(git ls-remote origin "refs/heads/$BASE_REF" | cut -f1)" = "$BASE_SHA"
           git check-ref-format "refs/heads/$PR_BRANCH"
           test "$(git ls-remote origin "refs/heads/$PR_BRANCH" | cut -f1)" = "$PR_HEAD"
           if [ "$(git rev-parse HEAD)" = "$PR_HEAD" ]; then
@@ -249,10 +254,12 @@ jobs:
           PR_NUMBER: ${{ needs.metadata.outputs.number }}
           EXPECTED_HEAD: ${{ needs.metadata.outputs.head }}
           EXPECTED_BASE: ${{ needs.metadata.outputs.base }}
+          EXPECTED_BASE_REF: ${{ needs.metadata.outputs.base_ref }}
           BUILD_RESULT: ${{ needs.build.result }}
           PUBLISH_RESULT: ${{ needs.publish.result }}
           CHANGED: ${{ needs.publish.outputs.changed }}
           SAME_REPO: ${{ needs.metadata.outputs.same_repo }}
+          HEAD_BRANCH: ${{ needs.metadata.outputs.branch }}
           SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
           PACKAGE_CHANGED: ${{ needs.build.outputs.package_changed }}
         with:
@@ -260,19 +267,29 @@ jobs:
             // Cancellation means a replacement run or a user stopped this
             // attempt; it is not evidence of a source/package failure.
             if (process.env.BUILD_RESULT === 'cancelled' || process.env.PUBLISH_RESULT === 'cancelled') return;
-            const [pull, main] = await Promise.all([
-              github.rest.pulls.get({ ...context.repo, pull_number: Number(process.env.PR_NUMBER) }),
-              github.rest.git.getRef({ ...context.repo, ref: 'heads/main' })
-            ]);
-            const pr = pull.data;
-            if (pr.state !== 'open' || pr.head.sha !== process.env.EXPECTED_HEAD || main.data.object.sha !== process.env.EXPECTED_BASE) return;
-            const branchIsFinal = process.env.SAME_REPO === 'true'
+            const { data: pr } = await github.rest.pulls.get({
+              ...context.repo, pull_number: Number(process.env.PR_NUMBER)
+            });
+            if (pr.state !== 'open' || pr.head.sha !== process.env.EXPECTED_HEAD ||
+                pr.base.ref !== process.env.EXPECTED_BASE_REF) return;
+            const { data: base } = await github.rest.git.getRef({
+              ...context.repo, ref: `heads/${process.env.EXPECTED_BASE_REF}`
+            });
+            if (base.object.sha !== process.env.EXPECTED_BASE) return;
+            const protectedHead = process.env.SAME_REPO === 'true' &&
+              ['develop', 'main'].includes(process.env.HEAD_BRANCH);
+            // Test the proposed merge, but never back-merge or refresh a protected head.
+            const branchIsFinal = protectedHead
+              ? process.env.PUBLISH_RESULT === 'skipped' && process.env.PACKAGE_CHANGED === 'false'
+              : process.env.SAME_REPO === 'true'
               ? process.env.PUBLISH_RESULT === 'success' && process.env.CHANGED === 'false'
               : process.env.SOURCE_SHA === pr.head.sha && process.env.PACKAGE_CHANGED === 'false';
             const success = process.env.BUILD_RESULT === 'success' && branchIsFinal;
+            const packageContext = ['main', 'develop'].includes(pr.base.ref)
+              ? `touchscreen/package/${pr.base.ref}` : `touchscreen/package/pr-${process.env.PR_NUMBER}`;
             await github.rest.repos.createCommitStatus({
-              ...context.repo, sha: pr.head.sha, context: 'touchscreen/package',
+              ...context.repo, sha: pr.head.sha, context: packageContext,
               state: success ? 'success' : 'failure',
-              description: success ? 'Current main, tests and package validated on this exact commit' : 'PR needs a source/package update or validation failed',
+              description: success ? 'Target branch, tests and package validated on this exact commit' : 'PR needs a source/package update or validation failed',
               target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
             });
