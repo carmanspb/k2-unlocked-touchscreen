@@ -2244,12 +2244,14 @@ class Service:
                 else:
                     self.system.set_backlight(on=False)
             except RuntimeError as error:
-                if not on:
-                    with self.lock:
-                        self.asleep = False
-                        self.platform["asleep"] = False
+                with self.lock:
+                    # Keep a failed wake pending so the next touch or active-state
+                    # update retries the physical backlight request.
+                    self.asleep = on
+                    self.platform["asleep"] = on
+                    if not on:
                         self.last_activity = time.monotonic()
-                        self.changed()
+                    self.changed()
                 self.event("Display control unavailable", str(error), timed=True)
 
     def prepare_icons(self):
