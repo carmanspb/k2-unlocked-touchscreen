@@ -60,7 +60,7 @@ jobs:
                 });
                 const nonBuild = path => /^(docs|\.agents|\.github\/workflows|\.github\/rulesets)\//.test(path) ||
                   (!path.includes('/') && path.endsWith('.md')) ||
-                  ['.github/release.yml', '.github/CODEOWNERS', 'developer-tools/ci_prepare_package.py'].includes(path) ||
+                  ['release-metadata.json', '.github/release.yml', '.github/CODEOWNERS', 'developer-tools/ci_prepare_package.py'].includes(path) ||
                   /^tests\/test_ci_[^/]+\.py$/.test(path);
                 const unchanged = files.length > 0 && files.length === pr.changed_files &&
                   files.every(file => nonBuild(file.filename) &&
