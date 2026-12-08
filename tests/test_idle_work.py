@@ -138,9 +138,9 @@ class IdleWorkTests(unittest.TestCase):
     def test_static_platform_commands_are_not_run_every_refresh(self):
         with mock.patch.object(self.s.network, 'status', return_value={'interfaces': {}}), \
              mock.patch('storage.system_serial', return_value=''), \
-             mock.patch('service.platform.usb_disk', return_value=None), \
+             mock.patch.object(self.s.system, 'usb_drive', return_value=None), \
              mock.patch.object(self.s.wifi, 'status', return_value={}), \
-             mock.patch('service.platform.system_zone', return_value='UTC') as zone, \
+             mock.patch.object(self.s.system, 'timezone', return_value='UTC') as zone, \
              mock.patch('service.subprocess.check_output', return_value=b'version=1\n') as command, \
              mock.patch.object(self.s, 'prepare_artwork'), \
              mock.patch.object(self.s, 'prepare_icons'):
@@ -267,7 +267,7 @@ class IdleWorkTests(unittest.TestCase):
         with mock.patch.object(self.s.network,'status') as network, \
              mock.patch('storage.system_serial') as serial, \
              mock.patch.object(self.s.wifi,'status') as wifi, \
-             mock.patch('service.platform.usb_disk',return_value=None), \
+             mock.patch.object(self.s.system, 'usb_drive', return_value=None), \
              mock.patch.object(self.s,'refresh_static_platform'), \
              mock.patch.object(self.s,'prepare_artwork'),mock.patch.object(self.s,'prepare_icons'):
             self.s.refresh_platform()

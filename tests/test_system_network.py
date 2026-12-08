@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 import test_service  # Configures the backend import path.
-from platform_services import Network
+from k2_system_adapter import Network
 
 
 class SystemNetworkTests(unittest.TestCase):

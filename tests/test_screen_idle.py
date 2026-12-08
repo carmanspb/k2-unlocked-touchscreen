@@ -60,6 +60,16 @@ class ScreenIdleTests(unittest.TestCase):
             self.s.screen_power(False)
             run.assert_not_called()
 
+    def test_failed_display_sleep_keeps_screen_awake_and_reports_safe_error(self):
+        self.sleep()
+        self.s.system.set_backlight = mock.Mock(
+            side_effect=RuntimeError("K2 System is unavailable. Try again in a moment.")
+        )
+        self.s.screen_power(False)
+        self.assertFalse(self.s.asleep)
+        self.assertEqual(self.s.notices[-1]["title"], "Display control unavailable")
+        self.assertNotIn("private socket", self.s.notices[-1].get("message", ""))
+
     def test_snapshot_uses_loaded_timer_values(self):
         self.s.status["idle_timeout"]["idle_timeout"] = 3600
         self.s.prefs.update(idle=1800)

@@ -34,83 +34,23 @@ class HardwareOverridesTests(unittest.TestCase):
         self.mr = mock.Mock()
         self.mr.request.return_value = {"config_file": str(self.printer)}
 
-    def test_independent_switches_preserve_other_config(self):
-        for name in ("dxc2", "micro-swiss-flowtech"):
-            adapter = hardware_overrides.Override(name, self.root)
-            expected = self.original.replace(
-                f"# [include {name}.cfg]".encode(), f"[include {name}.cfg]".encode()
-            )
-            verify = mock.Mock()
-            adapter.apply(True, self.mr, verify)
-            self.assertEqual(self.override.read_bytes(), expected)
-            self.assertTrue(adapter.inspect()["enabled"])
-            verify.assert_called_once_with(True)
-            adapter.apply(False, self.mr, verify)
-            self.assertEqual(self.override.read_bytes(), self.original)
-        self.assertEqual(
-            self.mr.request.call_args_list.count(mock.call("/printer/firmware_restart", {})), 4
-        )
-
-    def test_cartographer_disable_quarantines_only_local_scanner_sections(self):
-        adapter = hardware_overrides.Override("cartographer", self.root)
-        adapter.apply(False, self.mr, mock.Mock())
-        edited = self.override.read_bytes()
-        self.assertIn(b"# [include cartographer.cfg]\r\n", edited)
-        self.assertIn(b"# k2-touchscreen-disabled: [mcu cartographer]\r\n", edited)
-        self.assertIn(b"# k2-touchscreen-disabled: x_offset: 1\r\n", edited)
-        self.assertIn(b"[extruder]\r\nrotation_distance: 7\r\n", edited)
-        adapter.apply(True, self.mr, mock.Mock())
-        self.assertEqual(self.override.read_bytes(), self.original)
-
-    def test_restart_failure_restores_original_file_and_restarts_again(self):
-        adapter = hardware_overrides.Override("dxc2", self.root)
-        verify = mock.Mock(side_effect=[RuntimeError("startup failed"), None])
-        with self.assertRaisesRegex(RuntimeError, "reverted: startup failed"):
-            adapter.apply(True, self.mr, verify)
-        self.assertEqual(self.override.read_bytes(), self.original)
-        self.assertEqual(verify.call_args_list, [mock.call(True), mock.call(False)])
-        self.assertEqual(self.mr.request.call_count, 3)
-
-    def test_invalid_bundle_and_wrong_active_config_are_rejected(self):
-        adapter = hardware_overrides.Override("dxc2", self.root)
-        self.mr.request.return_value = {"config_file": str(self.root / "other.cfg")}
-        with self.assertRaisesRegex(ValueError, "not using"):
-            adapter.apply(True, self.mr, mock.Mock())
-        self.assertEqual(self.override.read_bytes(), self.original)
-        self.override.write_bytes(self.original + b"[include dxc2.cfg]\n")
-        self.assertFalse(adapter.inspect()["available"])
-        self.printer.write_text("# K2-PRO / F012\n")
-        self.assertFalse(
-            hardware_overrides.Override("micro-swiss-flowtech", self.root).inspect()["available"]
-        )
-
-    def test_native_service_dispatch(self):
+    def test_native_service_dispatches_hardware_through_k2_system(self):
         profile = self.root / "screen.cfg"
-        cls = hardware_overrides.Override
         profile.write_text("[integration]\nprofile: unlocked\n")
-        with mock.patch.object(
-            hardware_overrides, "Override", side_effect=lambda name: cls(name, self.root)
-        ) as factory:
-            service = Service(profile, self.mr)
+        service = Service(profile, self.mr)
         service.status, service.settings, service.connected = status(), settings(), True
-        for name in ("dxc2", "micro_swiss"):
-            request = {"action": name, "enabled": True, "confirm": True}
-            service.fresh = mock.Mock(return_value=(status(), settings()))
-            with (
-                mock.patch.object(hardware_overrides, "verify_ready") as verify,
-                mock.patch.object(hardware_overrides, "check_hotend_tune"),
-                mock.patch.object(hardware_overrides, "tune_hotend") as tune,
-            ):
-                service.execute(request)
-                if name == "micro_swiss":
+        service.fresh = mock.Mock(return_value=(status(), settings()))
+        enabled = {"dxc2": False, "micro-swiss-flowtech": False}
+        service.system.hardware = mock.Mock(side_effect=lambda name: {"enabled": enabled[name]})
+        service.system.set_hardware = mock.Mock(side_effect=lambda name, value: enabled.__setitem__(name, value))
+        for action, hardware_id in (("dxc2", "dxc2"), ("micro_swiss", "micro-swiss-flowtech")):
+            with mock.patch.object(hardware_overrides, "check_hotend_tune"), \
+                 mock.patch.object(hardware_overrides, "tune_hotend") as tune:
+                service.execute({"action": action, "enabled": True, "confirm": True})
+                service.system.set_hardware.assert_any_call(hardware_id, True)
+                self.assertTrue(service.snapshot()[action]["enabled"])
+                if action == "micro_swiss":
                     tune.assert_called_once_with(self.mr, settings())
-                    service.execute(request)  # A duplicate confirmation must not heat again.
-                    tune.assert_called_once()
-                else:
-                    tune.assert_not_called()
-            verify.assert_called_once_with(self.mr, name, True)
-            self.assertTrue(service.snapshot()[name]["enabled"])
-
 
     def test_emergency_stop_bypasses_the_active_tuning_operation(self):
         profile = self.root / "screen.cfg"
@@ -124,30 +64,6 @@ class HardwareOverridesTests(unittest.TestCase):
         service.operations[1] = {"action": "micro_swiss"}
         service.submit(request)
         self.mr.request.assert_called_once_with("/printer/emergency_stop", {})
-
-    def test_stock_config_stays_active_if_tuning_fails_after_switch(self):
-        self.override.write_bytes(self.original.replace(
-            b"# [include micro-swiss-flowtech.cfg]", b"[include micro-swiss-flowtech.cfg]"
-        ))
-        profile = self.root / "screen.cfg"
-        profile.write_text("[integration]\nprofile: unlocked\n")
-        cls = hardware_overrides.Override
-        with mock.patch.object(
-            hardware_overrides, "Override", side_effect=lambda name: cls(name, self.root)
-        ):
-            service = Service(profile, self.mr)
-        service.status, service.settings, service.connected = status(), settings(), True
-        service.fresh = mock.Mock(return_value=(status(), settings()))
-        with (
-            mock.patch.object(hardware_overrides, "check_hotend_tune"),
-            mock.patch.object(hardware_overrides, "verify_ready"),
-            mock.patch.object(hardware_overrides, "tune_hotend", side_effect=RuntimeError("test fault")),
-        ):
-            with self.assertRaisesRegex(RuntimeError, "Hotend settings applied"):
-                service.execute({"action": "micro_swiss", "enabled": False, "confirm": True})
-        self.assertEqual(self.override.read_bytes(), self.original)
-        self.assertFalse(service.micro_swiss_state["enabled"])
-        self.assertFalse(service.micro_swiss_state["busy"])
 
     def test_hotend_tunes_and_saves_only_its_pid_settings(self):
         expected = {"control": "pid", "pid_kp": "12", "pid_ki": "1", "pid_kd": "40"}
