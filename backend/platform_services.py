@@ -103,6 +103,38 @@ class Wifi:
         threading.Thread(target=run, daemon=True).start()
 
 
+class Network:
+    """Read Ethernet link and address from K2 System."""
+
+    def __init__(self, api=None):
+        self.api = api or SystemAPI()
+
+    def status(self):
+        result = {"interfaces": {}}
+        try:
+            ethernet = self.api.call("ethernet.status", timeout=2)
+            link = ethernet.get("link")
+            addresses = ethernet.get("addresses")
+            if type(link) is not bool or not isinstance(addresses, list):
+                return result
+            address = ""
+            if link:
+                for value in addresses:
+                    if not isinstance(value, str):
+                        continue
+                    try:
+                        item = ip_interface(value)
+                    except ValueError:
+                        continue
+                    if item.version == 4:
+                        address = str(item.ip)
+                        break
+            result["interfaces"]["ethernet"] = {"link": link, "address": address}
+        except (OSError, ValueError, RuntimeError, TypeError):
+            pass
+        return result
+
+
 def read_text(path):
     try:
         with open(path) as f:

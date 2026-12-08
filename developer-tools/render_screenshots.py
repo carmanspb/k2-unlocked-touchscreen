@@ -35,6 +35,9 @@ def main():
             ],
             check=True,
         )
+        machine_scroll = [
+            {"queue_touch": [650, y, True]} for y in range(430, 90, -20)
+        ] + [{"queue_touch": [650, 110, False]}]
         cases = [
             ("home", "home", "printing", []),
             ("print-starting", "home", "idle", []),
@@ -145,7 +148,7 @@ def main():
             ("wifi-failed", "wifi", "wifi-failed", []),
             ("recordings", "recordings", "idle", []),
             ("usb", "usb", "idle", []),
-            ("machine", "machine", "idle", []),
+            ("machine", "machine", "idle", machine_scroll * 2),
             ("software", "software", "idle", []),
             ("timezone", "timezone", "idle", []),
             ("help", "help", "idle", []),
