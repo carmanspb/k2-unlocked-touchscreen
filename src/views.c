@@ -1692,16 +1692,40 @@ static void refill_sequence(void) {
              "have the same material and colour.",
              20, 60, 620, &font_ui_20, true);
 }
+static void connected_badge(int y) {
+    lv_obj_t *badge = box(app.content, 604, y, 18, 18, false);
+    lv_obj_set_style_bg_color(badge, app.accent, 0);
+    lv_obj_set_style_border_width(badge, 0, 0);
+    lv_obj_set_style_radius(badge, 9, 0);
+    lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+    icon(badge, "check", 1, 1, 16, lv_color_white());
+}
 static void network_view(void) {
     ui_tabs(true, "network");
     const char *lan = S("platform.interfaces.ethernet.address");
-    row(app.content, 100, "Ethernet", "›", *lan ? lan : "Cable disconnected", "route:ethernet");
+    const char *ethernet = !has("platform.interfaces.ethernet")      ? "Status unavailable"
+                           : !B("platform.interfaces.ethernet.link") ? "Cable disconnected"
+                           : *lan                                    ? lan
+                                                                     : "Waiting for IP address";
+    row(app.content, 100, "Ethernet", "›", ethernet, "route:ethernet");
+    if (B("platform.interfaces.ethernet.link")) {
+        icon(app.content, "network", 585, 134, 28, colour("f4f7fb"));
+        connected_badge(148);
+    }
     const char *wifi = S("wifi.ssid");
     row(app.content, 212, "Wi-Fi", "›", *wifi ? wifi : "Not connected", "route:wifi");
+    if (!strcmp(S("wifi.wpa_state"), "COMPLETED")) {
+        icon(app.content, "wifi", 585, 246, 28, colour("f4f7fb"));
+        connected_badge(260);
+    }
 }
 static void ethernet_view(void) {
-    row(app.content, 90, "Connection",
-        *S("platform.interfaces.ethernet.address") ? "Connected" : "Cable disconnected", "", NULL);
+    const char *connection = !has("platform.interfaces.ethernet")      ? "Status unavailable"
+                             : !B("platform.interfaces.ethernet.link") ? "Cable disconnected"
+                             : *S("platform.interfaces.ethernet.address")
+                                 ? "Connected"
+                                 : "Waiting for IP address";
+    row(app.content, 90, "Connection", connection, "", NULL);
     if (*S("platform.interfaces.ethernet.address")) {
         row(app.content, 90 + SETTINGS_ROW_PITCH, "IP address",
             S("platform.interfaces.ethernet.address"), "", NULL);
@@ -1766,16 +1790,15 @@ static void wifi_networks(void) {
               *secure = cJSON_GetArrayItem(net, 2);
         if (!cJSON_IsString(ssid))
             continue;
-        char detail[100];
-        snprintf(detail, sizeof(detail), "%.0f dBm · %s", signal ? signal->valuedouble : 0,
-                 cJSON_IsTrue(secure) ? "Secured" : "Open network");
         cJSON *r = cJSON_CreateObject();
         cJSON_AddStringToObject(r, "ssid", ssid->valuestring);
         cJSON_AddBoolToObject(r, "secured", cJSON_IsTrue(secure));
         char *json = encode(r);
         char *action = malloc(strlen(json) + 20);
         sprintf(action, "wifi_select:%s", json);
-        row(list, y, ssid->valuestring, "›", detail, action);
+        double rssi = cJSON_IsNumber(signal) ? signal->valuedouble : -100;
+        int level = rssi >= -50 ? 4 : rssi >= -60 ? 3 : rssi >= -70 ? 2 : rssi >= -80 ? 1 : 0;
+        wifi_network_row(list, y, ssid->valuestring, action, level);
         free(action);
         free(json);
         y += SETTINGS_ROW_PITCH;

@@ -125,8 +125,9 @@ def snapshot(printing=False):
                 {"path": name}
                 for name in ("Storage tray.mp4", "Cable clips.mp4", "Tool stand.mp4")
             ],
-            "interfaces": {"ethernet": {"address": "192.0.2.20"}},
+            "interfaces": {"ethernet": {"link": True, "address": "192.0.2.20"}},
             "wifi": {
+                "wpa_state": "COMPLETED",
                 "ssid": "Demo network",
                 "ip_address": "192.0.2.21",
                 "rssi": "-52 dBm",

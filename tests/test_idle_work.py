@@ -136,7 +136,8 @@ class IdleWorkTests(unittest.TestCase):
         self.assertTrue(self.s.files_need_refresh)
 
     def test_static_platform_commands_are_not_run_every_refresh(self):
-        with mock.patch('storage.system_identity', return_value={}), \
+        with mock.patch.object(self.s.network, 'status', return_value={'interfaces': {}}), \
+             mock.patch('storage.system_serial', return_value=''), \
              mock.patch('service.platform.usb_disk', return_value=None), \
              mock.patch.object(self.s.wifi, 'status', return_value={}), \
              mock.patch('service.platform.system_zone', return_value='UTC') as zone, \
@@ -216,12 +217,14 @@ class IdleWorkTests(unittest.TestCase):
 
     def test_network_is_read_at_startup_and_only_refreshed_on_network_pages(self):
         self.assertTrue(self.s.network_refresh_due(100))
-        with mock.patch('storage.system_identity',return_value={'interfaces':{'ethernet':{'address':'10.0.0.2'}}}) as identity, \
+        with mock.patch.object(self.s.network,'status',return_value={'interfaces':{'ethernet':{'link':True,'address':'10.0.0.2'}}}) as network, \
+             mock.patch('storage.system_serial',return_value='device'), \
              mock.patch.object(self.s.wifi,'status',return_value={'ssid':'test'}) as wifi, \
              mock.patch('service.time.monotonic',return_value=100):
             self.s.refresh_network()
-            identity.assert_called_once()
+            network.assert_called_once()
             wifi.assert_called_once()
+        self.assertEqual(self.s.platform['serial'],'device')
         self.s.visible_page = 'home'
         self.assertFalse(self.s.network_refresh_due(1000))
         self.s.visible_page = 'ethernet'
@@ -236,13 +239,15 @@ class IdleWorkTests(unittest.TestCase):
 
     def test_platform_refresh_preserves_cached_network_without_reading_it(self):
         self.s.platform = {'interfaces':{'ethernet':{'address':'10.0.0.2'}},'wifi':{'ssid':'test'},'serial':'device'}
-        with mock.patch('storage.system_identity') as identity, \
+        with mock.patch.object(self.s.network,'status') as network, \
+             mock.patch('storage.system_serial') as serial, \
              mock.patch.object(self.s.wifi,'status') as wifi, \
              mock.patch('service.platform.usb_disk',return_value=None), \
              mock.patch.object(self.s,'refresh_static_platform'), \
              mock.patch.object(self.s,'prepare_artwork'),mock.patch.object(self.s,'prepare_icons'):
             self.s.refresh_platform()
-        identity.assert_not_called()
+        network.assert_not_called()
+        serial.assert_not_called()
         wifi.assert_not_called()
         self.assertEqual(self.s.platform['wifi']['ssid'],'test')
         self.assertEqual(self.s.platform['interfaces']['ethernet']['address'],'10.0.0.2')
