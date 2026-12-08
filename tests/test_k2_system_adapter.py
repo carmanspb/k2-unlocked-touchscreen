@@ -1,11 +1,10 @@
 """K2 System request contract and messages shown by the touchscreen."""
 
 import unittest
-import re
 from unittest import mock
 
 import test_service  # Adds backend to sys.path.
-from k2_system_adapter import K2SystemAdapter, MESSAGES
+from k2_system_adapter import K2SystemAdapter
 from system_api import SystemAPIError
 
 
@@ -39,21 +38,24 @@ class K2SystemAdapterTests(unittest.TestCase):
             mock.call("backlight.set", {"on": False}),
         ])
 
-    def test_known_service_errors_have_safe_messages(self):
-        for code, wording in MESSAGES.items():
+    def test_service_messages_are_preserved_for_all_error_codes(self):
+        for code in ("mount_failed", "unsupported_filesystem", "ambiguous_volume",
+                     "rollback_failed", "invalid_params", "future_service_error"):
             with self.subTest(code=code):
-                self.api.call.side_effect = SystemAPIError("internal detail", code)
-                with self.assertRaisesRegex(RuntimeError, re.escape(wording)) as caught:
+                message = "Reconnect the USB drive and try again."
+                self.api.call.side_effect = SystemAPIError(message, code)
+                with self.assertRaises(RuntimeError) as caught:
                     self.system.eject_usb("selected")
-                self.assertNotIn("internal detail", str(caught.exception))
+                self.assertEqual(str(caught.exception), message)
 
     def test_invalid_and_transport_errors_are_readable(self):
-        self.api.call.side_effect = SystemAPIError("invalid IANA time zone", "invalid_params")
+        self.api.call.side_effect = SystemAPIError("This time zone is unavailable.", "invalid_params")
         with self.assertRaisesRegex(RuntimeError, "This time zone is unavailable"):
             self.system.set_timezone("Missing/Zone")
-        self.api.call.side_effect = OSError("private socket path")
-        with self.assertRaisesRegex(RuntimeError, "K2 System is unavailable"):
-            self.system.usb_drive()
+        for error in (OSError("private socket path"), RuntimeError("invalid response")):
+            self.api.call.side_effect = error
+            with self.assertRaisesRegex(RuntimeError, "K2 System is unavailable"):
+                self.system.usb_drive()
 
 
 class TouchscreenSystemRoutingTests(unittest.TestCase):
@@ -65,10 +67,13 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.s.system.format_usb = mock.Mock()
         self.s.execute({"action": "usb_format", "confirm": True})
         self.s.system.format_usb.assert_called_once_with("selected")
-        self.assertFalse(self.s.platform["usb"]["mounted"])
+        self.assertTrue(self.s.platform["usb"]["mounted"])
+        self.assertNotIn("ejected", self.s.platform["usb"])
         self.s.system.eject_usb = mock.Mock()
         self.s.execute({"action": "usb_eject"})
         self.s.system.eject_usb.assert_called_once_with("selected")
+        self.assertFalse(self.s.platform["usb"]["mounted"])
+        self.assertTrue(self.s.platform["usb"]["ejected"])
 
     def test_export_uses_service_and_printer_log_names(self):
         self.s.system.usb_drive = mock.Mock(return_value={"id": "selected", "mounted": True})
