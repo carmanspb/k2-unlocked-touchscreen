@@ -171,14 +171,11 @@ class BackendReview(unittest.TestCase):
 
     def test_ejection_immediately_marks_physically_present_drive_unmounted(self):
         with (
-            mock.patch(
-                "service.platform.usb_disk",
-                return_value={"mounted": True, "id": "demo"},
-            ),
-            mock.patch("service.platform.usb_in_use", return_value=[]),
-            mock.patch("service.platform.unmount_usb", return_value=True),
+            mock.patch.object(self.s.system, "usb_drive", return_value={"mounted": True, "id": "demo"}),
+            mock.patch.object(self.s.system, "eject_usb") as eject,
         ):
             self.run_action("usb_eject")
+        eject.assert_called_once_with("demo")
         self.assertFalse(self.s.platform["usb"]["mounted"])
         self.assertEqual(self.s.notices[-1]["title"], "USB ejected")
 
