@@ -319,7 +319,7 @@ void wifi_network_row(lv_obj_t *parent, int y, const char *ssid, const char *act
     int name_width = name_size.x + 2;
     if (name_width > 480)
         name_width = 480;
-    int start = 612 - 32 - 12 - name_width;
+    int start = 20;
     icon(item, signal_icon, start, (SETTINGS_ROW_HEIGHT - 32) / 2, 32, fg);
     lv_obj_set_style_img_recolor_opa(lv_obj_get_child(item, -1), 0, 0);
 
