@@ -15,4 +15,7 @@ runs:
       mkdir -p release-assets
       python3 installation/package_release.py --source . \
         --output release-assets/k2-unlocked-touchscreen.tar.gz
+      gzip -d release-assets/k2-unlocked-touchscreen.tar.gz
+      tar -rf release-assets/k2-unlocked-touchscreen.tar -C packaging native-screen.cfg
+      gzip -n release-assets/k2-unlocked-touchscreen.tar
     shell: bash
