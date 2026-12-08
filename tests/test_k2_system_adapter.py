@@ -1,5 +1,6 @@
 """K2 System request contract and messages shown by the touchscreen."""
 
+import time
 import unittest
 from unittest import mock
 
@@ -74,6 +75,16 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.s.system.eject_usb.assert_called_once_with("selected")
         self.assertFalse(self.s.platform["usb"]["mounted"])
         self.assertTrue(self.s.platform["usb"]["ejected"])
+
+    def test_usb_query_failure_keeps_other_platform_refreshes_running(self):
+        disk = {"id": "selected", "mounted": True}
+        self.s.platform["usb"] = disk
+        self.s.static_platform_at = time.monotonic()
+        self.s.system.usb_drive = mock.Mock(side_effect=RuntimeError("K2 System unavailable"))
+        with mock.patch("storage.free_space", return_value=123):
+            self.s.refresh_platform()
+        self.assertEqual(self.s.platform["usb"], disk)
+        self.assertEqual(self.s.platform["free"], 123)
 
     def test_export_uses_service_and_printer_log_names(self):
         self.s.system.usb_drive = mock.Mock(return_value={"id": "selected", "mounted": True})

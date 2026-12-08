@@ -2510,8 +2510,11 @@ class Service:
             previous = deepcopy(self.platform)
         # Network reads run once at startup, on entry, and while visible.
         info = {key: self.platform[key] for key in ("interfaces", "wifi", "serial") if key in self.platform}
-        disk = self.system.usb_drive()
-        previous_disk = self.platform.get("usb") or {}
+        previous_disk = previous.get("usb") or {}
+        try:
+            disk = self.system.usb_drive()
+        except RuntimeError:
+            disk = previous.get("usb")
         if (
             disk
             and not disk.get("mounted")
