@@ -37,7 +37,7 @@
         "strict_required_status_checks_policy": false,
         "required_status_checks": [
           {
-            "context": "touchscreen/package"
+            "context": "touchscreen/package/main"
           },
           {
             "context": "Release branches / Check promotion source"

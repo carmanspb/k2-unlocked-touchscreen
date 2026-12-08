@@ -92,3 +92,15 @@ new AsyncFunction('github', 'context', input.script)(github, context)
     def test_skipped_publication_does_not_bypass_feature_branch_refresh(self):
         statuses = self.report(publish="skipped")
         self.assertEqual(statuses[0]["state"], "failure")
+
+    def test_another_target_cannot_overwrite_a_failed_promotion_gate(self):
+        failed = self.report(build='failure', publish='skipped', base_ref='main')[0]
+        integration = self.report(base_ref='feature/integration')[0]
+        develop = self.report(base_ref='develop')[0]
+        self.assertEqual(failed['state'], 'failure')
+        self.assertEqual(integration['state'], 'success')
+        self.assertEqual(failed['sha'], integration['sha'])
+        self.assertEqual(failed['context'], 'touchscreen/package/main')
+        self.assertEqual(develop['context'], 'touchscreen/package/develop')
+        self.assertEqual(integration['context'], 'touchscreen/package/pr-16')
+        self.assertEqual(len({failed['context'], develop['context'], integration['context']}), 3)

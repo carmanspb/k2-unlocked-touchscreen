@@ -29,3 +29,14 @@ Package validation tests the proposed merge for protected `develop` and `main`
 heads without pushing commits to them. If the package is stale, refresh it in
 a feature PR before promotion. Ordinary feature PRs retain automatic package
 refresh and validation on the final bot commit.
+
+Use merge commits for feature PRs into `develop` as well as stable promotions.
+The checked-in package records its build source commit; squash and rebase merges
+rewrite that ancestry and invalidate package provenance.
+
+Install the target-specific workflow contexts and matching ruleset templates
+together: `touchscreen/package/develop` for `develop` and
+`touchscreen/package/main` for `main`. Stacked PRs use a separate
+`touchscreen/package/pr-N` context, so testing the same commit against another
+target cannot satisfy a protected branch's gate. The owner applies these
+settings after review; the templates do not change live protection.
