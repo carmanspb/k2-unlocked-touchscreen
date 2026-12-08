@@ -7,9 +7,20 @@ from unittest import mock
 
 import test_service  # Configures the backend import path.
 from platform_services import Wifi
+from system_api import SystemAPI, SystemAPIError
 
 
 class SystemWifiTests(unittest.TestCase):
+    def test_system_api_marks_service_errors(self):
+        with mock.patch("system_api.socket.socket") as socket:
+            connection = socket.return_value.__enter__.return_value
+            connection.makefile.return_value = io.BytesIO(
+                b'{"error":{"code":"not_connected","message":"Could not connect to this network. Try again."}}\n'
+            )
+            with self.assertRaises(SystemAPIError) as error:
+                SystemAPI().call("wifi.connect", {"ssid": "Demo", "password": "short"})
+        self.assertEqual(str(error.exception), "Could not connect to this network. Try again.")
+
     def test_status_queries_system_socket_and_keeps_ui_address_shape(self):
         payload = {"result": {"ssid": "Demo", "state": "COMPLETED",
                               "addresses": ["192.0.2.10/24"], "rssi": -53}}
@@ -50,7 +61,7 @@ class SystemWifiTests(unittest.TestCase):
 
     def test_join_failure_clears_busy_and_notifies_waiter(self):
         api = mock.Mock()
-        api.call.side_effect = RuntimeError("Could not associate")
+        api.call.side_effect = SystemAPIError("Could not connect to this network. Try again.")
         done = mock.Mock()
         wifi = Wifi(api=api)
         with mock.patch("platform_services.threading.Thread") as thread:
@@ -61,7 +72,16 @@ class SystemWifiTests(unittest.TestCase):
         )
         done.assert_called_once_with(False)
         self.assertFalse(wifi.busy)
-        self.assertIn("Could not associate", wifi.message)
+        self.assertEqual(wifi.message, "Could not connect to this network. Try again.")
+
+    def test_join_hides_local_transport_error(self):
+        api = mock.Mock()
+        api.call.side_effect = OSError("private socket path")
+        wifi = Wifi(api=api)
+        with mock.patch("platform_services.threading.Thread") as thread:
+            thread.side_effect = lambda target, daemon: mock.Mock(start=target)
+            wifi.connect("Demo", "testpass")
+        self.assertEqual(wifi.message, "Connection failed. Try again.")
 
     def test_join_reports_the_address_confirmed_by_dhcp(self):
         api = mock.Mock()

@@ -40,6 +40,18 @@ class WifiServiceTests(unittest.TestCase):
         self.assertTrue(self.s.notices[0]["fault"])
         self.assertNotIn("Wi-Fi connected", [n["title"] for n in self.s.notices])
 
+    def test_credentials_are_validated_by_k2_system(self):
+        self.s.wifi.message = "Check the network name and password, then try again."
+        self.s.wifi.connect = mock.Mock(
+            side_effect=lambda ssid, password, done: done(False)
+        )
+        self.s.run_operation(
+            {"action": "wifi_join", "ssid": "Demo network", "password": "short"}, 12
+        )
+        self.s.wifi.connect.assert_called_once()
+        self.assertEqual(self.s.wifi.connect.call_args.args[:2], ("Demo network", "short"))
+        self.assertEqual(self.s.notices[0]["detail"], self.s.wifi.message)
+
 
 class WifiUITests(unittest.TestCase):
     setUp = test_native_ui.NativeUI.setUp

@@ -6,7 +6,7 @@ No framebuffer, Pillow or UI imports. Long operations run only in service worker
 import os, re, json, time, threading, subprocess, shutil
 from ipaddress import ip_interface
 
-from system_api import SystemAPI
+from system_api import SystemAPI, SystemAPIError
 
 USB_DEV = "sda"
 USB_DEV_RE = r"^sd[a-z]$"
@@ -90,8 +90,10 @@ class Wifi:
                     )
                 else:
                     self.message = "Could not join %s" % ssid
-            except (OSError, ValueError, RuntimeError) as error:
-                self.message = "Could not join %s: %s" % (ssid, error)
+            except SystemAPIError as error:
+                self.message = str(error)
+            except (OSError, ValueError, RuntimeError):
+                self.message = "Connection failed. Try again."
             finally:
                 self.busy = False
                 if on_done:
