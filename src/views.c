@@ -1692,19 +1692,45 @@ static void refill_sequence(void) {
              "have the same material and colour.",
              20, 60, 620, &font_ui_20, true);
 }
+static void connected_badge(int y) {
+    lv_obj_t *badge = box(app.content, 604, y, 18, 18, false);
+    lv_obj_set_style_bg_color(badge, app.accent, 0);
+    lv_obj_set_style_border_width(badge, 0, 0);
+    lv_obj_set_style_radius(badge, 9, 0);
+    lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+    icon(badge, "check", 1, 1, 16, lv_color_white());
+}
+static const char *ethernet_summary(void) {
+    const cJSON *link = J("platform.interfaces.ethernet.link");
+    if (!cJSON_IsBool(link))
+        return "Status unavailable";
+    if (!cJSON_IsTrue(link))
+        return "Cable disconnected";
+    const char *address = S("platform.interfaces.ethernet.address");
+    return *address ? address : "Waiting for IP address";
+}
 static void network_view(void) {
     ui_tabs(true, "network");
-    const char *lan = S("platform.interfaces.ethernet.address");
-    row(app.content, 100, "Ethernet", "›", *lan ? lan : "Cable disconnected", "route:ethernet");
+    row(app.content, 100, "Ethernet", "›", ethernet_summary(), "route:ethernet");
+    if (B("platform.interfaces.ethernet.link")) {
+        icon(app.content, "network", 585, 134, 28, colour("f4f7fb"));
+        connected_badge(148);
+    }
     const char *wifi = S("wifi.ssid");
     row(app.content, 212, "Wi-Fi", "›", *wifi ? wifi : "Not connected", "route:wifi");
+    if (!strcmp(S("wifi.wpa_state"), "COMPLETED")) {
+        icon(app.content, "wifi", 585, 246, 28, colour("f4f7fb"));
+        connected_badge(260);
+    }
 }
 static void ethernet_view(void) {
-    row(app.content, 90, "Connection",
-        *S("platform.interfaces.ethernet.address") ? "Connected" : "Cable disconnected", "", NULL);
-    if (*S("platform.interfaces.ethernet.address")) {
-        row(app.content, 90 + SETTINGS_ROW_PITCH, "IP address",
-            S("platform.interfaces.ethernet.address"), "", NULL);
+    const cJSON *link = J("platform.interfaces.ethernet.link");
+    const char *address = S("platform.interfaces.ethernet.address");
+    const char *connection = cJSON_IsTrue(link) && *address ? "Connected" : ethernet_summary();
+    row(app.content, 90, "Connection", connection, "", NULL);
+    if (cJSON_IsTrue(link)) {
+        row(app.content, 90 + SETTINGS_ROW_PITCH, "IP address", *address ? address : "Not assigned",
+            "", NULL);
         row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, "Address assignment", "Automatic (DHCP)", "",
             NULL);
     }
@@ -1766,16 +1792,15 @@ static void wifi_networks(void) {
               *secure = cJSON_GetArrayItem(net, 2);
         if (!cJSON_IsString(ssid))
             continue;
-        char detail[100];
-        snprintf(detail, sizeof(detail), "%.0f dBm · %s", signal ? signal->valuedouble : 0,
-                 cJSON_IsTrue(secure) ? "Secured" : "Open network");
         cJSON *r = cJSON_CreateObject();
         cJSON_AddStringToObject(r, "ssid", ssid->valuestring);
         cJSON_AddBoolToObject(r, "secured", cJSON_IsTrue(secure));
         char *json = encode(r);
         char *action = malloc(strlen(json) + 20);
         sprintf(action, "wifi_select:%s", json);
-        row(list, y, ssid->valuestring, "›", detail, action);
+        double rssi = cJSON_IsNumber(signal) ? signal->valuedouble : -100;
+        int level = rssi >= -50 ? 4 : rssi >= -60 ? 3 : rssi >= -70 ? 2 : rssi >= -80 ? 1 : 0;
+        wifi_network_row(list, y, ssid->valuestring, action, level);
         free(action);
         free(json);
         y += SETTINGS_ROW_PITCH;
@@ -2209,9 +2234,8 @@ static void machine_view(void) {
         snprintf(value, sizeof(value), "%d configured slots", slots > 0 ? slots - 1 : 0);
         INFO("CFS driver", value);
     }
-    const char *address =
-        *S("wifi.ip_address") ? S("wifi.ip_address") : S("platform.interfaces.ethernet.address");
-    INFO("Network address", address);
+    INFO("Ethernet address", ethernet_summary());
+    INFO("Wi-Fi address", *S("wifi.ip_address") ? S("wifi.ip_address") : "Not assigned");
     if (has("settings.input_shaper")) {
         snprintf(value, sizeof(value), "%s %.1f Hz / %s %.1f Hz",
                  S("settings.input_shaper.shaper_type_x"), N("settings.input_shaper.shaper_freq_x"),
