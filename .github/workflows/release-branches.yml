@@ -1,0 +1,36 @@
+name: Release branch checks
+
+on:
+  push:
+    branches: ['**', '!develop', '!main']
+  pull_request:
+    branches: [develop, main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  branches:
+    if: github.event_name == 'pull_request'
+    name: Release branches
+    uses: carmanspb/k2-unlocked-package-feed/.github/workflows/release-branch-checks.yml@0a1eb36897ee627e9a58e5099eea87f470fbd9c6
+
+  ci-contract:
+    if: github.event_name == 'pull_request'
+    name: Test package CI contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p 'test_ci_*.py'
+
+  target-refresh:
+    name: Notify trusted package validation of dependency branch update
+    if: github.event_name == 'push'
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    steps:
+      - run: echo 'Dependency branch advanced.'

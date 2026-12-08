@@ -77,6 +77,24 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual((self.repo / "src/value").read_text(), "unsaved user edit\n")
 
 
+    def test_only_merge_commits_preserve_a_built_packages_source_ancestry(self):
+        ci.git(self.repo, 'checkout', 'pr')
+        (self.repo / 'src/value').write_text('updated runtime\n')
+        recorded = self.save('build source')
+        (self.repo / ci.PACKAGE / 'manifest.json').write_text(json.dumps({'built_from_commit': recorded}))
+        self.save('record validated package')
+        ci.git(self.repo, 'checkout', '-b', 'develop-squash', self.initial)
+        ci.git(self.repo, 'merge', '--squash', 'pr')
+        self.save('squashed feature')
+        self.assertNotEqual(ci.git(self.repo, 'merge-base', '--is-ancestor', recorded, 'HEAD', check=False).returncode, 0)
+        ci.git(self.repo, 'checkout', '-b', 'develop-merge', self.initial)
+        ci.git(self.repo, *ci.BOT, 'merge', '--no-ff', '--no-edit', 'pr')
+        self.assertEqual(ci.git(self.repo, 'merge-base', '--is-ancestor', recorded, 'HEAD', check=False).returncode, 0)
+        rules = json.loads((ROOT / '.github/rulesets/k2-develop-protection.json').read_text())['rules']
+        policy = next(rule['parameters'] for rule in rules if rule['type'] == 'pull_request')
+        self.assertEqual(policy['allowed_merge_methods'], ['merge'])
+
+
 class InstallTests(unittest.TestCase):
     write_manifest = package_tests.PackageChecks.write_manifest
 

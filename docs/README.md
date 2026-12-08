@@ -4,8 +4,7 @@ This guide covers building, changing and testing the native touchscreen, then
 shipping the matching printer binary. All commands run from the repository root.
 Use `out/` for local outputs; it is ignored by Git.
 
-For release scope, user-facing notes, screenshots and package requirements, see
-the [release guide](RELEASING.md).
+For release preparation, see the [shared K2 Unlocked release pipeline](https://github.com/carmanspb/k2-unlocked/blob/develop/docs/development/package-releases.md).
 
 ## 1. Understand the components
 
