@@ -4,10 +4,6 @@ import json
 import socket
 
 
-class SystemAPIError(RuntimeError):
-    """An error returned by the K2 System service."""
-
-
 class SystemAPI:
     def __init__(self, path="/run/k2-unlocked/system.sock"):
         self.path = path
@@ -29,7 +25,7 @@ class SystemAPI:
         if not isinstance(payload, dict):
             raise RuntimeError("Invalid K2 System API response")
         if "error" in payload:
-            raise SystemAPIError(payload["error"]["message"])
+            raise RuntimeError(payload["error"]["message"])
         result = payload.get("result")
         if not isinstance(result, dict):
             raise RuntimeError("Invalid K2 System API result")

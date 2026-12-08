@@ -130,7 +130,7 @@ LIVE_FIELDS = {
     "stepper_enable": ("steppers",),
 }
 TUNING_FIELDS = ("speed_factor", "extrude_factor", "homing_origin")
-NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine"))
+NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks"))
 
 
 PRESENTATION_OBJECTS = {
@@ -377,6 +377,7 @@ class Service:
         self.operation_id = 0
         self.history_id = 0
         self.wifi = platform.Wifi(on_change=self.notify_state)
+        self.network = platform.Network()
         self.platform = {}
         self.presentation_cache = {}
         self.network_at = None
@@ -1584,7 +1585,13 @@ class Service:
             self.wifi.scan()
         elif action == "wifi_join":
             password = r.get("password", "")
-            ssid = r.get("ssid", "")
+            ssid = str(r["ssid"])
+            if (
+                not ssid
+                or len(ssid.encode()) > 32
+                or (password and not 8 <= len(password) <= 63)
+            ):
+                raise ValueError("Invalid network name or password")
             done = threading.Event()
             outcome = []
 
@@ -2453,13 +2460,16 @@ class Service:
         if not self.network_lock.acquire(blocking=False):
             return
         try:
-            identity = storage.system_identity()
-            identity["interfaces"] = {"ethernet": platform.ethernet_status()}
+            network = self.network.status()
             wifi = self.wifi.status()
+            serial = storage.system_serial()
             with self.lock:
-                changed = any(not same_value(self.platform.get(key), value) for key, value in identity.items())
+                changed = any(not same_value(self.platform.get(key), value) for key, value in network.items())
                 changed |= not same_value(self.platform.get("wifi"), wifi)
-                self.platform.update(identity)
+                if serial:
+                    changed |= self.platform.get("serial") != serial
+                    self.platform["serial"] = serial
+                self.platform.update(network)
                 self.platform["wifi"] = wifi
                 self.network_at = time.monotonic()
                 if changed:

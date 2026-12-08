@@ -304,6 +304,32 @@ void row(lv_obj_t *parent, int y, const char *label, const char *value, const ch
     lv_obj_set_style_bg_color(o, lv_color_mix(app.accent, panel, 55), LV_STATE_PRESSED);
 }
 
+void wifi_network_row(lv_obj_t *parent, int y, const char *ssid, const char *action,
+                      int signal_level) {
+    lv_obj_t *item = box(parent, 0, y, 673, SETTINGS_ROW_HEIGHT, false);
+    lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
+    bind(item, action);
+    lv_obj_set_style_border_width(item, 0, 0);
+    lv_obj_set_style_bg_color(item, lv_color_mix(app.accent, panel, 55), LV_STATE_PRESSED);
+
+    char signal_icon[24];
+    snprintf(signal_icon, sizeof(signal_icon), "wifi-signal-%d", signal_level);
+    lv_point_t name_size;
+    lv_txt_get_size(&name_size, ssid, &font_ui_22, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    int name_width = name_size.x + 2;
+    if (name_width > 480)
+        name_width = 480;
+    int start = 20;
+    icon(item, signal_icon, start, (SETTINGS_ROW_HEIGHT - 24) / 2 - 2, 24, fg);
+    lv_obj_set_style_img_recolor_opa(lv_obj_get_child(item, -1), 0, 0);
+
+    lv_obj_t *name = text(item, ssid, start + 24 + 12, (SETTINGS_ROW_HEIGHT - 28) / 2, name_width,
+                          &font_ui_22, false);
+    lv_obj_set_height(name, 28);
+    lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+    icon(item, "chevron-right", 639, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, fg);
+}
+
 bool ui_section_root(void) {
     const char *routes[] = {"move",        "heat",     "fans",     "filament", "tune",
                             "calibration", "files",    "settings", "network",  "timelapse",

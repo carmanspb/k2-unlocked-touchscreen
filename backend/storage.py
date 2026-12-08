@@ -146,14 +146,6 @@ def free_space(path):
         return "Unavailable"
 
 
-def system_identity():
-    result = {}
-    serial = system_serial()
-    if serial:
-        result["serial"] = serial
-    return result
-
-
 def request_json(mr, path):
     with urllib.request.urlopen(mr.base + path, timeout=10) as response:
         return json.load(response)["result"]

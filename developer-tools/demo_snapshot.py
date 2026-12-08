@@ -127,6 +127,7 @@ def snapshot(printing=False):
             ],
             "interfaces": {"ethernet": {"link": True, "address": "192.0.2.20"}},
             "wifi": {
+                "wpa_state": "COMPLETED",
                 "ssid": "Demo network",
                 "ip_address": "192.0.2.21",
                 "rssi": "-52 dBm",

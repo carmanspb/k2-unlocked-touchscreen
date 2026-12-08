@@ -94,6 +94,37 @@ class NativeUI(unittest.TestCase):
      captures.append((self.path/'screen.ppm').read_bytes())
     self.assertEqual(len(set(captures)),len(states))
 
+ def test_network_badges_track_each_connection_independently(self):
+  data=copy.deepcopy(self.data)
+  data['platform']['interfaces']={'ethernet':{'link':True,'address':'192.0.2.20'}}
+  data['wifi'].update(ssid='Demo network',wpa_state='COMPLETED')
+  items,commands=self.render('network',data=data)
+  both=(self.path/'screen.ppm').read_bytes()
+  data['wifi']['wpa_state']='SCANNING'
+  changed,disconnected_commands=self.render('network',data=data)
+  self.assertEqual(changed,items)
+  self.assertEqual(commands,[])
+  self.assertEqual(disconnected_commands,[])
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),both)
+  data['wifi']['wpa_state']='COMPLETED'
+  self.render('network',data=data)
+  self.assertEqual((self.path/'screen.ppm').read_bytes(),both)
+
+ def test_wifi_network_signal_icons_use_levels_without_changing_tap_targets(self):
+  data=copy.deepcopy(self.data)
+  data['wifi']['networks']=[['Demo network',-45,True]]
+  items,commands=self.render('networks',data=data)
+  strong=(self.path/'screen.ppm').read_bytes()
+  data['wifi']['networks'][0][1]=-49
+  same_level,_=self.render('networks',data=data)
+  self.assertEqual((self.path/'screen.ppm').read_bytes(),strong)
+  self.assertEqual(same_level,items)
+  data['wifi']['networks'][0][1]=-85
+  weak,_=self.render('networks',data=data)
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),strong)
+  self.assertEqual(weak,items)
+  self.assertEqual(commands,[])
+
  def test_machine_information_renders_both_ethernet_and_wifi_addresses(self):
   data=copy.deepcopy(self.data)
   data['platform']['interfaces']={'ethernet':{'link':True,'address':'192.0.2.20'}}
