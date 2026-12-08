@@ -21,6 +21,7 @@ LV_FONT_DECLARE(font_ui_16);
 LV_FONT_DECLARE(font_ui_17);
 LV_FONT_DECLARE(font_ui_18);
 LV_FONT_DECLARE(font_ui_20);
+LV_FONT_DECLARE(font_ui_22);
 LV_FONT_DECLARE(font_ui_24);
 LV_FONT_DECLARE(font_ui_25);
 LV_FONT_DECLARE(font_ui_30);
