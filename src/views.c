@@ -1766,16 +1766,15 @@ static void wifi_networks(void) {
               *secure = cJSON_GetArrayItem(net, 2);
         if (!cJSON_IsString(ssid))
             continue;
-        char detail[100];
-        snprintf(detail, sizeof(detail), "%.0f dBm · %s", signal ? signal->valuedouble : 0,
-                 cJSON_IsTrue(secure) ? "Secured" : "Open network");
         cJSON *r = cJSON_CreateObject();
         cJSON_AddStringToObject(r, "ssid", ssid->valuestring);
         cJSON_AddBoolToObject(r, "secured", cJSON_IsTrue(secure));
         char *json = encode(r);
         char *action = malloc(strlen(json) + 20);
         sprintf(action, "wifi_select:%s", json);
-        row(list, y, ssid->valuestring, "›", detail, action);
+        double rssi = cJSON_IsNumber(signal) ? signal->valuedouble : -100;
+        int level = rssi >= -50 ? 4 : rssi >= -60 ? 3 : rssi >= -70 ? 2 : rssi >= -80 ? 1 : 0;
+        wifi_network_row(list, y, ssid->valuestring, action, level);
         free(action);
         free(json);
         y += SETTINGS_ROW_PITCH;
