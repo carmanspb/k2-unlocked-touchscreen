@@ -147,31 +147,7 @@ def free_space(path):
 
 
 def system_identity():
-    result = {"interfaces": {}}
-    try:
-        run = subprocess.run(
-            ["ip", "-j", "-4", "addr", "show"],
-            timeout=3,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            check=True,
-        )
-        for interface in json.loads(run.stdout):
-            name = interface["ifname"]
-            if name == "lo":
-                continue
-            address = next(
-                (
-                    entry["local"]
-                    for entry in interface.get("addr_info", [])
-                    if entry.get("scope") == "global"
-                ),
-                "",
-            )
-            if name.startswith(("eth", "en")):
-                result["interfaces"]["ethernet"] = {"name": name, "address": address}
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
+    result = {}
     serial = system_serial()
     if serial:
         result["serial"] = serial

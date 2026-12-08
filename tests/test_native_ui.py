@@ -80,6 +80,39 @@ class NativeUI(unittest.TestCase):
     self.assertEqual(commands,lower_commands)
     self.assertTrue(all(c['action']=='files' for c in lower_commands))
 
+ def test_ethernet_views_distinguish_link_address_and_unavailable_status(self):
+  states=({}, {'link':False,'address':''}, {'link':True,'address':''},
+          {'link':True,'address':'192.0.2.20'}, {'link':True,'address':'192.0.2.21'})
+  for page in ('network','ethernet'):
+   with self.subTest(page=page):
+    captures=[]
+    for state in states:
+     data=copy.deepcopy(self.data)
+     data['platform']['interfaces']={'ethernet':state}
+     _,commands=self.render(page,data=data)
+     self.assertEqual(commands,[])
+     captures.append((self.path/'screen.ppm').read_bytes())
+    self.assertEqual(len(set(captures)),len(states))
+
+ def test_machine_information_renders_both_ethernet_and_wifi_addresses(self):
+  data=copy.deepcopy(self.data)
+  data['platform']['interfaces']={'ethernet':{'link':True,'address':'192.0.2.20'}}
+  data['wifi']['ip_address']='192.0.2.21'
+  # Scroll below the identity and firmware rows to the two network addresses.
+  drag=[{'queue_touch':[650,y,True]} for y in range(430,90,-20)]
+  drag.append({'queue_touch':[650,110,False]})
+  _,commands=self.render('machine',drag+drag,data)
+  self.assertEqual(commands,[])
+  both=(self.path/'screen.ppm').read_bytes()
+  cable=copy.deepcopy(data)
+  cable['platform']['interfaces']['ethernet']['address']='192.0.2.22'
+  self.render('machine',drag+drag,cable)
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),both)
+  wifi=copy.deepcopy(data)
+  wifi['wifi']['ip_address']='192.0.2.23'
+  self.render('machine',drag+drag,wifi)
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),both)
+
  def test_idle_home_has_no_history_button_and_right_column_cfs(self):
   items,_=self.render()
   self.assertFalse(any(i['action']=='route:history' for i in items))

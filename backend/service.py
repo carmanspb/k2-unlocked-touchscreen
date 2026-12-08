@@ -130,7 +130,7 @@ LIVE_FIELDS = {
     "stepper_enable": ("steppers",),
 }
 TUNING_FIELDS = ("speed_factor", "extrude_factor", "homing_origin")
-NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks"))
+NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine"))
 
 
 PRESENTATION_OBJECTS = {
@@ -2460,6 +2460,7 @@ class Service:
             return
         try:
             identity = storage.system_identity()
+            identity["interfaces"] = {"ethernet": platform.ethernet_status()}
             wifi = self.wifi.status()
             with self.lock:
                 changed = any(not same_value(self.platform.get(key), value) for key, value in identity.items())

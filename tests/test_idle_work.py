@@ -216,12 +216,16 @@ class IdleWorkTests(unittest.TestCase):
 
     def test_network_is_read_at_startup_and_only_refreshed_on_network_pages(self):
         self.assertTrue(self.s.network_refresh_due(100))
-        with mock.patch('storage.system_identity',return_value={'interfaces':{'ethernet':{'address':'10.0.0.2'}}}) as identity, \
+        with mock.patch('storage.system_identity', return_value={'serial':'device'}) as identity, \
+             mock.patch('service.platform.ethernet_status', return_value={'link':True,'address':'192.0.2.20'}) as ethernet, \
              mock.patch.object(self.s.wifi,'status',return_value={'ssid':'test'}) as wifi, \
              mock.patch('service.time.monotonic',return_value=100):
             self.s.refresh_network()
             identity.assert_called_once()
+            ethernet.assert_called_once()
             wifi.assert_called_once()
+        self.assertEqual(self.s.platform['serial'], 'device')
+        self.assertEqual(self.s.platform['interfaces']['ethernet'], {'link':True,'address':'192.0.2.20'})
         self.s.visible_page = 'home'
         self.assertFalse(self.s.network_refresh_due(1000))
         self.s.visible_page = 'ethernet'
@@ -231,8 +235,31 @@ class IdleWorkTests(unittest.TestCase):
              mock.patch('service.threading.Thread') as thread:
             self.s.submit({'action':'view','page':'wifi'})
             self.assertEqual(thread.call_args.kwargs['target'], refresh)
+        self.s.visible_page = 'machine'
+        self.assertFalse(self.s.network_refresh_due(104))
+        self.assertTrue(self.s.network_refresh_due(105))
+        with mock.patch.object(self.s,'refresh_network') as refresh, \
+             mock.patch('service.threading.Thread') as thread:
+            self.s.submit({'action':'view','page':'machine'})
+            self.assertEqual(thread.call_args.kwargs['target'], refresh)
         self.s.visible_page = ''
         self.assertFalse(self.s.network_refresh_due(1000))
+
+    def test_network_link_loss_and_recovery_replace_the_old_address(self):
+        with mock.patch('storage.system_identity', return_value={}), \
+             mock.patch.object(self.s.wifi, 'status', return_value={}), \
+             mock.patch('service.platform.ethernet_status') as ethernet:
+            for state in (
+                {'link':True,'address':'192.0.2.20'},
+                {'link':True,'address':''},
+                {'link':False,'address':''},
+                {},
+                {'link':True,'address':'192.0.2.21'},
+            ):
+                with self.subTest(state=state):
+                    ethernet.return_value = state
+                    self.s.refresh_network()
+                    self.assertEqual(self.s.platform['interfaces']['ethernet'], state)
 
     def test_platform_refresh_preserves_cached_network_without_reading_it(self):
         self.s.platform = {'interfaces':{'ethernet':{'address':'10.0.0.2'}},'wifi':{'ssid':'test'},'serial':'device'}

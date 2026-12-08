@@ -43,11 +43,12 @@ directory changes, reconnects and manual refreshes reconcile the complete list.
 Events received during a listing request are replayed before publishing it.
 Opening Files reuses the listing while its event stream is healthy.
 
-Network addresses, Wi-Fi connection state and signal strength are read once at
-startup, immediately on entering Network/Ethernet/Wi-Fi pages, and periodically
-only while one of those pages is visible. Connection/scan operations retain their
-own progress reads. Other pages reuse the last network snapshot; USB detection
-and free-space checks continue in the background.
+The backend reads Ethernet link and IPv4 address through the K2 System API,
+along with Wi-Fi connection state and signal strength. It refreshes network
+status at startup, on entering Network, Ethernet, Wi-Fi, or machine information
+pages, and periodically while one of those pages is visible. Connection and scan
+operations retain their own progress reads. Other pages reuse the last network
+snapshot; USB detection and free-space checks continue in the background.
 
 Standard Moonraker subscriptions request only fields consumed by the interface
 and model. Coordinates are requested on a usable Move page, and tuning values

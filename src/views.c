@@ -1692,19 +1692,29 @@ static void refill_sequence(void) {
              "have the same material and colour.",
              20, 60, 620, &font_ui_20, true);
 }
+static const char *ethernet_summary(void) {
+    const cJSON *link = J("platform.interfaces.ethernet.link");
+    if (!cJSON_IsBool(link))
+        return "Status unavailable";
+    if (!cJSON_IsTrue(link))
+        return "Cable disconnected";
+    const char *address = S("platform.interfaces.ethernet.address");
+    return *address ? address : "Connected; no IP yet";
+}
 static void network_view(void) {
     ui_tabs(true, "network");
-    const char *lan = S("platform.interfaces.ethernet.address");
-    row(app.content, 100, "Ethernet", "›", *lan ? lan : "Cable disconnected", "route:ethernet");
+    row(app.content, 100, "Ethernet", "›", ethernet_summary(), "route:ethernet");
     const char *wifi = S("wifi.ssid");
     row(app.content, 212, "Wi-Fi", "›", *wifi ? wifi : "Not connected", "route:wifi");
 }
 static void ethernet_view(void) {
-    row(app.content, 90, "Connection",
-        *S("platform.interfaces.ethernet.address") ? "Connected" : "Cable disconnected", "", NULL);
-    if (*S("platform.interfaces.ethernet.address")) {
-        row(app.content, 90 + SETTINGS_ROW_PITCH, "IP address",
-            S("platform.interfaces.ethernet.address"), "", NULL);
+    const cJSON *link = J("platform.interfaces.ethernet.link");
+    row(app.content, 90, "Connection", cJSON_IsTrue(link) ? "Connected" : ethernet_summary(), "",
+        NULL);
+    if (cJSON_IsTrue(link)) {
+        const char *address = S("platform.interfaces.ethernet.address");
+        row(app.content, 90 + SETTINGS_ROW_PITCH, "IP address", *address ? address : "Not assigned",
+            "", NULL);
         row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, "Address assignment", "Automatic (DHCP)", "",
             NULL);
     }
@@ -2209,9 +2219,8 @@ static void machine_view(void) {
         snprintf(value, sizeof(value), "%d configured slots", slots > 0 ? slots - 1 : 0);
         INFO("CFS driver", value);
     }
-    const char *address =
-        *S("wifi.ip_address") ? S("wifi.ip_address") : S("platform.interfaces.ethernet.address");
-    INFO("Network address", address);
+    INFO("Ethernet address", ethernet_summary());
+    INFO("Wi-Fi address", *S("wifi.ip_address") ? S("wifi.ip_address") : "Not assigned");
     if (has("settings.input_shaper")) {
         snprintf(value, sizeof(value), "%s %.1f Hz / %s %.1f Hz",
                  S("settings.input_shaper.shaper_type_x"), N("settings.input_shaper.shaper_freq_x"),
