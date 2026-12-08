@@ -1700,14 +1700,18 @@ static void connected_badge(int y) {
     lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
     icon(badge, "check", 1, 1, 16, lv_color_white());
 }
+static const char *ethernet_summary(void) {
+    const cJSON *link = J("platform.interfaces.ethernet.link");
+    if (!cJSON_IsBool(link))
+        return "Status unavailable";
+    if (!cJSON_IsTrue(link))
+        return "Cable disconnected";
+    const char *address = S("platform.interfaces.ethernet.address");
+    return *address ? address : "Waiting for IP address";
+}
 static void network_view(void) {
     ui_tabs(true, "network");
-    const char *lan = S("platform.interfaces.ethernet.address");
-    const char *ethernet = !has("platform.interfaces.ethernet")      ? "Status unavailable"
-                           : !B("platform.interfaces.ethernet.link") ? "Cable disconnected"
-                           : *lan                                    ? lan
-                                                                     : "Waiting for IP address";
-    row(app.content, 100, "Ethernet", "›", ethernet, "route:ethernet");
+    row(app.content, 100, "Ethernet", "›", ethernet_summary(), "route:ethernet");
     if (B("platform.interfaces.ethernet.link")) {
         icon(app.content, "network", 585, 134, 28, colour("f4f7fb"));
         connected_badge(148);
@@ -1720,15 +1724,13 @@ static void network_view(void) {
     }
 }
 static void ethernet_view(void) {
-    const char *connection = !has("platform.interfaces.ethernet")      ? "Status unavailable"
-                             : !B("platform.interfaces.ethernet.link") ? "Cable disconnected"
-                             : *S("platform.interfaces.ethernet.address")
-                                 ? "Connected"
-                                 : "Waiting for IP address";
+    const cJSON *link = J("platform.interfaces.ethernet.link");
+    const char *address = S("platform.interfaces.ethernet.address");
+    const char *connection = cJSON_IsTrue(link) && *address ? "Connected" : ethernet_summary();
     row(app.content, 90, "Connection", connection, "", NULL);
-    if (*S("platform.interfaces.ethernet.address")) {
-        row(app.content, 90 + SETTINGS_ROW_PITCH, "IP address",
-            S("platform.interfaces.ethernet.address"), "", NULL);
+    if (cJSON_IsTrue(link)) {
+        row(app.content, 90 + SETTINGS_ROW_PITCH, "IP address", *address ? address : "Not assigned",
+            "", NULL);
         row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, "Address assignment", "Automatic (DHCP)", "",
             NULL);
     }
@@ -2232,9 +2234,8 @@ static void machine_view(void) {
         snprintf(value, sizeof(value), "%d configured slots", slots > 0 ? slots - 1 : 0);
         INFO("CFS driver", value);
     }
-    const char *address =
-        *S("wifi.ip_address") ? S("wifi.ip_address") : S("platform.interfaces.ethernet.address");
-    INFO("Network address", address);
+    INFO("Ethernet address", ethernet_summary());
+    INFO("Wi-Fi address", *S("wifi.ip_address") ? S("wifi.ip_address") : "Not assigned");
     if (has("settings.input_shaper")) {
         snprintf(value, sizeof(value), "%s %.1f Hz / %s %.1f Hz",
                  S("settings.input_shaper.shaper_type_x"), N("settings.input_shaper.shaper_freq_x"),

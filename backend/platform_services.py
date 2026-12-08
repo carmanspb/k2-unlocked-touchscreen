@@ -6,7 +6,7 @@ No framebuffer, Pillow or UI imports. Long operations run only in service worker
 import os, re, json, time, threading, subprocess, shutil
 from ipaddress import ip_interface
 
-from system_api import SystemAPI
+from system_api import SystemAPI, SystemAPIError
 
 USB_DEV = "sda"
 USB_DEV_RE = r"^sd[a-z]$"
@@ -90,8 +90,10 @@ class Wifi:
                     )
                 else:
                     self.message = "Could not join %s" % ssid
-            except (OSError, ValueError, RuntimeError) as error:
-                self.message = "Could not join %s: %s" % (ssid, error)
+            except SystemAPIError as error:
+                self.message = str(error)
+            except (OSError, ValueError, RuntimeError):
+                self.message = "Connection failed. Try again."
             finally:
                 self.busy = False
                 if on_done:
@@ -111,12 +113,23 @@ class Network:
         result = {"interfaces": {}}
         try:
             ethernet = self.api.call("ethernet.status", timeout=2)
-            addresses = [ip_interface(value) for value in ethernet.get("addresses") or []]
-            address = next((str(item.ip) for item in addresses if item.version == 4), "")
-            result["interfaces"]["ethernet"] = {
-                "link": ethernet.get("link") is True,
-                "address": address,
-            }
+            link = ethernet.get("link")
+            addresses = ethernet.get("addresses")
+            if type(link) is not bool or not isinstance(addresses, list):
+                return result
+            address = ""
+            if link:
+                for value in addresses:
+                    if not isinstance(value, str):
+                        continue
+                    try:
+                        item = ip_interface(value)
+                    except ValueError:
+                        continue
+                    if item.version == 4:
+                        address = str(item.ip)
+                        break
+            result["interfaces"]["ethernet"] = {"link": link, "address": address}
         except (OSError, ValueError, RuntimeError, TypeError):
             pass
         return result
