@@ -59,6 +59,16 @@ new AsyncFunction('github', 'context', input.script)(github, context)
         files = [{"filename": "README.md"}, {"filename": "docs/guide.txt"}]
         self.assertEqual(self.dispatch("pull_request_target", "synchronize", files=files), ["success"])
 
+    def test_ci_only_does_not_dispatch_arm_package(self):
+        files = [{"filename": ".github/workflows/prepare-release.yml"},
+                 {"filename": "tests/test_ci_dispatch.py"},
+                 {"filename": "developer-tools/ci_prepare_package.py"}]
+        self.assertEqual(self.dispatch("pull_request_target", "synchronize", files=files), ["success"])
+
+    def test_runtime_rename_to_workflow_still_dispatches_package(self):
+        files = [{"filename": ".github/workflows/example.yml", "previous_filename": "src/view.c"}]
+        self.assertEqual(self.dispatch("pull_request_target", "synchronize", files=files), ["pending", "16"])
+
     def test_source_rename_to_docs_still_builds(self):
         files = [{"filename": "docs/view.c", "previous_filename": "src/view.c"}]
         self.assertEqual(self.dispatch("pull_request_target", "synchronize", files=files), ["pending", "16"])

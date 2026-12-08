@@ -12,3 +12,13 @@ jobs:
   branches:
     name: Release branches
     uses: carmanspb/k2-unlocked-package-feed/.github/workflows/release-branch-checks.yml@0a1eb36897ee627e9a58e5099eea87f470fbd9c6
+
+  ci-contract:
+    name: Test package CI contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p 'test_ci_*.py'

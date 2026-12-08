@@ -1,4 +1,4 @@
-name: Request PR package validation
+name: CI - Request PR package validation
 
 on:
   pull_request_target:
@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
-      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
             // GitHub uses 'edited' for title/body edits as well as base changes.
@@ -39,14 +39,17 @@ jobs:
                 const files = await github.paginate(github.rest.pulls.listFiles, {
                   ...context.repo, pull_number: pr.number, per_page: 100
                 });
-                const documentation = path => /^(docs|\.agents)\//.test(path) || (!path.includes('/') && path.endsWith('.md'));
-                const docsOnly = files.length > 0 && files.length === pr.changed_files &&
-                  files.every(file => documentation(file.filename) &&
-                    (!file.previous_filename || documentation(file.previous_filename)));
-                if (docsOnly) {
+                const nonBuild = path => /^(docs|\.agents|\.github\/workflows|\.github\/rulesets)\//.test(path) ||
+                  (!path.includes('/') && path.endsWith('.md')) ||
+                  ['.github/release.yml', '.github/CODEOWNERS', 'developer-tools/ci_prepare_package.py'].includes(path) ||
+                  /^tests\/test_ci_[^/]+\.py$/.test(path);
+                const unchanged = files.length > 0 && files.length === pr.changed_files &&
+                  files.every(file => nonBuild(file.filename) &&
+                    (!file.previous_filename || nonBuild(file.previous_filename)));
+                if (unchanged) {
                   await github.rest.repos.createCommitStatus({
                     ...context.repo, sha: pr.head.sha, context: packageContext,
-                    state: 'success', description: 'Documentation-only change; package inputs unchanged'
+                    state: 'success', description: 'Documentation or CI-only change; package inputs unchanged'
                   });
                   continue;
                 }
