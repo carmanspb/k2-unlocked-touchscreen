@@ -285,8 +285,10 @@ jobs:
               ? process.env.PUBLISH_RESULT === 'success' && process.env.CHANGED === 'false'
               : process.env.SOURCE_SHA === pr.head.sha && process.env.PACKAGE_CHANGED === 'false';
             const success = process.env.BUILD_RESULT === 'success' && branchIsFinal;
+            const packageContext = ['main', 'develop'].includes(pr.base.ref)
+              ? `touchscreen/package/${pr.base.ref}` : `touchscreen/package/pr-${process.env.PR_NUMBER}`;
             await github.rest.repos.createCommitStatus({
-              ...context.repo, sha: pr.head.sha, context: 'touchscreen/package',
+              ...context.repo, sha: pr.head.sha, context: packageContext,
               state: success ? 'success' : 'failure',
               description: success ? 'Target branch, tests and package validated on this exact commit' : 'PR needs a source/package update or validation failed',
               target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
