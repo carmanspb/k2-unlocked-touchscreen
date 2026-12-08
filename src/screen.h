@@ -21,6 +21,7 @@ LV_FONT_DECLARE(font_ui_16);
 LV_FONT_DECLARE(font_ui_17);
 LV_FONT_DECLARE(font_ui_18);
 LV_FONT_DECLARE(font_ui_20);
+LV_FONT_DECLARE(font_ui_22);
 LV_FONT_DECLARE(font_ui_24);
 LV_FONT_DECLARE(font_ui_25);
 LV_FONT_DECLARE(font_ui_30);
@@ -136,6 +137,7 @@ bool views_control_key(const char *, char *, size_t);
 lv_obj_t *button_with_icon(lv_obj_t *, const char *, const char *, int, int, int, int, const char *,
                            bool);
 void row(lv_obj_t *, int, const char *, const char *, const char *, const char *);
+void wifi_network_row(lv_obj_t *, int, const char *, const char *, int);
 void footer(const char *, const char *, const char *, const char *);
 void center_message(const char *, const char *, const char *, const char *);
 lv_obj_t *scroll_area(int, int);
