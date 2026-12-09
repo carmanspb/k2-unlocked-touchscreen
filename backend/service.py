@@ -524,7 +524,7 @@ class Service:
                 if rollback_failed:
                     raise RuntimeError("A setting failed and K2 System could not restore every earlier change. Check the configuration before restarting") from error
                 raise
-            self.system.restart_hardware()
+            self.system.restart_klipper_service()
             self.hardware_progress("Waiting for Klipper and motors…")
             status = self.wait_hardware_ready()
             if "micro_swiss" in changes:

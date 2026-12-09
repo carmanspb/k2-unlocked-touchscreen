@@ -14,9 +14,10 @@ the prompt can take you to the Filament screen to unload it.
 ## K2 System contract
 
 The touchscreen reads each setting with `hardware.get`. It sends one
-`hardware.patch` call per changed value, then one `hardware.restart` call. A patch
-must change the configuration without restarting Klipper. The restart method must
-use K2 System's existing restart verification. `hardware.get` must return the
+`hardware.patch` call per changed value, then one `service.set` call to restart
+`k2-klipper`. A patch must change the configuration without restarting Klipper.
+The distribution must list `k2-klipper` in K2 System's `approved_services`.
+`hardware.get` must return the
 Cartographer `x_offset` and `y_offset` values as well as `enabled`.
 
 If a patch fails, the touchscreen asks K2 System to restore earlier values and

@@ -96,7 +96,7 @@ class HardwareOverridesTests(unittest.TestCase):
         service.system.patch_hardware = mock.Mock(
             side_effect=lambda name, key, value: current[name].__setitem__(key, value)
         )
-        service.system.restart_hardware = mock.Mock()
+        service.system.restart_klipper_service = mock.Mock()
         service.wait_hardware_ready = mock.Mock(return_value=status())
         service.apply_hardware({"confirm": True, "changes": {"dxc2": True},
                                 "cartographer_offsets": {"x_offset": -5.0}})
@@ -104,7 +104,7 @@ class HardwareOverridesTests(unittest.TestCase):
             mock.call("dxc2", "enabled", True),
             mock.call("cartographer", "x_offset", -5.0),
         ])
-        service.system.restart_hardware.assert_called_once_with()
+        service.system.restart_klipper_service.assert_called_once_with()
 
     def test_flowtech_batch_requires_unloaded_sensor_before_patching(self):
         profile = self.root / "screen.cfg"
@@ -126,7 +126,7 @@ class HardwareOverridesTests(unittest.TestCase):
         service.fresh = mock.Mock(return_value=(status(), settings()))
         service.system.hardware = mock.Mock(side_effect=lambda name: {"enabled": False})
         service.system.patch_hardware = mock.Mock(side_effect=[None, RuntimeError("patch failed"), None])
-        service.system.restart_hardware = mock.Mock()
+        service.system.restart_klipper_service = mock.Mock()
         with self.assertRaisesRegex(RuntimeError, "patch failed"):
             service.apply_hardware({"confirm": True,
                                     "changes": {"cartographer": True, "dxc2": True},
@@ -136,7 +136,7 @@ class HardwareOverridesTests(unittest.TestCase):
             mock.call("dxc2", "enabled", True),
             mock.call("cartographer", "enabled", False),
         ])
-        service.system.restart_hardware.assert_not_called()
+        service.system.restart_klipper_service.assert_not_called()
 
     def test_emergency_stop_bypasses_the_active_tuning_operation(self):
         profile = self.root / "screen.cfg"

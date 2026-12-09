@@ -49,6 +49,12 @@ class K2SystemAdapterTests(unittest.TestCase):
                     self.system.eject_usb("selected")
                 self.assertEqual(str(caught.exception), message)
 
+    def test_hardware_restart_uses_existing_service_control(self):
+        self.system.restart_klipper_service()
+        self.api.call.assert_called_once_with(
+            "service.set", {"id": "k2-klipper", "action": "restart"}, timeout=50
+        )
+
     def test_invalid_and_transport_errors_are_readable(self):
         self.api.call.side_effect = SystemAPIError("This time zone is unavailable.", "invalid_params")
         with self.assertRaisesRegex(RuntimeError, "This time zone is unavailable"):
