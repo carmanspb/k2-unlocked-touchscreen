@@ -598,6 +598,17 @@ def preview_case(name):
         )
     if "software" in recipe:
         data["software"] = recipe["software"]
+    if "cartographer" in recipe:
+        data["cartographer"] = recipe["cartographer"]
+    for option in ("dxc2", "micro_swiss"):
+        if option in recipe:
+            data[option] = recipe[option]
+    if "hardware_draft" in recipe:
+        data["hardware_draft"] = recipe["hardware_draft"]
+        data["hardware_preview"] = True
+    if recipe.get("hardware_progress"):
+        data["hardware_preview"] = True
+        data["hardware_progress"] = True
     data["preview"] = {
         "case": name,
         "description": recipe["description"],

@@ -1,6 +1,7 @@
 """Native configuration and touchscreen hardware switch contracts."""
 
 import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -83,6 +84,72 @@ class HardwareOverridesTests(unittest.TestCase):
         self.assertTrue(service.dxc2_state["available"])
         service.system.hardware.assert_called_with("dxc2")
 
+    def test_batch_patches_each_setting_then_restarts_once(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        service.fresh = mock.Mock(return_value=(status(), settings()))
+        current = {"dxc2": {"enabled": False},
+                   "cartographer": {"enabled": False, "x_offset": 0.0},
+                   "micro-swiss-flowtech": {"enabled": False}}
+        service.system.hardware = mock.Mock(side_effect=lambda name: current[name])
+        service.system.patch_hardware = mock.Mock(
+            side_effect=lambda name, key, value: current[name].__setitem__(key, value)
+        )
+        service.system.restart_klipper_service = mock.Mock()
+        service.wait_hardware_ready = mock.Mock(return_value=status())
+        service.apply_hardware({"confirm": True, "changes": {"dxc2": True},
+                                "cartographer_offsets": {"x_offset": -5.0}})
+        self.assertEqual(service.system.patch_hardware.call_args_list, [
+            mock.call("dxc2", "enabled", True),
+            mock.call("cartographer", "x_offset", -5.0),
+        ])
+        service.system.restart_klipper_service.assert_called_once_with()
+
+    def test_hardware_wait_uses_native_unlocked_motor_status(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        self.mr.query.return_value = {
+            "webhooks": {"state": "ready"},
+            "motor_control": {"motor_ready": True},
+        }
+        result = service.wait_hardware_ready()
+        self.assertIs(result["k2_motor_bus"]["motors_ready"], True)
+        self.mr.query.assert_called_once_with()
+
+    def test_flowtech_batch_requires_unloaded_sensor_before_patching(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        loaded = status()
+        loaded["filament_switch_sensor filament_sensor"] = {"filament_detected": True}
+        service.fresh = mock.Mock(return_value=(loaded, settings()))
+        service.system.patch_hardware = mock.Mock()
+        with self.assertRaisesRegex(ValueError, "Unload filament"):
+            service.apply_hardware({"confirm": True, "changes": {"micro_swiss": True},
+                                    "cartographer_offsets": {}})
+        service.system.patch_hardware.assert_not_called()
+
+    def test_batch_restores_earlier_patch_when_later_patch_fails(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        service.fresh = mock.Mock(return_value=(status(), settings()))
+        service.system.hardware = mock.Mock(side_effect=lambda name: {"enabled": False})
+        service.system.patch_hardware = mock.Mock(side_effect=[None, RuntimeError("patch failed"), None])
+        service.system.restart_klipper_service = mock.Mock()
+        with self.assertRaisesRegex(RuntimeError, "patch failed"):
+            service.apply_hardware({"confirm": True,
+                                    "changes": {"cartographer": True, "dxc2": True},
+                                    "cartographer_offsets": {}})
+        self.assertEqual(service.system.patch_hardware.call_args_list, [
+            mock.call("cartographer", "enabled", True),
+            mock.call("dxc2", "enabled", True),
+            mock.call("cartographer", "enabled", False),
+        ])
+        service.system.restart_klipper_service.assert_not_called()
+
     def test_emergency_stop_bypasses_the_active_tuning_operation(self):
         profile = self.root / "screen.cfg"
         profile.write_text("[integration]\nprofile: unlocked\n")
@@ -100,7 +167,9 @@ class HardwareOverridesTests(unittest.TestCase):
         expected = {"control": "pid", "pid_kp": "12", "pid_ki": "1", "pid_kd": "40"}
         clear = {"save_config_pending": False, "save_config_pending_items": {}}
         pending = {"save_config_pending": True, "save_config_pending_items": {"extruder": expected}}
-        self.mr.query.return_value = status()
+        unloaded = status()
+        unloaded["filament_switch_sensor filament_sensor"] = {"filament_detected": False}
+        self.mr.query.return_value = unloaded
         self.mr.settings.return_value = {"extruder": expected}
         with mock.patch.object(hardware_overrides, "pending_config", side_effect=[clear, pending, clear]):
             hardware_overrides.tune_hotend(self.mr, settings())
@@ -111,6 +180,7 @@ class HardwareOverridesTests(unittest.TestCase):
     def test_lost_pid_response_stops_klipper_before_releasing_the_operation(self):
         self.mr.run_gcode.side_effect = TimeoutError("test timeout")
         self.mr.request.side_effect = [OSError("Moonraker unavailable"), {}]
+        self.mr.query.return_value = {"filament_switch_sensor filament_sensor": {"filament_detected": False}}
         with (
             mock.patch.object(hardware_overrides, "check_hotend_tune"),
             mock.patch.object(hardware_overrides.time, "sleep"),
@@ -134,22 +204,72 @@ class HardwareOverridesTests(unittest.TestCase):
 
 @unittest.skipUnless(test_native_ui.BINARY.exists(), "Build the native application before UI tests")
 class HardwareSwitchUITests(unittest.TestCase):
-    def test_native_switches_open_confirmation_and_stay_hidden_when_unavailable(self):
+    def test_apply_progress_keeps_hardware_controls_blocked_during_disconnect(self):
+        ui = test_native_ui.NativeUI()
+        ui.setUp()
+        self.addCleanup(ui.doCleanups)
+        data = ui.data
+        data["hardware_preview"] = True
+        data["hardware_progress"] = True
+        lost = copy.deepcopy(data)
+        lost["connected"] = False
+        lost["status"]["webhooks"]["state"] = "startup"
+        for state in (data, lost):
+            items, commands = ui.render("hardware", data=state)
+            self.assertFalse(any(item["action"] in {"route:home", "hardware_preview:apply"}
+                                 for item in items))
+            self.assertEqual(commands, [])
+
+    def test_preview_stages_and_cancels_without_printer_commands(self):
+        ui = test_native_ui.NativeUI()
+        ui.setUp()
+        self.addCleanup(ui.doCleanups)
+        recipe = json.loads((Path(__file__).resolve().parents[1] /
+                             "developer-tools/fixtures/cases/cartographer-settings.json").read_text())
+        data = ui.data
+        for name in ("cartographer", "dxc2", "micro_swiss"):
+            data[name] = recipe[name]
+        data["hardware_draft"] = recipe["hardware_draft"]
+        data["hardware_preview"] = True
+        items, commands = ui.render("hardware", data=data)
+        actions = {item["action"] for item in items}
+        self.assertTrue({"hardware_preview:apply", "hardware_preview:cancel"} <= actions)
+        self.assertEqual(commands, [])
+        items, commands = ui.render("cartographer", ["hardware_preview:apply"], data)
+        self.assertIn("route:cartographer", {item["action"] for item in items})
+        self.assertNotIn("hardware_preview:apply", {item["action"] for item in items})
+        self.assertEqual(commands, [])
+        items, commands = ui.render("cartographer", ["hardware_preview:cancel"], data)
+        self.assertIn("route:cartographer", {item["action"] for item in items})
+        self.assertEqual(commands, [])
+        submenu, commands = ui.render("cartographer", ["hardware_offset:x_offset"], data)
+        self.assertIn("number:±", {item["action"] for item in submenu})
+        self.assertIn("number:Set", {item["action"] for item in submenu})
+        self.assertEqual(commands, [])
+        _, commands = ui.render("cartographer", ["hardware_offset:y_offset", "number:±",
+                                                "number:5", "number:Set"], data)
+        self.assertEqual(commands, [])
+        items, commands = ui.render("hardware", ["hardware_preview:cancel"], data)
+        self.assertNotIn("hardware_preview:apply", {item["action"] for item in items})
+        self.assertEqual(commands, [])
+
+    def test_hardware_switches_stage_changes_even_when_installation_is_unavailable(self):
         ui = test_native_ui.NativeUI()
         ui.setUp()
         self.addCleanup(ui.doCleanups)
         for name in ("dxc2", "micro_swiss"):
             unavailable = copy.deepcopy(ui.data)
             items, _ = ui.render("hardware", data=unavailable)
-            self.assertFalse(any(item["action"] == name + "_toggle" for item in items))
+            self.assertTrue(any(item["action"] == "hardware_preview:" + name for item in items))
             data = copy.deepcopy(ui.data)
             data[name] = {"available": True, "enabled": False}
             data["availability"][name] = {"enabled": True, "reason": ""}
             items, _ = ui.render("hardware", data=data)
-            self.assertTrue(any(item["action"] == name + "_toggle" for item in items))
+            self.assertTrue(any(item["action"] == "hardware_preview:" + name for item in items))
             self.assertFalse(any(item["action"] == "route:" + name for item in items))
-            _, commands = ui.render("hardware", [name + "_toggle", "confirmed"], data)
-            self.assertEqual(commands, [{"action": name, "enabled": True, "confirm": True}])
+            items, commands = ui.render("hardware", ["hardware_preview:" + name], data)
+            self.assertTrue(any(item["action"] == "hardware_preview:apply" for item in items))
+            self.assertEqual(commands, [])
 
 
     def test_hardware_tab_order_and_cartographer_navigation(self):
@@ -163,7 +283,7 @@ class HardwareSwitchUITests(unittest.TestCase):
                 and item["rect"][1] == 16 and item["action"].startswith("route:")]
         self.assertEqual(tabs[-3:], ["route:storage", "route:hardware", "route:system"])
         items, _ = ui.render("settings", ["route:hardware", "route:cartographer"], data)
-        self.assertTrue(any(item["action"] == "cartographer_toggle" for item in items))
+        self.assertTrue(any(item["action"] == "hardware_preview:cartographer" for item in items))
         items, _ = ui.render("hardware", ["route:cartographer", "back"], data)
         self.assertTrue(any(item["action"] == "route:cartographer" for item in items))
 

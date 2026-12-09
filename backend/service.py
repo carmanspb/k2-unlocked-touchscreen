@@ -444,12 +444,117 @@ class Service:
         self.cartographer_state = {"available": False, "busy": False}
         self.dxc2_state = {"available": False, "busy": False}
         self.micro_swiss_state = {"available": False, "busy": False}
+        self.hardware_stage = ""
         self.refresh_cartographer()
         self.refresh_hardware("dxc2")
         self.refresh_hardware("micro_swiss")
 
     def refresh_cartographer(self):
         self.refresh_hardware("cartographer")
+
+    def refresh_hardware_screen(self):
+        for name in ("cartographer", "dxc2", "micro_swiss"):
+            self.refresh_hardware(name)
+
+    def hardware_progress(self, stage):
+        with self.lock:
+            self.hardware_stage = stage
+            self.changed()
+
+    def wait_hardware_ready(self):
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            try:
+                status = self.integration.status(self.mr.query(), {})
+                if (status.get("webhooks", {}).get("state") == "ready" and
+                    status.get("k2_motor_bus", {}).get("motors_ready") is True):
+                    return status
+            except (OSError, RuntimeError, KeyError, ValueError):
+                pass
+            time.sleep(0.5)
+        raise RuntimeError("Klipper or the motors did not become ready within 60 seconds")
+
+    def apply_hardware(self, request):
+        if request.get("confirm") is not True:
+            raise ValueError("Hardware changes require confirmation")
+        changes = request.get("changes")
+        offsets = request.get("cartographer_offsets")
+        if not isinstance(changes, dict) or not isinstance(offsets, dict):
+            raise ValueError("Invalid hardware settings")
+        if set(changes) - {"cartographer", "dxc2", "micro_swiss"} or any(
+            type(value) is not bool for value in changes.values()
+        ):
+            raise ValueError("Invalid hardware switch")
+        if set(offsets) - {"x_offset", "y_offset"} or any(
+            type(value) not in (int, float) or not math.isfinite(value)
+            for value in offsets.values()
+        ):
+            raise ValueError("Invalid Cartographer offset")
+        if not changes and not offsets:
+            raise ValueError("No hardware settings were changed")
+        status, settings = self.fresh(idle=True)
+        if "micro_swiss" in changes:
+            sensor = status.get("filament_switch_sensor filament_sensor", {})
+            if sensor.get("filament_detected") is not False:
+                raise ValueError("Unload filament in the Filament screen before applying the hotend setting")
+            hardware_overrides.check_hotend_tune(self.mr, settings)
+        edits = [("micro-swiss-flowtech" if key == "micro_swiss" else key,
+                  "enabled", value) for key, value in changes.items()]
+        edits.extend(("cartographer", key, value) for key, value in offsets.items())
+        try:
+            self.hardware_progress("Applying hardware settings and restarting Klipper…")
+            original = {}
+            for hardware_id, key, _ in edits:
+                state = self.system.hardware(hardware_id)
+                if not isinstance(state, dict) or key not in state:
+                    raise RuntimeError(f"K2 System did not provide the current {key} value for {hardware_id}")
+                original[hardware_id, key] = state[key]
+            applied = []
+            try:
+                for hardware_id, key, value in edits:
+                    self.system.patch_hardware(hardware_id, key, value)
+                    applied.append((hardware_id, key))
+            except Exception as error:
+                rollback_failed = False
+                for hardware_id, key in reversed(applied):
+                    try:
+                        self.system.patch_hardware(hardware_id, key, original[hardware_id, key])
+                    except Exception:
+                        rollback_failed = True
+                if rollback_failed:
+                    raise RuntimeError("A setting failed and K2 System could not restore every earlier change. Check the configuration before restarting") from error
+                raise
+            self.system.restart_klipper_service()
+            self.hardware_progress("Waiting for Klipper and motors…")
+            status = self.wait_hardware_ready()
+            if "micro_swiss" in changes:
+                self.hardware_progress("Checking filament before hotend calibration…")
+                if status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected") is not False:
+                    raise RuntimeError("Filament is loaded. Unload it in the Filament screen before PID calibration")
+                self.hardware_progress("Homing and lowering the bed…")
+                hardware_overrides.prepare_hotend_tune(self.mr, settings)
+                self.hardware_progress("Calibrating hotend temperature…")
+                with self.lock:
+                    self.micro_swiss_state = dict(self.micro_swiss_state, tuning=True)
+                    self.changed()
+                try:
+                    hardware_overrides.tune_hotend(self.mr, self.mr.settings())
+                finally:
+                    with self.lock:
+                        self.micro_swiss_state = dict(self.micro_swiss_state, tuning=False)
+                        self.changed()
+                self.hardware_progress("Waiting for Klipper and motors…")
+                self.wait_hardware_ready()
+            for name in ("cartographer", "dxc2", "micro_swiss"):
+                self.refresh_hardware(name)
+            for name, desired in changes.items():
+                if getattr(self, name + "_state").get("enabled") is not desired:
+                    raise RuntimeError(f"K2 System could not verify the {name} setting")
+            for key, desired in offsets.items():
+                if self.cartographer_state.get(key) != desired:
+                    raise RuntimeError(f"K2 System could not verify the Cartographer {key}")
+        finally:
+            self.hardware_progress("")
 
     def refresh_hardware(self, name):
         state_name = name + "_state"
@@ -682,6 +787,8 @@ class Service:
                 if page != previous_page:
                     self.notify_state()
                 self.refresh_display_subscription(previous_subscription)
+            if page in {"hardware", "cartographer"}:
+                threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
             if page == "files":
@@ -725,7 +832,7 @@ class Service:
                 raise ValueError("Bed screw adjustment was excluded from this build")
             self.refresh_cartographer()
         spec = action_policy.describe(request)
-        if action in action_policy.HARDWARE_ACTIONS:
+        if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply":
             with self.lock:
                 unavailable = not getattr(self, action + "_state").get("available")
             if unavailable:
@@ -734,7 +841,7 @@ class Service:
             blocked = action_policy.reason(
                 request, self.status, self.connected, self.operations.values()
             )
-            if action in action_policy.HARDWARE_ACTIONS and not getattr(self, action + "_state").get("available"):
+            if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply" and not getattr(self, action + "_state").get("available"):
                 blocked = "Compatible hardware override is unavailable"
             if blocked:
                 if action in action_policy.HARDWARE_ACTIONS:
@@ -747,8 +854,9 @@ class Service:
                         "success": False, "rejected": True, "error": blocked,
                     }
                     self.results.append(self.result)
-                    state_name = action + "_state"
-                    setattr(self, state_name, dict(getattr(self, state_name), error=blocked))
+                    if action != "hardware_apply":
+                        state_name = action + "_state"
+                        setattr(self, state_name, dict(getattr(self, state_name), error=blocked))
                     self.changed()
                 raise action_policy.ActionBusy(blocked)
             if action == "file":
@@ -1103,6 +1211,7 @@ class Service:
                 "cartographer": self.cartographer_state,
                 "dxc2": self.dxc2_state,
                 "micro_swiss": self.micro_swiss_state,
+                "hardware_stage": self.hardware_stage,
                 "session": self.session,
                 "printer_generation": self.printer_generation,
                 "sequence": self.sequence,
@@ -1181,6 +1290,9 @@ class Service:
 
     def execute(self, r):
         action = r.get("action")
+        if action == "hardware_apply":
+            self.apply_hardware(r)
+            return
         if action == "cartographer":
             self.set_cartographer(r)
             return

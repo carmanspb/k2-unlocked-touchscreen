@@ -50,6 +50,13 @@ class K2SystemAdapter:
         return self._call("hardware.set", {"id": hardware_id,
                                            "enabled": enabled, "confirm": True}, timeout=50)
 
+    def patch_hardware(self, hardware_id, key, value):
+        return self._call("hardware.patch", {"id": hardware_id, "key": key,
+                                             "value": value, "confirm": True}, timeout=20)
+
+    def restart_klipper_service(self):
+        return self._call("service.set", {"id": "k2-klipper", "action": "restart"}, timeout=50)
+
     def timezone(self):
         return self._call("timezone.get")["zone"]
 

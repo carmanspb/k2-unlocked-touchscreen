@@ -1,0 +1,16 @@
+{
+  "description": "Cartographer settings layout with synthetic K2 Plus values.",
+  "scenario": "idle",
+  "page": "cartographer",
+  "printer_image": "assets/demo-printer-combo.png",
+  "cartographer": {
+    "available": true,
+    "enabled": false,
+    "busy": false,
+    "x_offset": 0.0,
+    "y_offset": -21.0
+  },
+  "dxc2": {"available": true, "enabled": false, "busy": false},
+  "micro_swiss": {"available": true, "enabled": false, "busy": false},
+  "hardware_draft": {"dxc2": true, "micro_swiss": true}
+}

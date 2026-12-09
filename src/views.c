@@ -1583,6 +1583,13 @@ static lv_obj_t *toggle_card(int y, int height, const char *title, const char *d
                              const char *action) {
     lv_obj_t *setting = button_fixed(app.content, "", 0, y, 674, height, action, false);
     lv_obj_set_style_border_width(setting, 0, 0);
+    bool pending = hardware_preview_mode() && action && !strncmp(action, "hardware_preview:", 17) &&
+                   hardware_preview_pending(action + 17);
+    if (pending) {
+        lv_point_t size;
+        lv_txt_get_size(&size, title, &font_ui_20, 0, 0, 530, LV_TEXT_FLAG_NONE);
+        icon(setting, "pending", 16 + size.x + 12, (height - 24) / 2, 24, colour("e5ad42"));
+    }
     if (detail) {
         int top = (height - 46) / 2;
         text(setting, title, 16, top, 530, &font_ui_20, false);
@@ -1609,6 +1616,38 @@ static lv_obj_t *toggle_card(int y, int height, const char *title, const char *d
 }
 static void hardware_view(void) {
     ui_tabs(true, "hardware");
+    if (hardware_preview_mode()) {
+        const char *names[] = {"cartographer", "dxc2", "micro_swiss"};
+        const char *labels[] = {"Cartographer", "DXC2 extruder", "Microswiss FlowTech Hotend"};
+        int y = 90;
+        for (size_t i = 0; i < 3; i++) {
+            bool enabled = hardware_preview_enabled(names[i]);
+            bool pending = hardware_preview_pending(names[i]);
+            char action[80];
+            snprintf(action, sizeof(action), "hardware_preview:%s", names[i]);
+            if (i == 0) {
+                lv_obj_t *card =
+                    button_fixed(app.content, "", 0, y, 674, 78, "route:cartographer", false);
+                lv_obj_set_style_border_width(card, 0, 0);
+                text(card, labels[i], 16, 26, 430, &font_ui_20, false);
+                if (pending) {
+                    lv_point_t size;
+                    lv_txt_get_size(&size, labels[i], &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
+                    icon(card, "pending", 16 + size.x + 12, 27, 24, colour("e5ad42"));
+                }
+                lv_obj_t *value =
+                    text(card, enabled ? "On" : "Off", 574, 28, 55, &font_ui_18, true);
+                lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+                icon(card, "chevron-right", 640, 25, 28, colour("a4aebb"));
+            } else {
+                toggle_card(y, 78, labels[i], NULL, enabled, action);
+            }
+            y += 94;
+        }
+        if (hardware_preview_dirty())
+            footer("Cancel", "hardware_preview:cancel", "Apply", "hardware_preview:apply");
+        return;
+    }
     const int top = 90, height = 96;
     int y = top;
     if (B("cartographer.available")) {
@@ -2875,6 +2914,8 @@ bool views_control_key(const char *action, char *key, size_t size) {
         return true;
     }
     if (!strcmp(a, "number:Set")) {
+        if (!strcmp(app.number_kind, "hardware_offset"))
+            return false;
         if (!strcmp(app.number_kind, "screw_temperature"))
             return false;
         if (!strcmp(app.number_kind, "temperature")) {

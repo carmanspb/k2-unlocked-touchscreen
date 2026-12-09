@@ -46,7 +46,7 @@ typedef struct {
     char filter[20], number_text[32], number_title[100], number_kind[24], number_key[64];
     char confirm[16384], confirm_message[1024], pending_route[48], keyboard_kind[24];
     char keyboard_value[128], keyboard_title[100], mapping_tool[16];
-    cJSON *draft, *mapping;
+    cJSON *draft, *mapping, *hardware_draft;
     double number_min, number_max, step, zoom, plate_x, plate_y;
     bool number_replace, number_open, keyboard_visible, password_visible, dirty, edit_dirty,
         connected, rendered, printer_fault_open, ever_ready, service_link, ever_service;

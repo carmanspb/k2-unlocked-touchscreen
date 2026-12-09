@@ -83,7 +83,7 @@ class ServiceTests(unittest.TestCase):
         self.s.refresh_cartographer()
         self.s.fresh = mock.Mock(return_value=(status(), settings()))
 
-    def test_installation_is_checked_at_startup_not_on_navigation_or_snapshots(self):
+    def test_hardware_is_refreshed_on_every_settings_entry(self):
         config = Path(self.tmp.name) / "startup.cfg"
         config.write_text("[brand]\nmodel: Test printer\n[screen]\n[integration]\nprofile: unlocked\n")
         with mock.patch("service.K2SystemAdapter.hardware", return_value=None) as inspect:
@@ -98,7 +98,7 @@ class ServiceTests(unittest.TestCase):
                 service.screen_snapshot()
                 service.submit({"action": "view", "page": "settings"})
                 service.submit({"action": "view", "page": "cartographer"})
-            self.assertEqual(inspect.call_count, 3)
+            self.assertGreaterEqual(inspect.call_count, 18)
 
     def test_busy_rejection_acknowledges_without_reserving_or_starting_operation(self):
         self.s.operation_id = 7
@@ -192,12 +192,12 @@ class NativeToggleTests(unittest.TestCase):
         self.data["cartographer"] = {"available": True, "enabled": False, "busy": False}
         self.data["availability"]["cartographer"] = {"enabled": True, "reason": ""}
 
-    def test_settings_entry_is_hidden_unless_compatible(self):
+    def test_settings_entry_is_visible_for_supported_models(self):
         for available in (False, True):
             self.data["cartographer"]["available"] = available
             items, _ = self.ui.render("hardware", data=self.data)
             rows = [i for i in items if i["action"] == "route:cartographer"]
-            self.assertEqual(bool(rows), available)
+            self.assertTrue(rows)
             if rows:
                 self.assertLessEqual(rows[0]["rect"][1] + rows[0]["rect"][3], 480)
 
@@ -206,11 +206,9 @@ class NativeToggleTests(unittest.TestCase):
             "enabled": False,
             "reason": "Unavailable during printing",
         }
-        items, commands = self.ui.render(
-            "cartographer", ["cartographer_toggle", "confirmed"], self.data
-        )
-        toggle = next(i for i in items if i["action"] == "cartographer_toggle")
-        self.assertFalse(toggle["enabled"])
+        items, commands = self.ui.render("cartographer", data=self.data)
+        toggle = next(i for i in items if i["action"] == "hardware_preview:cartographer")
+        self.assertTrue(toggle["enabled"])
         self.assertEqual(commands, [])
 
     def test_cancel_keeps_state_and_confirmation_sends_exactly_once(self):
@@ -249,7 +247,7 @@ class NativeToggleTests(unittest.TestCase):
         items, _ = self.ui.render(
             "cartographer", steps + [{"snapshot": lost}, {"snapshot": ready}], self.data
         )
-        self.assertTrue(any(i["action"] == "cartographer_toggle" for i in items))
+        self.assertTrue(any(i["action"] == "hardware_preview:cartographer" for i in items))
         self.assertFalse(any(i["action"] == "open_files" for i in items))
 
     def test_rejected_request_immediately_restores_settings_controls(self):
@@ -275,8 +273,8 @@ class NativeToggleTests(unittest.TestCase):
             ["cartographer_toggle", "confirmed", {"snapshot": rejected}],
             self.data,
         )
-        toggle = next(i for i in items if i["action"] == "cartographer_toggle")
-        self.assertFalse(toggle["enabled"])
+        toggle = next(i for i in items if i["action"] == "hardware_preview:cartographer")
+        self.assertTrue(toggle["enabled"])
         self.assertTrue(any(i["action"] == "back" for i in items))
         self.assertEqual(
             commands, [{"action": "cartographer", "enabled": True, "confirm": True}]
