@@ -465,7 +465,7 @@ class Service:
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             try:
-                status = self.mr.query()
+                status = self.integration.status(self.mr.query(), {})
                 if (status.get("webhooks", {}).get("state") == "ready" and
                     status.get("k2_motor_bus", {}).get("motors_ready") is True):
                     return status

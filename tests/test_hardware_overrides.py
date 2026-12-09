@@ -106,6 +106,18 @@ class HardwareOverridesTests(unittest.TestCase):
         ])
         service.system.restart_klipper_service.assert_called_once_with()
 
+    def test_hardware_wait_uses_native_unlocked_motor_status(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        self.mr.query.return_value = {
+            "webhooks": {"state": "ready"},
+            "motor_control": {"motor_ready": True},
+        }
+        result = service.wait_hardware_ready()
+        self.assertIs(result["k2_motor_bus"]["motors_ready"], True)
+        self.mr.query.assert_called_once_with()
+
     def test_flowtech_batch_requires_unloaded_sensor_before_patching(self):
         profile = self.root / "screen.cfg"
         profile.write_text("[integration]\nprofile: unlocked\n")
