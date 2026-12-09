@@ -14,13 +14,18 @@ the prompt can take you to the Filament screen to unload it.
 ## K2 System contract
 
 The touchscreen reads each setting with `hardware.get`. It sends one
-`hardware.patch` call per changed value, then one `service.set` call to restart
-`k2-klipper`. A patch must change the configuration without restarting Klipper.
+`hardware.patch` call per changed value, passing the returned transaction token
+to each later patch. It passes that token to one `service.set` call to commit the
+settings and restart `k2-klipper`. Patches remain staged until that call.
 The distribution must list `k2-klipper` in K2 System's `approved_services`.
 `hardware.get` must return the
 Cartographer `x_offset` and `y_offset` values as well as `enabled`.
+When offsets change, the touchscreen checks the installed mesh bounds, scan
+direction, corner radius, and configured axis limits. It rejects an offset
+that would move the nozzle or scan turns beyond those limits before staging
+any patch. The installed mesh bounds stay intact across repeated edits.
 
-If a patch fails, the touchscreen asks K2 System to restore earlier values and
+If a patch fails, the touchscreen calls `hardware.discard` with the token and
 does not request a restart. After a restart, it checks the reported values and
 waits up to 60 seconds for Klipper and the motor bus to become ready. K2 System
 provides the configuration edits; the touchscreen does not write Klipper config

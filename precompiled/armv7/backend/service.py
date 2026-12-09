@@ -503,28 +503,45 @@ class Service:
         edits.extend(("cartographer", key, value) for key, value in offsets.items())
         try:
             self.hardware_progress("Applying hardware settings and restarting Klipper…")
-            original = {}
+            if offsets:
+                scanner = self.system.hardware("cartographer")
+                if not isinstance(scanner, dict):
+                    raise RuntimeError("K2 System did not provide Cartographer mesh settings")
+                direction = scanner["mesh_direction"]
+                radius = float(scanner["mesh_max_corner_radius"])
+                if direction not in ("x", "y") or not math.isfinite(radius) or radius < 0:
+                    raise ValueError("Cartographer scan clearance is invalid")
+                for axis, key in enumerate(("x_offset", "y_offset")):
+                    if key not in offsets:
+                        continue
+                    stepper = settings["stepper_" + ("x", "y")[axis]]
+                    lower = float(stepper["position_min"])
+                    upper = float(stepper["position_max"])
+                    mesh_min = float(scanner["mesh_min"][axis])
+                    mesh_max = float(scanner["mesh_max"][axis])
+                    turn = radius if direction == ("x", "y")[axis] else 0
+                    if not all(math.isfinite(value) for value in
+                               (lower, upper, mesh_min, mesh_max)) or mesh_min >= mesh_max:
+                        raise ValueError("Cartographer travel settings are invalid")
+                    if mesh_min - offsets[key] - turn < lower or mesh_max - offsets[key] + turn > upper:
+                        raise ValueError("Cartographer offset exceeds safe travel for the installed mesh")
             for hardware_id, key, _ in edits:
                 state = self.system.hardware(hardware_id)
                 if not isinstance(state, dict) or key not in state:
                     raise RuntimeError(f"K2 System did not provide the current {key} value for {hardware_id}")
-                original[hardware_id, key] = state[key]
-            applied = []
+            transaction = ""
             try:
                 for hardware_id, key, value in edits:
-                    self.system.patch_hardware(hardware_id, key, value)
-                    applied.append((hardware_id, key))
-            except Exception as error:
-                rollback_failed = False
-                for hardware_id, key in reversed(applied):
+                    result = self.system.patch_hardware(hardware_id, key, value, transaction)
+                    transaction = result["transaction"]
+                self.system.restart_klipper_service(transaction)
+            except Exception:
+                if transaction:
                     try:
-                        self.system.patch_hardware(hardware_id, key, original[hardware_id, key])
+                        self.system.discard_hardware(transaction)
                     except Exception:
-                        rollback_failed = True
-                if rollback_failed:
-                    raise RuntimeError("A setting failed and K2 System could not restore every earlier change. Check the configuration before restarting") from error
+                        pass
                 raise
-            self.system.restart_klipper_service()
             self.hardware_progress("Waiting for Klipper and motors…")
             status = self.wait_hardware_ready()
             if "micro_swiss" in changes:
