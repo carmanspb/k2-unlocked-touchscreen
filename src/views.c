@@ -1874,8 +1874,8 @@ static void usb_view(void) {
                        NULL, NULL);
         return;
     }
-    row(app.content, 90, "Drive", S("platform.usb.model"), "", NULL);
-    row(app.content, 90 + SETTINGS_ROW_PITCH, "Available space", S("platform.usb_free"), "", NULL);
+    setting_value(90, "Drive", S("platform.usb.model"));
+    setting_value(90 + SETTINGS_ROW_PITCH, "Available space", S("platform.usb_free"));
     footer("Eject USB", "{\"action\":\"usb_eject\"}", "Format USB…", "usb_format");
 }
 static const char *const software_title = "Software";
@@ -1895,64 +1895,77 @@ static bool software_idle(void) {
            !cJSON_GetArraySize(J("operations"));
 }
 
-enum { SOFTWARE_SWITCH_X = 548, SOFTWARE_SWITCH_WIDTH = 76 };
-
-static void software_switch(int y, bool enabled, const char *action) {
-    lv_obj_t *control =
-        button_fixed(app.content, "", SOFTWARE_SWITCH_X, y + (SETTINGS_ROW_HEIGHT - 60) / 2,
-                     SOFTWARE_SWITCH_WIDTH, 60, action, false);
-    lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(control, 0, 0);
-    lv_obj_t *track = box(control, 0, 0, 72, 40, false);
-    lv_obj_center(track);
-    lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(track, 20, 0);
-    lv_obj_set_style_border_width(track, 0, 0);
-    lv_obj_set_style_bg_color(track, enabled ? app.accent : colour("596371"), 0);
-    lv_obj_t *thumb = box(track, 0, 0, 30, 30, false);
-    lv_obj_align(thumb, enabled ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, enabled ? -5 : 5, 0);
-    lv_obj_clear_flag(thumb, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(thumb, 15, 0);
-    lv_obj_set_style_border_width(thumb, 0, 0);
-    lv_obj_set_style_bg_color(thumb, colour("f0f3f7"), 0);
-}
-
 static void software_view(void) {
     const int update_y = 90, bridge_y = update_y + SETTINGS_ROW_PITCH;
-    lv_obj_t *open =
-        button_fixed(app.content, "", 0, update_y, 674, SETTINGS_ROW_HEIGHT, "route:update", false);
-    lv_obj_set_style_border_width(open, 0, 0);
-    lv_obj_t *label = text(open, "Update", 0, 0, 390, &font_ui_20, false);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
+    const int webui_y = bridge_y + SETTINGS_ROW_PITCH;
+    lv_obj_t *open = setting_submenu(update_y, "Update", "route:update", NULL, NULL);
     if (*S("software.release_id"))
         icon(open, "circle-arrow-up", 591, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, app.accent);
-    icon(open, "chevron-right", 633, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, colour("a4aebb"));
-    row(app.content, bridge_y, "Creality Bridge", "", "", NULL);
-    software_switch(bridge_y, B("software.bridge_enabled"), NULL);
+    const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
+                                : !B("software_controls.bridge.available") ? "Unavailable"
+                                : B("software_controls.bridge.running")    ? "On"
+                                : B("software_controls.bridge.enabled")    ? "Stopped"
+                                                                           : "Off";
+    setting_submenu(bridge_y, "Creality Bridge", "route:creality_bridge", NULL, bridge_status);
+    const char *selected = S("software_controls.webui.id");
+    bool webui_ready =
+        B("software_controls.webui.available") && !B("software_controls.webui.pending");
+    SettingsItem webui = {.kind = SETTINGS_ITEM_SELECTOR,
+                          .label = "WebUI",
+                          .value = B("software_controls.webui.available")
+                                       ? !strcmp(selected, "mainsail") ? "Mainsail" : "Fluidd"
+                                       : NULL,
+                          .help_action = "webui_help",
+                          .choices = {"Fluidd", "Mainsail"},
+                          .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
+                                             webui_ready ? "webui_select:mainsail" : NULL}};
+    settings_item(app.content, webui_y, &webui);
+    const char *error = S("software_controls.webui.error");
+    if (!*error)
+        error = S("software_controls.bridge.error");
+    if (*error)
+        text(app.content, error, 16, webui_y + SETTINGS_ROW_PITCH, 642, &font_ui_16, true);
+}
+
+static void creality_bridge_view(void) {
+    bool available = B("software_controls.bridge.available");
+    bool pending = B("software_controls.bridge.pending");
+    setting_toggle(90, "Creality Bridge", B("software_controls.bridge.enabled"),
+                   available && !pending ? "bridge_toggle" : NULL);
+    const char *message = S("software_controls.bridge.error");
+    if (!*message && available && B("software_controls.bridge.enabled") &&
+        !B("software_controls.bridge.running"))
+        message = "Enabled, but the Bridge service is not running.";
+    if (!*message && pending)
+        message = "Applying Bridge setting…";
+    if (*message)
+        text(app.content, message, 16, 90 + SETTINGS_ROW_PITCH, 642, &font_ui_16, true);
 }
 
 static void update_view(void) {
     const int automatic_y = 90;
     const int inventory_y = automatic_y + SETTINGS_ROW_PITCH;
     const int action_y = inventory_y + SETTINGS_ROW_PITCH;
-    row(app.content, automatic_y, "Auto update", "", "", NULL);
-    software_switch(automatic_y, B("software.automatic"),
-                    B("software.connected") && !B("software_pending") ? "update_automatic" : NULL);
-    row(app.content, inventory_y, "Installed software", "›", "", "update_inventory");
+    setting_toggle(automatic_y, "Auto update", B("software.automatic"),
+                   B("software.connected") && !B("software_pending") ? "update_automatic" : NULL);
+    setting_action(inventory_y, "Installed software", "update_inventory");
     char label[132];
     const char *version = S("software.version");
     if (*version)
         snprintf(label, sizeof(label), "Install version %.80s", version);
     else
         snprintf(label, sizeof(label), "Check for updates");
-    const char *detail = !B("software.connected")       ? "Firmware updater is unavailable"
+    const char *status = !B("software.connected")       ? "Unavailable"
                          : B("software_pending")        ? "Please wait…"
-                         : *version && !software_idle() ? "Installation requires an idle printer"
-                                                        : "";
-    row(app.content, action_y, label, "›", detail,
-        B("software.connected") && !B("software_pending")
-            ? (*version ? "update_details" : "update_check")
-            : NULL);
+                         : *version && !software_idle() ? "Printer busy"
+                                                        : NULL;
+    SettingsItem action = {.kind = SETTINGS_ITEM_ACTION,
+                           .label = label,
+                           .value = status,
+                           .action = B("software.connected") && !B("software_pending")
+                                         ? (*version ? "update_details" : "update_check")
+                                         : NULL};
+    settings_item(app.content, action_y, &action);
     if (*S("software.stage")) {
         char progress[100];
         snprintf(progress, sizeof(progress), "%.60s", S("software.stage"));
@@ -2513,13 +2526,15 @@ void views_render(void) {
     else if (!strcmp(p, "ethernet"))
         title = "Ethernet";
     else if (!strcmp(p, "recordings"))
-        title = "Time-lapse recordings";
+        title = "Time-lapse videos";
     else if (!strcmp(p, "usb"))
         title = "USB drive";
     else if (!strcmp(p, "machine"))
         title = "Machine information";
     else if (!strcmp(p, "software"))
         title = software_title;
+    else if (!strcmp(p, "creality_bridge"))
+        title = "Creality Bridge";
     else if (!strcmp(p, "update"))
         title = "Update";
     else if (!strcmp(p, "timezone"))
@@ -2628,18 +2643,20 @@ void views_render(void) {
     else if (!strcmp(p, "errors"))
         history_view(true);
     else if (!strcmp(p, "restart")) {
-        row(app.content, 90, "Restart Klipper", "›", "", "restart:klipper");
-        row(app.content, 90 + SETTINGS_ROW_PITCH, "Firmware restart", "›", "", "restart:firmware");
+        setting_action(90, "Restart Klipper", "restart:klipper");
+        setting_action(90 + SETTINGS_ROW_PITCH, "Firmware restart", "restart:firmware");
     } else if (!strcmp(p, "software")) {
         software_view();
+    } else if (!strcmp(p, "creality_bridge")) {
+        creality_bridge_view();
     } else if (!strcmp(p, "update")) {
         update_view();
     } else if (!strcmp(p, "language")) {
-        row(app.content, 90, "Language", "English", "", NULL);
+        setting_value(90, "Language", "English");
     } else if (!strcmp(p, "help")) {
-        row(app.content, 90, "Recent errors", "›", "Messages and recovery details", "route:errors");
-        row(app.content, 90 + SETTINGS_ROW_PITCH, "Status history", "›", "", "route:history");
-        row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, "Export logs to USB", "›", "", "export_logs");
+        setting_submenu(90, "Recent errors", "route:errors", NULL, NULL);
+        setting_submenu(90 + SETTINGS_ROW_PITCH, "Status history", "route:history", NULL, NULL);
+        setting_action(90 + 2 * SETTINGS_ROW_PITCH, "Export logs to USB", "export_logs");
     } else if (!strcmp(p, "save")) {
         if (!ui_unavailable("Saving configuration", "saving configuration and restarting"))
             center_message("Save configuration?",
@@ -2934,6 +2951,28 @@ bool views_control_key(const char *action, char *key, size_t size) {
     return false;
 }
 void views_action(const char *a) {
+    if (!strcmp(a, "bridge_toggle")) {
+        if (B("software_controls.bridge.available") && !B("software_controls.bridge.pending")) {
+            cJSON *r = request("bridge_set");
+            cJSON_AddBoolToObject(r, "enabled", !B("software_controls.bridge.enabled"));
+            ui_send(r);
+        }
+        return;
+    }
+    if (!strncmp(a, "webui_select:", 13)) {
+        if (B("software_controls.webui.available") && !B("software_controls.webui.pending")) {
+            cJSON *r = request("webui_set");
+            cJSON_AddStringToObject(r, "id", a + 13);
+            ui_send(r);
+        }
+        return;
+    }
+    if (!strcmp(a, "webui_help")) {
+        software_message("WebUI", "Choose what is available on http://printerIP.\n\n"
+                                  "Fluidd is always available at :4408.\n"
+                                  "Mainsail is always available at :4409.");
+        return;
+    }
     if (software_action(a))
         return;
     if (cartographer_action(a))
