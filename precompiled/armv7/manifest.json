@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "df41d57628884fcfe2f0be47736e320a7494dd1f",
+  "built_from_commit": "22195035319beeb5695786e80ba5800978d38da6",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728",
@@ -75,7 +75,7 @@
     "touchscreen/features/bed_screw_adjust/ui/bed_screw_wizard.h": "9fac04f898f0acab40572aaf2aebeb0459247ce742b2020f121691d80eaa97f7",
     "touchscreen/features/bed_screw_adjust/ui/wizard.c": "5c880cf4f58e91e1359ddf826d2698ee78b7f2115a3bd5d83d419ba17e0637c4",
     "touchscreen/features/bed_screw_adjust/wizard.py": "5c7ffd0000a09bff7d2a6359548f54d6d80aa06c1f1107da80dcf76ae5a0eaa4",
-    "touchscreen/features/cartographer-toggle/cartographer_toggle.c": "2ea4eeda53379da30d90c9cc4382df4a81f854a438faaebcd0e11b1a6b9df6ed",
+    "touchscreen/features/cartographer-toggle/cartographer_toggle.c": "fbedd632f5c3aa8f1a3b5912f3b2d830ea53ceed0607116f103730780ccc3dc6",
     "touchscreen/features/cartographer-toggle/cartographer_toggle.h": "6e2c7f8c37e0ec6f4f35565400159c10a5ed8cc7750f41f085e5bbf676e75298",
     "touchscreen/features/cartographer-toggle/cartographer_toggle.py": "82e2c99da08aa431e27e970107c75ebec0563f4f753d043eb583fe212f90e980",
     "touchscreen/features/cartographer-toggle/hardware_overrides.py": "530e2a27a759304587a39efdce0b8fa02c1bc961071c556a50acbc4e5770316c",
@@ -99,13 +99,13 @@
     "touchscreen/src/printer_art.c": "4e266041be9b05fb73d65fa648e694688eda89da4ad9c15f5ee469cc1df706e5",
     "touchscreen/src/screen.h": "c2dd86e96cdfcdcbe363a73bc2f5abe38efb952d44387eebe1bf58b1594b74c6",
     "touchscreen/src/ui.c": "505f90fd212b42a5512f89f173b2a441c30e0ba3a67ed429b8148a3e6e81dcf4",
-    "touchscreen/src/view_inputs.c": "82e4c7cffc15a08769d22cb04d699cbe3c13904cb31886b82dbb90ba8ff8de90",
+    "touchscreen/src/view_inputs.c": "05a0ea348658bb686f95f2e271580eccfff1e4c7b73312c1c9449a7c61fa1c15",
     "touchscreen/src/views.c": "74067c9933166c4f28dd1d138df7006bcdca3f93031f033bbec4b627c769f59e"
   },
-  "source_fingerprint": "3902f6e0474f40791483f6fced4afb88dba4c32e1a291a747e649ff43fca7e86",
+  "source_fingerprint": "56e1589ee784f3ead6b9c59b701c2e76d59d99e7042c0253a14ae9e208ebdb87",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "9e95220d3106d51265d9d2108965bb136b0839fc3cbe1158f4a4a95aa7a4c22e",
+    "VERSION": "6a135e1ebd46ce2b3e8bc9f9176dc601949d4ae76e36db6029199cc81fcd2282",
     "assets/activity-24.png": "d9fb798d245bdb3bd4fc574f49484c7ed1a20bd02b634fc04b6e9c8592747850",
     "assets/arrow-big-up-28.png": "086133ee324a165a103a8f2a5fa8cce31c58a9cb3a5ebc01695bb8ee9e57bb5d",
     "assets/arrow-down-36.png": "7dd61cdbc605303f9ed4761ba4b3492177a21115e075571eb9640fff3a53fd22",
@@ -212,7 +212,7 @@
     "features/cartographer-toggle/cartographer_toggle.py": "82e2c99da08aa431e27e970107c75ebec0563f4f753d043eb583fe212f90e980",
     "features/cartographer-toggle/hardware_overrides.py": "530e2a27a759304587a39efdce0b8fa02c1bc961071c556a50acbc4e5770316c",
     "integration.json": "a6c797268f615a4b1a19d23091b2e453d3f490cccd68d7e338840686a665845e",
-    "k2-unlocked-screen": "f78f2d6d89cc15c3200a4301e0150a64588f0b1a095e101bab17c22e3ff9e02c",
+    "k2-unlocked-screen": "a51505fc362faa754c0479084603f87f6803656e26cba8b9849dde1362f446ba",
     "launch.py": "3a19b0e966d51bee16eedc2e8b2a0f26059f435dc85392abcbf9c7fb1197bd87",
     "licenses/LVGL-LICENSE": "6a916130a36e83a79bb0dca6c6a7bfe60a67af7d118605e2b7b23bd5ad5c4eb0",
     "licenses/Liberation-LICENSE": "f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9",

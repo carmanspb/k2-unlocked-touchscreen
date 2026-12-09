@@ -246,6 +246,59 @@ class HardwareOverridesTests(unittest.TestCase):
 
 @unittest.skipUnless(test_native_ui.BINARY.exists(), "Build the native application before UI tests")
 class HardwareSwitchUITests(unittest.TestCase):
+    def test_batch_progress_redraws_for_hotend_tuning(self):
+        ui = test_native_ui.NativeUI()
+        ui.setUp()
+        self.addCleanup(ui.doCleanups)
+        data = copy.deepcopy(ui.data)
+        data["micro_swiss"] = {"available": True, "enabled": False, "tuning": False}
+        tuning = copy.deepcopy(data)
+        tuning["hardware_stage"] = "Calibrating hotend temperature…"
+        tuning["micro_swiss"]["tuning"] = True
+        request = json.dumps({"action": "hardware_apply", "confirm": True,
+                              "changes": {"micro_swiss": True},
+                              "cartographer_offsets": {}})
+        items, commands = ui.render("hardware", [
+            request, {"snapshot": tuning},
+        ], data)
+        self.assertTrue(any(item["action"] == "stop_hotend_tuning" for item in items))
+        self.assertTrue(any(command["action"] == "hardware_apply" for command in commands))
+
+    def test_late_batch_error_after_restart_timeout_is_shown(self):
+        ui = test_native_ui.NativeUI()
+        ui.setUp()
+        self.addCleanup(ui.doCleanups)
+        data = copy.deepcopy(ui.data)
+        data["dxc2"] = {"available": True, "enabled": False}
+        waiting = copy.deepcopy(data)
+        waiting["hardware_stage"] = "Waiting for Klipper and motors…"
+        failed = copy.deepcopy(waiting)
+        failed["results"] = [{"id": 1, "action": "hardware_apply", "success": False,
+                              "error": "Configuration rejected"}]
+        request = json.dumps({"action": "hardware_apply", "confirm": True,
+                              "changes": {"dxc2": True}, "cartographer_offsets": {}})
+        items, _ = ui.render("hardware", [
+            request, {"snapshot": waiting}, {"advance_ms": 61000}, {"snapshot": failed},
+        ], data)
+        self.assertTrue(any(item["action"] == "cartographer_dismiss" for item in items))
+
+    def test_late_batch_success_after_restart_timeout_returns_to_hardware(self):
+        ui = test_native_ui.NativeUI()
+        ui.setUp()
+        self.addCleanup(ui.doCleanups)
+        data = copy.deepcopy(ui.data)
+        waiting = copy.deepcopy(data)
+        waiting["hardware_stage"] = "Waiting for Klipper and motors…"
+        completed = copy.deepcopy(waiting)
+        completed["results"] = [{"id": 1, "action": "hardware_apply", "success": True}]
+        request = json.dumps({"action": "hardware_apply", "confirm": True,
+                              "changes": {"dxc2": True}, "cartographer_offsets": {}})
+        items, _ = ui.render("hardware", [
+            request, {"snapshot": waiting}, {"advance_ms": 61000}, {"snapshot": completed},
+        ], data)
+        self.assertTrue(any(item["action"] == "route:cartographer" for item in items))
+        self.assertFalse(any(item["action"] == "cartographer_dismiss" for item in items))
+
     def test_apply_progress_keeps_hardware_controls_blocked_during_disconnect(self):
         ui = test_native_ui.NativeUI()
         ui.setUp()
