@@ -4,7 +4,9 @@ on:
   push:
     branches: ['**', '!develop', '!main']
   pull_request:
-    branches: [develop, main]
+    # Only main needs a PR promotion check. Bot package commits on develop
+    # PRs must not queue approval-required pull_request runs.
+    branches: [main]
     types: [opened, reopened, synchronize, edited, ready_for_review]
 
 permissions:
@@ -34,7 +36,8 @@ jobs:
           fi
 
   ci-contract:
-    if: github.event_name == 'pull_request'
+    # Human pushes run these lightweight checks; the package validator also
+    # runs the contract suite for changes that require a package build.
     name: Test package CI contracts
     runs-on: ubuntu-24.04
     timeout-minutes: 5
