@@ -50,10 +50,21 @@ class K2SystemAdapterTests(unittest.TestCase):
                 self.assertEqual(str(caught.exception), message)
 
     def test_hardware_restart_uses_existing_service_control(self):
-        self.system.restart_klipper_service()
+        self.system.restart_klipper_service("draft-token")
         self.api.call.assert_called_once_with(
-            "service.set", {"id": "k2-klipper", "action": "restart"}, timeout=50
+            "service.set", {"id": "k2-klipper", "action": "restart",
+                            "transaction": "draft-token"}, timeout=50
         )
+
+    def test_hardware_patch_and_discard_share_transaction(self):
+        self.system.patch_hardware("cartographer", "x_offset", -12.5, "draft-token")
+        self.system.discard_hardware("draft-token")
+        self.assertEqual(self.api.call.call_args_list, [
+            mock.call("hardware.patch", {"id": "cartographer", "key": "x_offset",
+                                         "value": -12.5, "transaction": "draft-token",
+                                         "confirm": True}, timeout=20),
+            mock.call("hardware.discard", {"transaction": "draft-token"}),
+        ])
 
     def test_invalid_and_transport_errors_are_readable(self):
         self.api.call.side_effect = SystemAPIError("This time zone is unavailable.", "invalid_params")
