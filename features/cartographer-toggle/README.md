@@ -20,11 +20,10 @@ settings and restart `k2-klipper`. Patches remain staged until that call.
 The distribution must list `k2-klipper` in K2 System's `approved_services`.
 `hardware.get` must return the
 Cartographer `x_offset` and `y_offset` values as well as `enabled`.
-When offsets change, the touchscreen also stages `mesh_min` and `mesh_max`.
-It intersects the installed coil scan area with the installed nozzle travel
-shifted by the new offset. An offset that leaves no scan area is rejected
-before any patch. K2 System supplies the installed values and writes the
-resulting settings.
+When offsets change, the touchscreen checks the installed mesh bounds, scan
+direction, corner radius, and configured axis limits. It rejects an offset
+that would move the nozzle or scan turns beyond those limits before staging
+any patch. The installed mesh bounds stay intact across repeated edits.
 
 If a patch fails, the touchscreen calls `hardware.discard` with the token and
 does not request a restart. After a restart, it checks the reported values and
