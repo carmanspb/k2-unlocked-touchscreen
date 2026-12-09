@@ -202,13 +202,17 @@ static void preview_offset_row(int y, const char *name, const char *label, doubl
     char action[64], displayed[40];
     snprintf(action, sizeof(action), "hardware_offset:%s", name);
     snprintf(displayed, sizeof(displayed), "%+.2f mm", value);
-    lv_obj_t *card = button_fixed(app.content, "", 0, y, 674, 78, action, false);
-    lv_obj_set_style_border_width(card, 0, 0);
-    text(card, label, 16, 13, 350, &font_ui_20, false);
-    text(card, "Coil position relative to nozzle", 16, 43, 400, &font_ui_14, true);
-    lv_obj_t *shown = text(card, displayed, 450, 26, 160, &font_ui_18, true);
-    lv_obj_set_style_text_align(shown, LV_TEXT_ALIGN_RIGHT, 0);
-    icon(card, "pencil", 632, 26, 24, lv_color_hex(0xa4aebb));
+    SettingsItem item = {.kind = SETTINGS_ITEM_ACTION,
+                         .label = label,
+                         .value = displayed,
+                         .action = action,
+                         .trailing_icon = "pencil"};
+    settings_item(app.content, y, &item);
+}
+
+static void readonly_offset_row(int y, const char *label, const char *value) {
+    SettingsItem item = {.kind = SETTINGS_ITEM_VALUE, .label = label, .value = value};
+    settings_item(app.content, y, &item);
 }
 
 void cartographer_view(void) {
@@ -225,16 +229,15 @@ void cartographer_view(void) {
         if (cJSON_IsNumber(x) || cJSON_IsNumber(cJSON_GetObjectItem(hardware_draft(), "x_offset")))
             preview_offset_row(213, "x_offset", "X offset", preview_offset("x_offset"));
         else
-            row(app.content, 213, "X offset", "Unavailable", NULL, NULL);
+            readonly_offset_row(213, "X offset", "Unavailable");
         if (cJSON_IsNumber(y) || cJSON_IsNumber(cJSON_GetObjectItem(hardware_draft(), "y_offset")))
             preview_offset_row(213 + SETTINGS_ROW_PITCH, "y_offset", "Y offset",
                                preview_offset("y_offset"));
         else
-            row(app.content, 213 + SETTINGS_ROW_PITCH, "Y offset", "Unavailable", NULL, NULL);
+            readonly_offset_row(213 + SETTINGS_ROW_PITCH, "Y offset", "Unavailable");
     } else {
-        row(app.content, 250, "X offset", x_value, "Coil position relative to nozzle", NULL);
-        row(app.content, 250 + SETTINGS_ROW_PITCH, "Y offset", y_value,
-            "Coil position relative to nozzle", NULL);
+        readonly_offset_row(250, "X offset", x_value);
+        readonly_offset_row(250 + SETTINGS_ROW_PITCH, "Y offset", y_value);
     }
     const char *reason = ui_control_reason(feature->control);
     const char *error = error_text(feature);
