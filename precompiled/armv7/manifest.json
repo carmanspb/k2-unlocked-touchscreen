@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "43f1b6c06199b93a282c63faa9f796c0d4625bba",
+  "built_from_commit": "82bc49a6116caf14b8127915c5dba421ecbaf8a4",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728",
@@ -53,7 +53,7 @@
     "touchscreen/backend/k2_system_adapter.py": "2bfcf73d43f0f45cb438d96ae38b4a6fe5c21031769b96697309fcee85bb5a42",
     "touchscreen/backend/model.py": "7c2465598344087b374739bbcc7f8803baaea3935813cbd9ea9e647bc7ec3b88",
     "touchscreen/backend/platform_services.py": "ec253d4d1e68725f590199cbffa7174381c145deaf1015cb64aa5b62a858e592",
-    "touchscreen/backend/service.py": "498956e0149992a2336cd31070b30111b02957fcca170fe889bcd6898e246af1",
+    "touchscreen/backend/service.py": "8ae540b3f2803cee9b488eb2acb53137e43d5ce05aa3d0eecdd6d2a301f4c10d",
     "touchscreen/backend/snapshot_codec.py": "6b41ad80d9cbdc2587bf1a2c0a3320744c1d4eb7c76f40e65038b717960ff1c0",
     "touchscreen/backend/state_updates.py": "82ed45424ff6cc2f17bc8ab709a11bf43be01b8595a0590c4deca58323503a94",
     "touchscreen/backend/static_resources.py": "e1c546f0d845de62a6b3f3ac512b2be3f6b99c07d4860287d3080d0e30fccd89",
@@ -102,10 +102,10 @@
     "touchscreen/src/view_inputs.c": "82e4c7cffc15a08769d22cb04d699cbe3c13904cb31886b82dbb90ba8ff8de90",
     "touchscreen/src/views.c": "74067c9933166c4f28dd1d138df7006bcdca3f93031f033bbec4b627c769f59e"
   },
-  "source_fingerprint": "d781bf2f830520d2421e78b9fd7605fc43588b83e63203251cbff628be09ef83",
+  "source_fingerprint": "6b20e76b4d5d24f23b385bd5022dbb49528e908ee276e51c3ad26cdda59d8d72",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "3a7825c80b38e5a62fcc965a78498e2f0d051404f0b728b7ff87fceb977b08b2",
+    "VERSION": "3f913fd7c74bd7b69adf26a0fd48d95abf627cd926ea70349ff6d3fd84ef7267",
     "assets/activity-24.png": "d9fb798d245bdb3bd4fc574f49484c7ed1a20bd02b634fc04b6e9c8592747850",
     "assets/arrow-big-up-28.png": "086133ee324a165a103a8f2a5fa8cce31c58a9cb3a5ebc01695bb8ee9e57bb5d",
     "assets/arrow-down-36.png": "7dd61cdbc605303f9ed4761ba4b3492177a21115e075571eb9640fff3a53fd22",
@@ -203,7 +203,7 @@
     "backend/k2_system_adapter.py": "2bfcf73d43f0f45cb438d96ae38b4a6fe5c21031769b96697309fcee85bb5a42",
     "backend/model.py": "7c2465598344087b374739bbcc7f8803baaea3935813cbd9ea9e647bc7ec3b88",
     "backend/platform_services.py": "ec253d4d1e68725f590199cbffa7174381c145deaf1015cb64aa5b62a858e592",
-    "backend/service.py": "498956e0149992a2336cd31070b30111b02957fcca170fe889bcd6898e246af1",
+    "backend/service.py": "8ae540b3f2803cee9b488eb2acb53137e43d5ce05aa3d0eecdd6d2a301f4c10d",
     "backend/snapshot_codec.py": "6b41ad80d9cbdc2587bf1a2c0a3320744c1d4eb7c76f40e65038b717960ff1c0",
     "backend/state_updates.py": "82ed45424ff6cc2f17bc8ab709a11bf43be01b8595a0590c4deca58323503a94",
     "backend/static_resources.py": "e1c546f0d845de62a6b3f3ac512b2be3f6b99c07d4860287d3080d0e30fccd89",
