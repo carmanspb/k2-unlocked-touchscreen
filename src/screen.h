@@ -137,6 +137,26 @@ bool views_control_key(const char *, char *, size_t);
 lv_obj_t *button_with_icon(lv_obj_t *, const char *, const char *, int, int, int, int, const char *,
                            bool);
 void row(lv_obj_t *, int, const char *, const char *, const char *, const char *);
+typedef enum {
+    SETTINGS_ITEM_SUBMENU,
+    SETTINGS_ITEM_TOGGLE,
+    SETTINGS_ITEM_VALUE,
+    SETTINGS_ITEM_ACTION,
+    SETTINGS_ITEM_SELECTOR
+} SettingsItemKind;
+typedef struct {
+    SettingsItemKind kind;
+    const char *label;
+    const char *value;
+    const char *action;
+    const char *status_icon;
+    const char *trailing_icon;
+    const char *help_action;
+    const char *choices[2];
+    const char *choice_actions[2];
+    bool enabled;
+} SettingsItem;
+lv_obj_t *settings_item(lv_obj_t *, int, const SettingsItem *);
 void wifi_network_row(lv_obj_t *, int, const char *, const char *, int);
 void footer(const char *, const char *, const char *, const char *);
 void center_message(const char *, const char *, const char *, const char *);

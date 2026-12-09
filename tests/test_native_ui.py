@@ -92,7 +92,13 @@ class NativeUI(unittest.TestCase):
      _,commands=self.render(page,data=data)
      self.assertEqual(commands,[])
      captures.append((self.path/'screen.ppm').read_bytes())
-    self.assertEqual(len(set(captures)),len(states))
+    if page=='network':
+     self.assertEqual(captures[0],captures[1])
+     self.assertEqual(captures[2],captures[3])
+     self.assertEqual(captures[3],captures[4])
+     self.assertNotEqual(captures[1],captures[2])
+    else:
+     self.assertEqual(len(set(captures)),len(states))
 
  def test_network_badges_track_each_connection_independently(self):
   data=copy.deepcopy(self.data)

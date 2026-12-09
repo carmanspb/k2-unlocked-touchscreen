@@ -304,6 +304,129 @@ void row(lv_obj_t *parent, int y, const char *label, const char *value, const ch
     lv_obj_set_style_bg_color(o, lv_color_mix(app.accent, panel, 55), LV_STATE_PRESSED);
 }
 
+static lv_obj_t *settings_item_base(lv_obj_t *parent, int y, const SettingsItem *item) {
+    lv_obj_t *card = box(parent, 0, y, 674, SETTINGS_ROW_HEIGHT, false);
+    lv_obj_set_style_border_width(card, 0, 0);
+    lv_obj_set_style_bg_color(card, lv_color_mix(app.accent, panel, 55), LV_STATE_PRESSED);
+    if (item->action) {
+        lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+        bind(card, item->action);
+        if (*ui_control_reason(item->action))
+            lv_obj_add_state(card, LV_STATE_DISABLED | LV_STATE_USER_1);
+    }
+    lv_obj_t *label = text(card, item->label, 16, 0, 430, &font_ui_20, false);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(label, 26);
+    return card;
+}
+
+static void settings_item_toggle(lv_obj_t *card, bool enabled, bool available) {
+    lv_obj_t *track = box(card, 582, (SETTINGS_ROW_HEIGHT - 40) / 2, 76, 40, false);
+    lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(track, 20, 0);
+    lv_obj_set_style_border_width(track, 0, 0);
+    lv_obj_set_style_bg_color(track, enabled ? app.accent : lv_color_hex(0x596371), 0);
+    if (!available)
+        lv_obj_set_style_opa(track, 100, 0);
+    lv_obj_t *thumb = box(track, enabled ? 39 : 5, 5, 30, 30, false);
+    lv_obj_clear_flag(thumb, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(thumb, 15, 0);
+    lv_obj_set_style_border_width(thumb, 0, 0);
+    lv_obj_set_style_bg_color(thumb, lv_color_hex(0xf0f3f7), 0);
+}
+
+static void settings_item_selector(lv_obj_t *card, const SettingsItem *item) {
+    const int width = 270, height = 44;
+    lv_obj_t *track = box(card, 388, (SETTINGS_ROW_HEIGHT - height) / 2, width, height, false);
+    lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(track, 14, 0);
+    lv_obj_set_style_border_width(track, 0, 0);
+    lv_obj_set_style_bg_color(track, lv_color_hex(0x252c36), 0);
+    int chosen = item->value && !strcmp(item->value, item->choices[0])   ? 0
+                 : item->value && !strcmp(item->value, item->choices[1]) ? 1
+                                                                         : -1;
+    if (chosen >= 0) {
+        lv_obj_t *selected =
+            box(track, chosen ? width / 2 : 4, 4, (width - 8) / 2, height - 8, false);
+        lv_obj_clear_flag(selected, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_radius(selected, 10, 0);
+        lv_obj_set_style_border_width(selected, 0, 0);
+        lv_obj_set_style_bg_color(selected, app.accent, 0);
+    }
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *label =
+            text(track, item->choices[i], i * width / 2, 0, width / 2, &font_ui_20, false);
+        lv_obj_align(label, i ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, 0, 0);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        if (item->choice_actions[i]) {
+            lv_obj_t *target = box(track, i * width / 2, 0, width / 2, height, false);
+            lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_opa(target, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_border_width(target, 0, 0);
+            lv_obj_set_style_bg_color(target, app.accent, LV_STATE_PRESSED);
+            lv_obj_set_style_bg_opa(target, 50, LV_STATE_PRESSED);
+            bind(target, item->choice_actions[i]);
+        }
+    }
+}
+
+static void settings_item_help(lv_obj_t *card, const SettingsItem *item) {
+    if (!item->help_action)
+        return;
+    lv_point_t size;
+    lv_txt_get_size(&size, item->label, &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
+    int x = 16 + size.x + 5;
+    lv_obj_t *help =
+        button_fixed(card, "", x, (SETTINGS_ROW_HEIGHT - 48) / 2, 48, 48, item->help_action, false);
+    lv_obj_set_style_bg_opa(help, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(help, 0, 0);
+    lv_obj_t *mark = box(help, 0, 0, 24, 24, false);
+    lv_obj_center(mark);
+    lv_obj_clear_flag(mark, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_opa(mark, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_radius(mark, 12, 0);
+    lv_obj_set_style_border_width(mark, 1, 0);
+    lv_obj_set_style_border_color(mark, muted, 0);
+    lv_obj_t *symbol = text(mark, "?", 0, 0, 24, &font_ui_16, true);
+    lv_obj_center(symbol);
+    lv_obj_set_style_text_align(symbol, LV_TEXT_ALIGN_CENTER, 0);
+}
+
+lv_obj_t *settings_item(lv_obj_t *parent, int y, const SettingsItem *item) {
+    lv_obj_t *card = settings_item_base(parent, y, item);
+    if (item->kind == SETTINGS_ITEM_SUBMENU || item->kind == SETTINGS_ITEM_ACTION) {
+        const char *trailing = item->trailing_icon ? item->trailing_icon : "chevron-right";
+        int size = item->trailing_icon ? 24 : 28;
+        icon(card, trailing, 658 - size, (SETTINGS_ROW_HEIGHT - size) / 2, size, muted);
+        if (item->value) {
+            lv_obj_t *value = text(card, item->value, 520, 0, 104, &font_ui_18, true);
+            lv_obj_align(value, LV_ALIGN_RIGHT_MID, -48, 0);
+            lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+        }
+        if (item->status_icon) {
+            icon(card, item->status_icon, 585, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, fg);
+            lv_obj_t *badge = box(card, 604, 48, 18, 18, false);
+            lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_bg_color(badge, app.accent, 0);
+            lv_obj_set_style_border_width(badge, 0, 0);
+            lv_obj_set_style_radius(badge, 9, 0);
+            icon(badge, "check", 1, 1, 16, lv_color_white());
+        }
+    } else if (item->kind == SETTINGS_ITEM_VALUE) {
+        lv_obj_t *value =
+            text(card, item->value ? item->value : "", 440, 0, 218, &font_ui_18, true);
+        lv_obj_align(value, LV_ALIGN_RIGHT_MID, -16, 0);
+        lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+    } else if (item->kind == SETTINGS_ITEM_TOGGLE) {
+        settings_item_toggle(card, item->enabled, item->action != NULL);
+    } else if (item->kind == SETTINGS_ITEM_SELECTOR) {
+        settings_item_selector(card, item);
+    }
+    settings_item_help(card, item);
+    return card;
+}
+
 void wifi_network_row(lv_obj_t *parent, int y, const char *ssid, const char *action,
                       int signal_level) {
     lv_obj_t *item = box(parent, 0, y, 673, SETTINGS_ROW_HEIGHT, false);
