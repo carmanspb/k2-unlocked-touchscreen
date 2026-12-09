@@ -29,6 +29,19 @@ runtime dispatch. See the [control contract](CONTROL-CONTRACT.md) for action
 availability and safety guards. The main [README](../README.md#k2-openklipper-compatibility)
 links to historical compatibility builds.
 
+## Platform controls
+
+The backend uses K2 System for USB, network, time-zone, backlight, and optional
+hardware controls. K2 System supplies the user-facing failure messages; the
+adapter preserves them, including messages for error codes it does not know.
+If the local service cannot return a valid response, the adapter shows a
+connection message.
+
+After formatting, the screen reads `usb.get` and keeps the reported mount
+state. Ejecting marks the drive as ejected until it is mounted again or removed.
+The matching Platform image must include the formatter and K2 System USB mount
+support. A touchscreen package alone does not provide those capabilities.
+
 ## Build and verify
 
 From the repository root:

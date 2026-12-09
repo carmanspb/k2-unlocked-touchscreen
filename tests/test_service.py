@@ -77,6 +77,8 @@ class ServiceTests(unittest.TestCase):
         }
         self.mr.settings.side_effect = lambda: copy.deepcopy(self.config)
         self.s = Service(config, self.mr)
+        self.s.system.usb_drive = mock.Mock(return_value=None)
+        self.s.system.timezone = mock.Mock(return_value="UTC")
         self.s.status = copy.deepcopy(self.state)
         self.s.settings = copy.deepcopy(self.config)
         self.s.connected = True
@@ -160,9 +162,9 @@ class ServiceTests(unittest.TestCase):
         with (
             mock.patch.object(self.s.network, "status", return_value={}),
             mock.patch("service.storage.system_serial", return_value=""),
-            mock.patch("service.platform.usb_disk", return_value=None),
+            mock.patch.object(self.s.system, "usb_drive", return_value=None),
             mock.patch("service.storage.free_space", return_value="1 GB"),
-            mock.patch("service.platform.system_zone", return_value="UTC"),
+            mock.patch.object(self.s.system, "timezone", return_value="UTC"),
             mock.patch("service.subprocess.check_output", return_value=b"version=test"),
             mock.patch.object(self.s.wifi, "status", return_value={}),
         ):
@@ -747,48 +749,13 @@ class ServiceTests(unittest.TestCase):
         self.s.prefs["timezone"] = "America/Detroit"
         self.assertEqual(self.s.current_preferences()["timezone"], "America/Detroit")
 
-    def test_timezone_setting_updates_uci_and_runtime_zonefile(self):
-        zone_root = Path(self.tmp.name) / "zoneinfo"
-        zone = zone_root / "America" / "Detroit"
-        zone.parent.mkdir(parents=True)
-        zone.write_bytes(b"TZif")
-        with (
-            mock.patch.object(platform_services, "ZONEINFO", str(zone_root)),
-            mock.patch("platform_services.subprocess.call") as command,
-            mock.patch("platform_services.os.symlink") as link,
-            mock.patch("platform_services.os.replace") as replace,
-            mock.patch("platform_services.os.path.lexists", return_value=False),
-            mock.patch("platform_services.time.tzset") as refresh,
-        ):
-            platform_services.set_system_zone("America/Detroit")
-        self.assertEqual(
-            command.call_args_list[0].args[0],
-            ["uci", "set", "system.@system[0].zonename=America/Detroit"],
+    def test_timezone_setting_uses_system_service(self):
+        self.s.system.api.call = mock.Mock(return_value={"zone": "America/Detroit"})
+        self.s.execute({"action": "timezone", "name": "America/Detroit"})
+        self.s.system.api.call.assert_called_with(
+            "timezone.set", {"zone": "America/Detroit"}
         )
-        self.assertEqual(command.call_args_list[1].args[0], ["uci", "commit", "system"])
-        link.assert_called_once_with(str(zone), "/tmp/localtime.new")
-        replace.assert_called_once_with("/tmp/localtime.new", "/tmp/localtime")
-        refresh.assert_called_once_with()
-
-    def test_timezone_setting_without_tzset(self):
-        # The printer's Python has no time.tzset. Applying a zone must still
-        # complete after persisting UCI and replacing the runtime zonefile.
-        zone_root = Path(self.tmp.name) / "zoneinfo"
-        zone_root.mkdir()
-        (zone_root / "EET").write_bytes(b"TZif")
-        with (
-            mock.patch.object(platform_services, "ZONEINFO", str(zone_root)),
-            mock.patch("platform_services.subprocess.call") as command,
-            mock.patch("platform_services.os.symlink") as link,
-            mock.patch("platform_services.os.replace") as replace,
-            mock.patch("platform_services.os.path.lexists", return_value=False),
-            mock.patch.object(platform_services, "time", spec=["time"]),
-        ):
-            platform_services.time.time.return_value = 0
-            platform_services.set_system_zone("EET")
-        self.assertEqual(command.call_count, 2)
-        link.assert_called_once_with(str(zone_root / "EET"), "/tmp/localtime.new")
-        replace.assert_called_once_with("/tmp/localtime.new", "/tmp/localtime")
+        self.assertEqual(self.s.prefs["timezone"], "America/Detroit")
 
     def test_timezone_presets_read_retained_firmware_mapping(self):
         import storage

@@ -77,21 +77,16 @@ class ServiceTests(unittest.TestCase):
         self.mr = mock.Mock(base="http://127.0.0.1:7125")
         self.s = Service(config, self.mr)
         self.s.status, self.s.settings, self.s.connected = status(), settings(), True
-        self.s.cartographer = mock.Mock()
-        self.s.cartographer.inspect.return_value = {
-            "available": True,
-            "enabled": False,
-            "restart_pending": False,
-        }
+        self.enabled = False
+        self.s.system.hardware = mock.Mock(side_effect=lambda name: {"enabled": self.enabled})
+        self.s.system.set_hardware = mock.Mock()
         self.s.refresh_cartographer()
         self.s.fresh = mock.Mock(return_value=(status(), settings()))
 
-    def test_installation_is_checked_at_startup_not_on_navigation_or_snapshots(self):
+    def test_hardware_is_refreshed_on_every_settings_entry(self):
         config = Path(self.tmp.name) / "startup.cfg"
         config.write_text("[brand]\nmodel: Test printer\n[screen]\n[integration]\nprofile: unlocked\n")
-        with mock.patch.object(
-            hardware_overrides.Override, "inspect", return_value={"available": False}
-        ) as inspect:
+        with mock.patch("service.K2SystemAdapter.hardware", return_value=None) as inspect:
             service = Service(config, self.mr)
             service.status, service.settings, service.connected = (
                 status(),
@@ -103,7 +98,7 @@ class ServiceTests(unittest.TestCase):
                 service.screen_snapshot()
                 service.submit({"action": "view", "page": "settings"})
                 service.submit({"action": "view", "page": "cartographer"})
-            self.assertEqual(inspect.call_count, 3)
+            self.assertGreaterEqual(inspect.call_count, 18)
 
     def test_busy_rejection_acknowledges_without_reserving_or_starting_operation(self):
         self.s.operation_id = 7
@@ -125,41 +120,28 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse(self.s.cartographer_state["busy"])
         self.assertFalse(self.s.cartographer_state["enabled"])
         self.assertEqual(self.s.cartographer_state["error"], result["error"])
-        self.s.cartographer.apply.assert_not_called()
+        self.s.system.set_hardware.assert_not_called()
         self.s.fresh.assert_not_called()
 
     def test_confirmation_and_boolean_are_required_before_mutation(self):
         for request in ({"enabled": True}, {"confirm": True, "enabled": "true"}):
             with self.assertRaises(ValueError):
                 self.s.execute(dict(action="cartographer", **request))
-        self.s.cartographer.apply.assert_not_called()
+        self.s.system.set_hardware.assert_not_called()
 
-    def test_success_is_published_only_after_runtime_verification(self):
-        def apply(enabled, _, verify):
-            verify(enabled)
+    def test_success_is_published_after_system_verification(self):
+        def switch(name, enabled):
             self.assertTrue(self.s.snapshot()["cartographer"]["busy"])
-            self.s.cartographer.inspect.return_value = {
-                "available": True,
-                "enabled": enabled,
-                "restart_pending": False,
-            }
+            self.enabled = enabled
 
-        self.s.cartographer.apply.side_effect = apply
-        with mock.patch.object(feature, "verify_runtime") as verify:
-            self.s.execute({"action": "cartographer", "enabled": True, "confirm": True})
-        verify.assert_called_once_with(self.mr, True)
-        self.assertEqual(
-            self.s.snapshot()["cartographer"],
-            {
-                "available": True,
-                "enabled": True,
-                "restart_pending": False,
-                "busy": False,
-            },
-        )
+        self.s.system.set_hardware.side_effect = switch
+        self.s.execute({"action": "cartographer", "enabled": True, "confirm": True})
+        self.s.system.set_hardware.assert_called_once_with("cartographer", True)
+        self.assertEqual(self.s.snapshot()["cartographer"],
+                         {"available": True, "enabled": True, "busy": False})
 
     def test_failure_keeps_actual_state_and_releases_busy(self):
-        self.s.cartographer.apply.side_effect = RuntimeError("restart failed")
+        self.s.system.set_hardware.side_effect = RuntimeError("restart failed")
         with self.assertRaisesRegex(RuntimeError, "restart failed"):
             self.s.execute({"action": "cartographer", "enabled": True, "confirm": True})
         state = self.s.snapshot()["cartographer"]
@@ -173,10 +155,11 @@ class ServiceTests(unittest.TestCase):
         self.s.fresh.return_value = busy, settings()
         with self.assertRaises(action_policy.ActionBusy):
             self.s.execute({"action": "cartographer", "enabled": True, "confirm": True})
-        self.s.cartographer.apply.assert_not_called()
+        self.s.system.set_hardware.assert_not_called()
 
     def test_missing_installation_disables_control_and_rejects_submit(self):
-        self.s.cartographer.inspect.return_value = {"available": False}
+        self.s.system.hardware.return_value = None
+        self.s.system.hardware.side_effect = None
         self.s.refresh_cartographer()
         self.assertFalse(self.s.snapshot()["cartographer"]["available"])
         with self.assertRaises(action_policy.ActionBusy):
@@ -209,12 +192,12 @@ class NativeToggleTests(unittest.TestCase):
         self.data["cartographer"] = {"available": True, "enabled": False, "busy": False}
         self.data["availability"]["cartographer"] = {"enabled": True, "reason": ""}
 
-    def test_settings_entry_is_hidden_unless_compatible(self):
+    def test_settings_entry_is_visible_for_supported_models(self):
         for available in (False, True):
             self.data["cartographer"]["available"] = available
             items, _ = self.ui.render("hardware", data=self.data)
             rows = [i for i in items if i["action"] == "route:cartographer"]
-            self.assertEqual(bool(rows), available)
+            self.assertTrue(rows)
             if rows:
                 self.assertLessEqual(rows[0]["rect"][1] + rows[0]["rect"][3], 480)
 
@@ -223,11 +206,9 @@ class NativeToggleTests(unittest.TestCase):
             "enabled": False,
             "reason": "Unavailable during printing",
         }
-        items, commands = self.ui.render(
-            "cartographer", ["cartographer_toggle", "confirmed"], self.data
-        )
-        toggle = next(i for i in items if i["action"] == "cartographer_toggle")
-        self.assertFalse(toggle["enabled"])
+        items, commands = self.ui.render("cartographer", data=self.data)
+        toggle = next(i for i in items if i["action"] == "hardware_preview:cartographer")
+        self.assertTrue(toggle["enabled"])
         self.assertEqual(commands, [])
 
     def test_cancel_keeps_state_and_confirmation_sends_exactly_once(self):
@@ -266,7 +247,7 @@ class NativeToggleTests(unittest.TestCase):
         items, _ = self.ui.render(
             "cartographer", steps + [{"snapshot": lost}, {"snapshot": ready}], self.data
         )
-        self.assertTrue(any(i["action"] == "cartographer_toggle" for i in items))
+        self.assertTrue(any(i["action"] == "hardware_preview:cartographer" for i in items))
         self.assertFalse(any(i["action"] == "open_files" for i in items))
 
     def test_rejected_request_immediately_restores_settings_controls(self):
@@ -292,8 +273,8 @@ class NativeToggleTests(unittest.TestCase):
             ["cartographer_toggle", "confirmed", {"snapshot": rejected}],
             self.data,
         )
-        toggle = next(i for i in items if i["action"] == "cartographer_toggle")
-        self.assertFalse(toggle["enabled"])
+        toggle = next(i for i in items if i["action"] == "hardware_preview:cartographer")
+        self.assertTrue(toggle["enabled"])
         self.assertTrue(any(i["action"] == "back" for i in items))
         self.assertEqual(
             commands, [{"action": "cartographer", "enabled": True, "confirm": True}]

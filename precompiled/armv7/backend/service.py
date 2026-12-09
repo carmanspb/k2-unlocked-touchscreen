@@ -69,6 +69,7 @@ from snapshot_codec import SnapshotEncoder, same_value
 from static_resources import ResourceFile
 from state_updates import WakeChannel
 import platform_services as platform
+from k2_system_adapter import K2SystemAdapter, Wifi, Network
 import firmware_updates
 import storage
 
@@ -376,8 +377,9 @@ class Service:
         self.result = None
         self.operation_id = 0
         self.history_id = 0
-        self.wifi = platform.Wifi(on_change=self.notify_state)
-        self.network = platform.Network()
+        self.system = K2SystemAdapter()
+        self.wifi = Wifi(on_change=self.notify_state, api=self.system.api)
+        self.network = Network(api=self.system.api)
         self.platform = {}
         self.presentation_cache = {}
         self.network_at = None
@@ -439,16 +441,10 @@ class Service:
         self.artwork_key = None
         if isinstance(self.mr,Moonraker):self.mr.integration=self.integration
         self.bed_screws = BedScrewWizard(self.mr, self.config, self.lock, self.changed, self.config_path)
-        self.cartographer = (
-            hardware_overrides.Override("cartographer")
-        )
-        self.dxc2 = hardware_overrides.Override("dxc2")
         self.cartographer_state = {"available": False, "busy": False}
-        self.micro_swiss = (
-            hardware_overrides.Override("micro-swiss-flowtech")
-        )
         self.dxc2_state = {"available": False, "busy": False}
         self.micro_swiss_state = {"available": False, "busy": False}
+        self.hardware_stage = ""
         self.refresh_cartographer()
         self.refresh_hardware("dxc2")
         self.refresh_hardware("micro_swiss")
@@ -456,19 +452,147 @@ class Service:
     def refresh_cartographer(self):
         self.refresh_hardware("cartographer")
 
+    def refresh_hardware_screen(self):
+        for name in ("cartographer", "dxc2", "micro_swiss"):
+            self.refresh_hardware(name)
+
+    def hardware_progress(self, stage):
+        with self.lock:
+            self.hardware_stage = stage
+            self.changed()
+
+    def wait_hardware_ready(self):
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            try:
+                status = self.integration.status(self.mr.query(), {})
+                if (status.get("webhooks", {}).get("state") == "ready" and
+                    status.get("k2_motor_bus", {}).get("motors_ready") is True):
+                    return status
+            except (OSError, RuntimeError, KeyError, ValueError):
+                pass
+            time.sleep(0.5)
+        raise RuntimeError("Klipper or the motors did not become ready within 60 seconds")
+
+    def apply_hardware(self, request):
+        if request.get("confirm") is not True:
+            raise ValueError("Hardware changes require confirmation")
+        changes = request.get("changes")
+        offsets = request.get("cartographer_offsets")
+        if not isinstance(changes, dict) or not isinstance(offsets, dict):
+            raise ValueError("Invalid hardware settings")
+        if set(changes) - {"cartographer", "dxc2", "micro_swiss"} or any(
+            type(value) is not bool for value in changes.values()
+        ):
+            raise ValueError("Invalid hardware switch")
+        if set(offsets) - {"x_offset", "y_offset"} or any(
+            type(value) not in (int, float) or not math.isfinite(value)
+            for value in offsets.values()
+        ):
+            raise ValueError("Invalid Cartographer offset")
+        if not changes and not offsets:
+            raise ValueError("No hardware settings were changed")
+        status, settings = self.fresh(idle=True)
+        if "micro_swiss" in changes:
+            sensor = status.get("filament_switch_sensor filament_sensor", {})
+            if sensor.get("filament_detected") is not False:
+                raise ValueError("Unload filament in the Filament screen before applying the hotend setting")
+            hardware_overrides.check_hotend_tune(self.mr, settings)
+        edits = [("micro-swiss-flowtech" if key == "micro_swiss" else key,
+                  "enabled", value) for key, value in changes.items()]
+        edits.extend(("cartographer", key, value) for key, value in offsets.items())
+        try:
+            self.hardware_progress("Applying hardware settings and restarting Klipper…")
+            if offsets:
+                scanner = self.system.hardware("cartographer")
+                if not isinstance(scanner, dict):
+                    raise RuntimeError("K2 System did not provide Cartographer mesh settings")
+                direction = scanner["mesh_direction"]
+                radius = float(scanner["mesh_max_corner_radius"])
+                if direction not in ("x", "y") or not math.isfinite(radius) or radius < 0:
+                    raise ValueError("Cartographer scan clearance is invalid")
+                for axis, key in enumerate(("x_offset", "y_offset")):
+                    if key not in offsets:
+                        continue
+                    stepper = settings["stepper_" + ("x", "y")[axis]]
+                    lower = float(stepper["position_min"])
+                    upper = float(stepper["position_max"])
+                    mesh_min = float(scanner["mesh_min"][axis])
+                    mesh_max = float(scanner["mesh_max"][axis])
+                    turn = radius if direction == ("x", "y")[axis] else 0
+                    if not all(math.isfinite(value) for value in
+                               (lower, upper, mesh_min, mesh_max)) or mesh_min >= mesh_max:
+                        raise ValueError("Cartographer travel settings are invalid")
+                    if mesh_min - offsets[key] - turn < lower or mesh_max - offsets[key] + turn > upper:
+                        raise ValueError("Cartographer offset exceeds safe travel for the installed mesh")
+            for hardware_id, key, _ in edits:
+                state = self.system.hardware(hardware_id)
+                if not isinstance(state, dict) or key not in state:
+                    raise RuntimeError(f"K2 System did not provide the current {key} value for {hardware_id}")
+            transaction = ""
+            try:
+                for hardware_id, key, value in edits:
+                    result = self.system.patch_hardware(hardware_id, key, value, transaction)
+                    transaction = result["transaction"]
+                self.system.restart_klipper_service(transaction)
+            except Exception:
+                if transaction:
+                    try:
+                        self.system.discard_hardware(transaction)
+                    except Exception:
+                        pass
+                raise
+            self.hardware_progress("Waiting for Klipper and motors…")
+            status = self.wait_hardware_ready()
+            if "micro_swiss" in changes:
+                self.hardware_progress("Checking filament before hotend calibration…")
+                if status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected") is not False:
+                    raise RuntimeError("Filament is loaded. Unload it in the Filament screen before PID calibration")
+                self.hardware_progress("Homing and lowering the bed…")
+                hardware_overrides.prepare_hotend_tune(self.mr, settings)
+                self.hardware_progress("Calibrating hotend temperature…")
+                with self.lock:
+                    self.micro_swiss_state = dict(self.micro_swiss_state, tuning=True)
+                    self.changed()
+                try:
+                    hardware_overrides.tune_hotend(self.mr, self.mr.settings())
+                finally:
+                    with self.lock:
+                        self.micro_swiss_state = dict(self.micro_swiss_state, tuning=False)
+                        self.changed()
+                self.hardware_progress("Waiting for Klipper and motors…")
+                self.wait_hardware_ready()
+            for name in ("cartographer", "dxc2", "micro_swiss"):
+                self.refresh_hardware(name)
+            for name, desired in changes.items():
+                if getattr(self, name + "_state").get("enabled") is not desired:
+                    raise RuntimeError(f"K2 System could not verify the {name} setting")
+            for key, desired in offsets.items():
+                if self.cartographer_state.get(key) != desired:
+                    raise RuntimeError(f"K2 System could not verify the Cartographer {key}")
+        finally:
+            self.hardware_progress("")
+
     def refresh_hardware(self, name):
-        adapter = getattr(self, name)
-        if adapter is None:
-            return
         state_name = name + "_state"
         with self.lock:
             prior = getattr(self, state_name)
             if prior.get("busy"):
                 return
-            state = dict(adapter.inspect(), busy=False)
-            if prior.get("error"):
-                state["error"] = prior["error"]
-            if state != prior:
+        try:
+            result = self.system.hardware({"micro_swiss": "micro-swiss-flowtech"}.get(name, name))
+            state = dict(result, available=True, busy=False) if result is not None else {
+                "available": False, "enabled": False, "busy": False
+            }
+        except RuntimeError:
+            state = dict(prior, enabled=prior.get("enabled", False), busy=False)
+        with self.lock:
+            current = getattr(self, state_name)
+            if current.get("busy"):
+                return
+            if current.get("error"):
+                state["error"] = current["error"]
+            if state != current:
                 setattr(self, state_name, state)
                 self.changed()
 
@@ -481,7 +605,7 @@ class Service:
         if request.get("confirm") is not True or type(request.get("enabled")) is not bool:
             raise ValueError(f"{label} changes require confirmation and an on/off value")
         desired = request["enabled"]
-        adapter = getattr(self, name)
+        hardware_id = {"micro_swiss": "micro-swiss-flowtech"}.get(name, name)
         state_name = name + "_state"
         self.refresh_hardware(name)
         with self.lock:
@@ -500,13 +624,7 @@ class Service:
             tune_hotend = name == "micro_swiss" and state.get("enabled") is not desired
             if tune_hotend:
                 hardware_overrides.check_hotend_tune(self.mr, settings)
-            def verify(enabled):
-                if name == "cartographer":
-                    cartographer_toggle.verify_runtime(self.mr, enabled)
-                else:
-                    hardware_overrides.verify_ready(self.mr, name, enabled)
-
-            adapter.apply(desired, self.mr, verify)
+            self.system.set_hardware(hardware_id, desired)
             _, settings = self.fresh(idle=True)
             if tune_hotend:
                 with self.lock:
@@ -518,15 +636,24 @@ class Service:
                     raise RuntimeError(
                         f"Hotend settings applied. PID tuning could not be completed. {error}"
                     ) from error
-            state = adapter.inspect()
-            if not state.get("available") or state.get("enabled") is not desired or state.get("restart_pending"):
+            state = dict(self.system.hardware(hardware_id), available=True)
+            if state.get("enabled") is not desired:
                 raise RuntimeError(f"{label} configuration could not be verified")
             with self.lock:
                 setattr(self, state_name, dict(state, busy=False))
                 self.changed()
         except Exception as error:
+            try:
+                applied = self.system.hardware(hardware_id)
+            except RuntimeError:
+                applied = None
             with self.lock:
-                setattr(self, state_name, dict(adapter.inspect(), busy=False, error=str(error)))
+                state = dict(getattr(self, state_name))
+                if applied is not None:
+                    state.update(applied)
+                    state["available"] = True
+                setattr(self, state_name, dict(state, busy=False, tuning=False,
+                                               error=str(error)))
                 self.changed()
             raise
 
@@ -677,6 +804,8 @@ class Service:
                 if page != previous_page:
                     self.notify_state()
                 self.refresh_display_subscription(previous_subscription)
+            if page in {"hardware", "cartographer"}:
+                threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
             if page == "files":
@@ -720,11 +849,16 @@ class Service:
                 raise ValueError("Bed screw adjustment was excluded from this build")
             self.refresh_cartographer()
         spec = action_policy.describe(request)
+        if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply":
+            with self.lock:
+                unavailable = not getattr(self, action + "_state").get("available")
+            if unavailable:
+                self.refresh_hardware(action)
         with self.lock:
             blocked = action_policy.reason(
                 request, self.status, self.connected, self.operations.values()
             )
-            if action in action_policy.HARDWARE_ACTIONS and not getattr(self, action + "_state").get("available"):
+            if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply" and not getattr(self, action + "_state").get("available"):
                 blocked = "Compatible hardware override is unavailable"
             if blocked:
                 if action in action_policy.HARDWARE_ACTIONS:
@@ -737,8 +871,9 @@ class Service:
                         "success": False, "rejected": True, "error": blocked,
                     }
                     self.results.append(self.result)
-                    state_name = action + "_state"
-                    setattr(self, state_name, dict(getattr(self, state_name), error=blocked))
+                    if action != "hardware_apply":
+                        state_name = action + "_state"
+                        setattr(self, state_name, dict(getattr(self, state_name), error=blocked))
                     self.changed()
                 raise action_policy.ActionBusy(blocked)
             if action == "file":
@@ -1093,6 +1228,7 @@ class Service:
                 "cartographer": self.cartographer_state,
                 "dxc2": self.dxc2_state,
                 "micro_swiss": self.micro_swiss_state,
+                "hardware_stage": self.hardware_stage,
                 "session": self.session,
                 "printer_generation": self.printer_generation,
                 "sequence": self.sequence,
@@ -1171,6 +1307,9 @@ class Service:
 
     def execute(self, r):
         action = r.get("action")
+        if action == "hardware_apply":
+            self.apply_hardware(r)
+            return
         if action == "cartographer":
             self.set_cartographer(r)
             return
@@ -1607,24 +1746,22 @@ class Service:
             name = r["name"]
             if name not in storage.timezones():
                 raise ValueError("Unknown time zone")
-            platform.set_system_zone(name)
+            self.system.set_timezone(name)
             self.static_platform_at = float("-inf")
             self.prefs["timezone"] = name
             self.save_preferences()
         elif action in ("usb_format", "usb_eject"):
-            disk = platform.usb_disk()
+            disk = self.system.usb_drive()
             if not disk:
                 raise RuntimeError("USB drive not connected")
             if action == "usb_format":
                 if r.get("confirm") is not True:
                     raise ValueError("Formatting requires confirmation")
-                platform.format_usb()
-            elif platform.usb_in_use():
-                raise RuntimeError("USB drive contains active printer directories")
-            elif not platform.unmount_usb():
-                raise RuntimeError("USB drive is busy")
-            updated = platform.usb_disk()
-            if action == "usb_eject" and updated:
+                self.system.format_usb(disk["id"])
+            else:
+                self.system.eject_usb(disk["id"])
+            updated = self.system.usb_drive()
+            if action == "usb_eject" and updated and updated["id"] == disk["id"]:
                 updated["mounted"] = False
                 updated["ejected"] = True
             with self.lock:
@@ -1636,10 +1773,17 @@ class Service:
         elif action == "recordings":
             self.platform["recordings"] = storage.list_recordings(self.mr)
         elif action == "export":
+            disk = self.system.usb_drive()
+            if not disk or not disk["mounted"]:
+                raise RuntimeError("Mount a USB drive before exporting files.")
             if r.get("kind") == "logs":
-                storage.export_logs(self.mr)
+                paths = storage.exportable_logs(self.mr)
+                if not paths:
+                    raise RuntimeError("No printer logs are available.")
+                for path in paths:
+                    self.system.export_usb(disk["id"], "logs", path)
             else:
-                storage.export_recording(self.mr, r["path"])
+                self.system.export_usb(disk["id"], "timelapse", r["path"])
             self.event("Export complete", timed=True)
         elif action == "timelapse":
             value = bool(r["enabled"])
@@ -1753,7 +1897,7 @@ class Service:
             if value not in choices[key]:
                 raise ValueError("Invalid preference value")
             if key == "brightness":
-                self.integration.screen_power(True,value)
+                self.system.set_backlight(percent=value)
             elif key == "idle":
                 self.gcode(self.action_command("printer.idle_timeout", value=value or 86400))
         elif key == "accent":
@@ -2231,7 +2375,21 @@ class Service:
             with self.lock:
                 if not on and not self.asleep:
                     return
-            return self.integration.screen_power(on,self.prefs.get("brightness",100))
+            try:
+                if on:
+                    self.system.set_backlight(percent=self.prefs.get("brightness", 100))
+                else:
+                    self.system.set_backlight(on=False)
+            except RuntimeError as error:
+                with self.lock:
+                    # Keep a failed wake pending so the next touch or active-state
+                    # update retries the physical backlight request.
+                    self.asleep = on
+                    self.platform["asleep"] = on
+                    if not on:
+                        self.last_activity = time.monotonic()
+                    self.changed()
+                self.event("Display control unavailable", str(error), timed=True)
 
     def prepare_icons(self):
         sizes = {
@@ -2481,8 +2639,11 @@ class Service:
             previous = deepcopy(self.platform)
         # Network reads run once at startup, on entry, and while visible.
         info = {key: self.platform[key] for key in ("interfaces", "wifi", "serial") if key in self.platform}
-        disk = platform.usb_disk()
-        previous_disk = self.platform.get("usb") or {}
+        previous_disk = previous.get("usb") or {}
+        try:
+            disk = self.system.usb_drive()
+        except RuntimeError:
+            disk = previous.get("usb")
         if (
             disk
             and not disk.get("mounted")
@@ -2508,7 +2669,10 @@ class Service:
                 self.notify_state()
 
     def refresh_static_platform(self):
-        self.static_platform["timezone"] = platform.system_zone()
+        try:
+            self.static_platform["timezone"] = self.system.timezone()
+        except RuntimeError:
+            pass
         version = Path(__file__).resolve().parents[1] / "VERSION"
         if version.exists():
             self.static_platform["screen_version"] = version.read_text().strip()
@@ -2554,7 +2718,7 @@ class Service:
             if key in self.platform:
                 info[key] = self.platform[key]
         if disk and disk.get("mounted"):
-            info["usb_free"] = storage.free_space(platform.USB_MOUNT)
+            info["usb_free"] = storage.free_space(storage.USB_MOUNT)
         uid = disk.get("id") if disk else None
         if self.usb_initialized and uid != self.usb_id:
             self.event(

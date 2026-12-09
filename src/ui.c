@@ -526,9 +526,11 @@ void ui_confirm(const char *message, const char *command) {
         : !strcmp(kind, "motors")  ? "Unlock motors?"
         : !strcmp(kind, "restart") ? "Restart printer control?"
         : (!strcmp(kind, "delete_file") || !strcmp(kind, "delete_recording")) ? "Delete file?"
-        : !strcmp(kind, "micro_swiss")      ? "Confirm hotend installation"
-        : !strcmp(kind, "firmware_restart") ? "Restart controller firmware?"
-                                            : "Confirm";
+        : !strcmp(kind, "micro_swiss")        ? "Confirm hotend installation"
+        : !strcmp(kind, "hardware_apply")     ? "Apply hardware settings?"
+        : !strcmp(command, "hardware_unload") ? "Unload filament"
+        : !strcmp(kind, "firmware_restart")   ? "Restart controller firmware?"
+                                              : "Confirm";
     modal_frame(title, 120, 60, 560, 360, false);
     modal_message(message);
     button(app.body, "Cancel", 24, 282, 230, 56, "close", false);
@@ -546,6 +548,10 @@ void ui_confirm(const char *message, const char *command) {
         label = "Unlock motors";
     else if (!strcmp(kind, "cancel"))
         label = "Stop print";
+    else if (!strcmp(kind, "hardware_apply"))
+        label = "Apply settings";
+    else if (!strcmp(command, "hardware_unload"))
+        label = "Open Filament";
     else if (!strcmp(kind, "restart"))
         label = "Restart Klipper";
     else if (!strcmp(kind, "firmware_restart"))
@@ -639,23 +645,28 @@ static void number_draw(void) {
     app.number_open = true;
     lv_obj_t *window = box(app.body, 14, 56, 470, 73, false);
     lv_obj_set_style_bg_color(window, bg, 0);
-    const char *unit = !strcmp(app.number_kind, "position") ? "mm"
-                       : !strcmp(app.number_kind, "temperature") ||
-                               !strcmp(app.number_kind, "draft") ||
-                               !strcmp(app.number_kind, "screw_temperature")
-                           ? "°C"
-                           : "%";
-    lv_obj_t *hint = text(window, !strcmp(app.number_kind, "position") ? "Position" : "Target", 0,
-                          8, 468, &font_ui_14, true);
+    const char *unit =
+        !strcmp(app.number_kind, "position") || !strcmp(app.number_kind, "hardware_offset") ? "mm"
+        : !strcmp(app.number_kind, "temperature") || !strcmp(app.number_kind, "draft") ||
+                !strcmp(app.number_kind, "screw_temperature")
+            ? "°C"
+            : "%";
+    lv_obj_t *hint = text(window,
+                          !strcmp(app.number_kind, "hardware_offset") ? "Coil offset"
+                          : !strcmp(app.number_kind, "position")      ? "Position"
+                                                                      : "Target",
+                          0, 8, 468, &font_ui_14, true);
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
     char with_unit[60];
     snprintf(with_unit, sizeof(with_unit), "%s %s", app.number_text, unit);
     number_label = text(window, with_unit, 8, 32, 452, &font_ui_25, false);
     lv_obj_set_style_text_align(number_label, LV_TEXT_ALIGN_CENTER, 0);
-    char limits[100];
-    snprintf(limits, sizeof(limits), "%g – %g", app.number_min, app.number_max);
-    lv_obj_t *t = text(app.body, limits, 20, 135, 460, &font_ui_14, true);
-    lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    if (strcmp(app.number_kind, "hardware_offset")) {
+        char limits[100];
+        snprintf(limits, sizeof(limits), "%g – %g", app.number_min, app.number_max);
+        lv_obj_t *t = text(app.body, limits, 20, 135, 460, &font_ui_14, true);
+        lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+    }
     const char *keys[] = {"7", "8", "9", "⌫",   "4", "5", "6", "Cancel",
                           "1", "2", "3", "Set", "0", ".", "±"};
     for (int i = 0; i < 15; i++) {
@@ -705,7 +716,10 @@ static void number_key(const char *key) {
         double value = strtod(app.number_text, &end);
         if (!*app.number_text || *end || !isfinite(value) || value < app.number_min ||
             value > app.number_max) {
-            ui_notice("Value out of range", "Use a value within the configured limits.");
+            if (!strcmp(app.number_kind, "hardware_offset"))
+                ui_notice("Invalid offset", "Enter a valid number.");
+            else
+                ui_notice("Value out of range", "Use a value within the configured limits.");
             return;
         }
         close_modal();
@@ -717,6 +731,10 @@ static void number_key(const char *key) {
             cJSON_ReplaceItemInObject(app.draft, "nozzle_temp", cJSON_CreateNumber(value));
             app.edit_dirty = true;
             app.dirty = true;
+            return;
+        }
+        if (!strcmp(app.number_kind, "hardware_offset")) {
+            hardware_preview_set_offset(app.number_key, value);
             return;
         }
         cJSON *r = cJSON_CreateObject();
@@ -755,7 +773,8 @@ static void number_key(const char *key) {
     }
     char shown[60];
     snprintf(shown, sizeof(shown), "%s %s", app.number_text,
-             !strcmp(app.number_kind, "position") ? "mm"
+             !strcmp(app.number_kind, "position") || !strcmp(app.number_kind, "hardware_offset")
+                 ? "mm"
              : !strcmp(app.number_kind, "temperature") || !strcmp(app.number_kind, "draft") ||
                      !strcmp(app.number_kind, "screw_temperature")
                  ? "°C"
@@ -898,7 +917,9 @@ void ui_action(const char *action) {
         if (!strcmp(command, "discard")) {
             app.edit_dirty = false;
             ui_route(app.pending_route, false);
-        } else
+        } else if (!strcmp(command, "hardware_unload"))
+            ui_route("filament", false);
+        else
             ui_command(command);
         return;
     }

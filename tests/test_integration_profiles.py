@@ -319,15 +319,6 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(result['k2_motor_bus'], {'motors_ready': ready})
                 self.assertNotIn('k2_motor_bus', delta)
 
-    def test_native_power_uses_mainline_backlight_abi(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory);panel=root/'panel';panel.mkdir()
-            (panel/'max_brightness').write_text('200');(panel/'brightness').write_text('0')
-            client=Unlocked();client.screen_power(True,25,root)
-            self.assertEqual((panel/'brightness').read_text(),'50')
-            client.screen_power(False,25,root)
-            self.assertEqual((panel/'brightness').read_text(),'0')
-
     def test_native_calibrations_are_mainstream_only(self):
         client=Unlocked()
         self.assertEqual(client.calibration('mesh',{'bed_mesh':{}}),'BED_MESH_CALIBRATE')

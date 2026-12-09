@@ -1,63 +1,66 @@
-# Hardware switches and Cartographer
+# Hardware settings
 
-## K2 Unlocked hardware switches
+Settings → Hardware shows Cartographer, DXC2 extruder, and Micro Swiss FlowTech
+Hotend. The touchscreen refreshes their state through K2 System whenever you open
+Hardware or Cartographer settings. Cartographer settings also show editable X and Y
+coil offsets returned by K2 System.
 
-Settings → Hardware shows compatible overlays from the native K2 Unlocked config bundle.
-DXC2 changes the configured pre-cut retract. Microswiss FlowTech Hotend selects the
-K2 Plus M3111 overlay. Cartographer 3D selects scan meshing with PRTouch retained
-for homing. Set up the scanner plugin, serial path and measured geometry before
-enabling it. Install the matching hardware and keep machine calibration in the
-local config.
+Changes stay pending until you select **Apply**. An amber icon marks each changed
+switch. **Cancel** clears the draft. Before applying, the touchscreen asks you to
+confirm that the selected hardware is installed and explains that Klipper will
+restart. A FlowTech change also requires the filament sensor to report unloaded;
+the prompt can take you to the Filament screen to unload it.
 
-The touchscreen backend needs read access to the bundle and permission to
-atomically replace `printer-overrides.cfg` with its existing owner and mode.
-Provision that access through the native deployment. The backend checks Klipper's
-active config path before editing. It changes the matching include and temporarily
-comments scanner-specific sections in the same overrides file when switching
-Cartographer off. It uses Moonraker's firmware restart to reload Klipper and
-reset the controllers. A failed restart restores the previous file and attempts
-a recovery restart.
+## K2 System contract
 
-### FlowTech commissioning
+The touchscreen reads each setting with `hardware.get`. It sends one
+`hardware.patch` call per changed value, passing the returned transaction token
+to each later patch. It passes that token to one `service.set` call to commit the
+settings and restart `k2-klipper`. Patches remain staged until that call.
+The distribution must list `k2-klipper` in K2 System's `approved_services`.
+`hardware.get` must return the
+Cartographer `x_offset` and `y_offset` values as well as `enabled`.
+When offsets change, the touchscreen checks the installed mesh bounds, scan
+direction, corner radius, and configured axis limits. It rejects an offset
+that would move the nozzle or scan turns beyond those limits before staging
+any patch. The installed mesh bounds stay intact across repeated edits.
 
-The [Micro Swiss K2 Plus installation guide](https://cdn.shopify.com/s/files/1/1210/0176/files/M3111_Installation_Instructions.pdf)
-ends after reconnecting the heater and thermistor and reinstalling the fan
-shroud. After installation, verify that the nozzle temperature reads normally
-at room temperature and responds to a low-temperature heat test before running
-Klipper's nozzle PID calibration.
+If a patch fails, the touchscreen calls `hardware.discard` with the token and
+does not request a restart. After a restart, it checks the reported values and
+waits up to 60 seconds for Klipper and the motor bus to become ready. K2 System
+provides the configuration edits; the touchscreen does not write Klipper config
+files.
 
-Confirm that the selected hotend is installed before continuing on the
-touchscreen. After the firmware restart, the touchscreen runs
-`PID_CALIBRATE HEATER=extruder TARGET=200` and saves the new PID settings with
-`SAVE_CONFIG`. The same workflow applies when reinstalling the stock hotend.
-PID tuning does not require homing. If a local override already defines PID
-values and Klipper reports a save conflict, update those values in the local
-override.
+## FlowTech calibration
 
+When the hotend setting changes, the touchscreen checks that filament is
+unloaded before editing any settings and again before calibration. After the
+first restart and motor readiness check, it runs `G28 X Y Z`, `G90`, and
+`G1 Z100 F300`. It verifies homing and Z position before running
+`PID_CALIBRATE HEATER=extruder TARGET=200`. It then checks the pending PID values,
+runs `SAVE_CONFIG`, and waits for Klipper and the motors again. **Emergency stop**
+remains available during PID heating.
 
-## Readiness and verification
+The full-screen progress view covers the expected Klipper disconnect. If Klipper
+or the motors are still unavailable after 60 seconds, the regular Klipper
+unavailable screen takes over. This workflow needs live printer verification
+before release.
 
-The backend checks current printer state before applying an override. The
-screen keeps the operation visible during the expected Klipper disconnect
-and reports success after Klipper resumes with the requested configuration
-and the motors are ready.
+## Local checks
 
-Build the host renderer before running UI tests:
+Build and test the host UI with:
 
 ```sh
 sh developer-tools/build.sh host
-python3 -m unittest discover -s tests -p test_cartographer_toggle.py -v
+python3 -m unittest discover -s tests -p test_hardware_overrides.py -v
 ```
 
-The tests use fixtures and mocks. Live heater, probe and motor behavior
-require separate printer verification.
+These checks use fixtures and mocks; they do not move or heat a printer.
 
 ## Screenshots
 
-| Enabled integration | Disabled integration |
-| --- | --- |
-| ![Enabled integration](screenshots/enabled.png) | ![Disabled integration](screenshots/disabled.png) |
+![Hardware screen with two pending changes and Cancel and Apply buttons](screenshots/hardware-tab.png)
 
-![Settings entry](screenshots/settings.png)
+![Cartographer screen with X and Y offset edit controls](screenshots/settings.png)
 
-![Intentional restart progress](screenshots/applying.png)
+![Full-screen progress view during a hardware change](screenshots/applying.png)

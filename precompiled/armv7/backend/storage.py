@@ -6,7 +6,6 @@ import os
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
-import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -162,67 +161,11 @@ def list_recordings(mr):
     )
 
 
-def _export(mr, root, name):
-    parts = PurePosixPath(name)
-    if parts.is_absolute() or ".." in parts.parts:
-        raise ValueError("Invalid export filename")
-    mount = Path(USB_MOUNT)
-    if not os.path.ismount(mount):
-        raise RuntimeError("Connect a USB drive first.")
-    device = mount.stat().st_dev
-    destination = mount / ("recordings" if root == "timelapse" else "logs")
-    destination.mkdir(exist_ok=True)
-    target = destination / parts.name
-    if target.exists():
-        target = target.with_name(
-            target.stem + "-" + time.strftime("%Y%m%d-%H%M%S") + target.suffix
-        )
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            dir=destination, suffix=".partial", delete=False
-        ) as out:
-            temporary = Path(out.name)
-            url = (
-                mr.base
-                + "/server/files/"
-                + root
-                + "/"
-                + urllib.parse.quote(name, safe="/")
-            )
-            with urllib.request.urlopen(url, timeout=30) as response:
-                while True:
-                    if not os.path.ismount(mount) or mount.stat().st_dev != device:
-                        raise RuntimeError("USB drive was removed during export.")
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-            out.flush()
-            os.fsync(out.fileno())
-        temporary.replace(target)
-        return target
-    finally:
-        if temporary and temporary.exists():
-            temporary.unlink()
-
-
-def export_recording(mr, name):
-    return _export(mr, "timelapse", name)
-
-
-def export_logs(mr):
-    logs = request_json(mr, "/server/files/list?root=logs")
-    paths = [
-        row["path"]
-        for row in logs
-        if PurePosixPath(row.get("path", "")).name in ("klippy.log", "moonraker.log")
-    ]
-    if not paths:
-        raise RuntimeError("No printer logs are available.")
-    return [_export(mr, "logs", path) for path in paths]
-
-
+def exportable_logs(mr):
+    """Names of printer logs that K2 System can export through Moonraker."""
+    rows = request_json(mr, "/server/files/list?root=logs")
+    return [row["path"] for row in rows
+            if row.get("path") in ("klippy.log", "moonraker.log")]
 
 
 def list_usb_files():

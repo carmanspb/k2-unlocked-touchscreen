@@ -320,13 +320,3 @@ class Unlocked:
             if reason := self.profile.actions[route].get('unsupported'):
                 controls[action] = {'enabled': False, 'reason': reason}
         return controls
-
-    def screen_power(self, on, level, root=Path('/sys/class/backlight')):
-        # Mainline Linux backlight ABI; no vendor screen.sh/brightness wrappers.
-        for target in root.glob('*/brightness'):
-            try:
-                maximum=int(target.with_name('max_brightness').read_text())
-                value=round(maximum*max(0,min(100,float(level)))/100) if on else 0
-                target.write_text(str(value))
-            except (OSError,ValueError):
-                continue  # A missing/unwritable panel must not stop the control service.
