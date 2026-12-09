@@ -88,7 +88,7 @@ static const char *error_text(const HardwareSwitch *feature) {
 }
 
 static bool pending, desired, failed, dismissed, timed_out;
-static bool batch_active;
+static bool batch_active, batch_result;
 static char batch_error[240];
 static char observed_stage[100];
 static uint32_t started;
@@ -106,6 +106,7 @@ void cartographer_sent(const cJSON *request) {
         return;
     active = feature;
     batch_active = batch;
+    batch_result = batch;
     batch_error[0] = 0;
     observed_stage[0] = 0;
     pending = true;
@@ -127,18 +128,19 @@ void cartographer_tick(void) {
     cJSON *result;
     cJSON_ArrayForEach(result, J("results")) {
         if ((uint64_t)jnum(result, "id", 0) > result_after &&
-            !strcmp(jstr(result, "action", ""), batch_active ? "hardware_apply" : active->name)) {
+            !strcmp(jstr(result, "action", ""), batch_result ? "hardware_apply" : active->name)) {
             pending = timed_out = false;
             failed = !jbool(result, "success", false);
-            if (batch_active) {
+            if (batch_result) {
                 snprintf(batch_error, sizeof(batch_error), "%s", jstr(result, "error", ""));
-                if (strstr(batch_error, "did not become ready within 60 seconds"))
-                    dismissed = true;
+                dismissed = strstr(batch_error, "did not become ready within 60 seconds") != NULL;
+                batch_result = false;
                 batch_active = false;
                 if (!failed) {
                     cJSON_Delete(app.hardware_draft);
                     app.hardware_draft = NULL;
-                    ui_route("hardware", true);
+                    if (!strcmp(app.route, "cartographer"))
+                        ui_route("hardware", true);
                 }
             }
             app.restart_waiting = false;
