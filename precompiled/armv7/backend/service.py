@@ -353,6 +353,11 @@ class Service:
         }
         self.software_response = {}
         self.software_pending = False
+        self.software_controls = {
+            "bridge": {"available": False, "enabled": False, "running": False, "pending": False},
+            "webui": {"available": False, "id": "", "pending": False},
+        }
+        self.software_control_generation = {"bridge": 0, "webui": 0}
         self.state_revision = 0
         self.local_revision = 0
         self.object_revisions = {}
@@ -795,6 +800,23 @@ class Service:
                 self.notify_state()
             threading.Thread(target=self.run_software_action, args=(request,), daemon=True).start()
             return
+        if action in {"bridge_set", "webui_set"}:
+            kind = "bridge" if action == "bridge_set" else "webui"
+            value = request.get("enabled") if kind == "bridge" else request.get("id")
+            if kind == "bridge" and type(value) is not bool:
+                raise ValueError("Invalid Creality Bridge setting")
+            if kind == "webui" and value not in ("fluidd", "mainsail"):
+                raise ValueError("Choose Fluidd or Mainsail.")
+            with self.lock:
+                if self.software_controls[kind]["pending"]:
+                    return
+                self.software_control_generation[kind] += 1
+                self.software_controls[kind] = dict(self.software_controls[kind], pending=True,
+                                                    error="")
+                self.notify_state()
+            threading.Thread(target=self.change_software_control,
+                             args=(kind, value), daemon=True).start()
+            return
         if action == "view":
             page = str(request.get("page", ""))[:48]
             with self.lock:
@@ -808,6 +830,10 @@ class Service:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
+            if page in {"software", "creality_bridge"}:
+                names = ("bridge", "webui") if page == "software" else ("bridge",)
+                threading.Thread(target=self.refresh_software_controls,
+                                 args=(names,), daemon=True).start()
             if page == "files":
                 self.request_file_thumbnails(*self.file_window)
             return
@@ -1267,6 +1293,8 @@ class Service:
                     "software": self.software_summary,
                     "software_response": self.software_response,
                     "software_pending": self.software_pending,
+                    "software_controls": {name: dict(state)
+                                          for name, state in self.software_controls.items()},
                 }),
                 "model": name,
                 "cfs_units": self.cached_presentation(
@@ -2895,9 +2923,58 @@ class Service:
                     self.last_poll_warning = now
             time.sleep(3 if self.stream_connected else 1)
 
+    def read_software_control(self, kind):
+        if kind == "bridge":
+            return dict(self.system.bridge_status(), available=True)
+        return {"id": self.system.web_selection(), "available": True}
+
+    def refresh_software_controls(self, names):
+        for kind in names:
+            with self.lock:
+                generation = self.software_control_generation[kind]
+                if self.software_controls[kind]["pending"]:
+                    continue
+            try:
+                state = self.read_software_control(kind)
+            except RuntimeError as error:
+                state = {"available": False, "error": str(error)}
+            with self.lock:
+                if generation != self.software_control_generation[kind] or self.software_controls[kind]["pending"]:
+                    continue
+                updated = dict(self.software_controls[kind], **state, pending=False)
+                if state.get("available"):
+                    updated.pop("error", None)
+                if updated != self.software_controls[kind]:
+                    self.software_controls[kind] = updated
+                    self.notify_state()
+
+    def change_software_control(self, kind, value):
+        error = ""
+        try:
+            if kind == "bridge":
+                self.system.set_bridge_enabled(value)
+            else:
+                self.system.set_web_selection(value)
+        except (RuntimeError, ValueError) as failure:
+            error = str(failure)
+        try:
+            state = self.read_software_control(kind)
+        except RuntimeError as failure:
+            state = {"available": False}
+            if not error:
+                error = str(failure)
+        with self.lock:
+            updated = dict(self.software_controls[kind], **state, pending=False)
+            if error:
+                updated["error"] = error
+            else:
+                updated.pop("error", None)
+            self.software_controls[kind] = updated
+            self.notify_state()
+
     def publish_software(self, state):
         summary = {"connected": True}
-        for field in ("automatic", "bridge_enabled"):
+        for field in ("automatic",):
             if type(state.get(field)) is bool:
                 summary[field] = state[field]
         release = state.get("release")

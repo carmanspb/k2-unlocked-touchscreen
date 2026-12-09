@@ -67,7 +67,7 @@ class NativeUI(unittest.TestCase):
  def test_all_pages_build_without_issuing_commands(self):
   pages=['home','move','heat','fans','filament','tune','calibration','files','file','mapping','mapping_pick',
          'mesh','cartographer','settings','display','timers','refill','refill_sequence','network','ethernet','wifi','networks',
-         'timelapse','recordings','storage','usb','system','machine','software','timezone','restart','save',
+         'timelapse','recordings','storage','usb','system','machine','software','creality_bridge','timezone','restart','save',
          'history','errors','help','language','objects','edit','materials','colors']
   lowercase=copy.deepcopy(self.data)
   lowercase['settings']={name.lower():{key.lower():value for key,value in options.items()}
@@ -99,6 +99,43 @@ class NativeUI(unittest.TestCase):
      self.assertNotEqual(captures[1],captures[2])
     else:
      self.assertEqual(len(set(captures)),len(states))
+
+ def test_webui_choice_sends_selection_only_when_live_status_is_available(self):
+  data=copy.deepcopy(self.data)
+  data['software_controls']['webui']={'available':True,'id':'fluidd','pending':False}
+  items,commands=self.render('software',data=data)
+  self.assertTrue(any(item['action']=='webui_help' for item in items))
+  self.assertTrue(any(item['action']=='webui_select:mainsail' for item in items))
+  self.assertEqual(commands,[])
+  _,commands=self.render('software',actions=['webui_select:mainsail'],data=data)
+  self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
+                      for command in commands))
+  _,commands=self.render('software',actions=[{'tap':[690,317]}],data=data)
+  self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
+                      for command in commands))
+  data['software_controls']['webui']['pending']=True
+  items,_=self.render('software',data=data)
+  self.assertFalse(any(item['action'].startswith('webui_select:') for item in items))
+
+ def test_creality_bridge_submenu_toggles_from_live_status(self):
+  data=copy.deepcopy(self.data)
+  data['software_controls']['bridge']={'available':True,'running':False,
+                                       'enabled':False,'pending':False}
+  items,commands=self.render('software',data=data)
+  self.assertTrue(any(item['action']=='route:creality_bridge' for item in items))
+  self.assertEqual(commands,[])
+  detail,commands=self.render('creality_bridge',data=data)
+  self.assertTrue(any(item['action']=='bridge_toggle' for item in detail))
+  self.assertEqual(commands,[])
+  _,commands=self.render('creality_bridge',actions=['bridge_toggle'],data=data)
+  self.assertTrue(any(command.get('action')=='bridge_set' and command.get('enabled') is True
+                      for command in commands))
+  _,commands=self.render('creality_bridge',actions=[{'tap':[720,129]}],data=data)
+  self.assertTrue(any(command.get('action')=='bridge_set' and command.get('enabled') is True
+                      for command in commands))
+  data['software_controls']['bridge']['available']=False
+  detail,_=self.render('creality_bridge',data=data)
+  self.assertFalse(any(item['action']=='bridge_toggle' for item in detail))
 
  def test_network_badges_track_each_connection_independently(self):
   data=copy.deepcopy(self.data)

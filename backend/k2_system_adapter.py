@@ -8,6 +8,8 @@ from system_api import SystemAPI, SystemAPIError
 
 
 class K2SystemAdapter:
+    BRIDGE_SERVICE = "k2-creality-bridge"
+
     def __init__(self, api=None):
         self.api = api or SystemAPI()
 
@@ -61,6 +63,60 @@ class K2SystemAdapter:
     def restart_klipper_service(self, transaction):
         return self._call("service.set", {"id": "k2-klipper", "action": "restart",
                                           "transaction": transaction}, timeout=50)
+
+    def bridge_status(self):
+        state = self._call("service.get", {"id": self.BRIDGE_SERVICE}, timeout=3)
+        if type(state.get("running")) is not bool or type(state.get("enabled")) is not bool:
+            raise RuntimeError("K2 System returned an invalid Creality Bridge status.")
+        return state
+
+    def set_bridge_enabled(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("Invalid Creality Bridge setting")
+        before = self.bridge_status()
+        actions = (["enable"] if enabled and not before["enabled"] else [])
+        actions += (["start"] if enabled and not before["running"] else [])
+        actions += (["stop"] if not enabled and before["running"] else [])
+        actions += (["disable"] if not enabled and before["enabled"] else [])
+        inverse = {"enable": "disable", "start": "stop", "stop": "start", "disable": "enable"}
+        applied = []
+        try:
+            for action in actions:
+                self._call("service.set", {"id": self.BRIDGE_SERVICE, "action": action},
+                           timeout=15)
+                applied.append(action)
+            after = self.bridge_status()
+            if after["enabled"] is not enabled or after["running"] is not enabled:
+                raise RuntimeError("Creality Bridge did not reach the requested state.")
+            return after
+        except RuntimeError as error:
+            for action in reversed(applied):
+                try:
+                    self._call("service.set", {"id": self.BRIDGE_SERVICE,
+                                               "action": inverse[action]}, timeout=15)
+                except RuntimeError as rollback_error:
+                    raise RuntimeError(
+                        "Creality Bridge could not be restored after a failed change. "
+                        "Check its service status."
+                    ) from rollback_error
+            raise error
+
+    def web_selection(self):
+        selected = self._call("web.get", timeout=3).get("id")
+        if selected not in ("fluidd", "mainsail"):
+            raise RuntimeError("K2 System returned an invalid WebUI selection.")
+        return selected
+
+    def set_web_selection(self, selected):
+        if selected not in ("fluidd", "mainsail"):
+            raise ValueError("Choose Fluidd or Mainsail.")
+        current = self.web_selection()
+        if current == selected:
+            return current
+        result = self._call("web.set", {"id": selected}, timeout=15).get("id")
+        if result != selected:
+            raise RuntimeError("K2 System did not confirm the WebUI selection.")
+        return self.web_selection()
 
     def timezone(self):
         return self._call("timezone.get")["zone"]
