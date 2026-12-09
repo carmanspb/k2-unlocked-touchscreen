@@ -343,8 +343,10 @@ confirmation behavior.
 
 Reuse the existing UI helpers:
 
-- `row()` for navigation/information cards and `toggle_card()` for preferences.
-  Shared spacing comes from `SETTINGS_CARD_GAP` and `SETTINGS_ROW_PITCH`.
+- `settings_item()` for single-line settings rows: submenu, toggle, value,
+  action, or two-option selector. Set `status_icon` for a connected submenu and
+  `help_action` for a row with contextual help. Use `row()` for other cards that
+  need a detail line. Shared spacing comes from `SETTINGS_ROW_PITCH`.
 - `image_fit()` for proportional previews with a small inset. Missing file
   thumbnails fall back to the file icon.
 - `modal_message()` for shared centered dialog bodies. It fills the space between
@@ -608,5 +610,9 @@ sh developer-tools/preview.sh --case software-printing
 sh developer-tools/preview.sh --case software-notification
 ```
 
-Each fixture uses example versions and keeps its interactions local. The
-Creality Bridge switch is reserved for future integration.
+Each fixture uses example versions and keeps its interactions local. On the
+printer, opening **System → Software** reads the Creality Bridge service status
+and selected WebUI from K2 System. Opening **Creality Bridge** reads its status
+again. The Bridge switch controls the service's running and boot states; the
+WebUI selector changes the interface at the printer's default address. The
+firmware must include `k2-creality-bridge` in K2 System's approved services.

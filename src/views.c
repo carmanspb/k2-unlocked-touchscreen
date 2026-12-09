@@ -1522,14 +1522,39 @@ static void mapping_pick(void) {
              &font_ui_20, true);
 }
 
+static lv_obj_t *setting_submenu(int y, const char *label, const char *action,
+                                 const char *status_icon, const char *value) {
+    SettingsItem item = {.kind = SETTINGS_ITEM_SUBMENU,
+                         .label = label,
+                         .value = value,
+                         .action = action,
+                         .status_icon = status_icon};
+    return settings_item(app.content, y, &item);
+}
+
+static lv_obj_t *setting_toggle(int y, const char *label, bool enabled, const char *action) {
+    SettingsItem item = {
+        .kind = SETTINGS_ITEM_TOGGLE, .label = label, .enabled = enabled, .action = action};
+    return settings_item(app.content, y, &item);
+}
+
+static void setting_value(int y, const char *label, const char *value) {
+    SettingsItem item = {.kind = SETTINGS_ITEM_VALUE, .label = label, .value = value};
+    settings_item(app.content, y, &item);
+}
+
+static void setting_action(int y, const char *label, const char *action) {
+    SettingsItem item = {.kind = SETTINGS_ITEM_ACTION, .label = label, .action = action};
+    settings_item(app.content, y, &item);
+}
+
 static void settings_view(void) {
     ui_tabs(true, "settings");
-    row(app.content, 100, "Display & appearance", "›", "Brightness and highlights",
-        "route:display");
-    row(app.content, 212, "Light & idle timers", "›", "Automatic switch-off", "route:timers");
+    setting_submenu(100, "Display & appearance", "route:display", NULL, NULL);
+    setting_submenu(100 + SETTINGS_ROW_PITCH, "Light & idle timers", "route:timers", NULL, NULL);
     if (fitted())
-        row(app.content, 324, "CFS preferences", "›", "Reading and automatic refill",
-            "route:refill");
+        setting_submenu(100 + 2 * SETTINGS_ROW_PITCH, "CFS preferences", "route:refill", NULL,
+                        NULL);
 }
 static void choices(int y, const char *title, const char *key, const int *values,
                     const char **labels, int count, int current) {
@@ -1579,41 +1604,6 @@ static void timers_view(void) {
     choices(198, "Idle shutdown", "idle", idle, il, 4, (int)jnum(app.data, "prefs.idle", 1800));
 }
 
-static lv_obj_t *toggle_card(int y, int height, const char *title, const char *detail, bool enabled,
-                             const char *action) {
-    lv_obj_t *setting = button_fixed(app.content, "", 0, y, 674, height, action, false);
-    lv_obj_set_style_border_width(setting, 0, 0);
-    bool pending = hardware_preview_mode() && action && !strncmp(action, "hardware_preview:", 17) &&
-                   hardware_preview_pending(action + 17);
-    if (pending) {
-        lv_point_t size;
-        lv_txt_get_size(&size, title, &font_ui_20, 0, 0, 530, LV_TEXT_FLAG_NONE);
-        icon(setting, "pending", 16 + size.x + 12, (height - 24) / 2, 24, colour("e5ad42"));
-    }
-    if (detail) {
-        int top = (height - 46) / 2;
-        text(setting, title, 16, top, 530, &font_ui_20, false);
-        text(setting,
-             *detail   ? detail
-             : enabled ? "On"
-                       : "Off",
-             16, top + 28, 530, &font_ui_14, true);
-    } else {
-        lv_obj_t *label = text(setting, title, 0, 0, 530, &font_ui_20, false);
-        lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
-    }
-    lv_obj_t *track = box(setting, 582, (height - 40) / 2, 76, 40, false);
-    lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(track, 20, 0);
-    lv_obj_set_style_border_width(track, 0, 0);
-    lv_obj_set_style_bg_color(track, enabled ? app.accent : colour("596371"), 0);
-    lv_obj_t *thumb = box(track, enabled ? 39 : 5, 5, 30, 30, false);
-    lv_obj_clear_flag(thumb, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(thumb, 15, 0);
-    lv_obj_set_style_border_width(thumb, 0, 0);
-    lv_obj_set_style_bg_color(thumb, colour("f0f3f7"), 0);
-    return setting;
-}
 static void hardware_view(void) {
     ui_tabs(true, "hardware");
     if (hardware_preview_mode()) {
@@ -1625,54 +1615,39 @@ static void hardware_view(void) {
             bool pending = hardware_preview_pending(names[i]);
             char action[80];
             snprintf(action, sizeof(action), "hardware_preview:%s", names[i]);
+            lv_obj_t *card;
             if (i == 0) {
-                lv_obj_t *card =
-                    button_fixed(app.content, "", 0, y, 674, 78, "route:cartographer", false);
-                lv_obj_set_style_border_width(card, 0, 0);
-                text(card, labels[i], 16, 26, 430, &font_ui_20, false);
-                if (pending) {
-                    lv_point_t size;
-                    lv_txt_get_size(&size, labels[i], &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
-                    icon(card, "pending", 16 + size.x + 12, 27, 24, colour("e5ad42"));
-                }
-                lv_obj_t *value =
-                    text(card, enabled ? "On" : "Off", 574, 28, 55, &font_ui_18, true);
-                lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
-                icon(card, "chevron-right", 640, 25, 28, colour("a4aebb"));
+                card = setting_submenu(y, labels[i], "route:cartographer", NULL,
+                                       enabled ? "On" : "Off");
             } else {
-                toggle_card(y, 78, labels[i], NULL, enabled, action);
+                card = setting_toggle(y, labels[i], enabled, action);
             }
-            y += 94;
+            if (pending) {
+                lv_point_t size;
+                lv_txt_get_size(&size, labels[i], &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
+                icon(card, "pending", 16 + size.x + 12, 27, 24, colour("e5ad42"));
+            }
+            y += SETTINGS_ROW_PITCH;
         }
         if (hardware_preview_dirty())
             footer("Cancel", "hardware_preview:cancel", "Apply", "hardware_preview:apply");
         return;
     }
-    const int top = 90, height = 96;
+    const int top = 90;
     int y = top;
     if (B("cartographer.available")) {
         bool enabled = B("cartographer.enabled");
-        lv_obj_t *card =
-            button_fixed(app.content, "", 0, y, 674, height, "route:cartographer", false);
-        lv_obj_set_style_border_width(card, 0, 0);
-        lv_obj_t *label = text(card, "Cartographer", 0, 0, 430, &font_ui_20, false);
-        lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
-        lv_obj_t *value = text(card, enabled ? "On" : "Off", 0, 0, 100, &font_ui_20, true);
-        lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
-        if (enabled)
-            lv_obj_set_style_text_color(value, app.accent, 0);
-        lv_obj_align(value, LV_ALIGN_RIGHT_MID, -46, 0);
-        icon(card, "chevron-right", 640, (height - 28) / 2, 28, colour("a4aebb"));
-        y += height + SETTINGS_CARD_GAP;
+        setting_submenu(y, "Cartographer", "route:cartographer", NULL, enabled ? "On" : "Off");
+        y += SETTINGS_ROW_PITCH;
     }
     if (B("dxc2.available")) {
-        toggle_card(y, height, "DXC2 extruder", NULL, B("dxc2.enabled"), "dxc2_toggle");
-        y += height + SETTINGS_CARD_GAP;
+        setting_toggle(y, "DXC2 extruder", B("dxc2.enabled"), "dxc2_toggle");
+        y += SETTINGS_ROW_PITCH;
     }
     if (B("micro_swiss.available")) {
-        toggle_card(y, height, "Microswiss FlowTech Hotend", NULL, B("micro_swiss.enabled"),
-                    "micro_swiss_toggle");
-        y += height + SETTINGS_CARD_GAP;
+        setting_toggle(y, "Microswiss FlowTech Hotend", B("micro_swiss.enabled"),
+                       "micro_swiss_toggle");
+        y += SETTINGS_ROW_PITCH;
     }
     const char *error = hardware_switch_error();
     if (*error)
@@ -1686,7 +1661,7 @@ static void cfs_preference_switch(int y, const char *key, const char *label, boo
     cJSON_AddStringToObject(r, "key", key);
     cJSON_AddBoolToObject(r, "value", !enabled);
     char *action = encode(r);
-    toggle_card(y, SETTINGS_ROW_HEIGHT, label, "", enabled, action);
+    setting_toggle(y, label, enabled, action);
     free(action);
 }
 
@@ -1708,7 +1683,7 @@ static void refill_view(void) {
             y += SETTINGS_ROW_PITCH;
         }
     }
-    row(app.content, y, "Auto refill sequence", "›", "", "route:refill_sequence");
+    setting_submenu(y, "Auto refill sequence", "route:refill_sequence", NULL, NULL);
 }
 static void refill_sequence(void) {
     lv_obj_t *list = scroll_area(88, 462);
@@ -1731,14 +1706,6 @@ static void refill_sequence(void) {
              "have the same material and colour.",
              20, 60, 620, &font_ui_20, true);
 }
-static void connected_badge(int y) {
-    lv_obj_t *badge = box(app.content, 604, y, 18, 18, false);
-    lv_obj_set_style_bg_color(badge, app.accent, 0);
-    lv_obj_set_style_border_width(badge, 0, 0);
-    lv_obj_set_style_radius(badge, 9, 0);
-    lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
-    icon(badge, "check", 1, 1, 16, lv_color_white());
-}
 static const char *ethernet_summary(void) {
     const cJSON *link = J("platform.interfaces.ethernet.link");
     if (!cJSON_IsBool(link))
@@ -1750,28 +1717,19 @@ static const char *ethernet_summary(void) {
 }
 static void network_view(void) {
     ui_tabs(true, "network");
-    row(app.content, 100, "Ethernet", "›", ethernet_summary(), "route:ethernet");
-    if (B("platform.interfaces.ethernet.link")) {
-        icon(app.content, "network", 585, 134, 28, colour("f4f7fb"));
-        connected_badge(148);
-    }
-    const char *wifi = S("wifi.ssid");
-    row(app.content, 212, "Wi-Fi", "›", *wifi ? wifi : "Not connected", "route:wifi");
-    if (!strcmp(S("wifi.wpa_state"), "COMPLETED")) {
-        icon(app.content, "wifi", 585, 246, 28, colour("f4f7fb"));
-        connected_badge(260);
-    }
+    setting_submenu(100, "Ethernet", "route:ethernet",
+                    B("platform.interfaces.ethernet.link") ? "network" : NULL, NULL);
+    setting_submenu(100 + SETTINGS_ROW_PITCH, "Wi-Fi", "route:wifi",
+                    !strcmp(S("wifi.wpa_state"), "COMPLETED") ? "wifi" : NULL, NULL);
 }
 static void ethernet_view(void) {
     const cJSON *link = J("platform.interfaces.ethernet.link");
     const char *address = S("platform.interfaces.ethernet.address");
     const char *connection = cJSON_IsTrue(link) && *address ? "Connected" : ethernet_summary();
-    row(app.content, 90, "Connection", connection, "", NULL);
+    setting_value(90, "Connection", connection);
     if (cJSON_IsTrue(link)) {
-        row(app.content, 90 + SETTINGS_ROW_PITCH, "IP address", *address ? address : "Not assigned",
-            "", NULL);
-        row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, "Address assignment", "Automatic (DHCP)", "",
-            NULL);
+        setting_value(90 + SETTINGS_ROW_PITCH, "IP address", *address ? address : "Not assigned");
+        setting_value(90 + 2 * SETTINGS_ROW_PITCH, "Address assignment", "Automatic (DHCP)");
     }
 }
 static cJSON *active_operation(const char *action) {
@@ -1812,9 +1770,9 @@ static void wifi_view(void) {
         page_progress("Connecting to Wi-Fi", detail);
         return;
     }
-    row(app.content, 90, "Network", *S("wifi.ssid") ? S("wifi.ssid") : "Not connected", "", NULL);
-    row(app.content, 90 + SETTINGS_ROW_PITCH, "IP address", S("wifi.ip_address"), "", NULL);
-    row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, "Signal", S("wifi.rssi"), "", NULL);
+    setting_value(90, "Network", *S("wifi.ssid") ? S("wifi.ssid") : "Not connected");
+    setting_value(90 + SETTINGS_ROW_PITCH, "IP address", S("wifi.ip_address"));
+    setting_value(90 + 2 * SETTINGS_ROW_PITCH, "Signal", S("wifi.rssi"));
     footer(NULL, NULL, "Connect to Wi-Fi", "scan_wifi");
 }
 static void wifi_networks(void) {
@@ -1856,8 +1814,8 @@ static void timelapse_view(void) {
                        "The Moonraker time-lapse component is not installed.", NULL, NULL);
         return;
     }
-    toggle_card(100, 96, "Time-lapse", "", B("platform.timelapse.enabled"), "toggle_timelapse");
-    row(app.content, 212, "Recordings", "›", "Saved time-lapse videos", "recordings");
+    setting_toggle(100, "Time-lapse", B("platform.timelapse.enabled"), "toggle_timelapse");
+    setting_submenu(100 + SETTINGS_ROW_PITCH, "Time-lapse videos", "recordings", NULL, NULL);
 }
 static void recordings_view(void) {
     lv_obj_t *list = scroll_area(88, 462);
@@ -1888,18 +1846,18 @@ static void recordings_view(void) {
         y += 88;
     }
     if (!y)
-        text(list, "No recordings available", 20, 60, 620, &font_ui_20, true);
+        text(list, "No time-lapse videos available", 20, 60, 620, &font_ui_20, true);
 }
 static void storage_view(void) {
     ui_tabs(true, "storage");
     if (ui_unavailable("Storage changes", "changing or formatting storage"))
         return;
-    row(app.content, 100, "Printer storage", S("platform.free"), "", NULL);
-    row(app.content, 212, "USB drive",
-        B("platform.usb.mounted") ? "›"
-        : has("platform.usb")     ? "Ejected"
-                                  : "Not connected",
-        S("platform.usb.model"), B("platform.usb.mounted") ? "route:usb" : NULL);
+    setting_value(100, "Printer storage", S("platform.free"));
+    if (B("platform.usb.mounted"))
+        setting_submenu(100 + SETTINGS_ROW_PITCH, "USB drive", "route:usb", NULL, NULL);
+    else
+        setting_value(100 + SETTINGS_ROW_PITCH, "USB drive",
+                      has("platform.usb") ? "Ejected" : "Not connected");
 }
 static void usb_view(void) {
     if (ui_unavailable("USB storage changes", "ejecting or formatting USB"))
@@ -1916,8 +1874,8 @@ static void usb_view(void) {
                        NULL, NULL);
         return;
     }
-    row(app.content, 90, "Drive", S("platform.usb.model"), "", NULL);
-    row(app.content, 90 + SETTINGS_ROW_PITCH, "Available space", S("platform.usb_free"), "", NULL);
+    setting_value(90, "Drive", S("platform.usb.model"));
+    setting_value(90 + SETTINGS_ROW_PITCH, "Available space", S("platform.usb_free"));
     footer("Eject USB", "{\"action\":\"usb_eject\"}", "Format USB…", "usb_format");
 }
 static const char *const software_title = "Software";
@@ -1937,64 +1895,77 @@ static bool software_idle(void) {
            !cJSON_GetArraySize(J("operations"));
 }
 
-enum { SOFTWARE_SWITCH_X = 548, SOFTWARE_SWITCH_WIDTH = 76 };
-
-static void software_switch(int y, bool enabled, const char *action) {
-    lv_obj_t *control =
-        button_fixed(app.content, "", SOFTWARE_SWITCH_X, y + (SETTINGS_ROW_HEIGHT - 60) / 2,
-                     SOFTWARE_SWITCH_WIDTH, 60, action, false);
-    lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(control, 0, 0);
-    lv_obj_t *track = box(control, 0, 0, 72, 40, false);
-    lv_obj_center(track);
-    lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(track, 20, 0);
-    lv_obj_set_style_border_width(track, 0, 0);
-    lv_obj_set_style_bg_color(track, enabled ? app.accent : colour("596371"), 0);
-    lv_obj_t *thumb = box(track, 0, 0, 30, 30, false);
-    lv_obj_align(thumb, enabled ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, enabled ? -5 : 5, 0);
-    lv_obj_clear_flag(thumb, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(thumb, 15, 0);
-    lv_obj_set_style_border_width(thumb, 0, 0);
-    lv_obj_set_style_bg_color(thumb, colour("f0f3f7"), 0);
-}
-
 static void software_view(void) {
     const int update_y = 90, bridge_y = update_y + SETTINGS_ROW_PITCH;
-    lv_obj_t *open =
-        button_fixed(app.content, "", 0, update_y, 674, SETTINGS_ROW_HEIGHT, "route:update", false);
-    lv_obj_set_style_border_width(open, 0, 0);
-    lv_obj_t *label = text(open, "Update", 0, 0, 390, &font_ui_20, false);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
+    const int webui_y = bridge_y + SETTINGS_ROW_PITCH;
+    lv_obj_t *open = setting_submenu(update_y, "Update", "route:update", NULL, NULL);
     if (*S("software.release_id"))
         icon(open, "circle-arrow-up", 591, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, app.accent);
-    icon(open, "chevron-right", 633, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, colour("a4aebb"));
-    row(app.content, bridge_y, "Creality Bridge", "", "", NULL);
-    software_switch(bridge_y, B("software.bridge_enabled"), NULL);
+    const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
+                                : !B("software_controls.bridge.available") ? "Unavailable"
+                                : B("software_controls.bridge.running")    ? "On"
+                                : B("software_controls.bridge.enabled")    ? "Stopped"
+                                                                           : "Off";
+    setting_submenu(bridge_y, "Creality Bridge", "route:creality_bridge", NULL, bridge_status);
+    const char *selected = S("software_controls.webui.id");
+    bool webui_ready =
+        B("software_controls.webui.available") && !B("software_controls.webui.pending");
+    SettingsItem webui = {.kind = SETTINGS_ITEM_SELECTOR,
+                          .label = "WebUI",
+                          .value = B("software_controls.webui.available")
+                                       ? !strcmp(selected, "mainsail") ? "Mainsail" : "Fluidd"
+                                       : NULL,
+                          .help_action = "webui_help",
+                          .choices = {"Fluidd", "Mainsail"},
+                          .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
+                                             webui_ready ? "webui_select:mainsail" : NULL}};
+    settings_item(app.content, webui_y, &webui);
+    const char *error = S("software_controls.webui.error");
+    if (!*error)
+        error = S("software_controls.bridge.error");
+    if (*error)
+        text(app.content, error, 16, webui_y + SETTINGS_ROW_PITCH, 642, &font_ui_16, true);
+}
+
+static void creality_bridge_view(void) {
+    bool available = B("software_controls.bridge.available");
+    bool pending = B("software_controls.bridge.pending");
+    setting_toggle(90, "Creality Bridge", B("software_controls.bridge.enabled"),
+                   available && !pending ? "bridge_toggle" : NULL);
+    const char *message = S("software_controls.bridge.error");
+    if (!*message && available && B("software_controls.bridge.enabled") &&
+        !B("software_controls.bridge.running"))
+        message = "Enabled, but the Bridge service is not running.";
+    if (!*message && pending)
+        message = "Applying Bridge setting…";
+    if (*message)
+        text(app.content, message, 16, 90 + SETTINGS_ROW_PITCH, 642, &font_ui_16, true);
 }
 
 static void update_view(void) {
     const int automatic_y = 90;
     const int inventory_y = automatic_y + SETTINGS_ROW_PITCH;
     const int action_y = inventory_y + SETTINGS_ROW_PITCH;
-    row(app.content, automatic_y, "Auto update", "", "", NULL);
-    software_switch(automatic_y, B("software.automatic"),
-                    B("software.connected") && !B("software_pending") ? "update_automatic" : NULL);
-    row(app.content, inventory_y, "Installed software", "›", "", "update_inventory");
+    setting_toggle(automatic_y, "Auto update", B("software.automatic"),
+                   B("software.connected") && !B("software_pending") ? "update_automatic" : NULL);
+    setting_action(inventory_y, "Installed software", "update_inventory");
     char label[132];
     const char *version = S("software.version");
     if (*version)
         snprintf(label, sizeof(label), "Install version %.80s", version);
     else
         snprintf(label, sizeof(label), "Check for updates");
-    const char *detail = !B("software.connected")       ? "Firmware updater is unavailable"
+    const char *status = !B("software.connected")       ? "Unavailable"
                          : B("software_pending")        ? "Please wait…"
-                         : *version && !software_idle() ? "Installation requires an idle printer"
-                                                        : "";
-    row(app.content, action_y, label, "›", detail,
-        B("software.connected") && !B("software_pending")
-            ? (*version ? "update_details" : "update_check")
-            : NULL);
+                         : *version && !software_idle() ? "Printer busy"
+                                                        : NULL;
+    SettingsItem action = {.kind = SETTINGS_ITEM_ACTION,
+                           .label = label,
+                           .value = status,
+                           .action = B("software.connected") && !B("software_pending")
+                                         ? (*version ? "update_details" : "update_check")
+                                         : NULL};
+    settings_item(app.content, action_y, &action);
     if (*S("software.stage")) {
         char progress[100];
         snprintf(progress, sizeof(progress), "%.60s", S("software.stage"));
@@ -2555,13 +2526,15 @@ void views_render(void) {
     else if (!strcmp(p, "ethernet"))
         title = "Ethernet";
     else if (!strcmp(p, "recordings"))
-        title = "Time-lapse recordings";
+        title = "Time-lapse videos";
     else if (!strcmp(p, "usb"))
         title = "USB drive";
     else if (!strcmp(p, "machine"))
         title = "Machine information";
     else if (!strcmp(p, "software"))
         title = software_title;
+    else if (!strcmp(p, "creality_bridge"))
+        title = "Creality Bridge";
     else if (!strcmp(p, "update"))
         title = "Update";
     else if (!strcmp(p, "timezone"))
@@ -2670,18 +2643,20 @@ void views_render(void) {
     else if (!strcmp(p, "errors"))
         history_view(true);
     else if (!strcmp(p, "restart")) {
-        row(app.content, 90, "Restart Klipper", "›", "", "restart:klipper");
-        row(app.content, 90 + SETTINGS_ROW_PITCH, "Firmware restart", "›", "", "restart:firmware");
+        setting_action(90, "Restart Klipper", "restart:klipper");
+        setting_action(90 + SETTINGS_ROW_PITCH, "Firmware restart", "restart:firmware");
     } else if (!strcmp(p, "software")) {
         software_view();
+    } else if (!strcmp(p, "creality_bridge")) {
+        creality_bridge_view();
     } else if (!strcmp(p, "update")) {
         update_view();
     } else if (!strcmp(p, "language")) {
-        row(app.content, 90, "Language", "English", "", NULL);
+        setting_value(90, "Language", "English");
     } else if (!strcmp(p, "help")) {
-        row(app.content, 90, "Recent errors", "›", "Messages and recovery details", "route:errors");
-        row(app.content, 90 + SETTINGS_ROW_PITCH, "Status history", "›", "", "route:history");
-        row(app.content, 90 + 2 * SETTINGS_ROW_PITCH, "Export logs to USB", "›", "", "export_logs");
+        setting_submenu(90, "Recent errors", "route:errors", NULL, NULL);
+        setting_submenu(90 + SETTINGS_ROW_PITCH, "Status history", "route:history", NULL, NULL);
+        setting_action(90 + 2 * SETTINGS_ROW_PITCH, "Export logs to USB", "export_logs");
     } else if (!strcmp(p, "save")) {
         if (!ui_unavailable("Saving configuration", "saving configuration and restarting"))
             center_message("Save configuration?",
@@ -2976,6 +2951,28 @@ bool views_control_key(const char *action, char *key, size_t size) {
     return false;
 }
 void views_action(const char *a) {
+    if (!strcmp(a, "bridge_toggle")) {
+        if (B("software_controls.bridge.available") && !B("software_controls.bridge.pending")) {
+            cJSON *r = request("bridge_set");
+            cJSON_AddBoolToObject(r, "enabled", !B("software_controls.bridge.enabled"));
+            ui_send(r);
+        }
+        return;
+    }
+    if (!strncmp(a, "webui_select:", 13)) {
+        if (B("software_controls.webui.available") && !B("software_controls.webui.pending")) {
+            cJSON *r = request("webui_set");
+            cJSON_AddStringToObject(r, "id", a + 13);
+            ui_send(r);
+        }
+        return;
+    }
+    if (!strcmp(a, "webui_help")) {
+        software_message("WebUI", "Choose what is available on http://printerIP.\n\n"
+                                  "Fluidd is always available at :4408.\n"
+                                  "Mainsail is always available at :4409.");
+        return;
+    }
     if (software_action(a))
         return;
     if (cartographer_action(a))

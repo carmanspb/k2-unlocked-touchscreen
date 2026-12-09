@@ -56,6 +56,58 @@ class K2SystemAdapterTests(unittest.TestCase):
                             "transaction": "draft-token"}, timeout=50
         )
 
+    def test_bridge_enable_starts_service_and_verifies_both_states(self):
+        self.api.call.side_effect = [
+            {"running": False, "enabled": False},
+            {"running": False, "enabled": True},
+            {"running": True, "enabled": True},
+            {"running": True, "enabled": True},
+        ]
+        self.assertEqual(self.system.set_bridge_enabled(True),
+                         {"running": True, "enabled": True})
+        self.assertEqual(self.api.call.call_args_list, [
+            mock.call("service.get", {"id": "k2-creality-bridge"}, timeout=3),
+            mock.call("service.set", {"id": "k2-creality-bridge", "action": "enable"}, timeout=15),
+            mock.call("service.set", {"id": "k2-creality-bridge", "action": "start"}, timeout=15),
+            mock.call("service.get", {"id": "k2-creality-bridge"}, timeout=3),
+        ])
+
+    def test_bridge_disable_stops_service_and_removes_boot_entry(self):
+        self.api.call.side_effect = [
+            {"running": True, "enabled": True}, {}, {},
+            {"running": False, "enabled": False},
+        ]
+        self.assertFalse(self.system.set_bridge_enabled(False)["enabled"])
+        self.assertEqual([call.args[1]["action"] for call in self.api.call.call_args_list
+                          if call.args[0] == "service.set"], ["stop", "disable"])
+
+    def test_failed_bridge_start_restores_previous_boot_setting(self):
+        self.api.call.side_effect = [
+            {"running": False, "enabled": False}, {},
+            SystemAPIError("Could not start Bridge", "operation_failed"), {},
+        ]
+        with self.assertRaisesRegex(RuntimeError, "Could not start Bridge"):
+            self.system.set_bridge_enabled(True)
+        self.assertEqual([call.args[1]["action"] for call in self.api.call.call_args_list
+                          if call.args[0] == "service.set"], ["enable", "start", "disable"])
+
+    def test_web_selection_reads_and_confirms_platform_choice(self):
+        self.api.call.side_effect = [{"id": "mainsail"}, {"id": "mainsail"},
+                                     {"id": "fluidd"}, {"id": "fluidd"}]
+        self.assertEqual(self.system.web_selection(), "mainsail")
+        self.assertEqual(self.system.set_web_selection("fluidd"), "fluidd")
+        self.assertEqual(self.api.call.call_args_list, [
+            mock.call("web.get", timeout=3),
+            mock.call("web.get", timeout=3),
+            mock.call("web.set", {"id": "fluidd"}, timeout=15),
+            mock.call("web.get", timeout=3),
+        ])
+
+    def test_web_selection_does_not_rewrite_current_choice(self):
+        self.api.call.return_value = {"id": "fluidd"}
+        self.assertEqual(self.system.set_web_selection("fluidd"), "fluidd")
+        self.api.call.assert_called_once_with("web.get", timeout=3)
+
     def test_hardware_patch_and_discard_share_transaction(self):
         self.system.patch_hardware("cartographer", "x_offset", -12.5, "draft-token")
         self.system.discard_hardware("draft-token")
@@ -78,6 +130,68 @@ class K2SystemAdapterTests(unittest.TestCase):
 
 class TouchscreenSystemRoutingTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
+
+    @staticmethod
+    def immediate_thread(target, args=(), daemon=True):
+        return mock.Mock(start=lambda: target(*args))
+
+    def test_software_pages_read_live_controls_on_each_open(self):
+        self.s.system.bridge_status = mock.Mock(return_value={"running": False, "enabled": False})
+        self.s.system.web_selection = mock.Mock(return_value="mainsail")
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "view", "page": "software"})
+            self.s.submit({"action": "view", "page": "software"})
+            self.s.submit({"action": "view", "page": "creality_bridge"})
+        self.assertEqual(self.s.system.bridge_status.call_count, 3)
+        self.assertEqual(self.s.system.web_selection.call_count, 2)
+        controls = self.s.snapshot()["software_controls"]
+        self.assertFalse(controls["bridge"]["enabled"])
+        self.assertEqual(controls["webui"]["id"], "mainsail")
+
+    def test_bridge_and_webui_changes_confirm_state_from_k2_system(self):
+        self.s.system.set_bridge_enabled = mock.Mock()
+        self.s.system.bridge_status = mock.Mock(return_value={"running": True, "enabled": True})
+        self.s.system.set_web_selection = mock.Mock()
+        self.s.system.web_selection = mock.Mock(return_value="fluidd")
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "bridge_set", "enabled": True})
+            self.s.submit({"action": "webui_set", "id": "fluidd"})
+        self.s.system.set_bridge_enabled.assert_called_once_with(True)
+        self.s.system.set_web_selection.assert_called_once_with("fluidd")
+        controls = self.s.snapshot()["software_controls"]
+        self.assertTrue(controls["bridge"]["running"])
+        self.assertEqual(controls["webui"]["id"], "fluidd")
+        self.assertFalse(controls["bridge"]["pending"])
+        self.assertFalse(controls["webui"]["pending"])
+
+    def test_failed_bridge_change_reports_error_and_actual_service_state(self):
+        self.s.system.set_bridge_enabled = mock.Mock(side_effect=RuntimeError("Bridge did not start"))
+        self.s.system.bridge_status = mock.Mock(return_value={"running": False, "enabled": False})
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "bridge_set", "enabled": True})
+        state = self.s.snapshot()["software_controls"]["bridge"]
+        self.assertFalse(state["enabled"])
+        self.assertEqual(state["error"], "Bridge did not start")
+        self.assertFalse(state["pending"])
+
+    def test_unavailable_controls_retry_on_next_screen_open(self):
+        self.s.system.bridge_status = mock.Mock(side_effect=RuntimeError("Bridge status unavailable"))
+        self.s.system.web_selection = mock.Mock(side_effect=RuntimeError("WebUI unavailable"))
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "view", "page": "software"})
+        controls = self.s.snapshot()["software_controls"]
+        self.assertFalse(controls["bridge"]["available"])
+        self.assertEqual(controls["webui"]["error"], "WebUI unavailable")
+        self.s.system.bridge_status.side_effect = None
+        self.s.system.bridge_status.return_value = {"running": False, "enabled": False}
+        self.s.system.web_selection.side_effect = None
+        self.s.system.web_selection.return_value = "fluidd"
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "view", "page": "software"})
+        controls = self.s.snapshot()["software_controls"]
+        self.assertTrue(controls["bridge"]["available"])
+        self.assertTrue(controls["webui"]["available"])
+        self.assertNotIn("error", controls["webui"])
 
     def test_usb_format_and_eject_use_selected_service_drive(self):
         drive = {"id": "selected", "mounted": True}
