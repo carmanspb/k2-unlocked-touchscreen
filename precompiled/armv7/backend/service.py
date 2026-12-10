@@ -104,6 +104,7 @@ OBJECTS = (
     "gcode_macro _PA_STATIC_SAVE",
     "filament_switch_sensor filament_sensor",
     "idle_timeout",
+    "configfile",
     "k2_motor_bus",
 )
 
@@ -130,6 +131,7 @@ LIVE_FIELDS = {
     "heater_fan hotend_fan": ("speed",),
     "output_pin chamber_led": ("value",),
     "stepper_enable": ("steppers",),
+    "configfile": ("save_config_pending",),
 }
 TUNING_FIELDS = ("speed_factor", "extrude_factor", "homing_origin")
 NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine", "first_run"))
@@ -140,7 +142,7 @@ PRESENTATION_OBJECTS = {
     "refill": ("hark_cfs_slots",),
     "heaters": ("extruder", "heater_bed", "hark_chamber", "temperature_sensor chamber_temperature"),
     "axes": ("gcode_move",),
-    "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "k2_motor_bus"),
+    "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "configfile", "k2_motor_bus"),
     "prefs": ("idle_timeout",),
     "filament_activity": ("k2_cfs", "hark_cfs_slots"),
     "cfs_units": ("k2_cfs", "hark_cfs_slots"),
@@ -169,7 +171,8 @@ class Moonraker:
 
     def status_snapshot(self, objects=None):
         objects = objects if objects is not None else {
-            name: list(SLOT_FIELDS) if name == "hark_cfs_slots" else None for name in OBJECTS
+            name: list(SLOT_FIELDS) if name == "hark_cfs_slots" else
+                  ["save_config_pending"] if name == "configfile" else None for name in OBJECTS
         }
         if hasattr(self,"integration"):
             objects=self.integration.subscription(objects)
