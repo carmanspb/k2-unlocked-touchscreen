@@ -37,6 +37,7 @@ class NativeUI(unittest.TestCase):
   service.files=[{'path':'part.gcode','modified':1700000000,'size':12345}]
   service.platform={'wifi':{},'timelapse':{'enabled':False},'free':'12 GB free','serial':'TEST','timezone':'America/Detroit'}
   self.data=service.snapshot()
+  self.data['first_run']['required']=False  # Existing installed printer for non-onboarding UI tests.
 
  def render(self,page='home',actions=None,data=None,timeout=20):
   fixture=self.path/'fixture.json';fixture.write_text(json.dumps(data or self.data))
