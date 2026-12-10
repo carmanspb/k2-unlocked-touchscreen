@@ -433,6 +433,7 @@ class Service:
         self.config_stamp = 0
         self.last_activity = time.monotonic()
         self.asleep = False
+        self.backlight_off = False
         self.power_lock = threading.Lock()
         cache_dir = self.config.get("screen", "cache_dir", fallback="").strip()
         self.cache_path = self.config_path.parent / (
@@ -2428,14 +2429,20 @@ class Service:
                     self.system.set_backlight(on=False)
             except RuntimeError as error:
                 with self.lock:
-                    # Keep a failed wake pending so the next touch or active-state
-                    # update retries the physical backlight request.
-                    self.asleep = on
-                    self.platform["asleep"] = on
+                    # A failed sleep leaves a lit display usable. Keep touches
+                    # blocked only if a prior power request did turn it off.
+                    self.asleep = self.backlight_off
+                    self.platform["asleep"] = self.backlight_off
                     if not on:
                         self.last_activity = time.monotonic()
                     self.changed()
                 self.event("Display control unavailable", str(error), timed=True)
+            else:
+                with self.lock:
+                    self.backlight_off = not on
+                    self.asleep = not on
+                    self.platform["asleep"] = not on
+                    self.changed()
 
     def prepare_icons(self):
         sizes = {
