@@ -1,7 +1,7 @@
 /* Native first-run wizard; fixture actions remain local to desktop previews. */
 #include "screens.h"
-#include "screen.h"
 #include "../cartographer-toggle/cartographer_toggle.h"
+#include "screen.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,12 +16,10 @@ typedef enum {
     HARDWARE_APPLYING,
     CALIBRATION,
     CALIBRATION_SAVING,
-    CALIBRATION_RECONNECTING,
-    DONE
+    CALIBRATION_RECONNECTING
 } Screen;
 static Screen screen = WELCOME;
 static bool wifi_connected;
-static bool setup_skipped;
 static bool connection_notice_pending;
 static bool connection_succeeded;
 static bool hardware_confirm_pending;
@@ -82,7 +80,7 @@ static void wizard_progress(int active) {
 static void guides(int offset) {
     const char *caption = "Guides: k2unlocked.org";
     lv_point_t metrics;
-    lv_txt_get_size(&metrics, caption, &font_ui_14, 0, 0, 300, LV_TEXT_FLAG_NONE);
+    lv_txt_get_size(&metrics, caption, &font_ui_16, 0, 0, 300, LV_TEXT_FLAG_NONE);
     int icon_x = (220 + 454 - 14 - 6 - metrics.x) / 2 + 9;
     char source[1400];
     snprintf(source, sizeof(source), "A:%s/book-open-14.png", app.assets);
@@ -92,7 +90,7 @@ static void guides(int offset) {
     lv_obj_set_pos(book, icon_x + offset, 427);
     lv_obj_set_style_img_recolor(book, lv_color_hex(0xa4aebb), 0);
     lv_obj_set_style_img_recolor_opa(book, LV_OPA_COVER, 0);
-    label(caption, icon_x + 20 + offset, 425, metrics.x + 2, &font_ui_14, lv_color_hex(0xa4aebb));
+    label(caption, icon_x + 20 + offset, 424, metrics.x + 2, &font_ui_16, lv_color_hex(0xa4aebb));
 }
 static void primary(const char *value, const char *action) {
     button_fixed(app.content, value, 454, 402, 220, 64, action, true);
@@ -109,24 +107,6 @@ static void option(const char *symbol, const char *heading, const char *detail, 
     lv_obj_t *d = text(b, detail, 68, 40, width - 112, &font_ui_15, true);
     lv_obj_set_style_text_color(d, lv_color_hex(0xaeb9c6), 0);
     icon(b, "chevron-right", width - 47, 23, 28, lv_color_hex(0x8e9bab));
-}
-static void checklist(const char *name, int y, int status, const char *info) {
-    lv_color_t c = status == 2   ? lv_color_hex(0x77bfa8)
-                   : status == 1 ? app.accent
-                                 : lv_color_hex(0x86929e);
-    int left = screen == CALIBRATION ? 324 : 345;
-    if (status == 2)
-        icon(app.content, "check", left, y, 24, c);
-    else if (status == 1)
-        icon(app.content, "activity", left, y, 24, c);
-    else
-        icon(app.content, "pending", left, y, 24, c);
-    label(name, left + 38, y + 1, 260, &font_ui_20, c);
-    char action[80];
-    snprintf(action, sizeof(action), "first_run:info:%s", info);
-    lv_obj_t *help = button_fixed(app.content, "i", 625, y - 10, 48, 44, action, false);
-    lv_obj_set_style_bg_opa(help, 0, 0);
-    lv_obj_set_style_border_width(help, 0, 0);
 }
 static void calibration_timeline(void) {
     const lv_color_t green = lv_color_hex(0x77bfa8);
@@ -155,7 +135,7 @@ static void calibration_timeline(void) {
                 icon(app.content, "check", 373, y + 4, 16, lv_color_white());
         } else if (i == calibration_step)
             icon(app.content, "activity", 369, y, 24, color);
-        label(calibration_names[i], 413, y - 1, 330, &font_ui_20, color);
+        label(calibration_names[i], 413, y - 3, 330, &font_ui_24, color);
     }
 }
 static void calibration_wait(const char *title, const char *detail) {
@@ -168,8 +148,8 @@ static void calibration_wait(const char *title, const char *detail) {
     lv_obj_set_style_arc_color(spinner, lv_color_hex(0x333d4a), LV_PART_MAIN);
     lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
     lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-    centered_label(title, 286, 222, 482, &font_ui_30, lv_color_hex(0xf2f4f7));
-    centered_label(detail, 286, 267, 482, &font_ui_20, lv_color_hex(0xb5bfcb));
+    centered_label(title, 286, 217, 482, &font_ui_36, lv_color_hex(0xf2f4f7));
+    centered_label(detail, 286, 267, 482, &font_ui_24, lv_color_hex(0xb5bfcb));
 }
 static void calibration_failure_modal(void) {
     modal_frame("Some calibrations failed", 120, 60, 560, 360, true);
@@ -498,7 +478,6 @@ bool first_run_action(const char *action) {
     else if (!strcmp(a, "skip_back"))
         screen = WELCOME;
     else if (!strcmp(a, "skip_confirm")) {
-        setup_skipped = true;
         finish_setup();
         return true;
     } else if (!strcmp(a, "wifi"))
@@ -533,7 +512,8 @@ bool first_run_action(const char *action) {
                 return true;
             }
             hardware_confirm_pending = true;
-            ui_confirm("Make sure the chamber is empty and the selected hardware is installed. "
+            ui_confirm("Make sure the chamber is empty and the selected hardware is "
+                       "installed. "
                        "Applying these settings will restart Klipper",
                        raw);
             free(raw);
@@ -571,8 +551,6 @@ bool first_run_action(const char *action) {
         return true;
     } else if (simulated_fixture() && !strcmp(a, "calibration"))
         screen = CALIBRATION;
-    else if (simulated_fixture() && !strcmp(a, "done"))
-        screen = DONE;
     else if (!strncmp(a, "info:", 5)) {
         ui_notice("Calibration information", a + 5);
         return true;
@@ -589,30 +567,30 @@ void first_run_view(void) {
     lv_obj_set_size(app.content, 768, 480);
     if (screen == WELCOME) {
         printer_art(256, -80, 82);
-        centered_label("Welcome to K2 Unlocked", 254, 169, 420, &font_ui_30,
+        centered_label("Welcome to K2 Unlocked", 213, 165, 420, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
-        centered_label("Finish setup to get your printer ready", 254, 226, 420, &font_ui_20,
+        centered_label("Finish setup to get your printer ready", 213, 229, 420, &font_ui_24,
                        lv_color_hex(0xb5bfcb));
         button_fixed(app.content, "Skip setup", 0, 402, 220, 64, "first_run:skip", false);
         guides(0);
         primary("Start setup", "first_run:start");
     } else if (screen == SKIP_WARNING) {
         printer_art(330, -65, 55);
-        centered_label("Skip initial setup?", 345, 148, 329, &font_ui_25, lv_color_hex(0xe8ae69));
+        centered_label("Skip initial setup?", 345, 144, 329, &font_ui_30, lv_color_hex(0xe8ae69));
         centered_label("Before printing, home the axes, calibrate the cutter, nozzle and bed "
                        "temperature control, and input shaping",
-                       345, 211, 329, &font_ui_17, lv_color_hex(0xf2f4f7));
+                       345, 207, 329, &font_ui_20, lv_color_hex(0xf2f4f7));
         secondary("Go back", "first_run:skip_back");
         primary("Skip anyway", "first_run:skip_confirm");
     } else if (screen == NETWORK) {
-        centered_label("Let's connect you to the network", 0, 47, 768, &font_ui_30,
+        centered_label("Let's connect you to the network", 0, 43, 768, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
         if (wifi_joining) {
             lv_obj_t *spinner = lv_spinner_create(app.content, 1000, 70);
             lv_obj_set_pos(spinner, 355, 171);
             lv_obj_set_size(spinner, 58, 58);
             lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-            centered_label("Connecting to Wi-Fi", 0, 255, 768, &font_ui_20, lv_color_hex(0xb5bfcb));
+            centered_label("Connecting to Wi-Fi", 0, 253, 768, &font_ui_24, lv_color_hex(0xb5bfcb));
         } else {
             lv_obj_t *list = scroll_area(113, 369);
             lv_obj_set_x(list, 47);
@@ -644,7 +622,7 @@ void first_run_view(void) {
                 y += 86;
             }
             if (!y)
-                centered_label("No Wi-Fi networks found", 0, 205, 674, &font_ui_20,
+                centered_label("No Wi-Fi networks found", 0, 201, 674, &font_ui_24,
                                lv_color_hex(0xb5bfcb));
             button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:network_back", false);
             guides(36);
@@ -659,7 +637,7 @@ void first_run_view(void) {
     } else if (screen == WIFI_PASSWORD) {
         printer_art(330, -65, 55);
     } else if (screen == HARDWARE_SETUP) {
-        centered_label("Tell me what mods you have installed", 0, 40, 768, &font_ui_30,
+        centered_label("Tell me what mods you have installed", 0, 36, 768, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
         const char *names[] = {"cartographer", "dxc2", "micro_swiss"};
         const char *labels[] = {"Cartographer", "DXC2 extruder", "Microswiss FlowTech Hotend"};
@@ -691,34 +669,26 @@ void first_run_view(void) {
         lv_obj_set_style_arc_color(spinner, lv_color_hex(0x333d4a), LV_PART_MAIN);
         lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
         lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-        centered_label("Applying hardware settings", 0, 218, 768, &font_ui_30,
+        centered_label("Applying hardware settings", 0, 214, 768, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
         centered_label("Restarting Klipper · Waiting for the printer to reconnect", 0, 282, 768,
-                       &font_ui_20, lv_color_hex(0xb5bfcb));
+                       &font_ui_24, lv_color_hex(0xb5bfcb));
     } else if (screen == CALIBRATION) {
         calibration_timeline();
     } else if (screen == CALIBRATION_SAVING) {
         calibration_wait("Saving calibration", "Saving measured settings to Klipper");
     } else if (screen == CALIBRATION_RECONNECTING) {
         calibration_wait("Restarting Klipper", "Waiting for the printer to reconnect");
-    } else {
-        printer_art(330, -65, 55);
-        centered_label(setup_skipped ? "Setup skipped" : "Setup complete", 345, 119, 329,
-                       &font_ui_25, lv_color_hex(0xf2f4f7));
-        checklist(setup_skipped ? "Calibration not completed" : "Calibration complete", 187,
-                  setup_skipped ? 0 : 2, "Calibration status");
-        checklist(wifi_connected ? "Wi-Fi connected" : "Network skipped", 238,
-                  wifi_connected ? 2 : 0, "Network status");
-        primary("Go to printer", "first_run:home");
     }
     /* Match the full-width layout used by the bed screw wizard. */
     lv_obj_update_layout(app.content);
     if (screen == NETWORK || screen == WIFI_PASSWORD || screen == HARDWARE_SETUP ||
         screen == HARDWARE_APPLYING || screen == CALIBRATION || screen == CALIBRATION_SAVING ||
         screen == CALIBRATION_RECONNECTING) {
-        wizard_progress(screen >= CALIBRATION && screen <= CALIBRATION_RECONNECTING ? 3
-                        : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING   ? 2
-                                                                                    : 1);
+        wizard_progress(screen == CALIBRATION_SAVING || screen == CALIBRATION_RECONNECTING ? 4
+                        : screen == CALIBRATION                                            ? 3
+                        : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING          ? 2
+                                                                                           : 1);
         return;
     }
     for (unsigned i = 0; i < lv_obj_get_child_cnt(app.content); i++) {
@@ -730,5 +700,5 @@ void first_run_view(void) {
         if (width > 80 && lv_obj_get_style_width(child, 0) != LV_SIZE_CONTENT)
             lv_obj_set_width(child, (x + width) * 768 / 674 - x * 768 / 674);
     }
-    wizard_progress(screen == DONE ? 4 : screen == WIFI_LIST ? 1 : 0);
+    wizard_progress(screen == WIFI_LIST ? 1 : 0);
 }

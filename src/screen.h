@@ -25,6 +25,7 @@ LV_FONT_DECLARE(font_ui_22);
 LV_FONT_DECLARE(font_ui_24);
 LV_FONT_DECLARE(font_ui_25);
 LV_FONT_DECLARE(font_ui_30);
+LV_FONT_DECLARE(font_ui_36);
 LV_FONT_DECLARE(font_heading_28);
 typedef struct {
     cJSON *data;
