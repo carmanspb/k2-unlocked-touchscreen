@@ -1603,6 +1603,7 @@ void ui_update(void) {
 }
 void ui_tick(void) {
     cartographer_tick();
+    first_run_tick();
     if (!app.service_link && !app.ever_service && app.nav &&
         presentation_policy()->surface == EXCEPTION)
         app.dirty = true;

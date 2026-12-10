@@ -25,6 +25,8 @@ static bool connection_notice_pending;
 static bool connection_succeeded;
 static bool hardware_confirm_pending;
 static bool hardware_failure_pending, hardware_failure_notice_pending;
+static bool hardware_failure_without_printer;
+static uint32_t hardware_failure_started;
 static bool chamber_notice_pending;
 static bool calibration_failure_notice_pending;
 static bool wifi_joining, hardware_waiting, calibration_started, calibration_reported;
@@ -255,6 +257,18 @@ static bool confirming_open_wifi(void) {
     return wifi;
 }
 
+void first_run_tick(void) {
+    if (!hardware_failure_pending || strcmp(app.route, "first_run"))
+        return;
+    bool ready = printer_reconnected();
+    if (!ready && (uint32_t)(lv_tick_get() - hardware_failure_started) < 15000)
+        return;
+    hardware_failure_pending = false;
+    hardware_failure_without_printer = !ready;
+    hardware_failure_notice_pending = true;
+    ui_notice("Hardware setup failed", hardware_error);
+}
+
 void first_run_data(bool session_changed) {
     if (!app.fixture && !first_launch_done && app.service_link && B("first_run.required")) {
         first_launch_done = true;
@@ -268,6 +282,7 @@ void first_run_data(bool session_changed) {
         wifi_joining = hardware_waiting = calibration_started = finish_waiting = false;
         connection_notice_pending = hardware_confirm_pending = chamber_notice_pending = false;
         hardware_failure_pending = hardware_failure_notice_pending = false;
+        hardware_failure_without_printer = false;
         calibration_failure_notice_pending = false;
         screen = retry;
         app.dirty = true;
@@ -297,14 +312,11 @@ void first_run_data(bool session_changed) {
                      jstr(result, "error", "Check printer status"));
             hardware_error[0] = (char)toupper((unsigned char)hardware_error[0]);
             hardware_failure_pending = true;
+            hardware_failure_started = lv_tick_get();
             app.dirty = true;
         }
     }
-    if (hardware_failure_pending && printer_reconnected()) {
-        hardware_failure_pending = false;
-        hardware_failure_notice_pending = true;
-        ui_notice("Hardware setup failed", hardware_error);
-    }
+    first_run_tick();
     if (calibration_started) {
         Screen previous_screen = screen;
         int previous_step = calibration_step;
@@ -388,6 +400,11 @@ bool first_run_action(const char *action) {
         !strcmp(action, "close")) {
         hardware_failure_notice_pending = false;
         ui_action("close");
+        if (hardware_failure_without_printer) {
+            hardware_failure_without_printer = false;
+            ui_route("home", true);
+            return true;
+        }
         screen = HARDWARE_SETUP;
         app.dirty = true;
         return true;

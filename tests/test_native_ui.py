@@ -1318,6 +1318,22 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('first_run',actions+[{'snapshot':ready},'close'],data)
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
 
+ def test_first_run_hardware_failure_times_out_when_printer_never_returns(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  rejected=copy.deepcopy(data)
+  rejected['connected']=False
+  rejected['status']['webhooks']['state']='shutdown'
+  rejected['result']={'id':1,'action':'hardware_apply','success':False,
+                      'error':'Klipper or the motors did not become ready within 60 seconds'}
+  rejected['results']=[rejected['result']]
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed',{'snapshot':rejected}]
+  items,_=self.render('first_run',actions+[{'advance_ms':15001}],data)
+  self.assertTrue(any(item['action']=='close' for item in items))
+  items,_=self.render('first_run',actions+[{'advance_ms':15001},'close'],data)
+  self.assertFalse(any(item['action']=='first_run:hardware_confirm' for item in items))
+
  def test_first_run_wifi_join_shows_visible_progress_circle(self):
   from PIL import Image
   data=copy.deepcopy(self.data)
