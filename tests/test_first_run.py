@@ -24,6 +24,7 @@ class FirstRunTests(unittest.TestCase):
         self.config.write_text("[screen]\n")
         self.mr = mock.Mock()
         self.state = status()
+        self.state["filament_switch_sensor filament_sensor"] = {"filament_detected": False}
         self.configured = settings()
         self.configured["motor_control"] = {}
         self.configured["resonance_tester"] = {}
@@ -92,6 +93,18 @@ class FirstRunTests(unittest.TestCase):
         self.assertIn("bed_pid", self.service.first_run_state["failed"])
         self.assertNotIn("PID_CALIBRATE HEATER=heater_bed TARGET=100",
                          [call.args[0] for call in self.mr.run_gcode.call_args_list])
+        wait.assert_called_once()
+
+    @mock.patch.object(first_run, "wait_reconnected")
+    def test_loaded_filament_blocks_nozzle_pid(self, wait):
+        self.state["filament_switch_sensor filament_sensor"] = {
+            "filament_detected": True,
+        }
+        first_run.run(self.service)
+        commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
+        self.assertNotIn("PID_CALIBRATE HEATER=extruder TARGET=230", commands)
+        self.assertIn("nozzle_pid", self.service.first_run_state["failed"])
+        self.assertIn("Unload filament", self.service.first_run_state["errors"]["nozzle_pid"])
         wait.assert_called_once()
 
     def test_unavailable_steps_are_reported_without_save_config(self):

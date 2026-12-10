@@ -29,6 +29,7 @@ static bool chamber_notice_pending;
 static bool calibration_failure_notice_pending;
 static bool wifi_joining, hardware_waiting, calibration_started, calibration_reported;
 static bool finish_waiting, first_launch_done;
+static cJSON *cartographer_draft_before;
 static uint64_t wifi_result_after, hardware_result_after, calibration_result_after;
 static uint64_t finish_result_after;
 static int calibration_step;
@@ -342,6 +343,29 @@ void first_run_data(void) {
 }
 
 bool first_run_action(const char *action) {
+    bool cartographer_editor = !strcmp(app.route, "cartographer") && app.history_count &&
+                               !strcmp(app.history[app.history_count - 1], "first_run");
+    if (cartographer_editor &&
+        (!strcmp(action, "hardware_preview:apply") || !strcmp(action, "hardware_preview:cancel") ||
+         !strcmp(action, "back"))) {
+        if (strcmp(action, "hardware_preview:apply")) {
+            if (app.fixture) {
+                cJSON_DeleteItemFromObject(app.data, "hardware_draft");
+                if (cartographer_draft_before)
+                    cJSON_AddItemToObject(app.data, "hardware_draft", cartographer_draft_before);
+            } else {
+                cJSON_Delete(app.hardware_draft);
+                app.hardware_draft = cartographer_draft_before;
+            }
+            cartographer_draft_before = NULL;
+        } else {
+            cJSON_Delete(cartographer_draft_before);
+            cartographer_draft_before = NULL;
+        }
+        app.history_count--;
+        ui_route("first_run", true);
+        return true;
+    }
     if (!strcmp(app.route, "first_run") &&
         (chamber_notice_pending || calibration_failure_notice_pending) &&
         !strcmp(action, "close")) {
@@ -477,7 +501,13 @@ bool first_run_action(const char *action) {
         screen = WELCOME;
     else if (!strcmp(a, "hardware"))
         screen = HARDWARE_SETUP;
-    else if (!strcmp(a, "hardware_confirm")) {
+    else if (!strcmp(a, "cartographer")) {
+        cJSON_Delete(cartographer_draft_before);
+        cartographer_draft_before =
+            cJSON_Duplicate(app.fixture ? J("hardware_draft") : app.hardware_draft, true);
+        ui_route("cartographer", false);
+        return true;
+    } else if (!strcmp(a, "hardware_confirm")) {
         if (hardware_preview_dirty()) {
             cJSON *request = hardware_preview_request();
             char *raw = cJSON_PrintUnformatted(request);
@@ -626,7 +656,7 @@ void first_run_view(void) {
             SettingsItem item = {.kind = i == 0 ? SETTINGS_ITEM_SUBMENU : SETTINGS_ITEM_TOGGLE,
                                  .label = labels[i],
                                  .value = i == 0 ? (enabled ? "On" : "Off") : NULL,
-                                 .action = i == 0 ? "route:cartographer" : action,
+                                 .action = i == 0 ? "first_run:cartographer" : action,
                                  .enabled = enabled};
             lv_obj_t *card = settings_item(app.content, 107 + i * 86, &item);
             lv_obj_set_x(card, 47);

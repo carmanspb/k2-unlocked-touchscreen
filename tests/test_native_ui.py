@@ -1270,4 +1270,28 @@ class NativeUI(unittest.TestCase):
   items,_=self.render(data=waiting,actions=['route:tune',{'advance_ms':180},'route:home'])
   self.assertTrue(any(i['action']=='route:objects' for i in items))
 
+ def test_first_run_cartographer_done_applies_only_after_wizard_confirm(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  actions=['first_run:start','first_run:hardware','first_run:cartographer',
+           'hardware_preview:cartographer','hardware_preview:apply']
+  items,commands=self.render('first_run',actions,data)
+  self.assertFalse(any(command['action']=='hardware_apply' for command in commands))
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+  _,commands=self.render('first_run',actions+['first_run:hardware_confirm','confirmed'],data)
+  applied=[command for command in commands if command['action']=='hardware_apply']
+  self.assertEqual(len(applied),1)
+  self.assertEqual(applied[0]['changes'],{'cartographer':True})
+
+ def test_first_run_cartographer_cancel_preserves_other_hardware_draft(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:cartographer','hardware_preview:cartographer',
+           'hardware_preview:cancel','first_run:hardware_confirm','confirmed']
+  _,commands=self.render('first_run',actions,data)
+  applied=[command for command in commands if command['action']=='hardware_apply']
+  self.assertEqual(len(applied),1)
+  self.assertEqual(applied[0]['changes'],{'dxc2':True})
+
 if __name__=='__main__':unittest.main()

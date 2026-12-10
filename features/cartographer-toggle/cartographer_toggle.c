@@ -268,8 +268,11 @@ void cartographer_view(void) {
     else if (*reason || enabled_field(feature, "restart_pending"))
         status = *reason ? reason : "A previous change still needs a successful restart.";
     text(app.content, status, 16, hardware_preview_mode() ? 179 : 211, 642, &font_ui_17, true);
-    if (hardware_preview_mode() && hardware_preview_dirty())
-        footer("Cancel", "hardware_preview:cancel", "Apply", "hardware_preview:apply");
+    bool wizard_editor =
+        app.history_count && !strcmp(app.history[app.history_count - 1], "first_run");
+    if (hardware_preview_mode() && (hardware_preview_dirty() || wizard_editor))
+        footer("Cancel", "hardware_preview:cancel", wizard_editor ? "Done" : "Apply",
+               "hardware_preview:apply");
 }
 const char *hardware_switch_error(void) {
     if (active != &switches[0] && failed && !dismissed)

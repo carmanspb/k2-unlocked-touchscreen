@@ -86,6 +86,8 @@ def run(service):
             status, settings = service.fresh(idle=True)
             if heater:
                 _heater_target(settings, *heater)
+            if name == "nozzle_pid":
+                hardware_overrides.require_unloaded(service.mr)
             command = service.integration.profile.command(route, settings)
             run_command(service, command)
             if name == "home":
