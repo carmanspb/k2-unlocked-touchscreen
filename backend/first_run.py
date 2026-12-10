@@ -87,7 +87,11 @@ def run(service):
         return
     steps = tuple(step for step in STEPS if step[0] != "z_align" or "z_tilt" in initial_settings)
     publish(service, "calibrating", 0, failed, errors, steps)
+    completed_steps = 0
     for index, (name, route, heater) in enumerate(steps):
+        if name in ("cutter", "nozzle_pid", "bed_pid", "shaper"):
+            # A failed command can still leave measurements worth persisting.
+            save_needed = True
         try:
             status, settings = service.fresh(idle=True)
             if name == "home":
@@ -118,8 +122,6 @@ def run(service):
                     "motion.position", axis="Z", value=125, speed=speed
                 ))
                 run_command(service, "M400")
-            if name in ("cutter", "nozzle_pid", "bed_pid", "shaper"):
-                save_needed = True
         except CalibrationTransportLost as error:
             failed.append(name)
             errors[name] = str(error)
@@ -128,19 +130,20 @@ def run(service):
         except Exception as error:
             failed.append(name)
             errors[name] = str(error)
-            publish(service, "complete", index + 1, failed, errors, steps)
-            return
+            completed_steps = index + 1
+            break
+        completed_steps = index + 1
         publish(service, "calibrating", index + 1, failed, errors, steps)
 
-    publish(service, "saving", len(steps), failed, errors, steps)
+    publish(service, "saving", completed_steps, failed, errors, steps)
     if save_needed:
         try:
             with service.lock:
                 generation = service.printer_generation
             run_command(service, service.action_command("config.save"))
-            publish(service, "reconnecting", len(steps), failed, errors, steps)
+            publish(service, "reconnecting", completed_steps, failed, errors, steps)
             wait_reconnected(service, generation)
         except Exception as error:
             failed.append("save")
             errors["save"] = str(error)
-    publish(service, "complete", len(steps), failed, errors, steps)
+    publish(service, "complete", completed_steps, failed, errors, steps)

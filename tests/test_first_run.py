@@ -75,8 +75,9 @@ class FirstRunTests(unittest.TestCase):
                          "Cutter probe failed")
         commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
         self.assertNotIn("SHAPER_CALIBRATE", commands)
-        self.assertNotIn("SAVE_CONFIG", commands)
-        wait.assert_not_called()
+        self.assertEqual(commands[-1], "SAVE_CONFIG")
+        self.assertEqual(self.service.first_run_state["step"], 3)
+        wait.assert_called_once()
 
     @mock.patch.object(first_run, "wait_reconnected")
     def test_k2_pro_skips_z_alignment_and_waits_for_bed_move(self, wait):
@@ -99,6 +100,7 @@ class FirstRunTests(unittest.TestCase):
         self.assertFalse(any("G1 Z125" in command for command in commands))
         self.assertIn("z_align", self.service.first_run_state["failed"])
         self.assertNotIn("CALIBRATE_CUT_POS", commands)
+        self.assertNotIn("SAVE_CONFIG", commands)
         wait.assert_not_called()
 
     @mock.patch.object(first_run, "wait_reconnected")
@@ -108,7 +110,8 @@ class FirstRunTests(unittest.TestCase):
         self.assertIn("bed_pid", self.service.first_run_state["failed"])
         self.assertNotIn("PID_CALIBRATE HEATER=heater_bed TARGET=100",
                          [call.args[0] for call in self.mr.run_gcode.call_args_list])
-        wait.assert_not_called()
+        self.assertEqual(self.mr.run_gcode.call_args.args[0], "SAVE_CONFIG")
+        wait.assert_called_once()
 
     @mock.patch.object(first_run, "wait_reconnected")
     def test_loaded_filament_blocks_nozzle_pid(self, wait):
@@ -120,7 +123,8 @@ class FirstRunTests(unittest.TestCase):
         self.assertNotIn("PID_CALIBRATE HEATER=extruder TARGET=230", commands)
         self.assertIn("nozzle_pid", self.service.first_run_state["failed"])
         self.assertIn("Unload filament", self.service.first_run_state["errors"]["nozzle_pid"])
-        wait.assert_not_called()
+        self.assertEqual(commands[-1], "SAVE_CONFIG")
+        wait.assert_called_once()
 
     @mock.patch.object(first_run, "wait_reconnected")
     def test_hot_nozzle_blocks_homing(self, wait):
