@@ -28,12 +28,10 @@ class PolicyTests(unittest.TestCase):
             self.assertTrue(
                 action_policy.reason({"action": "cartographer"}, changed, True, [])
             )
-        for key, value in (
-            ("idle_timeout", {"state": "Printing"}),
-            ("k2_motor_bus", {"motors_ready": False}),
-        ):
-            changed = dict(base, **{key: value})
-            self.assertTrue(feature.blocked(changed, True, []))
+        changed = dict(base, idle_timeout={"state": "Printing"})
+        self.assertTrue(feature.blocked(changed, True, []))
+        motors_initializing = dict(base, motor_control={"motor_ready": False})
+        self.assertEqual(feature.blocked(motors_initializing, True, []), "")
         operation = {"action": "temperature", "label": "Heating", "resources": ["bed"]}
         self.assertTrue(
             action_policy.reason({"action": "cartographer"}, base, True, [operation])
@@ -60,7 +58,7 @@ class PolicyTests(unittest.TestCase):
         before = action_policy.availability_inputs(base, True, [])
         for key, value in (
             ("idle_timeout", {"state": "Printing"}),
-            ("k2_motor_bus", {"motors_ready": False}),
+            ("motor_control", {"motor_ready": False}),
         ):
             self.assertNotEqual(
                 before,
@@ -165,10 +163,10 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(action_policy.ActionBusy):
             self.s.submit({"action": "cartographer", "enabled": True, "confirm": True})
 
-    def test_runtime_waits_for_configuration_and_motor_initialization(self):
+    def test_runtime_waits_for_klipper_and_configuration(self):
         self.mr.query.side_effect = [
-            dict(status(), k2_motor_bus={"motors_ready": False}),
-            status(),
+            dict(status(), webhooks={"state": "startup"}, motor_control={"motor_ready": False}),
+            dict(status(), motor_control={"motor_ready": False}),
         ]
         self.mr.settings.return_value = {"cartographer": {}, "mcu cartographer": {}}
         with mock.patch.object(feature.time, "sleep"):

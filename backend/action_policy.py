@@ -141,7 +141,7 @@ def describe(request):
 def motor_interlock(request, status):
     """Require a ready motor bus for actions that can actuate the machine."""
     action = request.get("action")
-    if (status.get("k2_motor_bus") or {}).get("motors_ready") is not False:
+    if (status.get("motor_control") or {}).get("motor_ready") is True:
         return ""
     if action in ("resume", "plr", "screw_wizard", "first_run_calibrate") or "motion" in describe(request).resources:
         return "Waiting for motors to initialize"
@@ -208,9 +208,6 @@ def reason(request, status, connected, operations):
         not connected or status.get("webhooks", {}).get("state", "ready") != "ready"
     ):
         return "Printer is not ready"
-    motor_reason = motor_interlock(request, status)
-    if motor_reason:
-        return motor_reason
     if request.get("action") in ("jog", "position") and request.get("axis"):
         axis = str(request["axis"]).lower()
         needed = "xy" if axis in ("x", "y") else "z"
@@ -270,6 +267,9 @@ def reason(request, status, connected, operations):
             conflict = True
         if conflict:
             return operation["label"] + " in progress"
+    motor_reason = motor_interlock(request, status)
+    if motor_reason:
+        return motor_reason
     return ""
 
 
@@ -338,7 +338,7 @@ def availability_inputs(status, connected, operations):
         status.get("print_stats", {}).get("state"),
         status.get("idle_timeout", {}).get("state"),
         status.get("configfile", {}).get("save_config_pending"),
-        status.get("k2_motor_bus", {}).get("motors_ready"),
+        status.get("motor_control", {}).get("motor_ready"),
         status.get("print_stats", {}).get("filename", ""),
         tuple(key in status.get("gcode_move", {}) for key in ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin")),
         status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected"),

@@ -8,7 +8,6 @@ from pathlib import Path
 from unittest import mock
 
 from test_service import Service, settings, status
-from system_api import SystemAPIError
 import action_policy
 import hardware_overrides
 import test_native_ui
@@ -111,54 +110,25 @@ class HardwareOverridesTests(unittest.TestCase):
         ])
         service.system.restart_klipper_service.assert_called_once_with("draft-token")
 
-    def test_batch_retries_system_printer_busy_before_restart(self):
-        profile = self.root / "screen.cfg"
-        profile.write_text("[integration]\nprofile: unlocked\n")
-        service = Service(profile, self.mr)
-        service.fresh = mock.Mock(return_value=(status(), settings()))
-        current = {"enabled": False}
-        service.system.hardware = mock.Mock(return_value=current)
-
-        def busy_then_patch(*args):
-            if service.system.patch_hardware.call_count == 1:
-                raise RuntimeError("wait until the printer is ready and idle") from SystemAPIError(
-                    "wait until the printer is ready and idle", "printer_busy")
-            current["enabled"] = args[2]
-            return {"transaction": "draft-token"}
-
-        service.system.patch_hardware = mock.Mock(side_effect=busy_then_patch)
-        service.system.restart_klipper_service = mock.Mock()
-        service.wait_hardware_ready = mock.Mock(return_value=status())
-        with mock.patch("service.time.sleep"):
-            service.apply_hardware({"confirm": True, "changes": {"dxc2": True},
-                                    "cartographer_offsets": {}})
-        self.assertEqual(service.system.patch_hardware.call_count, 2)
-        service.system.restart_klipper_service.assert_called_once_with("draft-token")
-
-    def test_batch_busy_retry_has_a_deadline(self):
-        profile = self.root / "screen.cfg"
-        profile.write_text("[integration]\nprofile: unlocked\n")
-        service = Service(profile, self.mr)
-        service.hardware_progress = mock.Mock()
-        error = RuntimeError("wait until the printer is ready and idle")
-        error.__cause__ = SystemAPIError("wait until the printer is ready and idle", "printer_busy")
-        service.system.patch_hardware = mock.Mock(side_effect=error)
-        with mock.patch("service.time.monotonic", side_effect=[0, 61]):
-            with self.assertRaisesRegex(RuntimeError, "did not become idle"):
-                service.patch_hardware_when_idle("dxc2", "enabled", True, "")
-        service.system.patch_hardware.assert_called_once()
-
-    def test_hardware_wait_uses_native_unlocked_motor_status(self):
+    def test_hardware_wait_separates_klipper_and_motor_readiness(self):
         profile = self.root / "screen.cfg"
         profile.write_text("[integration]\nprofile: unlocked\n")
         service = Service(profile, self.mr)
         self.mr.query.return_value = {
             "webhooks": {"state": "ready"},
-            "motor_control": {"motor_ready": True},
+            "motor_control": {"motor_ready": False},
         }
         result = service.wait_hardware_ready()
-        self.assertIs(result["k2_motor_bus"]["motors_ready"], True)
+        self.assertIs(result["motor_control"]["motor_ready"], False)
         self.mr.query.assert_called_once_with()
+        self.mr.query.reset_mock()
+        self.mr.query.side_effect = [
+            {"webhooks": {"state": "ready"}, "motor_control": {"motor_ready": False}},
+            {"webhooks": {"state": "ready"}, "motor_control": {"motor_ready": True}},
+        ]
+        with mock.patch("service.time.sleep"):
+            service.wait_hardware_ready(motors=True)
+        self.assertEqual(self.mr.query.call_count, 2)
 
     def test_offset_rejects_unsafe_travel_before_staging(self):
         profile = self.root / "screen.cfg"

@@ -61,6 +61,7 @@ class MotionSubscriptionTests(unittest.TestCase):
         self.assertEqual(motion['current'], [300, 200, 10])
         self.assertEqual(motion['moving'], [False]*3)
         self.s.stream_message({'id': 1, 'result': {'status': {
+            'motor_control': {'motor_ready': True},
             'toolhead': {'homed_axes': 'xyz', 'position': [300, 200, 10]},
             'gcode_move': {'gcode_position': [300, 200, 10]},
             'motion_report': {'live_position': [250, 200, 10]},

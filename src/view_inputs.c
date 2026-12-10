@@ -41,7 +41,7 @@ static const ViewSpec views[] = {
       "platform.free"}},
     {"system|machine|language|help|restart|save",
      {"platform", "settings", "model", "status.toolhead.homed_axes",
-      "status.k2_motor_bus.motors_ready"}},
+      "status.motor_control.motor_ready"}},
     {"software|update",
      {"software", "software_pending", "operations", "status.print_stats.state",
       "status.k2_cfs.change_pending", "status.idle_timeout.state", "bed_screws.active"}},

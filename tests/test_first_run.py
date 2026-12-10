@@ -144,7 +144,7 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(self.service.first_run_state["failed"], ["home"])
 
     def test_motor_bus_blocks_initial_calibration(self):
-        self.state["k2_motor_bus"] = {"motors_ready": False}
+        self.state["motor_control"] = {"motor_ready": False}
         self.service.status = copy.deepcopy(self.state)
         request = {"action": "first_run_calibrate", "confirm": True}
         self.assertEqual(action_policy.reason(request, self.state, True, ()),

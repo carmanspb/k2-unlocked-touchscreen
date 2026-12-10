@@ -27,8 +27,7 @@ ConnectionMode presentation_connection_state(void) {
     bool complete = app.connected && !strcmp(state, "ready") &&
                     cJSON_GetArraySize(J("settings")) > 0 && cJSON_GetArraySize(J("heaters")) > 0;
     if (complete &&
-        ((!app.restart_waiting && app.ever_ready) || !cJSON_IsObject(J("status.k2_motor_bus")) ||
-         B("status.k2_motor_bus.motors_ready")))
+        ((!app.restart_waiting && app.ever_ready) || B("status.motor_control.motor_ready")))
         return CONNECTION_READY;
     return app.ever_ready || !strcmp(state, "error") || !strcmp(state, "shutdown")
                ? CONNECTION_LOST
@@ -65,7 +64,7 @@ bool presentation_printer_ready(void) {
 
 bool presentation_motors_pending(void) {
     return app.connected && !strcmp(S("status.webhooks.state"), "ready") &&
-           cJSON_IsObject(J("status.k2_motor_bus")) && !B("status.k2_motor_bus.motors_ready");
+           !B("status.motor_control.motor_ready");
 }
 
 static PresentationStage printer_stage(void) {

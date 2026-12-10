@@ -279,7 +279,7 @@ class NativeUI(unittest.TestCase):
    elif mutation=='starting':data['status']['webhooks']['state']='startup'
    elif mutation=='settings':data['settings']={}
    elif mutation=='heaters':data['heaters']=[]
-   else:data['status']['k2_motor_bus']={'motors_ready':False}
+   else:data['status']['motor_control']={'motor_ready':False}
    items,commands=self.render('move',data=data)
    self.assertIn('route:settings',{i['action'] for i in items})
    self.assertFalse(any(i['action'].startswith('jog:') for i in items))
@@ -470,7 +470,7 @@ class NativeUI(unittest.TestCase):
 
  def test_software_install_and_automatic_prompt_wait_for_motor_initialization(self):
   data=copy.deepcopy(self.data)
-  data['status']['k2_motor_bus']={'motors_ready':False}
+  data['status']['motor_control']={'motor_ready':False}
   data['software']={'connected':True,'automatic':True,'release_id':'test-release',
                     'version':'1.5.0','fixture_notes':'Example notes'}
   items,_=self.render('update',data=data)
@@ -479,7 +479,7 @@ class NativeUI(unittest.TestCase):
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='update_install'))
   self.assertEqual(commands,[])
   ready=copy.deepcopy(data)
-  ready['status']['k2_motor_bus']['motors_ready']=True
+  ready['status']['motor_control']['motor_ready']=True
   items,_=self.render('update',data=ready)
   self.assertTrue(next(item['enabled'] for item in items if item['action']=='update_install'))
   items,commands=self.render('update',[{'snapshot':data},'update_install'],ready)
@@ -488,12 +488,19 @@ class NativeUI(unittest.TestCase):
 
  def test_motor_timeout_has_its_own_warning_and_interlock(self):
   data=copy.deepcopy(self.data)
-  data['status']['k2_motor_bus']={'motors_ready':False}
+  data['status']['motor_control']={'motor_ready':False}
   items,commands=self.render('move',[{'advance_ms':60001},
                                      '{"action":"home","axis":"XY"}'],data)
   actions={i['action'] for i in items}
   self.assertTrue({'route:settings','route:printer_status'} <= actions)
   self.assertFalse(any(a.startswith('jog:') for a in actions))
+  self.assertEqual(commands,[])
+
+ def test_missing_motor_status_keeps_motion_controls_locked(self):
+  data=copy.deepcopy(self.data)
+  data['status'].pop('motor_control',None)
+  items,commands=self.render('move',['{"action":"home","axis":"XY"}'],data)
+  self.assertFalse(any(item['action'].startswith('jog:') for item in items))
   self.assertEqual(commands,[])
 
  def test_cfs_discovery_updates_home_without_delaying_printer_readiness(self):
@@ -537,12 +544,12 @@ class NativeUI(unittest.TestCase):
    lost=copy.deepcopy(self.data);lost['connected']=False
    initializing=copy.deepcopy(self.data)
    initializing['printer_generation']=1
-   initializing['status']['k2_motor_bus']={'motors_ready':False}
+   initializing['status']['motor_control']={'motor_ready':False}
    items,_=self.render('move',steps+[{'snapshot':lost},{'snapshot':initializing}])
    self.assertFalse(any(i['action'].startswith('jog:') for i in items))
    self.assertIn('route:home',{i['action'] for i in items})
    initialized=copy.deepcopy(initializing)
-   initialized['status']['k2_motor_bus']['motors_ready']=True
+   initialized['status']['motor_control']['motor_ready']=True
    items,_=self.render(actions=steps+[{'snapshot':lost},{'snapshot':initializing},
                                     {'snapshot':initialized}])
    self.assertTrue(any(i['action']=='open_files' for i in items))
@@ -1316,6 +1323,39 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('first_run',actions+[{'snapshot':ready}],data)
   self.assertTrue(any(item['action']=='close' for item in items))
   items,_=self.render('first_run',actions+[{'snapshot':ready},'close'],data)
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_waits_for_motors_after_hardware_restart(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  data['status']['motor_control']={'motor_ready':False}
+  applied=copy.deepcopy(data)
+  applied['result']={'id':1,'action':'hardware_apply','success':True,'error':''}
+  applied['results']=[applied['result']]
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed',{'snapshot':applied}]
+  items,commands=self.render('first_run',actions,data)
+  self.assertFalse(any(command['action']=='first_run_calibrate' for command in commands))
+  self.assertFalse(any(item['action']=='first_run:hardware_confirm' for item in items))
+  ready=copy.deepcopy(applied)
+  ready['status']['motor_control']['motor_ready']=True
+  ready['availability']['first_run_calibrate']={'enabled':True,'reason':''}
+  _,commands=self.render('first_run',actions+[{'snapshot':ready}],data)
+  self.assertTrue(any(command['action']=='first_run_calibrate' for command in commands))
+
+ def test_first_run_motor_wait_has_recovery_popup(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  data['status']['motor_control']={'motor_ready':False}
+  applied=copy.deepcopy(data)
+  applied['result']={'id':1,'action':'hardware_apply','success':True,'error':''}
+  applied['results']=[applied['result']]
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed',{'snapshot':applied},
+           {'advance_ms':60001}]
+  items,_=self.render('first_run',actions,data)
+  self.assertTrue(any(item['action']=='close' for item in items))
+  items,_=self.render('first_run',actions+['close'],data)
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
 
  def test_first_run_hardware_failure_times_out_when_printer_never_returns(self):

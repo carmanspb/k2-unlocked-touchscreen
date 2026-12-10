@@ -121,6 +121,7 @@ class Profiles(unittest.TestCase):
         settings = {"stepper_x": {"position_min": 0, "position_max": 350},
                     "printer": {"max_velocity": 800}}
         status = {"toolhead": {"homed_axes": "xy"},
+                  "motor_control": {"motor_ready": True},
                   "gcode_move": {"position": [175, 175, 30],
                                  "gcode_position": [175, 175, 30]},
                   "print_stats": {"state": "standby"}}
@@ -198,7 +199,7 @@ class Profiles(unittest.TestCase):
             "action": "rfid_refresh", "slot": "1A", "label": "Reading RFID",
             "resources": action_policy.describe({"action": "rfid_refresh"}).resources,
         }
-        for status, operations in ((state, ()), ({}, (local_scan,))):
+        for status, operations in ((state, ()), ({"motor_control": {"motor_ready": True}}, (local_scan,))):
             for action in ("load", "unload", "rfid_refresh", "jog", "extrude", "home",
                            "start", "motors", "save_config"):
                 with self.subTest(action=action, driver_reported=not operations):
@@ -307,17 +308,17 @@ class Profiles(unittest.TestCase):
     def test_native_motor_readiness_uses_motor_control(self):
 
         client = Unlocked()
-        request = {'k2_motor_bus': None, 'webhooks': None}
+        request = {'motor_control': ['motor_ready'], 'webhooks': None}
         self.assertEqual(
             client.subscription(request),
-            {'motor_control': ['motor_ready'], 'webhooks': None},
+            request,
         )
-        for motor, ready in (({'motor_ready': True}, True), ({'motor_ready': False}, False), ({}, False)):
+        for motor in ({'motor_ready': True}, {'motor_ready': False}, {}):
             with self.subTest(motor=motor):
                 delta = {'motor_control': motor}
                 result = client.status(delta, {})
-                self.assertEqual(result['k2_motor_bus'], {'motors_ready': ready})
-                self.assertNotIn('k2_motor_bus', delta)
+                self.assertEqual(result['motor_control'], motor)
+                self.assertEqual(delta['motor_control'], motor)
 
     def test_native_calibrations_are_mainstream_only(self):
         client=Unlocked()

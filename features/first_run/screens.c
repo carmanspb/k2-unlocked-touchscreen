@@ -30,6 +30,8 @@ static uint32_t hardware_failure_started;
 static bool chamber_notice_pending;
 static bool calibration_failure_notice_pending;
 static bool wifi_joining, hardware_waiting, calibration_started, calibration_reported;
+static bool hardware_waiting_for_motors;
+static uint32_t motors_wait_started;
 static bool wifi_scan_pending, wifi_scan_seen_busy, hardware_spinner_visible;
 static uint32_t wifi_scan_started;
 static bool finish_waiting, first_launch_done;
@@ -209,9 +211,7 @@ static const cJSON *new_result(const char *action, uint64_t after) {
 }
 
 static bool printer_reconnected(void) {
-    const cJSON *motors = J("status.k2_motor_bus.motors_ready");
-    return B("connected") && !strcmp(S("status.webhooks.state"), "ready") &&
-           (!cJSON_IsBool(motors) || cJSON_IsTrue(motors));
+    return B("connected") && !strcmp(S("status.webhooks.state"), "ready");
 }
 
 static void send_setup_request(const char *action, bool confirm) {
@@ -224,6 +224,15 @@ static void send_setup_request(const char *action, bool confirm) {
 
 static void start_calibration(void) {
     if (!simulated_fixture()) {
+        if (!B("status.motor_control.motor_ready")) {
+            if (!hardware_waiting_for_motors)
+                motors_wait_started = lv_tick_get();
+            hardware_waiting_for_motors = true;
+            hardware_spinner_visible = false;
+            screen = HARDWARE_APPLYING;
+            app.dirty = true;
+            return;
+        }
         const char *reason = ui_control_reason("{\"action\":\"first_run_calibrate\"}");
         if (*reason) {
             screen = HARDWARE_SETUP;
@@ -231,6 +240,7 @@ static void start_calibration(void) {
             return;
         }
     }
+    hardware_waiting_for_motors = false;
     screen = CALIBRATION;
     calibration_step = 0;
     memset(calibration_failed, 0, sizeof(calibration_failed));
@@ -266,6 +276,13 @@ void first_run_tick(void) {
         wifi_scan_pending = false;
         app.dirty = true;
     }
+    if (hardware_waiting_for_motors && !strcmp(app.route, "first_run") &&
+        (uint32_t)(lv_tick_get() - motors_wait_started) >= 60000) {
+        hardware_waiting_for_motors = false;
+        hardware_failure_notice_pending = true;
+        hardware_failure_without_printer = false;
+        ui_notice("Motors did not initialize", "Check printer status");
+    }
     if (!hardware_failure_pending || strcmp(app.route, "first_run"))
         return;
     bool ready = printer_reconnected();
@@ -289,10 +306,11 @@ void first_run_data(bool session_changed) {
     }
     if (strcmp(app.route, "first_run") || simulated_fixture())
         return;
-    if (session_changed &&
-        (wifi_joining || hardware_waiting || calibration_started || finish_waiting)) {
+    if (session_changed && (wifi_joining || hardware_waiting || hardware_waiting_for_motors ||
+                            calibration_started || finish_waiting)) {
         Screen retry = wifi_joining ? NETWORK : finish_waiting ? WELCOME : HARDWARE_SETUP;
-        wifi_joining = hardware_waiting = calibration_started = finish_waiting = false;
+        wifi_joining = hardware_waiting = hardware_waiting_for_motors = calibration_started =
+            finish_waiting = false;
         connection_notice_pending = hardware_confirm_pending = chamber_notice_pending = false;
         hardware_failure_pending = hardware_failure_notice_pending = false;
         hardware_failure_without_printer = false;
@@ -338,6 +356,8 @@ void first_run_data(bool session_changed) {
             app.dirty = true;
         }
     }
+    if (hardware_waiting_for_motors && B("status.motor_control.motor_ready"))
+        start_calibration();
     first_run_tick();
     if (calibration_started) {
         Screen previous_screen = screen;
@@ -747,8 +767,9 @@ void first_run_view(void) {
         lv_obj_set_style_arc_color(spinner, lv_color_hex(0x333d4a), LV_PART_MAIN);
         lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
         lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-        centered_label("Applying hardware settings", 0, 214, 768, &font_ui_36,
-                       lv_color_hex(0xf2f4f7));
+        centered_label(hardware_waiting_for_motors ? "Initializing motors"
+                                                   : "Applying hardware settings",
+                       0, 214, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
     } else if (screen == CALIBRATION) {
         calibration_timeline();
     } else if (screen == CALIBRATION_SAVING) {
