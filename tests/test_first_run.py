@@ -163,7 +163,9 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(self.service.result["error"], reason)
 
     def test_hardware_apply_waits_for_pending_config_save(self):
+        before = action_policy.availability_inputs(self.state, True, ())
         self.state["configfile"] = {"save_config_pending": True}
+        self.assertNotEqual(before, action_policy.availability_inputs(self.state, True, ()))
         self.service.status = copy.deepcopy(self.state)
         request = {"action": "hardware_apply", "confirm": True,
                    "changes": {"dxc2": True}, "cartographer_offsets": {}}

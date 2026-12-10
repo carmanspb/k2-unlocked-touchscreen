@@ -337,6 +337,7 @@ def availability_inputs(status, connected, operations):
         (status.get("toolhead", {}).get("homed_axes") or ""),
         status.get("print_stats", {}).get("state"),
         status.get("idle_timeout", {}).get("state"),
+        status.get("configfile", {}).get("save_config_pending"),
         status.get("k2_motor_bus", {}).get("motors_ready"),
         status.get("print_stats", {}).get("filename", ""),
         tuple(key in status.get("gcode_move", {}) for key in ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin")),
