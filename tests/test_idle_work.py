@@ -183,6 +183,7 @@ class IdleWorkTests(unittest.TestCase):
             self.skipTest('Build the native application before IPC tests')
         path = str(self.s.config_path.parent / 'screen.sock')
         snapshot = self.s.snapshot()
+        snapshot['first_run']['required'] = False  # Exercise the existing Files route.
         self.s.files = [{'path':f'{i}.gcode','modified':i,'size':10} for i in range(100)]
         snapshot['files'] = self.s.files
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

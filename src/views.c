@@ -2,6 +2,7 @@
 #include "screen.h"
 #include "presentation_policy.h"
 #include "bed_screw_wizard.h"
+#include "../features/first_run/screens.h"
 #include "../features/cartographer-toggle/cartographer_toggle.h"
 #include <math.h>
 #include <ctype.h>
@@ -2568,9 +2569,12 @@ void views_render(void) {
                  slot_label(app.selected_slot));
         title = edit_title;
     }
-    if (strcmp(p, "objects") && strcmp(p, "file") && strcmp(p, "mapping") && strcmp(p, "bed_screw"))
+    if (strcmp(p, "objects") && strcmp(p, "file") && strcmp(p, "mapping") &&
+        strcmp(p, "bed_screw") && strcmp(p, "first_run"))
         ui_header(title);
-    if (!strcmp(p, "bed_screw"))
+    if (!strcmp(p, "first_run"))
+        first_run_view();
+    else if (!strcmp(p, "bed_screw"))
         bed_screw_wizard_view();
     else if (!strcmp(p, "move"))
         move_view();

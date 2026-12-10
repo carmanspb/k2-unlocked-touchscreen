@@ -41,6 +41,8 @@ HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss", "hardware_apply")
 
 
 ACTIONS = {
+    "first_run_finish": rule("Finishing initial setup", {"preferences"}, ready=False),
+    "first_run_calibrate": rule("Initial calibration", {"*"}, idle=True),
     "hardware_apply": rule("Applying hardware settings", {"*"}, idle=True),
     "screw_wizard": rule("Bed screw adjustment", {"*"}, idle=True),
     "micro_swiss": rule("Changing Micro Swiss FlowTech", {"*"}, idle=True),
@@ -141,7 +143,7 @@ def motor_interlock(request, status):
     action = request.get("action")
     if (status.get("k2_motor_bus") or {}).get("motors_ready") is not False:
         return ""
-    if action in ("resume", "plr") or "motion" in describe(request).resources or action == "screw_wizard":
+    if action in ("resume", "plr", "screw_wizard", "first_run_calibrate") or "motion" in describe(request).resources:
         return "Waiting for motors to initialize"
     return ""
 
@@ -251,7 +253,7 @@ def reason(request, status, connected, operations):
             cfs.get("change_pending")
             or scan.get("action") in ("load", "unload")
         )
-        and spec.resources & MACHINE
+        and (spec.resources & MACHINE or action == "first_run_calibrate")
         and not spec.interrupt
     ):
         return "Wait for the filament change to finish"

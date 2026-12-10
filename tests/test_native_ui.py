@@ -37,6 +37,7 @@ class NativeUI(unittest.TestCase):
   service.files=[{'path':'part.gcode','modified':1700000000,'size':12345}]
   service.platform={'wifi':{},'timelapse':{'enabled':False},'free':'12 GB free','serial':'TEST','timezone':'America/Detroit'}
   self.data=service.snapshot()
+  self.data['first_run']['required']=False  # Existing installed printer for non-onboarding UI tests.
 
  def render(self,page='home',actions=None,data=None,timeout=20):
   fixture=self.path/'fixture.json';fixture.write_text(json.dumps(data or self.data))
@@ -1268,5 +1269,54 @@ class NativeUI(unittest.TestCase):
   self.assertFalse(any(c['action']=='pause' for c in commands))
   items,_=self.render(data=waiting,actions=['route:tune',{'advance_ms':180},'route:home'])
   self.assertTrue(any(i['action']=='route:objects' for i in items))
+
+ def test_first_run_cartographer_done_applies_only_after_wizard_confirm(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  actions=['first_run:start','first_run:hardware','first_run:cartographer',
+           'hardware_preview:cartographer','hardware_preview:apply']
+  items,commands=self.render('first_run',actions,data)
+  self.assertFalse(any(command['action']=='hardware_apply' for command in commands))
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+  _,commands=self.render('first_run',actions+['first_run:hardware_confirm','confirmed'],data)
+  applied=[command for command in commands if command['action']=='hardware_apply']
+  self.assertEqual(len(applied),1)
+  self.assertEqual(applied[0]['changes'],{'cartographer':True})
+
+ def test_first_run_cartographer_cancel_preserves_other_hardware_draft(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:cartographer','hardware_preview:cartographer',
+           'hardware_preview:cancel','first_run:hardware_confirm','confirmed']
+  _,commands=self.render('first_run',actions,data)
+  applied=[command for command in commands if command['action']=='hardware_apply']
+  self.assertEqual(len(applied),1)
+  self.assertEqual(applied[0]['changes'],{'dxc2':True})
+
+ def test_first_run_rejected_calibration_returns_to_hardware(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  rejected=copy.deepcopy(data)
+  rejected['result']={'id':1,'action':'first_run_calibrate','success':False,
+                      'rejected':True,'error':'Wait for the filament change to finish'}
+  rejected['results']=[rejected['result']]
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm',
+           'close',{'snapshot':rejected},'close']
+  items,commands=self.render('first_run',actions,data)
+  self.assertIn({'action':'first_run_calibrate','confirm':True},commands)
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_backend_session_change_recovers_calibration(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  restarted=copy.deepcopy(data)
+  restarted['session']='replacement-backend-session'
+  restarted['first_run'].update(stage='idle',step=0,failed=[])
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm',
+           'close',{'snapshot':restarted},'close']
+  items,commands=self.render('first_run',actions,data)
+  self.assertIn({'action':'first_run_calibrate','confirm':True},commands)
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
 
 if __name__=='__main__':unittest.main()
