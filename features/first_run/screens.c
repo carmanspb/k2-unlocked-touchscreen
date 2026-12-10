@@ -30,6 +30,7 @@ static uint32_t hardware_failure_started;
 static bool chamber_notice_pending;
 static bool calibration_failure_notice_pending;
 static bool wifi_joining, hardware_waiting, calibration_started, calibration_reported;
+static bool wifi_scan_pending, wifi_scan_seen_busy, hardware_spinner_visible;
 static bool finish_waiting, first_launch_done;
 static char hardware_error[256];
 static cJSON *cartographer_draft_before;
@@ -85,20 +86,20 @@ static void wizard_progress(int active) {
                                   0);
     }
 }
-static void guides(int offset) {
+static void guides(void) {
     const char *caption = "Guides: k2unlocked.org";
     lv_point_t metrics;
     lv_txt_get_size(&metrics, caption, &font_ui_16, 0, 0, 300, LV_TEXT_FLAG_NONE);
-    int icon_x = (220 + 454 - 14 - 6 - metrics.x) / 2 + 9;
+    int icon_x = (768 - 14 - 6 - metrics.x) / 2;
     char source[1400];
     snprintf(source, sizeof(source), "A:%s/book-open-14.png", app.assets);
     lv_obj_t *book = lv_img_create(app.content);
     lv_img_set_src(book, source);
     lv_img_set_pivot(book, 0, 0);
-    lv_obj_set_pos(book, icon_x + offset, 427);
+    lv_obj_set_pos(book, icon_x, 427);
     lv_obj_set_style_img_recolor(book, lv_color_hex(0xa4aebb), 0);
     lv_obj_set_style_img_recolor_opa(book, LV_OPA_COVER, 0);
-    label(caption, icon_x + 20 + offset, 424, metrics.x + 2, &font_ui_16, lv_color_hex(0xa4aebb));
+    label(caption, icon_x + 20, 424, metrics.x + 2, &font_ui_16, lv_color_hex(0xa4aebb));
 }
 static void primary(const char *value, const char *action) {
     button_fixed(app.content, value, 454, 402, 220, 64, action, true);
@@ -269,6 +270,11 @@ void first_run_tick(void) {
     ui_notice("Hardware setup failed", hardware_error);
 }
 
+bool first_run_hardware_spinner_visible(void) {
+    return !strcmp(app.route, "first_run") && screen == HARDWARE_APPLYING &&
+           hardware_spinner_visible;
+}
+
 void first_run_data(bool session_changed) {
     if (!app.fixture && !first_launch_done && app.service_link && B("first_run.required")) {
         first_launch_done = true;
@@ -283,6 +289,7 @@ void first_run_data(bool session_changed) {
         connection_notice_pending = hardware_confirm_pending = chamber_notice_pending = false;
         hardware_failure_pending = hardware_failure_notice_pending = false;
         hardware_failure_without_printer = false;
+        hardware_spinner_visible = false;
         calibration_failure_notice_pending = false;
         screen = retry;
         app.dirty = true;
@@ -294,6 +301,14 @@ void first_run_data(bool session_changed) {
     }
     if (!wifi_joining && !strcmp(S("wifi.wpa_state"), "COMPLETED"))
         wifi_connected = true;
+    if (wifi_scan_pending) {
+        if (B("wifi.busy"))
+            wifi_scan_seen_busy = true;
+        else if (wifi_scan_seen_busy) {
+            wifi_scan_pending = false;
+            app.dirty = true;
+        }
+    }
     const cJSON *result;
     if (wifi_joining && (result = new_result("wifi_join", wifi_result_after))) {
         wifi_joining = false;
@@ -436,6 +451,7 @@ bool first_run_action(const char *action) {
             return true;
         }
         if (apply) {
+            hardware_spinner_visible = false;
             if (simulated_fixture())
                 ui_action("hardware_preview:apply");
             else {
@@ -524,8 +540,11 @@ bool first_run_action(const char *action) {
     const char *a = action + 10;
     if (!strcmp(a, "start")) {
         screen = NETWORK;
-        if (!simulated_fixture())
+        if (!simulated_fixture()) {
+            wifi_scan_pending = true;
+            wifi_scan_seen_busy = false;
             send_setup_request("wifi_scan", false);
+        }
     } else if (!strcmp(a, "skip"))
         screen = SKIP_WARNING;
     else if (!strcmp(a, "skip_back"))
@@ -618,7 +637,6 @@ void first_run_view(void) {
         centered_label("Finish setup to get your printer ready", 213, 229, 420, &font_ui_24,
                        lv_color_hex(0xb5bfcb));
         button_fixed(app.content, "Skip setup", 0, 402, 220, 64, "first_run:skip", false);
-        guides(0);
         primary("Start setup", "first_run:start");
     } else if (screen == SKIP_WARNING) {
         printer_art(330, -65, 55);
@@ -672,10 +690,10 @@ void first_run_view(void) {
                 y += 86;
             }
             if (!y)
-                centered_label("No Wi-Fi networks found", 0, 201, 674, &font_ui_24,
-                               lv_color_hex(0xb5bfcb));
+                centered_label(wifi_scan_pending || B("wifi.busy") ? "Scanning for Wi-Fi networks"
+                                                                   : "No Wi-Fi networks found",
+                               0, 201, 768, &font_ui_24, lv_color_hex(0xb5bfcb));
             button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:network_back", false);
-            guides(36);
             button_fixed(app.content, wifi_connected ? "Continue" : "Skip", 517, 402, 251, 64,
                          "first_run:hardware", true);
         }
@@ -711,6 +729,7 @@ void first_run_view(void) {
         button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:start", false);
         button_fixed(app.content, "Confirm", 517, 402, 251, 64, "first_run:hardware_confirm", true);
     } else if (screen == HARDWARE_APPLYING) {
+        hardware_spinner_visible = true;
         lv_obj_t *spinner = lv_spinner_create(app.content, 1000, 70);
         lv_obj_set_pos(spinner, 352, 115);
         lv_obj_set_size(spinner, 64, 64);
@@ -737,6 +756,8 @@ void first_run_view(void) {
                         : screen == CALIBRATION                                            ? 3
                         : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING          ? 2
                                                                                            : 1);
+        if (screen == NETWORK && !wifi_joining)
+            guides();
         return;
     }
     for (unsigned i = 0; i < lv_obj_get_child_cnt(app.content); i++) {
@@ -749,4 +770,6 @@ void first_run_view(void) {
             lv_obj_set_width(child, (x + width) * 768 / 674 - x * 768 / 674);
     }
     wizard_progress(screen == WIFI_LIST ? 1 : 0);
+    if (screen == WELCOME)
+        guides();
 }

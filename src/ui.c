@@ -1622,6 +1622,10 @@ void ui_tick(void) {
         navigation();
         app.nav_dirty = false;
     }
+    /* Preserve the spinner animation across unrelated status snapshots. */
+    if (app.dirty && !rebuild && !app.overlay && first_run_hardware_spinner_visible() &&
+        presentation_policy()->surface != EXCEPTION)
+        app.dirty = false;
     if ((app.dirty || rebuild) && !pressing && !app.overlay && !defer_tune_render())
         ui_render();
 }

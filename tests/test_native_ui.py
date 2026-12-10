@@ -1359,6 +1359,24 @@ class NativeUI(unittest.TestCase):
                       circle.getpixel((x,y))[2]>circle.getpixel((x,y))[0]*1.5
                       for x in range(circle.width) for y in range(circle.height)))
 
+ def test_first_run_guides_stay_fixed_and_wifi_scan_has_loading_state(self):
+  from PIL import Image, ImageChops
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  data['wifi']['networks']=[]
+  self.render('first_run',data=data)
+  welcome=Image.open(self.path/'screen.ppm').copy()
+  self.render('first_run',['first_run:start'],data)
+  scanning=Image.open(self.path/'screen.ppm').copy()
+  self.assertIsNone(ImageChops.difference(welcome.crop((290,420,500,452)),
+                                            scanning.crop((290,420,500,452))).getbbox())
+  busy=copy.deepcopy(data)
+  busy['wifi']['busy']=True
+  self.render('first_run',['first_run:start',{'snapshot':busy},{'snapshot':data}],data)
+  completed=Image.open(self.path/'screen.ppm').copy()
+  self.assertIsNotNone(ImageChops.difference(scanning.crop((160,185,620,260)),
+                                                completed.crop((160,185,620,260))).getbbox())
+
  def test_first_run_rejected_calibration_returns_to_hardware(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)

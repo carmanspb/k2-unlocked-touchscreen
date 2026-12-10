@@ -70,6 +70,7 @@ from static_resources import ResourceFile
 from state_updates import WakeChannel
 import platform_services as platform
 from k2_system_adapter import K2SystemAdapter, Wifi, Network
+from system_api import SystemAPIError
 import firmware_updates
 import first_run
 import storage
@@ -487,6 +488,20 @@ class Service:
             time.sleep(0.5)
         raise RuntimeError("Klipper or the motors did not become ready within 60 seconds")
 
+    def patch_hardware_when_idle(self, hardware_id, key, value, transaction):
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                return self.system.patch_hardware(hardware_id, key, value, transaction)
+            except RuntimeError as error:
+                cause = error.__cause__
+                if not isinstance(cause, SystemAPIError) or cause.code != "printer_busy":
+                    raise
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Printer did not become idle within 60 seconds") from error
+                self.hardware_progress("Waiting for the printer to become idle…")
+                time.sleep(0.5)
+
     def apply_hardware(self, request):
         if request.get("confirm") is not True:
             raise ValueError("Hardware changes require confirmation")
@@ -545,7 +560,7 @@ class Service:
             transaction = ""
             try:
                 for hardware_id, key, value in edits:
-                    result = self.system.patch_hardware(hardware_id, key, value, transaction)
+                    result = self.patch_hardware_when_idle(hardware_id, key, value, transaction)
                     transaction = result["transaction"]
                 self.system.restart_klipper_service(transaction)
             except Exception:
