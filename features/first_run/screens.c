@@ -14,6 +14,7 @@ typedef enum {
     WIFI_PASSWORD,
     HARDWARE_SETUP,
     HARDWARE_APPLYING,
+    HARDWARE_ERROR,
     CALIBRATION,
     CALIBRATION_SAVING,
     CALIBRATION_RECONNECTING
@@ -27,14 +28,18 @@ static bool chamber_notice_pending;
 static bool calibration_failure_notice_pending;
 static bool wifi_joining, hardware_waiting, calibration_started, calibration_reported;
 static bool finish_waiting, first_launch_done;
+static char hardware_error[256];
 static cJSON *cartographer_draft_before;
 static uint64_t wifi_result_after, hardware_result_after, calibration_result_after;
 static uint64_t finish_result_after;
 static int calibration_step;
-static bool calibration_failed[6];
-static const char *calibration_names[] = {
-    "Home axes",           "Cutter calibration",        "Nozzle PID calibration",
-    "Bed PID calibration", "Input shaping calibration", "Saving calibration"};
+static bool calibration_failed[7];
+static const char *calibration_names[] = {"Home axes",           "Z alignment",
+                                          "Cutter calibration",  "Nozzle PID calibration",
+                                          "Bed PID calibration", "Input shaping calibration",
+                                          "Saving calibration"};
+static const char *calibration_keys[] = {"home",    "z_align", "cutter", "nozzle_pid",
+                                         "bed_pid", "shaper",  "save"};
 
 static bool simulated_fixture(void) {
     return app.fixture && !B("first_run.live_fixture");
@@ -113,12 +118,18 @@ static void calibration_timeline(void) {
     const lv_color_t red = lv_color_hex(0xe56969);
     const lv_color_t muted = lv_color_hex(0x667381);
     printer_art(256, -80, 82);
-    for (int i = 0; i < 5; i++) {
-        int y = 113 + i * 59;
-        bool done = i < calibration_step;
+    bool align = B("first_run.z_align");
+    int count = align ? 6 : 5;
+    for (int row = 0; row < count; row++) {
+        int i = row >= 1 && !align ? row + 1 : row;
+        int y = count == 6 ? 90 + row * 55 : 113 + row * 59;
+        bool done = row < calibration_step;
         bool failed = done && calibration_failed[i];
-        lv_color_t color = failed ? red : done ? green : i == calibration_step ? app.accent : muted;
-        if (i < 4) {
+        lv_color_t color = failed                    ? red
+                           : done                    ? green
+                           : row == calibration_step ? app.accent
+                                                     : muted;
+        if (row < count - 1) {
             lv_obj_t *line = box(app.content, 380, y + 25, 2, 35, false);
             lv_obj_set_style_border_width(line, 0, 0);
             lv_obj_set_style_bg_color(line, done && !failed ? green : muted, 0);
@@ -133,7 +144,7 @@ static void calibration_timeline(void) {
                 centered_label("×", 369, y - 2, 24, &font_ui_20, lv_color_white());
             else
                 icon(app.content, "check", 373, y + 4, 16, lv_color_white());
-        } else if (i == calibration_step)
+        } else if (row == calibration_step)
             icon(app.content, "activity", 369, y, 24, color);
         label(calibration_names[i], 413, y - 3, 330, &font_ui_24, color);
     }
@@ -156,11 +167,11 @@ static void calibration_failure_modal(void) {
     lv_obj_t *subtitle = text(app.body, "Check Klipper logs", 20, 59, 520, &font_heading_28, false);
     lv_obj_set_style_text_align(subtitle, LV_TEXT_ALIGN_CENTER, 0);
     int count = 0;
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 7; i++)
         count += calibration_failed[i];
     int first_y = 185 - count * 27 / 2;
     int row = 0;
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         if (!calibration_failed[i])
             continue;
         lv_point_t size;
@@ -274,28 +285,27 @@ void first_run_data(bool session_changed) {
         if (jbool(result, "success", false))
             start_calibration();
         else {
-            screen = HARDWARE_SETUP;
+            snprintf(hardware_error, sizeof(hardware_error), "%s",
+                     jstr(result, "error", "Check printer status"));
+            screen = HARDWARE_ERROR;
             app.dirty = true;
-            ui_notice("Hardware settings could not be applied",
-                      jstr(result, "error", "Check printer status"));
         }
     }
     if (calibration_started) {
         Screen previous_screen = screen;
         int previous_step = calibration_step;
-        bool previous_failed[6];
+        bool previous_failed[7];
         memcpy(previous_failed, calibration_failed, sizeof(previous_failed));
         const char *stage = S("first_run.stage");
         int step = (int)N("first_run.step");
-        if (step >= 0 && step <= 5)
+        if (step >= 0 && step <= 6)
             calibration_step = step;
         memset(calibration_failed, 0, sizeof(calibration_failed));
         const cJSON *name;
         cJSON_ArrayForEach(name, J("first_run.failed")) {
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 7; i++)
                 if (!strcmp(cJSON_GetStringValue(name) ? cJSON_GetStringValue(name) : "",
-                            (const char *const[]){"home", "cutter", "nozzle_pid", "bed_pid",
-                                                  "shaper", "save"}[i]))
+                            calibration_keys[i]))
                     calibration_failed[i] = true;
         }
         if (!strcmp(stage, "saving"))
@@ -309,7 +319,7 @@ void first_run_data(bool session_changed) {
             calibration_reported = true;
             calibration_started = false;
             bool failed = false;
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 7; i++)
                 failed |= calibration_failed[i];
             if (failed) {
                 calibration_failure_notice_pending = true;
@@ -382,8 +392,9 @@ bool first_run_action(const char *action) {
         if (apply && !simulated_fixture()) {
             const char *reason = ui_control_reason(command);
             if (*reason) {
-                screen = HARDWARE_SETUP;
-                ui_notice("Hardware settings unavailable", reason);
+                snprintf(hardware_error, sizeof(hardware_error), "%s", reason);
+                screen = HARDWARE_ERROR;
+                app.dirty = true;
                 return true;
             }
         }
@@ -463,7 +474,10 @@ bool first_run_action(const char *action) {
         ui_action("close");
         wifi_result_after = (uint64_t)N("result.id");
         wifi_joining = true;
-        ui_command(command);
+        cJSON *join = cJSON_Parse(command);
+        if (join)
+            ui_send(join);
+        app.dirty = true;
         return true;
     }
     if (strcmp(app.route, "first_run") || strncmp(action, "first_run:", 10))
@@ -494,6 +508,8 @@ bool first_run_action(const char *action) {
         screen = WELCOME;
     else if (!strcmp(a, "hardware"))
         screen = HARDWARE_SETUP;
+    else if (!strcmp(a, "hardware_retry"))
+        screen = HARDWARE_SETUP;
     else if (!strcmp(a, "cartographer")) {
         cJSON_Delete(cartographer_draft_before);
         cartographer_draft_before =
@@ -506,7 +522,9 @@ bool first_run_action(const char *action) {
             char *raw = cJSON_PrintUnformatted(request);
             const char *reason = simulated_fixture() ? "" : ui_control_reason(raw);
             if (*reason) {
-                ui_notice("Hardware settings unavailable", reason);
+                snprintf(hardware_error, sizeof(hardware_error), "%s", reason);
+                screen = HARDWARE_ERROR;
+                app.dirty = true;
                 free(raw);
                 cJSON_Delete(request);
                 return true;
@@ -530,7 +548,7 @@ bool first_run_action(const char *action) {
         if (screen != CALIBRATION || calibration_step >= 5)
             return true;
         if (!strcmp(a, "calibration_fail"))
-            calibration_failed[calibration_step] = true;
+            calibration_failed[calibration_step ? calibration_step + 1 : 0] = true;
         calibration_step++;
         if (calibration_step == 5)
             screen = CALIBRATION_SAVING;
@@ -589,6 +607,10 @@ void first_run_view(void) {
             lv_obj_t *spinner = lv_spinner_create(app.content, 1000, 70);
             lv_obj_set_pos(spinner, 355, 171);
             lv_obj_set_size(spinner, 58, 58);
+            lv_obj_set_style_arc_width(spinner, 5, LV_PART_MAIN);
+            lv_obj_set_style_arc_width(spinner, 5, LV_PART_INDICATOR);
+            lv_obj_set_style_arc_color(spinner, lv_color_hex(0x333d4a), LV_PART_MAIN);
+            lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
             lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
             centered_label("Connecting to Wi-Fi", 0, 253, 768, &font_ui_24, lv_color_hex(0xb5bfcb));
         } else {
@@ -673,6 +695,13 @@ void first_run_view(void) {
                        lv_color_hex(0xf2f4f7));
         centered_label("Restarting Klipper · Waiting for the printer to reconnect", 0, 282, 768,
                        &font_ui_24, lv_color_hex(0xb5bfcb));
+    } else if (screen == HARDWARE_ERROR) {
+        centered_label("Hardware settings could not be applied", 0, 105, 768, &font_ui_30,
+                       lv_color_hex(0xe56969));
+        centered_label(hardware_error, 100, 197, 568, &font_ui_20, lv_color_hex(0xb5bfcb));
+        button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:start", false);
+        button_fixed(app.content, "Review hardware", 517, 402, 251, 64, "first_run:hardware_retry",
+                     true);
     } else if (screen == CALIBRATION) {
         calibration_timeline();
     } else if (screen == CALIBRATION_SAVING) {
@@ -683,12 +712,14 @@ void first_run_view(void) {
     /* Match the full-width layout used by the bed screw wizard. */
     lv_obj_update_layout(app.content);
     if (screen == NETWORK || screen == WIFI_PASSWORD || screen == HARDWARE_SETUP ||
-        screen == HARDWARE_APPLYING || screen == CALIBRATION || screen == CALIBRATION_SAVING ||
-        screen == CALIBRATION_RECONNECTING) {
+        screen == HARDWARE_APPLYING || screen == HARDWARE_ERROR || screen == CALIBRATION ||
+        screen == CALIBRATION_SAVING || screen == CALIBRATION_RECONNECTING) {
         wizard_progress(screen == CALIBRATION_SAVING || screen == CALIBRATION_RECONNECTING ? 4
                         : screen == CALIBRATION                                            ? 3
-                        : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING          ? 2
-                                                                                           : 1);
+                        : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING ||
+                                screen == HARDWARE_ERROR
+                            ? 2
+                            : 1);
         return;
     }
     for (unsigned i = 0; i < lv_obj_get_child_cnt(app.content); i++) {

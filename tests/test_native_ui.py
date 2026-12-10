@@ -1294,6 +1294,35 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(len(applied),1)
   self.assertEqual(applied[0]['changes'],{'dxc2':True})
 
+ def test_first_run_hardware_failure_shows_review_action(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  rejected=copy.deepcopy(data)
+  rejected['result']={'id':1,'action':'hardware_apply','success':False,
+                      'error':'wait until the printer is ready and idle'}
+  rejected['results']=[rejected['result']]
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed',{'snapshot':rejected}]
+  items,commands=self.render('first_run',actions,data)
+  self.assertEqual([command['action'] for command in commands if command['action']=='hardware_apply'],
+                   ['hardware_apply'])
+  self.assertTrue(any(item['action']=='first_run:hardware_retry' for item in items))
+  items,_=self.render('first_run',actions+['first_run:hardware_retry'],data)
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_wifi_join_shows_visible_progress_circle(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  actions=['first_run:start','wifi_select:{"ssid":"Demo","secured":false}','confirmed']
+  _,commands=self.render('first_run',actions,data)
+  self.assertTrue(any(command['action']=='wifi_join' for command in commands))
+  image=Image.open(self.path/'screen.ppm').convert('RGB')
+  circle=image.crop((370,170,430,230))
+  self.assertTrue(any(circle.getpixel((x,y))[2]>140 and
+                      circle.getpixel((x,y))[2]>circle.getpixel((x,y))[0]*1.5
+                      for x in range(circle.width) for y in range(circle.height)))
+
  def test_first_run_rejected_calibration_returns_to_hardware(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)

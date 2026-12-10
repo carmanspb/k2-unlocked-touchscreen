@@ -14,8 +14,10 @@ def blocked(status, connected, operations):
         return "Unavailable during printing or while print state is unknown"
     if operations:
         return "Wait for the current operation to finish"
-    if status.get("idle_timeout", {}).get("state") == "Printing":
+    if status.get("idle_timeout", {}).get("state") not in ("Idle", "Ready"):
         return "Wait for printer movement to finish"
+    if status.get("configfile", {}).get("save_config_pending"):
+        return "Wait for the pending configuration save to finish"
     motor = status.get("k2_motor_bus", {})
     if motor and not motor.get("motors_ready", False):
         return "Wait for motor initialization to finish"
