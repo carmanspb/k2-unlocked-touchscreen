@@ -84,6 +84,10 @@ def run(service):
             if name in ("cutter", "shaper") and not homed:
                 raise RuntimeError("Home axes must complete first")
             status, settings = service.fresh(idle=True)
+            if name == "home":
+                nozzle = service.mr.query().get("extruder", {}).get("temperature")
+                if nozzle is None or float(nozzle) >= 150:
+                    raise ValueError("Let the nozzle cool below 150 °C before homing")
             if heater:
                 _heater_target(settings, *heater)
             if name == "nozzle_pid":
