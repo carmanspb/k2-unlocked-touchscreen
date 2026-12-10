@@ -1391,8 +1391,9 @@ class NativeUI(unittest.TestCase):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
   actions=['first_run:start','wifi_select:{"ssid":"Demo","secured":false}','confirmed']
-  _,commands=self.render('first_run',actions,data)
+  items,commands=self.render('first_run',actions,data)
   self.assertTrue(any(command['action']=='wifi_join' for command in commands))
+  self.assertFalse(any(item['action']=='first_run:hardware' for item in items))
   image=Image.open(self.path/'screen.ppm').convert('RGB')
   circle=image.crop((370,170,430,230))
   self.assertTrue(any(circle.getpixel((x,y))[2]>140 and
@@ -1406,8 +1407,13 @@ class NativeUI(unittest.TestCase):
   data['wifi']['networks']=[]
   self.render('first_run',data=data)
   welcome=Image.open(self.path/'screen.ppm').copy()
-  self.render('first_run',['first_run:start'],data)
+  items,_=self.render('first_run',['first_run:start'],data)
   scanning=Image.open(self.path/'screen.ppm').copy()
+  self.assertFalse(any(item['action']=='first_run:hardware' for item in items))
+  circle=scanning.crop((370,170,430,230))
+  self.assertTrue(any(circle.getpixel((x,y))[2]>140 and
+                      circle.getpixel((x,y))[2]>circle.getpixel((x,y))[0]*1.5
+                      for x in range(circle.width) for y in range(circle.height)))
   self.assertIsNone(ImageChops.difference(welcome.crop((290,420,500,452)),
                                             scanning.crop((290,420,500,452))).getbbox())
   busy=copy.deepcopy(data)

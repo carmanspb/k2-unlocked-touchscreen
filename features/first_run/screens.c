@@ -678,7 +678,7 @@ void first_run_view(void) {
     } else if (screen == NETWORK) {
         centered_label("Let's connect you to the network", 0, 43, 768, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
-        if (wifi_joining) {
+        if (wifi_joining || wifi_scan_pending || B("wifi.busy")) {
             lv_obj_t *spinner = lv_spinner_create(app.content, 1000, 70);
             lv_obj_set_pos(spinner, 355, 171);
             lv_obj_set_size(spinner, 58, 58);
@@ -687,7 +687,8 @@ void first_run_view(void) {
             lv_obj_set_style_arc_color(spinner, lv_color_hex(0x333d4a), LV_PART_MAIN);
             lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
             lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-            centered_label("Connecting to Wi-Fi", 0, 253, 768, &font_ui_24, lv_color_hex(0xb5bfcb));
+            centered_label(wifi_joining ? "Connecting to Wi-Fi" : "Scanning for Wi-Fi networks", 0,
+                           253, 768, &font_ui_24, lv_color_hex(0xb5bfcb));
         } else {
             lv_obj_t *list = scroll_area(113, 369);
             lv_obj_set_x(list, 47);
