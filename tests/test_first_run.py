@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 import first_run
+import action_policy
 from service import Service
 from tests.test_service import settings, status
 
@@ -99,6 +100,31 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in self.mr.run_gcode.call_args_list], ["G28"])
         self.assertEqual(set(self.service.first_run_state["failed"]),
                          {"home", "cutter", "nozzle_pid", "bed_pid", "shaper"})
+
+    def test_motor_bus_blocks_initial_calibration(self):
+        self.state["k2_motor_bus"] = {"motors_ready": False}
+        self.service.status = copy.deepcopy(self.state)
+        request = {"action": "first_run_calibrate", "confirm": True}
+        self.assertEqual(action_policy.reason(request, self.state, True, ()),
+                         "Waiting for motors to initialize")
+        with self.assertRaises(action_policy.ActionBusy):
+            self.service.submit(request)
+        self.mr.run_gcode.assert_not_called()
+
+    @mock.patch.object(first_run.hardware_overrides, "stop_uncertain_tuning")
+    def test_lost_pid_response_stops_klipper_and_aborts_sequence(self, stop):
+        def run(command):
+            if command == "PID_CALIBRATE HEATER=extruder TARGET=230":
+                raise TimeoutError("Moonraker response timed out")
+        self.mr.run_gcode.side_effect = run
+        first_run.run(self.service)
+        stop.assert_called_once_with(self.mr)
+        commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
+        self.assertNotIn("PID_CALIBRATE HEATER=heater_bed TARGET=100", commands)
+        self.assertNotIn("SHAPER_CALIBRATE", commands)
+        self.assertNotIn("SAVE_CONFIG", commands)
+        self.assertEqual(self.service.first_run_state["stage"], "complete")
+        self.assertEqual(self.service.first_run_state["failed"], ["nozzle_pid"])
 
 
 if __name__ == "__main__":
