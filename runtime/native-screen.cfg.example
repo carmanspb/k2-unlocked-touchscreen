@@ -14,6 +14,9 @@ touch_swap_xy: no
 touch_invert_x: no
 touch_invert_y: no
 sleep_after: 600
+# Set to yes only in a fresh installation's config. Existing configs without
+# this key continue to Home after a touchscreen update.
+first_run_wizard: yes
 [icons]
 # Optional installation-supplied PNG assets. Leave blank for the original,
 # open-source default skin. These files are not required to build the UI.

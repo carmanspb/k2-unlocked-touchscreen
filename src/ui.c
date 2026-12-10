@@ -2,6 +2,7 @@
 #include "screen.h"
 #include "presentation_policy.h"
 #include "bed_screw_wizard.h"
+#include "../features/first_run/screens.h"
 #include "../features/cartographer-toggle/cartographer_toggle.h"
 #include <math.h>
 #include <stdio.h>
@@ -981,6 +982,8 @@ void ui_route(const char *route, bool back) {
     app.dirty = true;
 }
 void ui_action(const char *action) {
+    if (first_run_action(action))
+        return;
     if (bed_screw_navigation_locked() && !strncmp(action, "route:", 6))
         return;
     if (app.fixture && !*ui_control_reason(action) && bed_screw_wizard_action(action))
@@ -1342,6 +1345,7 @@ void ui_data(cJSON *data) {
                 ui_route("home", true);
         }
     }
+    first_run_data();
     if (!app.overlay)
         ui_update();
     if (app.rendered || app.overlay)

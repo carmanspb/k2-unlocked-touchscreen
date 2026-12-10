@@ -8,6 +8,7 @@ bool hardware_preview_mode(void);
 bool hardware_preview_enabled(const char *name);
 bool hardware_preview_pending(const char *name);
 bool hardware_preview_dirty(void);
+cJSON *hardware_preview_request(void);
 void hardware_preview_set_offset(const char *name, double value);
 void cartographer_sent(const cJSON *request);
 void cartographer_tick(void);
