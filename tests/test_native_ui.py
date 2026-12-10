@@ -1376,6 +1376,17 @@ class NativeUI(unittest.TestCase):
   completed=Image.open(self.path/'screen.ppm').copy()
   self.assertIsNotNone(ImageChops.difference(scanning.crop((160,185,620,260)),
                                                 completed.crop((160,185,620,260))).getbbox())
+  fast=copy.deepcopy(data)
+  fast['result']={'id':1,'action':'wifi_scan','success':True,'error':''}
+  fast['results']=[fast['result']]
+  self.render('first_run',['first_run:start',{'snapshot':fast}],data)
+  fast_completed=Image.open(self.path/'screen.ppm').copy()
+  self.assertIsNone(ImageChops.difference(completed.crop((160,185,620,260)),
+                                             fast_completed.crop((160,185,620,260))).getbbox())
+  self.render('first_run',['first_run:start',{'advance_ms':15001}],data)
+  timed_out=Image.open(self.path/'screen.ppm').copy()
+  self.assertIsNone(ImageChops.difference(completed.crop((160,185,620,260)),
+                                             timed_out.crop((160,185,620,260))).getbbox())
 
  def test_first_run_rejected_calibration_returns_to_hardware(self):
   data=copy.deepcopy(self.data)

@@ -31,10 +31,12 @@ static bool chamber_notice_pending;
 static bool calibration_failure_notice_pending;
 static bool wifi_joining, hardware_waiting, calibration_started, calibration_reported;
 static bool wifi_scan_pending, wifi_scan_seen_busy, hardware_spinner_visible;
+static uint32_t wifi_scan_started;
 static bool finish_waiting, first_launch_done;
 static char hardware_error[256];
 static cJSON *cartographer_draft_before;
 static uint64_t wifi_result_after, hardware_result_after, calibration_result_after;
+static uint64_t wifi_scan_result_after;
 static uint64_t finish_result_after;
 static int calibration_step;
 static bool calibration_failed[7];
@@ -259,6 +261,11 @@ static bool confirming_open_wifi(void) {
 }
 
 void first_run_tick(void) {
+    if (wifi_scan_pending && !strcmp(app.route, "first_run") &&
+        (uint32_t)(lv_tick_get() - wifi_scan_started) >= 15000) {
+        wifi_scan_pending = false;
+        app.dirty = true;
+    }
     if (!hardware_failure_pending || strcmp(app.route, "first_run"))
         return;
     bool ready = printer_reconnected();
@@ -304,7 +311,7 @@ void first_run_data(bool session_changed) {
     if (wifi_scan_pending) {
         if (B("wifi.busy"))
             wifi_scan_seen_busy = true;
-        else if (wifi_scan_seen_busy) {
+        else if (wifi_scan_seen_busy || new_result("wifi_scan", wifi_scan_result_after)) {
             wifi_scan_pending = false;
             app.dirty = true;
         }
@@ -543,6 +550,8 @@ bool first_run_action(const char *action) {
         if (!simulated_fixture()) {
             wifi_scan_pending = true;
             wifi_scan_seen_busy = false;
+            wifi_scan_started = lv_tick_get();
+            wifi_scan_result_after = (uint64_t)N("result.id");
             send_setup_request("wifi_scan", false);
         }
     } else if (!strcmp(a, "skip"))
