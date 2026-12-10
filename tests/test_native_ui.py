@@ -1334,6 +1334,18 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('first_run',actions+[{'advance_ms':15001},'close'],data)
   self.assertFalse(any(item['action']=='first_run:hardware_confirm' for item in items))
 
+ def test_first_run_blocked_hardware_apply_does_not_wait_for_result(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  data['availability']['hardware_apply']={'enabled':False,'reason':'Configuration save pending'}
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed']
+  items,commands=self.render('first_run',actions,data)
+  self.assertFalse(any(command['action']=='hardware_apply' for command in commands))
+  self.assertTrue(any(item['action']=='close' for item in items))
+  items,_=self.render('first_run',actions+['close'],data)
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
  def test_first_run_wifi_join_shows_visible_progress_circle(self):
   from PIL import Image
   data=copy.deepcopy(self.data)

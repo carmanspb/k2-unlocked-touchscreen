@@ -426,8 +426,15 @@ bool first_run_action(const char *action) {
         bool apply = !strcmp(action, "confirmed");
         char command[sizeof(app.confirm)];
         snprintf(command, sizeof(command), "%s", app.confirm);
+        char blocked_reason[256] = "";
+        if (apply && !simulated_fixture())
+            snprintf(blocked_reason, sizeof(blocked_reason), "%s", ui_control_reason(command));
         hardware_confirm_pending = false;
         ui_action("close");
+        if (*blocked_reason) {
+            ui_notice("Hardware setup unavailable", blocked_reason);
+            return true;
+        }
         if (apply) {
             if (simulated_fixture())
                 ui_action("hardware_preview:apply");
