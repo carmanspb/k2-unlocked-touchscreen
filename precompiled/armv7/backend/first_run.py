@@ -3,6 +3,7 @@
 import time
 
 import model
+from action_policy import hardware_overrides
 
 
 STEPS = (
@@ -12,6 +13,22 @@ STEPS = (
     ("bed_pid", "calibration.bed_pid", ("heater_bed", 100)),
     ("shaper", "calibration.shaper", None),
 )
+
+
+class CalibrationTransportLost(RuntimeError):
+    """Klipper may still be executing a command whose response was lost."""
+
+
+def run_command(service, command):
+    try:
+        service.gcode(command)
+    except OSError as error:
+        # A lost Moonraker response cannot prove that Klipper stopped the
+        # command. Keep the operation reserved until shutdown is confirmed.
+        hardware_overrides.stop_uncertain_tuning(service.mr)
+        raise CalibrationTransportLost(
+            "Calibration lost its connection. Klipper was stopped for safety."
+        ) from error
 
 
 def publish(service, stage, step, failed, errors):
@@ -70,7 +87,7 @@ def run(service):
             if heater:
                 _heater_target(settings, *heater)
             command = service.integration.profile.command(route, settings)
-            service.gcode(command)
+            run_command(service, command)
             if name == "home":
                 status, settings = service.fresh(idle=True)
                 if not set("xyz") <= set(status.get("toolhead", {}).get("homed_axes") or ""):
@@ -83,12 +100,17 @@ def run(service):
                     float(settings.get("printer", {}).get("max_z_velocity", 5)),
                     50,
                 ) * 60
-                service.gcode(service.action_command(
+                run_command(service, service.action_command(
                     "motion.position", axis="Z", value=125, speed=speed
                 ))
                 homed = True
             else:
                 save_needed = True
+        except CalibrationTransportLost as error:
+            failed.append(name)
+            errors[name] = str(error)
+            publish(service, "complete", index + 1, failed, errors)
+            return
         except Exception as error:
             failed.append(name)
             errors[name] = str(error)
@@ -99,7 +121,7 @@ def run(service):
         try:
             with service.lock:
                 generation = service.printer_generation
-            service.gcode(service.action_command("config.save"))
+            run_command(service, service.action_command("config.save"))
             publish(service, "reconnecting", len(STEPS), failed, errors)
             wait_reconnected(service, generation)
         except Exception as error:

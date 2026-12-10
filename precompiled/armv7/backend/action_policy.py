@@ -143,7 +143,7 @@ def motor_interlock(request, status):
     action = request.get("action")
     if (status.get("k2_motor_bus") or {}).get("motors_ready") is not False:
         return ""
-    if action in ("resume", "plr") or "motion" in describe(request).resources or action == "screw_wizard":
+    if action in ("resume", "plr", "screw_wizard", "first_run_calibrate") or "motion" in describe(request).resources:
         return "Waiting for motors to initialize"
     return ""
 
