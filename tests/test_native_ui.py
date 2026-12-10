@@ -1294,10 +1294,12 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(len(applied),1)
   self.assertEqual(applied[0]['changes'],{'dxc2':True})
 
- def test_first_run_hardware_failure_shows_review_action(self):
+ def test_first_run_hardware_failure_waits_for_reconnect_then_shows_popup(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
   rejected=copy.deepcopy(data)
+  rejected['connected']=False
+  rejected['status']['webhooks']['state']='shutdown'
   rejected['result']={'id':1,'action':'hardware_apply','success':False,
                       'error':'wait until the printer is ready and idle'}
   rejected['results']=[rejected['result']]
@@ -1306,8 +1308,14 @@ class NativeUI(unittest.TestCase):
   items,commands=self.render('first_run',actions,data)
   self.assertEqual([command['action'] for command in commands if command['action']=='hardware_apply'],
                    ['hardware_apply'])
-  self.assertTrue(any(item['action']=='first_run:hardware_retry' for item in items))
-  items,_=self.render('first_run',actions+['first_run:hardware_retry'],data)
+  self.assertFalse(any(item['action']=='close' for item in items))
+  self.assertFalse(any(item['action']=='first_run:hardware_confirm' for item in items))
+  ready=copy.deepcopy(rejected)
+  ready['connected']=True
+  ready['status']['webhooks']['state']='ready'
+  items,_=self.render('first_run',actions+[{'snapshot':ready}],data)
+  self.assertTrue(any(item['action']=='close' for item in items))
+  items,_=self.render('first_run',actions+[{'snapshot':ready},'close'],data)
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
 
  def test_first_run_wifi_join_shows_visible_progress_circle(self):

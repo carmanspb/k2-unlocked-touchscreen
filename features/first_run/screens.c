@@ -2,6 +2,7 @@
 #include "screens.h"
 #include "../cartographer-toggle/cartographer_toggle.h"
 #include "screen.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +15,6 @@ typedef enum {
     WIFI_PASSWORD,
     HARDWARE_SETUP,
     HARDWARE_APPLYING,
-    HARDWARE_ERROR,
     CALIBRATION,
     CALIBRATION_SAVING,
     CALIBRATION_RECONNECTING
@@ -24,6 +24,7 @@ static bool wifi_connected;
 static bool connection_notice_pending;
 static bool connection_succeeded;
 static bool hardware_confirm_pending;
+static bool hardware_failure_pending, hardware_failure_notice_pending;
 static bool chamber_notice_pending;
 static bool calibration_failure_notice_pending;
 static bool wifi_joining, hardware_waiting, calibration_started, calibration_reported;
@@ -202,6 +203,12 @@ static const cJSON *new_result(const char *action, uint64_t after) {
                : NULL;
 }
 
+static bool printer_reconnected(void) {
+    const cJSON *motors = J("status.k2_motor_bus.motors_ready");
+    return B("connected") && !strcmp(S("status.webhooks.state"), "ready") &&
+           (!cJSON_IsBool(motors) || cJSON_IsTrue(motors));
+}
+
 static void send_setup_request(const char *action, bool confirm) {
     cJSON *request = cJSON_CreateObject();
     cJSON_AddStringToObject(request, "action", action);
@@ -260,6 +267,7 @@ void first_run_data(bool session_changed) {
         Screen retry = wifi_joining ? NETWORK : finish_waiting ? WELCOME : HARDWARE_SETUP;
         wifi_joining = hardware_waiting = calibration_started = finish_waiting = false;
         connection_notice_pending = hardware_confirm_pending = chamber_notice_pending = false;
+        hardware_failure_pending = hardware_failure_notice_pending = false;
         calibration_failure_notice_pending = false;
         screen = retry;
         app.dirty = true;
@@ -287,9 +295,15 @@ void first_run_data(bool session_changed) {
         else {
             snprintf(hardware_error, sizeof(hardware_error), "%s",
                      jstr(result, "error", "Check printer status"));
-            screen = HARDWARE_ERROR;
+            hardware_error[0] = (char)toupper((unsigned char)hardware_error[0]);
+            hardware_failure_pending = true;
             app.dirty = true;
         }
+    }
+    if (hardware_failure_pending && printer_reconnected()) {
+        hardware_failure_pending = false;
+        hardware_failure_notice_pending = true;
+        ui_notice("Hardware setup failed", hardware_error);
     }
     if (calibration_started) {
         Screen previous_screen = screen;
@@ -370,6 +384,14 @@ bool first_run_action(const char *action) {
         ui_route("first_run", true);
         return true;
     }
+    if (!strcmp(app.route, "first_run") && hardware_failure_notice_pending &&
+        !strcmp(action, "close")) {
+        hardware_failure_notice_pending = false;
+        ui_action("close");
+        screen = HARDWARE_SETUP;
+        app.dirty = true;
+        return true;
+    }
     if (!strcmp(app.route, "first_run") &&
         (chamber_notice_pending || calibration_failure_notice_pending) &&
         !strcmp(action, "close")) {
@@ -389,22 +411,15 @@ bool first_run_action(const char *action) {
         snprintf(command, sizeof(command), "%s", app.confirm);
         hardware_confirm_pending = false;
         ui_action("close");
-        if (apply && !simulated_fixture()) {
-            const char *reason = ui_control_reason(command);
-            if (*reason) {
-                snprintf(hardware_error, sizeof(hardware_error), "%s", reason);
-                screen = HARDWARE_ERROR;
-                app.dirty = true;
-                return true;
-            }
-        }
         if (apply) {
             if (simulated_fixture())
                 ui_action("hardware_preview:apply");
             else {
                 hardware_result_after = (uint64_t)N("result.id");
                 hardware_waiting = true;
-                ui_command(command);
+                cJSON *request = cJSON_Parse(command);
+                if (request)
+                    ui_send(request);
             }
             screen = HARDWARE_APPLYING;
             app.dirty = true;
@@ -508,8 +523,6 @@ bool first_run_action(const char *action) {
         screen = WELCOME;
     else if (!strcmp(a, "hardware"))
         screen = HARDWARE_SETUP;
-    else if (!strcmp(a, "hardware_retry"))
-        screen = HARDWARE_SETUP;
     else if (!strcmp(a, "cartographer")) {
         cJSON_Delete(cartographer_draft_before);
         cartographer_draft_before =
@@ -520,15 +533,6 @@ bool first_run_action(const char *action) {
         if (hardware_preview_dirty()) {
             cJSON *request = hardware_preview_request();
             char *raw = cJSON_PrintUnformatted(request);
-            const char *reason = simulated_fixture() ? "" : ui_control_reason(raw);
-            if (*reason) {
-                snprintf(hardware_error, sizeof(hardware_error), "%s", reason);
-                screen = HARDWARE_ERROR;
-                app.dirty = true;
-                free(raw);
-                cJSON_Delete(request);
-                return true;
-            }
             hardware_confirm_pending = true;
             ui_confirm("Make sure the chamber is empty and the selected hardware is "
                        "installed. "
@@ -693,15 +697,6 @@ void first_run_view(void) {
         lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
         centered_label("Applying hardware settings", 0, 214, 768, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
-        centered_label("Restarting Klipper · Waiting for the printer to reconnect", 0, 282, 768,
-                       &font_ui_24, lv_color_hex(0xb5bfcb));
-    } else if (screen == HARDWARE_ERROR) {
-        centered_label("Hardware settings could not be applied", 0, 105, 768, &font_ui_30,
-                       lv_color_hex(0xe56969));
-        centered_label(hardware_error, 100, 197, 568, &font_ui_20, lv_color_hex(0xb5bfcb));
-        button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:start", false);
-        button_fixed(app.content, "Review hardware", 517, 402, 251, 64, "first_run:hardware_retry",
-                     true);
     } else if (screen == CALIBRATION) {
         calibration_timeline();
     } else if (screen == CALIBRATION_SAVING) {
@@ -712,14 +707,12 @@ void first_run_view(void) {
     /* Match the full-width layout used by the bed screw wizard. */
     lv_obj_update_layout(app.content);
     if (screen == NETWORK || screen == WIFI_PASSWORD || screen == HARDWARE_SETUP ||
-        screen == HARDWARE_APPLYING || screen == HARDWARE_ERROR || screen == CALIBRATION ||
-        screen == CALIBRATION_SAVING || screen == CALIBRATION_RECONNECTING) {
+        screen == HARDWARE_APPLYING || screen == CALIBRATION || screen == CALIBRATION_SAVING ||
+        screen == CALIBRATION_RECONNECTING) {
         wizard_progress(screen == CALIBRATION_SAVING || screen == CALIBRATION_RECONNECTING ? 4
                         : screen == CALIBRATION                                            ? 3
-                        : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING ||
-                                screen == HARDWARE_ERROR
-                            ? 2
-                            : 1);
+                        : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING          ? 2
+                                                                                           : 1);
         return;
     }
     for (unsigned i = 0; i < lv_obj_get_child_cnt(app.content); i++) {
