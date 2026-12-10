@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "83704565a47f2f805d744d08f093348826454115",
+  "built_from_commit": "0324cf0ab9a6d11ce4ddf35edd7ff4b48f451a18",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728",
@@ -44,7 +44,7 @@
     "touchscreen/assets/wifi-signal-2.svg": "c9947a10a1115233dfa7f446bc94aea040d87828c85a01f85e3bf8ad632d1299",
     "touchscreen/assets/wifi-signal-3.svg": "08b8cfac3fcac5180141d9f6ab4751cd6d979fdffe5ea393c130210a5dae9390",
     "touchscreen/assets/wifi-signal-4.svg": "fa0450903b916c020d430e2139799bde86fe65cef16db64f01196f725854a617",
-    "touchscreen/backend/action_policy.py": "ab773412951edd0d0e3224d31b0b5ce9b63e992583b2d47d4496a47e06e01c04",
+    "touchscreen/backend/action_policy.py": "6f67b1a99621245b25e388b458f32451f1b4b9ea1681109e00a2061307a78c67",
     "touchscreen/backend/firmware_updates.py": "f2f51a3521da7c7bf35f24d1829a0730e777a4b4fdc9e5717036ba03a9f8441b",
     "touchscreen/backend/first_run.py": "b9674f6560b737cf94e110704893315b667d7db0cabcbbce6f1a186deaafc7d4",
     "touchscreen/backend/gcode_metadata.py": "6ee21f68808fcbc36ba8bec8955268e3ab6cfe87137f736ed36f166af4a5f0ff",
@@ -105,10 +105,10 @@
     "touchscreen/src/view_inputs.c": "05a0ea348658bb686f95f2e271580eccfff1e4c7b73312c1c9449a7c61fa1c15",
     "touchscreen/src/views.c": "2342bd0c3d744d4dd0c60840236d967a70aa2e46e2ffbc0284ddf52b186ce861"
   },
-  "source_fingerprint": "a631cc68ff07c6164525e25927e5d42a6b8ddf9f803656a89956d1984dad4921",
+  "source_fingerprint": "2e1ddbfcc26f82162fe0ef3ab4ada3f8fbc7f1b01ae520fc05a5be62d88067b8",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "4e085437282e85e37f6a129d3d0c622590840f3ac214571a4a1bb235ed70e947",
+    "VERSION": "8ad88a1d999a4a78e3b1bb4fc2048b4542f5fd74baa2bab6c3cdc1f5071fbfaf",
     "assets/activity-24.png": "d9fb798d245bdb3bd4fc574f49484c7ed1a20bd02b634fc04b6e9c8592747850",
     "assets/arrow-big-up-28.png": "086133ee324a165a103a8f2a5fa8cce31c58a9cb3a5ebc01695bb8ee9e57bb5d",
     "assets/arrow-down-36.png": "7dd61cdbc605303f9ed4761ba4b3492177a21115e075571eb9640fff3a53fd22",
@@ -198,7 +198,7 @@
     "assets/wifi-signal-4-24.png": "9ca54447b4fb1f2ebba02de1760e608f518dc32df8695c2c5292b789e01a07c6",
     "assets/zoom-in-28.png": "3ab6036636f681cbb6696100b9bf25ad6fb25111c993564cf70b839074f2de12",
     "assets/zoom-out-28.png": "aadf19e57a1d5a4097e57552a19074345dc0ae9f9e4fe0e619d6bdd7c2aa85b0",
-    "backend/action_policy.py": "ab773412951edd0d0e3224d31b0b5ce9b63e992583b2d47d4496a47e06e01c04",
+    "backend/action_policy.py": "6f67b1a99621245b25e388b458f32451f1b4b9ea1681109e00a2061307a78c67",
     "backend/firmware_updates.py": "f2f51a3521da7c7bf35f24d1829a0730e777a4b4fdc9e5717036ba03a9f8441b",
     "backend/first_run.py": "b9674f6560b737cf94e110704893315b667d7db0cabcbbce6f1a186deaafc7d4",
     "backend/gcode_metadata.py": "6ee21f68808fcbc36ba8bec8955268e3ab6cfe87137f736ed36f166af4a5f0ff",
