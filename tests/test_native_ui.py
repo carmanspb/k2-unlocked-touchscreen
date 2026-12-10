@@ -1294,4 +1294,17 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(len(applied),1)
   self.assertEqual(applied[0]['changes'],{'dxc2':True})
 
+ def test_first_run_rejected_calibration_returns_to_hardware(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  rejected=copy.deepcopy(data)
+  rejected['result']={'id':1,'action':'first_run_calibrate','success':False,
+                      'rejected':True,'error':'Wait for the filament change to finish'}
+  rejected['results']=[rejected['result']]
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm',
+           'close',{'snapshot':rejected},'close']
+  items,commands=self.render('first_run',actions,data)
+  self.assertIn({'action':'first_run_calibrate','confirm':True},commands)
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
 if __name__=='__main__':unittest.main()

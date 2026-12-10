@@ -123,6 +123,19 @@ class FirstRunTests(unittest.TestCase):
         with self.assertRaises(action_policy.ActionBusy):
             self.service.submit(request)
         self.mr.run_gcode.assert_not_called()
+        self.assertEqual(self.service.result["action"], "first_run_calibrate")
+        self.assertTrue(self.service.result["rejected"])
+
+    def test_cfs_change_blocks_initial_calibration(self):
+        self.state["k2_cfs"]["change_pending"] = True
+        self.service.status = copy.deepcopy(self.state)
+        request = {"action": "first_run_calibrate", "confirm": True}
+        reason = "Wait for the filament change to finish"
+        self.assertEqual(action_policy.reason(request, self.state, True, ()), reason)
+        with self.assertRaisesRegex(action_policy.ActionBusy, reason):
+            self.service.submit(request)
+        self.mr.run_gcode.assert_not_called()
+        self.assertEqual(self.service.result["error"], reason)
 
     @mock.patch.object(first_run.hardware_overrides, "stop_uncertain_tuning")
     def test_lost_pid_response_stops_klipper_and_aborts_sequence(self, stop):

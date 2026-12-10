@@ -891,7 +891,7 @@ class Service:
             if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply" and not getattr(self, action + "_state").get("available"):
                 blocked = "Compatible hardware override is unavailable"
             if blocked:
-                if action in action_policy.HARDWARE_ACTIONS:
+                if action in action_policy.HARDWARE_ACTIONS or action == "first_run_calibrate":
                     # The renderer already shows pending progress after send.
                     # A rejected request never gets a worker/completion, so
                     # acknowledge it here instead of leaving that screen waiting.
@@ -901,7 +901,7 @@ class Service:
                         "success": False, "rejected": True, "error": blocked,
                     }
                     self.results.append(self.result)
-                    if action != "hardware_apply":
+                    if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply":
                         state_name = action + "_state"
                         setattr(self, state_name, dict(getattr(self, state_name), error=blocked))
                     self.changed()
