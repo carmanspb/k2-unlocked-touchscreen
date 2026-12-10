@@ -68,7 +68,7 @@ def wait_reconnected(service, generation, timeout=75):
             ready = status.get("webhooks", {}).get("state") == "ready"
             if not ready:
                 restart_seen = True
-            elif restart_seen and status.get("k2_motor_bus", {}).get("motors_ready") is not False:
+            elif restart_seen:
                 return
         except (OSError, RuntimeError, KeyError, ValueError):
             restart_seen = True

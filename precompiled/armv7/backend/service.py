@@ -70,7 +70,6 @@ from static_resources import ResourceFile
 from state_updates import WakeChannel
 import platform_services as platform
 from k2_system_adapter import K2SystemAdapter, Wifi, Network
-from system_api import SystemAPIError
 import firmware_updates
 import first_run
 import storage
@@ -106,7 +105,7 @@ OBJECTS = (
     "filament_switch_sensor filament_sensor",
     "idle_timeout",
     "configfile",
-    "k2_motor_bus",
+    "motor_control",
 )
 
 # The filament catalog is queried separately from live slot telemetry.
@@ -143,7 +142,7 @@ PRESENTATION_OBJECTS = {
     "refill": ("hark_cfs_slots",),
     "heaters": ("extruder", "heater_bed", "hark_chamber", "temperature_sensor chamber_temperature"),
     "axes": ("gcode_move",),
-    "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "configfile", "k2_motor_bus"),
+    "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "configfile", "motor_control"),
     "prefs": ("idle_timeout",),
     "filament_activity": ("k2_cfs", "hark_cfs_slots"),
     "cfs_units": ("k2_cfs", "hark_cfs_slots"),
@@ -475,32 +474,19 @@ class Service:
             self.hardware_stage = stage
             self.changed()
 
-    def wait_hardware_ready(self):
+    def wait_hardware_ready(self, *, motors=False):
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             try:
-                status = self.integration.status(self.mr.query(), {})
+                status = self.mr.query()
                 if (status.get("webhooks", {}).get("state") == "ready" and
-                    status.get("k2_motor_bus", {}).get("motors_ready") is True):
+                    (not motors or status.get("motor_control", {}).get("motor_ready") is True)):
                     return status
             except (OSError, RuntimeError, KeyError, ValueError):
                 pass
             time.sleep(0.5)
-        raise RuntimeError("Klipper or the motors did not become ready within 60 seconds")
-
-    def patch_hardware_when_idle(self, hardware_id, key, value, transaction):
-        deadline = time.monotonic() + 60
-        while True:
-            try:
-                return self.system.patch_hardware(hardware_id, key, value, transaction)
-            except RuntimeError as error:
-                cause = error.__cause__
-                if not isinstance(cause, SystemAPIError) or cause.code != "printer_busy":
-                    raise
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("Printer did not become idle within 60 seconds") from error
-                self.hardware_progress("Waiting for the printer to become idle…")
-                time.sleep(0.5)
+        raise RuntimeError("Klipper or the motors did not become ready within 60 seconds"
+                           if motors else "Klipper did not become ready within 60 seconds")
 
     def apply_hardware(self, request):
         if request.get("confirm") is not True:
@@ -560,7 +546,7 @@ class Service:
             transaction = ""
             try:
                 for hardware_id, key, value in edits:
-                    result = self.patch_hardware_when_idle(hardware_id, key, value, transaction)
+                    result = self.system.patch_hardware(hardware_id, key, value, transaction)
                     transaction = result["transaction"]
                 self.system.restart_klipper_service(transaction)
             except Exception:
@@ -570,8 +556,9 @@ class Service:
                     except Exception:
                         pass
                 raise
-            self.hardware_progress("Waiting for Klipper and motors…")
-            status = self.wait_hardware_ready()
+            self.hardware_progress("Waiting for Klipper and motors…" if "micro_swiss" in changes
+                                   else "Waiting for Klipper…")
+            status = self.wait_hardware_ready(motors="micro_swiss" in changes)
             if "micro_swiss" in changes:
                 self.hardware_progress("Checking filament before hotend calibration…")
                 if status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected") is not False:
