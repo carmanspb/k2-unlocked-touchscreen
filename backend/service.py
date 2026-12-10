@@ -71,6 +71,7 @@ from state_updates import WakeChannel
 import platform_services as platform
 from k2_system_adapter import K2SystemAdapter, Wifi, Network
 import firmware_updates
+import first_run
 import storage
 
 cartographer_toggle = action_policy.cartographer_toggle
@@ -131,7 +132,7 @@ LIVE_FIELDS = {
     "stepper_enable": ("steppers",),
 }
 TUNING_FIELDS = ("speed_factor", "extrude_factor", "homing_origin")
-NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine"))
+NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine", "first_run"))
 
 
 PRESENTATION_OBJECTS = {
@@ -341,6 +342,9 @@ class Service:
             self.prefs = json.loads(self.prefs_path.read_text())
         except (OSError, ValueError):
             self.prefs = {}
+        self.first_run_required = not self.prefs.get("first_run_complete", False)
+        self.first_run_state = {"required": self.first_run_required, "stage": "idle",
+                                "step": 0, "failed": []}
         self.lock = threading.RLock()
         self.software_summary = {}
         version = firmware_updates.read_version(firmware_updates.FIRMWARE)
@@ -826,7 +830,7 @@ class Service:
                 if page != previous_page:
                     self.notify_state()
                 self.refresh_display_subscription(previous_subscription)
-            if page in {"hardware", "cartographer"}:
+            if page in {"hardware", "cartographer", "first_run"}:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
@@ -887,7 +891,7 @@ class Service:
             if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply" and not getattr(self, action + "_state").get("available"):
                 blocked = "Compatible hardware override is unavailable"
             if blocked:
-                if action in action_policy.HARDWARE_ACTIONS:
+                if action in action_policy.HARDWARE_ACTIONS or action == "first_run_calibrate":
                     # The renderer already shows pending progress after send.
                     # A rejected request never gets a worker/completion, so
                     # acknowledge it here instead of leaving that screen waiting.
@@ -897,7 +901,7 @@ class Service:
                         "success": False, "rejected": True, "error": blocked,
                     }
                     self.results.append(self.result)
-                    if action != "hardware_apply":
+                    if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply":
                         state_name = action + "_state"
                         setattr(self, state_name, dict(getattr(self, state_name), error=blocked))
                     self.changed()
@@ -1255,6 +1259,7 @@ class Service:
                 "dxc2": self.dxc2_state,
                 "micro_swiss": self.micro_swiss_state,
                 "hardware_stage": self.hardware_stage,
+                "first_run": dict(self.first_run_state),
                 "session": self.session,
                 "printer_generation": self.printer_generation,
                 "sequence": self.sequence,
@@ -1335,6 +1340,19 @@ class Service:
 
     def execute(self, r):
         action = r.get("action")
+        if action == "first_run_finish":
+            with self.lock:
+                self.prefs["first_run_complete"] = True
+                self.save_preferences()
+                self.first_run_required = False
+                self.first_run_state = dict(self.first_run_state, required=False)
+                self.changed()
+            return
+        if action == "first_run_calibrate":
+            if r.get("confirm") is not True or not self.first_run_required:
+                raise ValueError("Initial calibration is unavailable or not confirmed")
+            first_run.run(self)
+            return
         if action == "hardware_apply":
             self.apply_hardware(r)
             return

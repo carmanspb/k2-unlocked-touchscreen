@@ -1,5 +1,6 @@
 #include "screen.h"
 #include "../features/cartographer-toggle/cartographer_toggle.h"
+#include "../features/first_run/screens.h"
 #include "presentation_policy.h"
 #include <string.h>
 
@@ -86,6 +87,8 @@ bool presentation_firmware_recovery(void) {
 }
 
 const PresentationPolicy *presentation_policy(void) {
+    if (app.service_link && !strcmp(app.route, "first_run"))
+        return &policies[PRESENTATION_WIZARD];
     if (!app.service_link && (app.ever_service || (uint32_t)(lv_tick_get() - app.backend_started) >=
                                                       BACKEND_STARTUP_GRACE_MS))
         return &policies[PRESENTATION_BACKEND_LOST];
@@ -123,27 +126,27 @@ bool presentation_blocks_page(const char *route) {
 }
 
 bool presentation_allows_command(const char *name) {
-    static const char *const local[] = {"wifi_scan",
-                                        "wifi_join",
-                                        "preference",
-                                        "timezone",
-                                        "timelapse",
-                                        "recordings",
-                                        "delete_recording",
-                                        "export",
-                                        "usb_eject",
-                                        "usb_format",
-                                        "ack",
-                                        "file_window",
-                                        "stop_hotend_tuning",
-                                        "update_inventory",
-                                        "update_check",
-                                        "update_details",
-                                        "update_automatic"};
-    static const char *const motor[] = {
-        "home",         "jog",          "position",     "motors",    "extrude",
-        "load",         "unload",       "rfid_refresh", "calibrate", "calibration_result",
-        "mesh_profile", "screw_wizard", "start",        "resume"};
+    static const char *const local[] = {"wifi_scan",    "wifi_join",          "first_run_finish",
+                                        "preference",   "timezone",           "timelapse",
+                                        "recordings",   "delete_recording",   "export",
+                                        "usb_eject",    "usb_format",         "ack",
+                                        "file_window",  "stop_hotend_tuning", "update_inventory",
+                                        "update_check", "update_details",     "update_automatic"};
+    static const char *const motor[] = {"home",
+                                        "jog",
+                                        "position",
+                                        "motors",
+                                        "extrude",
+                                        "load",
+                                        "unload",
+                                        "rfid_refresh",
+                                        "calibrate",
+                                        "calibration_result",
+                                        "mesh_profile",
+                                        "screw_wizard",
+                                        "first_run_calibrate",
+                                        "start",
+                                        "resume"};
     if (!app.service_link || presentation_policy()->surface == EXCEPTION)
         return false;
     if (listed(name, local, sizeof(local) / sizeof(*local)))

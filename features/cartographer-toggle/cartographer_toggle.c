@@ -66,6 +66,26 @@ bool hardware_preview_dirty(void) {
            preview_offset("y_offset") != N("cartographer.y_offset");
 }
 
+cJSON *hardware_preview_request(void) {
+    cJSON *request = cJSON_CreateObject();
+    cJSON *changes = cJSON_AddObjectToObject(request, "changes");
+    cJSON *offsets = cJSON_AddObjectToObject(request, "cartographer_offsets");
+    cJSON_AddStringToObject(request, "action", "hardware_apply");
+    cJSON_AddBoolToObject(request, "confirm", true);
+    for (size_t i = 0; i < sizeof(switches) / sizeof(switches[0]); i++)
+        if (hardware_preview_pending(switches[i].name))
+            cJSON_AddBoolToObject(changes, switches[i].name,
+                                  hardware_preview_enabled(switches[i].name));
+    const char *keys[] = {"x_offset", "y_offset"};
+    cJSON *draft = hardware_draft();
+    for (size_t i = 0; i < 2; i++) {
+        cJSON *value = cJSON_GetObjectItemCaseSensitive(draft, keys[i]);
+        if (cJSON_IsNumber(value))
+            cJSON_AddNumberToObject(offsets, keys[i], value->valuedouble);
+    }
+    return request;
+}
+
 void hardware_preview_set_offset(const char *name, double value) {
     if (!hardware_preview_mode() || (strcmp(name, "x_offset") && strcmp(name, "y_offset")))
         return;
@@ -114,8 +134,9 @@ void cartographer_sent(const cJSON *request) {
     desired = jbool(request, "enabled", false);
     started = lv_tick_get();
     result_after = (uint64_t)N("result.id");
-    snprintf(app.route, sizeof(app.route), "%s",
-             active == &switches[0] ? active->name : "hardware");
+    if (strcmp(app.route, "first_run"))
+        snprintf(app.route, sizeof(app.route), "%s",
+                 active == &switches[0] ? active->name : "hardware");
     app.dirty = true;
 }
 void cartographer_tick(void) {
@@ -247,8 +268,11 @@ void cartographer_view(void) {
     else if (*reason || enabled_field(feature, "restart_pending"))
         status = *reason ? reason : "A previous change still needs a successful restart.";
     text(app.content, status, 16, hardware_preview_mode() ? 179 : 211, 642, &font_ui_17, true);
-    if (hardware_preview_mode() && hardware_preview_dirty())
-        footer("Cancel", "hardware_preview:cancel", "Apply", "hardware_preview:apply");
+    bool wizard_editor =
+        app.history_count && !strcmp(app.history[app.history_count - 1], "first_run");
+    if (hardware_preview_mode() && (hardware_preview_dirty() || wizard_editor))
+        footer("Cancel", "hardware_preview:cancel", wizard_editor ? "Done" : "Apply",
+               "hardware_preview:apply");
 }
 const char *hardware_switch_error(void) {
     if (active != &switches[0] && failed && !dismissed)
@@ -293,23 +317,7 @@ bool cartographer_action(const char *action) {
                                "hardware_unload");
                     return true;
                 }
-                cJSON *request = cJSON_CreateObject();
-                cJSON *changes = cJSON_CreateObject();
-                cJSON_AddStringToObject(request, "action", "hardware_apply");
-                cJSON_AddBoolToObject(request, "confirm", true);
-                for (size_t i = 0; i < sizeof(switches) / sizeof(switches[0]); i++)
-                    if (hardware_preview_pending(switches[i].name))
-                        cJSON_AddBoolToObject(changes, switches[i].name,
-                                              hardware_preview_enabled(switches[i].name));
-                cJSON_AddItemToObject(request, "changes", changes);
-                cJSON *offsets = cJSON_CreateObject();
-                const char *keys[] = {"x_offset", "y_offset"};
-                for (size_t i = 0; i < 2; i++) {
-                    cJSON *value = cJSON_GetObjectItem(hardware_draft(), keys[i]);
-                    if (cJSON_IsNumber(value))
-                        cJSON_AddNumberToObject(offsets, keys[i], value->valuedouble);
-                }
-                cJSON_AddItemToObject(request, "cartographer_offsets", offsets);
+                cJSON *request = hardware_preview_request();
                 char *command = cJSON_PrintUnformatted(request);
                 const char *message = hardware_preview_pending("micro_swiss")
                                           ? "Make sure the selected hardware is installed and "

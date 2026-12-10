@@ -132,6 +132,14 @@
       "gcode": "CALIBRATE_CUT_POS",
       "requires": "motor_control"
     },
+    "calibration.nozzle_pid": {
+      "gcode": "PID_CALIBRATE HEATER=extruder TARGET=230",
+      "requires": "extruder"
+    },
+    "calibration.bed_pid": {
+      "gcode": "PID_CALIBRATE HEATER=heater_bed TARGET=100",
+      "requires": "heater_bed"
+    },
     "printer.emergency_stop": {
       "path": "/printer/emergency_stop",
       "method": "POST"
