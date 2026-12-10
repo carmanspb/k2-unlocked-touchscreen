@@ -257,13 +257,27 @@ static bool confirming_open_wifi(void) {
     return wifi;
 }
 
-void first_run_data(void) {
+void first_run_data(bool session_changed) {
     if (!app.fixture && !first_launch_done && app.service_link && B("first_run.required")) {
         first_launch_done = true;
         ui_route("first_run", true);
     }
     if (strcmp(app.route, "first_run") || simulated_fixture())
         return;
+    if (session_changed &&
+        (wifi_joining || hardware_waiting || calibration_started || finish_waiting)) {
+        Screen retry = wifi_joining ? NETWORK : finish_waiting ? WELCOME : HARDWARE_SETUP;
+        wifi_joining = hardware_waiting = calibration_started = finish_waiting = false;
+        connection_notice_pending = hardware_confirm_pending = chamber_notice_pending = false;
+        calibration_failure_notice_pending = false;
+        screen = retry;
+        app.dirty = true;
+        if (!B("first_run.required")) {
+            ui_route("home", true);
+            return;
+        }
+        ui_notice("Setup interrupted", "Printer control restarted. Check settings and retry");
+    }
     if (!wifi_joining && !strcmp(S("wifi.wpa_state"), "COMPLETED"))
         wifi_connected = true;
     const cJSON *result;

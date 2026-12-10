@@ -1345,7 +1345,7 @@ void ui_data(cJSON *data) {
                 ui_route("home", true);
         }
     }
-    first_run_data();
+    first_run_data(session_changed);
     if (!app.overlay)
         ui_update();
     if (app.rendered || app.overlay)

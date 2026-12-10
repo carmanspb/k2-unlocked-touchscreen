@@ -3,5 +3,5 @@
 #include <stdbool.h>
 bool first_run_action(const char *action);
 void first_run_view(void);
-void first_run_data(void);
+void first_run_data(bool session_changed);
 #endif
