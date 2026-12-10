@@ -20,7 +20,7 @@ class FirstRunTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.config = Path(self.directory.name) / "native-screen.cfg"
-        self.config.write_text("[screen]\nfirst_run_wizard: yes\n")
+        self.config.write_text("[screen]\n")
         self.mr = mock.Mock()
         self.state = status()
         self.configured = settings()
@@ -36,7 +36,7 @@ class FirstRunTests(unittest.TestCase):
         self.service.status = copy.deepcopy(self.state)
         self.service.settings = copy.deepcopy(self.configured)
 
-    def test_fresh_install_only_and_completion_persists(self):
+    def test_missing_completion_flag_starts_wizard_and_completion_persists(self):
         self.assertTrue(self.service.screen_snapshot()["first_run"]["required"])
         self.service.execute({"action": "first_run_finish"})
         self.assertFalse(self.service.screen_snapshot()["first_run"]["required"])

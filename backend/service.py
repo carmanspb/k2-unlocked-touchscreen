@@ -342,10 +342,7 @@ class Service:
             self.prefs = json.loads(self.prefs_path.read_text())
         except (OSError, ValueError):
             self.prefs = {}
-        self.first_run_required = (
-            self.config.getboolean("screen", "first_run_wizard", fallback=False)
-            and not self.prefs.get("first_run_complete", False)
-        )
+        self.first_run_required = not self.prefs.get("first_run_complete", False)
         self.first_run_state = {"required": self.first_run_required, "stage": "idle",
                                 "step": 0, "failed": []}
         self.lock = threading.RLock()
