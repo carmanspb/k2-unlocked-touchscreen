@@ -233,6 +233,7 @@ static void start_calibration(void) {
             app.dirty = true;
             return;
         }
+        hardware_waiting_for_motors = false;
         const char *reason = ui_control_reason("{\"action\":\"first_run_calibrate\"}");
         if (*reason) {
             screen = HARDWARE_SETUP;

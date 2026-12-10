@@ -1343,6 +1343,26 @@ class NativeUI(unittest.TestCase):
   _,commands=self.render('first_run',actions+[{'snapshot':ready}],data)
   self.assertTrue(any(command['action']=='first_run_calibrate' for command in commands))
 
+ def test_first_run_blocked_calibration_does_not_retry_after_motors_initialize(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  data['status']['motor_control']={'motor_ready':False}
+  applied=copy.deepcopy(data)
+  applied['result']={'id':1,'action':'hardware_apply','success':True,'error':''}
+  applied['results']=[applied['result']]
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed',{'snapshot':applied}]
+  blocked=copy.deepcopy(applied)
+  blocked['status']['motor_control']['motor_ready']=True
+  blocked['availability']['first_run_calibrate']={'enabled':False,
+                                                  'reason':'Wait for the filament change to finish'}
+  ready=copy.deepcopy(blocked)
+  ready['availability']['first_run_calibrate']={'enabled':True,'reason':''}
+  items,commands=self.render('first_run',actions+[{'snapshot':blocked},'close',
+                                                 {'snapshot':ready}],data)
+  self.assertFalse(any(command['action']=='first_run_calibrate' for command in commands))
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
  def test_first_run_motor_wait_has_recovery_popup(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
