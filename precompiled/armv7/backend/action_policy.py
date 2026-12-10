@@ -253,7 +253,7 @@ def reason(request, status, connected, operations):
             cfs.get("change_pending")
             or scan.get("action") in ("load", "unload")
         )
-        and spec.resources & MACHINE
+        and (spec.resources & MACHINE or action == "first_run_calibrate")
         and not spec.interrupt
     ):
         return "Wait for the filament change to finish"
