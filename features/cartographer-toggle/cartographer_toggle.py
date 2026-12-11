@@ -14,11 +14,10 @@ def blocked(status, connected, operations):
         return "Unavailable during printing or while print state is unknown"
     if operations:
         return "Wait for the current operation to finish"
-    if status.get("idle_timeout", {}).get("state") == "Printing":
+    if status.get("idle_timeout", {}).get("state") not in ("Idle", "Ready"):
         return "Wait for printer movement to finish"
-    motor = status.get("k2_motor_bus", {})
-    if motor and not motor.get("motors_ready", False):
-        return "Wait for motor initialization to finish"
+    if status.get("configfile", {}).get("save_config_pending"):
+        return "Wait for the pending configuration save to finish"
     cfs = status.get("k2_cfs", {})
     if cfs.get("change_pending") or (cfs.get("filament_activity") or {}).get(
         "action"
@@ -34,10 +33,8 @@ def verify_runtime(mr, enabled, *, timeout=25):
         try:
             status = mr.query()
             settings = mr.settings()
-            motor = status.get("k2_motor_bus", {})
             if (
                 status.get("webhooks", {}).get("state") == "ready"
-                and (not motor or motor.get("motors_ready") is True)
                 and ("cartographer" in settings) is enabled
                 and ("mcu cartographer" in settings) is enabled
             ):

@@ -26,7 +26,7 @@ for pattern in ("*.png", "*.svg", "font_*.c", "*.json"):
 for family, sizes, source in (
     (
         "ui",
-        (12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 25, 30),
+        (12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 25, 30, 36),
         root / "assets/LiberationSans-Regular.ttf",
     ),
     ("heading", (28,), root / "assets/NotoSans-Regular.ttf"),

@@ -44,6 +44,7 @@ def snapshot(printing=False):
         }
         service.status = {
             "webhooks": {"state": "ready"},
+            "motor_control": {"motor_ready": True},
             "print_stats": {
                 "state": "printing" if printing else "standby",
                 "filename": "Demo print.gcode" if printing else "",

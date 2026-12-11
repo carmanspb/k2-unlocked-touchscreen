@@ -24,6 +24,7 @@ def status():
         "print_stats": {"state": "standby"},
         "toolhead": {"homed_axes": "xyz"},
         "idle_timeout": {"state": "Idle"},
+        "motor_control": {"motor_ready": True},
         "gcode_move": {"position": [100, 100, 10], "gcode_position": [100, 100, 10]},
         "k2_cfs": {"fitted": True, "online": True, "active_slot": "A"},
         "filament_switch_sensor filament_sensor": {"filament_detected": True},
@@ -86,7 +87,7 @@ class ServiceTests(unittest.TestCase):
 
     def test_motor_startup_blocks_motion_and_leaves_independent_actions_available(self):
         state = status()
-        state["k2_motor_bus"] = {"motors_ready": False}
+        state["motor_control"] = {"motor_ready": False}
         for action in ("home", "jog", "start", "resume", "calibrate"):
             with self.subTest(action=action):
                 self.assertEqual(
@@ -98,7 +99,10 @@ class ServiceTests(unittest.TestCase):
             action_policy.reason({"action": "temperature", "heater": "heater_bed"}, state, True, ()),
             "",
         )
-        state["k2_motor_bus"]["motors_ready"] = True
+        state.pop("motor_control")
+        self.assertEqual(action_policy.reason({"action": "home"}, state, True, ()),
+                         "Waiting for motors to initialize")
+        state["motor_control"] = {"motor_ready": True}
         self.assertEqual(action_policy.reason({"action": "home"}, state, True, ()), "")
 
     def test_filament_catalog_queries_once_and_uses_fallback_after_restart(self):

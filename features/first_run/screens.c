@@ -1,7 +1,8 @@
 /* Native first-run wizard; fixture actions remain local to desktop previews. */
 #include "screens.h"
-#include "screen.h"
 #include "../cartographer-toggle/cartographer_toggle.h"
+#include "screen.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,27 +17,37 @@ typedef enum {
     HARDWARE_APPLYING,
     CALIBRATION,
     CALIBRATION_SAVING,
-    CALIBRATION_RECONNECTING,
-    DONE
+    CALIBRATION_RECONNECTING
 } Screen;
 static Screen screen = WELCOME;
 static bool wifi_connected;
-static bool setup_skipped;
 static bool connection_notice_pending;
 static bool connection_succeeded;
 static bool hardware_confirm_pending;
+static bool hardware_failure_pending, hardware_failure_notice_pending;
+static bool hardware_failure_without_printer;
+static uint32_t hardware_failure_started;
 static bool chamber_notice_pending;
 static bool calibration_failure_notice_pending;
 static bool wifi_joining, hardware_waiting, calibration_started, calibration_reported;
+static bool hardware_waiting_for_motors;
+static uint32_t motors_wait_started;
+static bool wifi_scan_pending, wifi_scan_seen_busy, hardware_spinner_visible;
+static uint32_t wifi_scan_started;
 static bool finish_waiting, first_launch_done;
+static char hardware_error[256];
 static cJSON *cartographer_draft_before;
 static uint64_t wifi_result_after, hardware_result_after, calibration_result_after;
+static uint64_t wifi_scan_result_after;
 static uint64_t finish_result_after;
 static int calibration_step;
-static bool calibration_failed[6];
-static const char *calibration_names[] = {
-    "Home axes",           "Cutter calibration",        "Nozzle PID calibration",
-    "Bed PID calibration", "Input shaping calibration", "Saving calibration"};
+static bool calibration_failed[7];
+static const char *calibration_names[] = {"Home axes",           "Z alignment",
+                                          "Cutter calibration",  "Nozzle PID calibration",
+                                          "Bed PID calibration", "Input shaping calibration",
+                                          "Saving calibration"};
+static const char *calibration_keys[] = {"home",    "z_align", "cutter", "nozzle_pid",
+                                         "bed_pid", "shaper",  "save"};
 
 static bool simulated_fixture(void) {
     return app.fixture && !B("first_run.live_fixture");
@@ -79,20 +90,20 @@ static void wizard_progress(int active) {
                                   0);
     }
 }
-static void guides(int offset) {
+static void guides(void) {
     const char *caption = "Guides: k2unlocked.org";
     lv_point_t metrics;
-    lv_txt_get_size(&metrics, caption, &font_ui_14, 0, 0, 300, LV_TEXT_FLAG_NONE);
-    int icon_x = (220 + 454 - 14 - 6 - metrics.x) / 2 + 9;
+    lv_txt_get_size(&metrics, caption, &font_ui_16, 0, 0, 300, LV_TEXT_FLAG_NONE);
+    int icon_x = (768 - 14 - 6 - metrics.x) / 2;
     char source[1400];
     snprintf(source, sizeof(source), "A:%s/book-open-14.png", app.assets);
     lv_obj_t *book = lv_img_create(app.content);
     lv_img_set_src(book, source);
     lv_img_set_pivot(book, 0, 0);
-    lv_obj_set_pos(book, icon_x + offset, 427);
+    lv_obj_set_pos(book, icon_x, 427);
     lv_obj_set_style_img_recolor(book, lv_color_hex(0xa4aebb), 0);
     lv_obj_set_style_img_recolor_opa(book, LV_OPA_COVER, 0);
-    label(caption, icon_x + 20 + offset, 425, metrics.x + 2, &font_ui_14, lv_color_hex(0xa4aebb));
+    label(caption, icon_x + 20, 424, metrics.x + 2, &font_ui_16, lv_color_hex(0xa4aebb));
 }
 static void primary(const char *value, const char *action) {
     button_fixed(app.content, value, 454, 402, 220, 64, action, true);
@@ -110,35 +121,23 @@ static void option(const char *symbol, const char *heading, const char *detail, 
     lv_obj_set_style_text_color(d, lv_color_hex(0xaeb9c6), 0);
     icon(b, "chevron-right", width - 47, 23, 28, lv_color_hex(0x8e9bab));
 }
-static void checklist(const char *name, int y, int status, const char *info) {
-    lv_color_t c = status == 2   ? lv_color_hex(0x77bfa8)
-                   : status == 1 ? app.accent
-                                 : lv_color_hex(0x86929e);
-    int left = screen == CALIBRATION ? 324 : 345;
-    if (status == 2)
-        icon(app.content, "check", left, y, 24, c);
-    else if (status == 1)
-        icon(app.content, "activity", left, y, 24, c);
-    else
-        icon(app.content, "pending", left, y, 24, c);
-    label(name, left + 38, y + 1, 260, &font_ui_20, c);
-    char action[80];
-    snprintf(action, sizeof(action), "first_run:info:%s", info);
-    lv_obj_t *help = button_fixed(app.content, "i", 625, y - 10, 48, 44, action, false);
-    lv_obj_set_style_bg_opa(help, 0, 0);
-    lv_obj_set_style_border_width(help, 0, 0);
-}
 static void calibration_timeline(void) {
     const lv_color_t green = lv_color_hex(0x77bfa8);
     const lv_color_t red = lv_color_hex(0xe56969);
     const lv_color_t muted = lv_color_hex(0x667381);
     printer_art(256, -80, 82);
-    for (int i = 0; i < 5; i++) {
-        int y = 113 + i * 59;
-        bool done = i < calibration_step;
+    bool align = B("first_run.z_align");
+    int count = align ? 6 : 5;
+    for (int row = 0; row < count; row++) {
+        int i = row >= 1 && !align ? row + 1 : row;
+        int y = count == 6 ? 90 + row * 55 : 113 + row * 59;
+        bool done = row < calibration_step;
         bool failed = done && calibration_failed[i];
-        lv_color_t color = failed ? red : done ? green : i == calibration_step ? app.accent : muted;
-        if (i < 4) {
+        lv_color_t color = failed                    ? red
+                           : done                    ? green
+                           : row == calibration_step ? app.accent
+                                                     : muted;
+        if (row < count - 1) {
             lv_obj_t *line = box(app.content, 380, y + 25, 2, 35, false);
             lv_obj_set_style_border_width(line, 0, 0);
             lv_obj_set_style_bg_color(line, done && !failed ? green : muted, 0);
@@ -153,9 +152,9 @@ static void calibration_timeline(void) {
                 centered_label("×", 369, y - 2, 24, &font_ui_20, lv_color_white());
             else
                 icon(app.content, "check", 373, y + 4, 16, lv_color_white());
-        } else if (i == calibration_step)
+        } else if (row == calibration_step)
             icon(app.content, "activity", 369, y, 24, color);
-        label(calibration_names[i], 413, y - 1, 330, &font_ui_20, color);
+        label(calibration_names[i], 413, y - 3, 330, &font_ui_24, color);
     }
 }
 static void calibration_wait(const char *title, const char *detail) {
@@ -168,19 +167,19 @@ static void calibration_wait(const char *title, const char *detail) {
     lv_obj_set_style_arc_color(spinner, lv_color_hex(0x333d4a), LV_PART_MAIN);
     lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
     lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-    centered_label(title, 286, 222, 482, &font_ui_30, lv_color_hex(0xf2f4f7));
-    centered_label(detail, 286, 267, 482, &font_ui_20, lv_color_hex(0xb5bfcb));
+    centered_label(title, 286, 217, 482, &font_ui_36, lv_color_hex(0xf2f4f7));
+    centered_label(detail, 286, 267, 482, &font_ui_24, lv_color_hex(0xb5bfcb));
 }
 static void calibration_failure_modal(void) {
     modal_frame("Some calibrations failed", 120, 60, 560, 360, true);
     lv_obj_t *subtitle = text(app.body, "Check Klipper logs", 20, 59, 520, &font_heading_28, false);
     lv_obj_set_style_text_align(subtitle, LV_TEXT_ALIGN_CENTER, 0);
     int count = 0;
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 7; i++)
         count += calibration_failed[i];
     int first_y = 185 - count * 27 / 2;
     int row = 0;
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         if (!calibration_failed[i])
             continue;
         lv_point_t size;
@@ -211,6 +210,10 @@ static const cJSON *new_result(const char *action, uint64_t after) {
                : NULL;
 }
 
+static bool printer_reconnected(void) {
+    return B("connected") && !strcmp(S("status.webhooks.state"), "ready");
+}
+
 static void send_setup_request(const char *action, bool confirm) {
     cJSON *request = cJSON_CreateObject();
     cJSON_AddStringToObject(request, "action", action);
@@ -221,6 +224,16 @@ static void send_setup_request(const char *action, bool confirm) {
 
 static void start_calibration(void) {
     if (!simulated_fixture()) {
+        if (!B("status.motor_control.motor_ready")) {
+            if (!hardware_waiting_for_motors)
+                motors_wait_started = lv_tick_get();
+            hardware_waiting_for_motors = true;
+            hardware_spinner_visible = false;
+            screen = HARDWARE_APPLYING;
+            app.dirty = true;
+            return;
+        }
+        hardware_waiting_for_motors = false;
         const char *reason = ui_control_reason("{\"action\":\"first_run_calibrate\"}");
         if (*reason) {
             screen = HARDWARE_SETUP;
@@ -228,6 +241,7 @@ static void start_calibration(void) {
             return;
         }
     }
+    hardware_waiting_for_motors = false;
     screen = CALIBRATION;
     calibration_step = 0;
     memset(calibration_failed, 0, sizeof(calibration_failed));
@@ -257,6 +271,35 @@ static bool confirming_open_wifi(void) {
     return wifi;
 }
 
+void first_run_tick(void) {
+    if (wifi_scan_pending && !strcmp(app.route, "first_run") &&
+        (uint32_t)(lv_tick_get() - wifi_scan_started) >= 15000) {
+        wifi_scan_pending = false;
+        app.dirty = true;
+    }
+    if (hardware_waiting_for_motors && !strcmp(app.route, "first_run") &&
+        (uint32_t)(lv_tick_get() - motors_wait_started) >= 60000) {
+        hardware_waiting_for_motors = false;
+        hardware_failure_notice_pending = true;
+        hardware_failure_without_printer = false;
+        ui_notice("Motors did not initialize", "Check printer status");
+    }
+    if (!hardware_failure_pending || strcmp(app.route, "first_run"))
+        return;
+    bool ready = printer_reconnected();
+    if (!ready && (uint32_t)(lv_tick_get() - hardware_failure_started) < 15000)
+        return;
+    hardware_failure_pending = false;
+    hardware_failure_without_printer = !ready;
+    hardware_failure_notice_pending = true;
+    ui_notice("Hardware setup failed", hardware_error);
+}
+
+bool first_run_hardware_spinner_visible(void) {
+    return !strcmp(app.route, "first_run") && screen == HARDWARE_APPLYING &&
+           hardware_spinner_visible;
+}
+
 void first_run_data(bool session_changed) {
     if (!app.fixture && !first_launch_done && app.service_link && B("first_run.required")) {
         first_launch_done = true;
@@ -264,11 +307,15 @@ void first_run_data(bool session_changed) {
     }
     if (strcmp(app.route, "first_run") || simulated_fixture())
         return;
-    if (session_changed &&
-        (wifi_joining || hardware_waiting || calibration_started || finish_waiting)) {
+    if (session_changed && (wifi_joining || hardware_waiting || hardware_waiting_for_motors ||
+                            calibration_started || finish_waiting)) {
         Screen retry = wifi_joining ? NETWORK : finish_waiting ? WELCOME : HARDWARE_SETUP;
-        wifi_joining = hardware_waiting = calibration_started = finish_waiting = false;
+        wifi_joining = hardware_waiting = hardware_waiting_for_motors = calibration_started =
+            finish_waiting = false;
         connection_notice_pending = hardware_confirm_pending = chamber_notice_pending = false;
+        hardware_failure_pending = hardware_failure_notice_pending = false;
+        hardware_failure_without_printer = false;
+        hardware_spinner_visible = false;
         calibration_failure_notice_pending = false;
         screen = retry;
         app.dirty = true;
@@ -280,6 +327,14 @@ void first_run_data(bool session_changed) {
     }
     if (!wifi_joining && !strcmp(S("wifi.wpa_state"), "COMPLETED"))
         wifi_connected = true;
+    if (wifi_scan_pending) {
+        if (B("wifi.busy"))
+            wifi_scan_seen_busy = true;
+        else if (wifi_scan_seen_busy || new_result("wifi_scan", wifi_scan_result_after)) {
+            wifi_scan_pending = false;
+            app.dirty = true;
+        }
+    }
     const cJSON *result;
     if (wifi_joining && (result = new_result("wifi_join", wifi_result_after))) {
         wifi_joining = false;
@@ -294,28 +349,32 @@ void first_run_data(bool session_changed) {
         if (jbool(result, "success", false))
             start_calibration();
         else {
-            screen = HARDWARE_SETUP;
+            snprintf(hardware_error, sizeof(hardware_error), "%s",
+                     jstr(result, "error", "Check printer status"));
+            hardware_error[0] = (char)toupper((unsigned char)hardware_error[0]);
+            hardware_failure_pending = true;
+            hardware_failure_started = lv_tick_get();
             app.dirty = true;
-            ui_notice("Hardware settings could not be applied",
-                      jstr(result, "error", "Check printer status"));
         }
     }
+    if (hardware_waiting_for_motors && B("status.motor_control.motor_ready"))
+        start_calibration();
+    first_run_tick();
     if (calibration_started) {
         Screen previous_screen = screen;
         int previous_step = calibration_step;
-        bool previous_failed[6];
+        bool previous_failed[7];
         memcpy(previous_failed, calibration_failed, sizeof(previous_failed));
         const char *stage = S("first_run.stage");
         int step = (int)N("first_run.step");
-        if (step >= 0 && step <= 5)
+        if (step >= 0 && step <= 6)
             calibration_step = step;
         memset(calibration_failed, 0, sizeof(calibration_failed));
         const cJSON *name;
         cJSON_ArrayForEach(name, J("first_run.failed")) {
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 7; i++)
                 if (!strcmp(cJSON_GetStringValue(name) ? cJSON_GetStringValue(name) : "",
-                            (const char *const[]){"home", "cutter", "nozzle_pid", "bed_pid",
-                                                  "shaper", "save"}[i]))
+                            calibration_keys[i]))
                     calibration_failed[i] = true;
         }
         if (!strcmp(stage, "saving"))
@@ -329,7 +388,7 @@ void first_run_data(bool session_changed) {
             calibration_reported = true;
             calibration_started = false;
             bool failed = false;
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 7; i++)
                 failed |= calibration_failed[i];
             if (failed) {
                 calibration_failure_notice_pending = true;
@@ -380,6 +439,19 @@ bool first_run_action(const char *action) {
         ui_route("first_run", true);
         return true;
     }
+    if (!strcmp(app.route, "first_run") && hardware_failure_notice_pending &&
+        !strcmp(action, "close")) {
+        hardware_failure_notice_pending = false;
+        ui_action("close");
+        if (hardware_failure_without_printer) {
+            hardware_failure_without_printer = false;
+            ui_route("home", true);
+            return true;
+        }
+        screen = HARDWARE_SETUP;
+        app.dirty = true;
+        return true;
+    }
     if (!strcmp(app.route, "first_run") &&
         (chamber_notice_pending || calibration_failure_notice_pending) &&
         !strcmp(action, "close")) {
@@ -397,23 +469,25 @@ bool first_run_action(const char *action) {
         bool apply = !strcmp(action, "confirmed");
         char command[sizeof(app.confirm)];
         snprintf(command, sizeof(command), "%s", app.confirm);
+        char blocked_reason[256] = "";
+        if (apply && !simulated_fixture())
+            snprintf(blocked_reason, sizeof(blocked_reason), "%s", ui_control_reason(command));
         hardware_confirm_pending = false;
         ui_action("close");
-        if (apply && !simulated_fixture()) {
-            const char *reason = ui_control_reason(command);
-            if (*reason) {
-                screen = HARDWARE_SETUP;
-                ui_notice("Hardware settings unavailable", reason);
-                return true;
-            }
+        if (*blocked_reason) {
+            ui_notice("Hardware setup unavailable", blocked_reason);
+            return true;
         }
         if (apply) {
+            hardware_spinner_visible = false;
             if (simulated_fixture())
                 ui_action("hardware_preview:apply");
             else {
                 hardware_result_after = (uint64_t)N("result.id");
                 hardware_waiting = true;
-                ui_command(command);
+                cJSON *request = cJSON_Parse(command);
+                if (request)
+                    ui_send(request);
             }
             screen = HARDWARE_APPLYING;
             app.dirty = true;
@@ -483,7 +557,10 @@ bool first_run_action(const char *action) {
         ui_action("close");
         wifi_result_after = (uint64_t)N("result.id");
         wifi_joining = true;
-        ui_command(command);
+        cJSON *join = cJSON_Parse(command);
+        if (join)
+            ui_send(join);
+        app.dirty = true;
         return true;
     }
     if (strcmp(app.route, "first_run") || strncmp(action, "first_run:", 10))
@@ -491,14 +568,18 @@ bool first_run_action(const char *action) {
     const char *a = action + 10;
     if (!strcmp(a, "start")) {
         screen = NETWORK;
-        if (!simulated_fixture())
+        if (!simulated_fixture()) {
+            wifi_scan_pending = true;
+            wifi_scan_seen_busy = false;
+            wifi_scan_started = lv_tick_get();
+            wifi_scan_result_after = (uint64_t)N("result.id");
             send_setup_request("wifi_scan", false);
+        }
     } else if (!strcmp(a, "skip"))
         screen = SKIP_WARNING;
     else if (!strcmp(a, "skip_back"))
         screen = WELCOME;
     else if (!strcmp(a, "skip_confirm")) {
-        setup_skipped = true;
         finish_setup();
         return true;
     } else if (!strcmp(a, "wifi"))
@@ -525,15 +606,9 @@ bool first_run_action(const char *action) {
         if (hardware_preview_dirty()) {
             cJSON *request = hardware_preview_request();
             char *raw = cJSON_PrintUnformatted(request);
-            const char *reason = simulated_fixture() ? "" : ui_control_reason(raw);
-            if (*reason) {
-                ui_notice("Hardware settings unavailable", reason);
-                free(raw);
-                cJSON_Delete(request);
-                return true;
-            }
             hardware_confirm_pending = true;
-            ui_confirm("Make sure the chamber is empty and the selected hardware is installed. "
+            ui_confirm("Make sure the chamber is empty and the selected hardware is "
+                       "installed. "
                        "Applying these settings will restart Klipper",
                        raw);
             free(raw);
@@ -550,7 +625,7 @@ bool first_run_action(const char *action) {
         if (screen != CALIBRATION || calibration_step >= 5)
             return true;
         if (!strcmp(a, "calibration_fail"))
-            calibration_failed[calibration_step] = true;
+            calibration_failed[calibration_step ? calibration_step + 1 : 0] = true;
         calibration_step++;
         if (calibration_step == 5)
             screen = CALIBRATION_SAVING;
@@ -571,8 +646,6 @@ bool first_run_action(const char *action) {
         return true;
     } else if (simulated_fixture() && !strcmp(a, "calibration"))
         screen = CALIBRATION;
-    else if (simulated_fixture() && !strcmp(a, "done"))
-        screen = DONE;
     else if (!strncmp(a, "info:", 5)) {
         ui_notice("Calibration information", a + 5);
         return true;
@@ -589,30 +662,34 @@ void first_run_view(void) {
     lv_obj_set_size(app.content, 768, 480);
     if (screen == WELCOME) {
         printer_art(256, -80, 82);
-        centered_label("Welcome to K2 Unlocked", 254, 169, 420, &font_ui_30,
+        centered_label("Welcome to K2 Unlocked", 213, 165, 420, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
-        centered_label("Finish setup to get your printer ready", 254, 226, 420, &font_ui_20,
+        centered_label("Finish setup to get your printer ready", 213, 229, 420, &font_ui_24,
                        lv_color_hex(0xb5bfcb));
         button_fixed(app.content, "Skip setup", 0, 402, 220, 64, "first_run:skip", false);
-        guides(0);
         primary("Start setup", "first_run:start");
     } else if (screen == SKIP_WARNING) {
         printer_art(330, -65, 55);
-        centered_label("Skip initial setup?", 345, 148, 329, &font_ui_25, lv_color_hex(0xe8ae69));
+        centered_label("Skip initial setup?", 345, 144, 329, &font_ui_30, lv_color_hex(0xe8ae69));
         centered_label("Before printing, home the axes, calibrate the cutter, nozzle and bed "
                        "temperature control, and input shaping",
-                       345, 211, 329, &font_ui_17, lv_color_hex(0xf2f4f7));
+                       345, 207, 329, &font_ui_20, lv_color_hex(0xf2f4f7));
         secondary("Go back", "first_run:skip_back");
         primary("Skip anyway", "first_run:skip_confirm");
     } else if (screen == NETWORK) {
-        centered_label("Let's connect you to the network", 0, 47, 768, &font_ui_30,
+        centered_label("Let's connect you to the network", 0, 43, 768, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
-        if (wifi_joining) {
+        if (wifi_joining || wifi_scan_pending || B("wifi.busy")) {
             lv_obj_t *spinner = lv_spinner_create(app.content, 1000, 70);
             lv_obj_set_pos(spinner, 355, 171);
             lv_obj_set_size(spinner, 58, 58);
+            lv_obj_set_style_arc_width(spinner, 5, LV_PART_MAIN);
+            lv_obj_set_style_arc_width(spinner, 5, LV_PART_INDICATOR);
+            lv_obj_set_style_arc_color(spinner, lv_color_hex(0x333d4a), LV_PART_MAIN);
+            lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
             lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-            centered_label("Connecting to Wi-Fi", 0, 255, 768, &font_ui_20, lv_color_hex(0xb5bfcb));
+            centered_label(wifi_joining ? "Connecting to Wi-Fi" : "Scanning for Wi-Fi networks", 0,
+                           253, 768, &font_ui_24, lv_color_hex(0xb5bfcb));
         } else {
             lv_obj_t *list = scroll_area(113, 369);
             lv_obj_set_x(list, 47);
@@ -644,10 +721,10 @@ void first_run_view(void) {
                 y += 86;
             }
             if (!y)
-                centered_label("No Wi-Fi networks found", 0, 205, 674, &font_ui_20,
-                               lv_color_hex(0xb5bfcb));
+                centered_label(wifi_scan_pending || B("wifi.busy") ? "Scanning for Wi-Fi networks"
+                                                                   : "No Wi-Fi networks found",
+                               0, 201, 768, &font_ui_24, lv_color_hex(0xb5bfcb));
             button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:network_back", false);
-            guides(36);
             button_fixed(app.content, wifi_connected ? "Continue" : "Skip", 517, 402, 251, 64,
                          "first_run:hardware", true);
         }
@@ -659,7 +736,7 @@ void first_run_view(void) {
     } else if (screen == WIFI_PASSWORD) {
         printer_art(330, -65, 55);
     } else if (screen == HARDWARE_SETUP) {
-        centered_label("Tell me what mods you have installed", 0, 40, 768, &font_ui_30,
+        centered_label("Tell me what mods you have installed", 0, 36, 768, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
         const char *names[] = {"cartographer", "dxc2", "micro_swiss"};
         const char *labels[] = {"Cartographer", "DXC2 extruder", "Microswiss FlowTech Hotend"};
@@ -683,6 +760,7 @@ void first_run_view(void) {
         button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:start", false);
         button_fixed(app.content, "Confirm", 517, 402, 251, 64, "first_run:hardware_confirm", true);
     } else if (screen == HARDWARE_APPLYING) {
+        hardware_spinner_visible = true;
         lv_obj_t *spinner = lv_spinner_create(app.content, 1000, 70);
         lv_obj_set_pos(spinner, 352, 115);
         lv_obj_set_size(spinner, 64, 64);
@@ -691,34 +769,27 @@ void first_run_view(void) {
         lv_obj_set_style_arc_color(spinner, lv_color_hex(0x333d4a), LV_PART_MAIN);
         lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
         lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-        centered_label("Applying hardware settings", 0, 218, 768, &font_ui_30,
-                       lv_color_hex(0xf2f4f7));
-        centered_label("Restarting Klipper · Waiting for the printer to reconnect", 0, 282, 768,
-                       &font_ui_20, lv_color_hex(0xb5bfcb));
+        centered_label(hardware_waiting_for_motors ? "Initializing motors"
+                                                   : "Applying hardware settings",
+                       0, 214, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
     } else if (screen == CALIBRATION) {
         calibration_timeline();
     } else if (screen == CALIBRATION_SAVING) {
         calibration_wait("Saving calibration", "Saving measured settings to Klipper");
     } else if (screen == CALIBRATION_RECONNECTING) {
         calibration_wait("Restarting Klipper", "Waiting for the printer to reconnect");
-    } else {
-        printer_art(330, -65, 55);
-        centered_label(setup_skipped ? "Setup skipped" : "Setup complete", 345, 119, 329,
-                       &font_ui_25, lv_color_hex(0xf2f4f7));
-        checklist(setup_skipped ? "Calibration not completed" : "Calibration complete", 187,
-                  setup_skipped ? 0 : 2, "Calibration status");
-        checklist(wifi_connected ? "Wi-Fi connected" : "Network skipped", 238,
-                  wifi_connected ? 2 : 0, "Network status");
-        primary("Go to printer", "first_run:home");
     }
     /* Match the full-width layout used by the bed screw wizard. */
     lv_obj_update_layout(app.content);
     if (screen == NETWORK || screen == WIFI_PASSWORD || screen == HARDWARE_SETUP ||
         screen == HARDWARE_APPLYING || screen == CALIBRATION || screen == CALIBRATION_SAVING ||
         screen == CALIBRATION_RECONNECTING) {
-        wizard_progress(screen >= CALIBRATION && screen <= CALIBRATION_RECONNECTING ? 3
-                        : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING   ? 2
-                                                                                    : 1);
+        wizard_progress(screen == CALIBRATION_SAVING || screen == CALIBRATION_RECONNECTING ? 4
+                        : screen == CALIBRATION                                            ? 3
+                        : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING          ? 2
+                                                                                           : 1);
+        if (screen == NETWORK && !wifi_joining)
+            guides();
         return;
     }
     for (unsigned i = 0; i < lv_obj_get_child_cnt(app.content); i++) {
@@ -730,5 +801,7 @@ void first_run_view(void) {
         if (width > 80 && lv_obj_get_style_width(child, 0) != LV_SIZE_CONTENT)
             lv_obj_set_width(child, (x + width) * 768 / 674 - x * 768 / 674);
     }
-    wizard_progress(screen == DONE ? 4 : screen == WIFI_LIST ? 1 : 0);
+    wizard_progress(screen == WIFI_LIST ? 1 : 0);
+    if (screen == WELCOME)
+        guides();
 }

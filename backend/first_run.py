@@ -8,6 +8,7 @@ from action_policy import hardware_overrides
 
 STEPS = (
     ("home", "calibration.home", None),
+    ("z_align", "calibration.tilt", None),
     ("cutter", "calibration.cutter", None),
     ("nozzle_pid", "calibration.nozzle_pid", ("extruder", 230)),
     ("bed_pid", "calibration.bed_pid", ("heater_bed", 100)),
@@ -31,7 +32,7 @@ def run_command(service, command):
         ) from error
 
 
-def publish(service, stage, step, failed, errors):
+def publish(service, stage, step, failed, errors, steps):
     with service.lock:
         service.first_run_state = {
             "required": service.first_run_required,
@@ -39,6 +40,8 @@ def publish(service, stage, step, failed, errors):
             "step": step,
             "failed": list(failed),
             "errors": dict(errors),
+            "steps": [name for name, _, _ in steps],
+            "z_align": any(name == "z_align" for name, _, _ in steps),
         }
         service.changed()
 
@@ -65,7 +68,7 @@ def wait_reconnected(service, generation, timeout=75):
             ready = status.get("webhooks", {}).get("state") == "ready"
             if not ready:
                 restart_seen = True
-            elif restart_seen and status.get("k2_motor_bus", {}).get("motors_ready") is not False:
+            elif restart_seen:
                 return
         except (OSError, RuntimeError, KeyError, ValueError):
             restart_seen = True
@@ -76,13 +79,20 @@ def wait_reconnected(service, generation, timeout=75):
 def run(service):
     failed = []
     errors = {}
-    homed = False
     save_needed = False
-    publish(service, "calibrating", 0, failed, errors)
-    for index, (name, route, heater) in enumerate(STEPS):
+    try:
+        _, initial_settings = service.fresh(idle=True)
+    except Exception as error:
+        publish(service, "complete", 0, ["home"], {"home": str(error)}, STEPS)
+        return
+    steps = tuple(step for step in STEPS if step[0] != "z_align" or "z_tilt" in initial_settings)
+    publish(service, "calibrating", 0, failed, errors, steps)
+    completed_steps = 0
+    for index, (name, route, heater) in enumerate(steps):
+        if name in ("cutter", "nozzle_pid", "bed_pid", "shaper"):
+            # A failed command can still leave measurements worth persisting.
+            save_needed = True
         try:
-            if name in ("cutter", "shaper") and not homed:
-                raise RuntimeError("Home axes must complete first")
             status, settings = service.fresh(idle=True)
             if name == "home":
                 nozzle = service.mr.query().get("extruder", {}).get("temperature")
@@ -94,7 +104,9 @@ def run(service):
                 hardware_overrides.require_unloaded(service.mr)
             command = service.integration.profile.command(route, settings)
             run_command(service, command)
-            if name == "home":
+            if name == "z_align":
+                run_command(service, "G28 Z")
+            if name == "z_align" or (name == "home" and "z_tilt" not in settings):
                 status, settings = service.fresh(idle=True)
                 if not set("xyz") <= set(status.get("toolhead", {}).get("homed_axes") or ""):
                     raise RuntimeError("Printer did not report all axes homed")
@@ -109,28 +121,29 @@ def run(service):
                 run_command(service, service.action_command(
                     "motion.position", axis="Z", value=125, speed=speed
                 ))
-                homed = True
-            else:
-                save_needed = True
+                run_command(service, "M400")
         except CalibrationTransportLost as error:
             failed.append(name)
             errors[name] = str(error)
-            publish(service, "complete", index + 1, failed, errors)
+            publish(service, "complete", index + 1, failed, errors, steps)
             return
         except Exception as error:
             failed.append(name)
             errors[name] = str(error)
-        publish(service, "calibrating", index + 1, failed, errors)
+            completed_steps = index + 1
+            break
+        completed_steps = index + 1
+        publish(service, "calibrating", index + 1, failed, errors, steps)
 
-    publish(service, "saving", len(STEPS), failed, errors)
+    publish(service, "saving", completed_steps, failed, errors, steps)
     if save_needed:
         try:
             with service.lock:
                 generation = service.printer_generation
             run_command(service, service.action_command("config.save"))
-            publish(service, "reconnecting", len(STEPS), failed, errors)
+            publish(service, "reconnecting", completed_steps, failed, errors, steps)
             wait_reconnected(service, generation)
         except Exception as error:
             failed.append("save")
             errors["save"] = str(error)
-    publish(service, "complete", len(STEPS), failed, errors)
+    publish(service, "complete", completed_steps, failed, errors, steps)

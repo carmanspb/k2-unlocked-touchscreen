@@ -71,7 +71,7 @@ class IdleWorkTests(unittest.TestCase):
 
     def test_file_preload_can_start_before_motor_readiness(self):
         self.s.status['webhooks']['state'] = 'startup'
-        self.s.status['k2_motor_bus'] = {'motors_ready':False}
+        self.s.status['motor_control'] = {'motor_ready':False}
         with mock.patch.object(self.s, 'submit') as submit:
             self.s.preload_files()
         submit.assert_called_once_with({'action':'files', 'source':'gcodes', 'automatic':True})

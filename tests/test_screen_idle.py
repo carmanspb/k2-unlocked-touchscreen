@@ -72,6 +72,9 @@ class ScreenIdleTests(unittest.TestCase):
 
     def test_failed_wake_remains_pending_for_next_activity(self):
         self.sleep()
+        self.s.system.set_backlight = mock.Mock()
+        self.s.screen_power(False)
+        self.assertTrue(self.s.backlight_off)
         self.s.system.set_backlight = mock.Mock(
             side_effect=RuntimeError("K2 System is unavailable. Try again in a moment.")
         )
@@ -82,6 +85,19 @@ class ScreenIdleTests(unittest.TestCase):
             self.s.wake_screen()
             thread.return_value.start.assert_called_once()
         self.assertFalse(self.s.asleep)
+
+    def test_failed_wake_does_not_swallow_touches_when_backlight_stayed_on(self):
+        self.sleep()
+        self.s.system.set_backlight = mock.Mock(side_effect=RuntimeError("Backlight unavailable"))
+        self.s.screen_power(False)
+        self.assertFalse(self.s.backlight_off)
+        self.sleep()  # A wake can race with an unsuccessful sleep request.
+        self.s.screen_power(True)
+        self.assertFalse(self.s.asleep)
+        self.assertFalse(self.s.snapshot()["platform"]["asleep"])
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.wake_screen()
+            thread.assert_not_called()
 
     def test_snapshot_uses_loaded_timer_values(self):
         self.s.status["idle_timeout"]["idle_timeout"] = 3600
