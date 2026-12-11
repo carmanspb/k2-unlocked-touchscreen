@@ -52,18 +52,19 @@ class FirstRunTests(unittest.TestCase):
         first_run.run(self.service)
         self.assertEqual(
             [call.args[0] for call in self.mr.run_gcode.call_args_list],
-            ["G28", "SAVE_GCODE_STATE NAME=NATIVE_MOVE\nG90\nG1 Z125.0000 F300.0\n"
-             "RESTORE_GCODE_STATE NAME=NATIVE_MOVE", "CALIBRATE_CUT_POS",
+            ["G28", "Z_TILT_ADJUST", "G28 Z",
+             "SAVE_GCODE_STATE NAME=NATIVE_MOVE\nG90\nG1 Z125.0000 F300.0\n"
+             "RESTORE_GCODE_STATE NAME=NATIVE_MOVE", "M400", "CALIBRATE_CUT_POS",
              "PID_CALIBRATE HEATER=extruder TARGET=230",
              "PID_CALIBRATE HEATER=heater_bed TARGET=100", "SHAPER_CALIBRATE", "SAVE_CONFIG"],
         )
         self.assertEqual(self.service.first_run_state["stage"], "complete")
-        self.assertEqual(self.service.first_run_state["step"], 5)
+        self.assertEqual(self.service.first_run_state["step"], 6)
         self.assertEqual(self.service.first_run_state["failed"], [])
         wait.assert_called_once()
 
     @mock.patch.object(first_run, "wait_reconnected")
-    def test_failed_step_does_not_hide_later_results(self, wait):
+    def test_failed_step_stops_before_later_calibrations(self, wait):
         def run(command):
             if command == "CALIBRATE_CUT_POS":
                 raise RuntimeError("Cutter probe failed")
@@ -72,8 +73,22 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(self.service.first_run_state["failed"], ["cutter"])
         self.assertEqual(self.service.first_run_state["errors"]["cutter"],
                          "Cutter probe failed")
-        self.assertIn("SHAPER_CALIBRATE",
-                      [call.args[0] for call in self.mr.run_gcode.call_args_list])
+        commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
+        self.assertNotIn("SHAPER_CALIBRATE", commands)
+        self.assertEqual(commands[-1], "SAVE_CONFIG")
+        self.assertEqual(self.service.first_run_state["step"], 3)
+        wait.assert_called_once()
+
+    @mock.patch.object(first_run, "wait_reconnected")
+    def test_k2_pro_skips_z_alignment_and_waits_for_bed_move(self, wait):
+        self.configured.pop("z_tilt")
+        first_run.run(self.service)
+        commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
+        self.assertEqual(commands[:3], ["G28", commands[1], "M400"])
+        self.assertIn("G1 Z125", commands[1])
+        self.assertNotIn("Z_TILT_ADJUST", commands)
+        self.assertEqual(self.service.first_run_state["step"], 5)
+        self.assertFalse(self.service.first_run_state["z_align"])
         wait.assert_called_once()
 
     @mock.patch.object(first_run, "wait_reconnected")
@@ -83,9 +98,10 @@ class FirstRunTests(unittest.TestCase):
         commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
         self.assertEqual(commands[0], "G28")
         self.assertFalse(any("G1 Z125" in command for command in commands))
-        self.assertIn("home", self.service.first_run_state["failed"])
+        self.assertIn("z_align", self.service.first_run_state["failed"])
         self.assertNotIn("CALIBRATE_CUT_POS", commands)
-        wait.assert_called_once()
+        self.assertNotIn("SAVE_CONFIG", commands)
+        wait.assert_not_called()
 
     @mock.patch.object(first_run, "wait_reconnected")
     def test_pid_target_respects_printer_limits(self, wait):
@@ -94,6 +110,7 @@ class FirstRunTests(unittest.TestCase):
         self.assertIn("bed_pid", self.service.first_run_state["failed"])
         self.assertNotIn("PID_CALIBRATE HEATER=heater_bed TARGET=100",
                          [call.args[0] for call in self.mr.run_gcode.call_args_list])
+        self.assertEqual(self.mr.run_gcode.call_args.args[0], "SAVE_CONFIG")
         wait.assert_called_once()
 
     @mock.patch.object(first_run, "wait_reconnected")
@@ -106,6 +123,7 @@ class FirstRunTests(unittest.TestCase):
         self.assertNotIn("PID_CALIBRATE HEATER=extruder TARGET=230", commands)
         self.assertIn("nozzle_pid", self.service.first_run_state["failed"])
         self.assertIn("Unload filament", self.service.first_run_state["errors"]["nozzle_pid"])
+        self.assertEqual(commands[-1], "SAVE_CONFIG")
         wait.assert_called_once()
 
     @mock.patch.object(first_run, "wait_reconnected")
@@ -117,17 +135,16 @@ class FirstRunTests(unittest.TestCase):
         self.assertIn("home", self.service.first_run_state["failed"])
         self.assertIn("cool below 150", self.service.first_run_state["errors"]["home"])
         self.assertNotIn("CALIBRATE_CUT_POS", commands)
-        wait.assert_called_once()
+        wait.assert_not_called()
 
     def test_unavailable_steps_are_reported_without_save_config(self):
         self.configured = {"stepper_x": {}, "stepper_y": {}, "stepper_z": {}}
         first_run.run(self.service)
         self.assertEqual([call.args[0] for call in self.mr.run_gcode.call_args_list], ["G28"])
-        self.assertEqual(set(self.service.first_run_state["failed"]),
-                         {"home", "cutter", "nozzle_pid", "bed_pid", "shaper"})
+        self.assertEqual(self.service.first_run_state["failed"], ["home"])
 
     def test_motor_bus_blocks_initial_calibration(self):
-        self.state["k2_motor_bus"] = {"motors_ready": False}
+        self.state["motor_control"] = {"motor_ready": False}
         self.service.status = copy.deepcopy(self.state)
         request = {"action": "first_run_calibrate", "confirm": True}
         self.assertEqual(action_policy.reason(request, self.state, True, ()),
@@ -147,6 +164,19 @@ class FirstRunTests(unittest.TestCase):
         with self.assertRaisesRegex(action_policy.ActionBusy, reason):
             self.service.submit(request)
         self.mr.run_gcode.assert_not_called()
+        self.assertEqual(self.service.result["error"], reason)
+
+    def test_hardware_apply_waits_for_pending_config_save(self):
+        before = action_policy.availability_inputs(self.state, True, ())
+        self.state["configfile"] = {"save_config_pending": True}
+        self.assertNotEqual(before, action_policy.availability_inputs(self.state, True, ()))
+        self.service.status = copy.deepcopy(self.state)
+        request = {"action": "hardware_apply", "confirm": True,
+                   "changes": {"dxc2": True}, "cartographer_offsets": {}}
+        reason = "Wait for the pending configuration save to finish"
+        self.assertEqual(action_policy.reason(request, self.state, True, ()), reason)
+        with self.assertRaisesRegex(action_policy.ActionBusy, reason):
+            self.service.submit(request)
         self.assertEqual(self.service.result["error"], reason)
 
     @mock.patch.object(first_run.hardware_overrides, "stop_uncertain_tuning")

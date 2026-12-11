@@ -1603,6 +1603,7 @@ void ui_update(void) {
 }
 void ui_tick(void) {
     cartographer_tick();
+    first_run_tick();
     if (!app.service_link && !app.ever_service && app.nav &&
         presentation_policy()->surface == EXCEPTION)
         app.dirty = true;
@@ -1621,6 +1622,10 @@ void ui_tick(void) {
         navigation();
         app.nav_dirty = false;
     }
+    /* Preserve the spinner animation across unrelated status snapshots. */
+    if (app.dirty && !rebuild && !app.overlay && first_run_hardware_spinner_visible() &&
+        presentation_policy()->surface != EXCEPTION)
+        app.dirty = false;
     if ((app.dirty || rebuild) && !pressing && !app.overlay && !defer_tune_render())
         ui_render();
 }

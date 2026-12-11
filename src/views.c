@@ -2237,8 +2237,8 @@ static void machine_view(void) {
     INFO("Language", "English");
     INFO("Serial number", *S("platform.serial") ? S("platform.serial") : "Unavailable");
     INFO("Klipper", S("status.webhooks.state"));
-    if (has("status.k2_motor_bus"))
-        INFO("Closed-loop motors", B("status.k2_motor_bus.motors_ready") ? "Ready" : "Not ready");
+    if (has("status.motor_control"))
+        INFO("Closed-loop motors", B("status.motor_control.motor_ready") ? "Ready" : "Not ready");
     INFO("Homed axes", *S("status.toolhead.homed_axes") ? S("status.toolhead.homed_axes") : "None");
     if (fitted()) {
         int slots = cJSON_GetArraySize(J("status.hark_cfs_slots.map_targets"));

@@ -279,7 +279,7 @@ class NativeUI(unittest.TestCase):
    elif mutation=='starting':data['status']['webhooks']['state']='startup'
    elif mutation=='settings':data['settings']={}
    elif mutation=='heaters':data['heaters']=[]
-   else:data['status']['k2_motor_bus']={'motors_ready':False}
+   else:data['status']['motor_control']={'motor_ready':False}
    items,commands=self.render('move',data=data)
    self.assertIn('route:settings',{i['action'] for i in items})
    self.assertFalse(any(i['action'].startswith('jog:') for i in items))
@@ -470,7 +470,7 @@ class NativeUI(unittest.TestCase):
 
  def test_software_install_and_automatic_prompt_wait_for_motor_initialization(self):
   data=copy.deepcopy(self.data)
-  data['status']['k2_motor_bus']={'motors_ready':False}
+  data['status']['motor_control']={'motor_ready':False}
   data['software']={'connected':True,'automatic':True,'release_id':'test-release',
                     'version':'1.5.0','fixture_notes':'Example notes'}
   items,_=self.render('update',data=data)
@@ -479,7 +479,7 @@ class NativeUI(unittest.TestCase):
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='update_install'))
   self.assertEqual(commands,[])
   ready=copy.deepcopy(data)
-  ready['status']['k2_motor_bus']['motors_ready']=True
+  ready['status']['motor_control']['motor_ready']=True
   items,_=self.render('update',data=ready)
   self.assertTrue(next(item['enabled'] for item in items if item['action']=='update_install'))
   items,commands=self.render('update',[{'snapshot':data},'update_install'],ready)
@@ -488,12 +488,19 @@ class NativeUI(unittest.TestCase):
 
  def test_motor_timeout_has_its_own_warning_and_interlock(self):
   data=copy.deepcopy(self.data)
-  data['status']['k2_motor_bus']={'motors_ready':False}
+  data['status']['motor_control']={'motor_ready':False}
   items,commands=self.render('move',[{'advance_ms':60001},
                                      '{"action":"home","axis":"XY"}'],data)
   actions={i['action'] for i in items}
   self.assertTrue({'route:settings','route:printer_status'} <= actions)
   self.assertFalse(any(a.startswith('jog:') for a in actions))
+  self.assertEqual(commands,[])
+
+ def test_missing_motor_status_keeps_motion_controls_locked(self):
+  data=copy.deepcopy(self.data)
+  data['status'].pop('motor_control',None)
+  items,commands=self.render('move',['{"action":"home","axis":"XY"}'],data)
+  self.assertFalse(any(item['action'].startswith('jog:') for item in items))
   self.assertEqual(commands,[])
 
  def test_cfs_discovery_updates_home_without_delaying_printer_readiness(self):
@@ -537,12 +544,12 @@ class NativeUI(unittest.TestCase):
    lost=copy.deepcopy(self.data);lost['connected']=False
    initializing=copy.deepcopy(self.data)
    initializing['printer_generation']=1
-   initializing['status']['k2_motor_bus']={'motors_ready':False}
+   initializing['status']['motor_control']={'motor_ready':False}
    items,_=self.render('move',steps+[{'snapshot':lost},{'snapshot':initializing}])
    self.assertFalse(any(i['action'].startswith('jog:') for i in items))
    self.assertIn('route:home',{i['action'] for i in items})
    initialized=copy.deepcopy(initializing)
-   initialized['status']['k2_motor_bus']['motors_ready']=True
+   initialized['status']['motor_control']['motor_ready']=True
    items,_=self.render(actions=steps+[{'snapshot':lost},{'snapshot':initializing},
                                     {'snapshot':initialized}])
    self.assertTrue(any(i['action']=='open_files' for i in items))
@@ -1293,6 +1300,159 @@ class NativeUI(unittest.TestCase):
   applied=[command for command in commands if command['action']=='hardware_apply']
   self.assertEqual(len(applied),1)
   self.assertEqual(applied[0]['changes'],{'dxc2':True})
+
+ def test_first_run_hardware_failure_waits_for_reconnect_then_shows_popup(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  rejected=copy.deepcopy(data)
+  rejected['connected']=False
+  rejected['status']['webhooks']['state']='shutdown'
+  rejected['result']={'id':1,'action':'hardware_apply','success':False,
+                      'error':'wait until the printer is ready and idle'}
+  rejected['results']=[rejected['result']]
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed',{'snapshot':rejected}]
+  items,commands=self.render('first_run',actions,data)
+  self.assertEqual([command['action'] for command in commands if command['action']=='hardware_apply'],
+                   ['hardware_apply'])
+  self.assertFalse(any(item['action']=='close' for item in items))
+  self.assertFalse(any(item['action']=='first_run:hardware_confirm' for item in items))
+  ready=copy.deepcopy(rejected)
+  ready['connected']=True
+  ready['status']['webhooks']['state']='ready'
+  items,_=self.render('first_run',actions+[{'snapshot':ready}],data)
+  self.assertTrue(any(item['action']=='close' for item in items))
+  items,_=self.render('first_run',actions+[{'snapshot':ready},'close'],data)
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_waits_for_motors_after_hardware_restart(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  data['status']['motor_control']={'motor_ready':False}
+  applied=copy.deepcopy(data)
+  applied['result']={'id':1,'action':'hardware_apply','success':True,'error':''}
+  applied['results']=[applied['result']]
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed',{'snapshot':applied}]
+  items,commands=self.render('first_run',actions,data)
+  self.assertFalse(any(command['action']=='first_run_calibrate' for command in commands))
+  self.assertFalse(any(item['action']=='first_run:hardware_confirm' for item in items))
+  ready=copy.deepcopy(applied)
+  ready['status']['motor_control']['motor_ready']=True
+  ready['availability']['first_run_calibrate']={'enabled':True,'reason':''}
+  _,commands=self.render('first_run',actions+[{'snapshot':ready}],data)
+  self.assertTrue(any(command['action']=='first_run_calibrate' for command in commands))
+
+ def test_first_run_blocked_calibration_does_not_retry_after_motors_initialize(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  data['status']['motor_control']={'motor_ready':False}
+  applied=copy.deepcopy(data)
+  applied['result']={'id':1,'action':'hardware_apply','success':True,'error':''}
+  applied['results']=[applied['result']]
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed',{'snapshot':applied}]
+  blocked=copy.deepcopy(applied)
+  blocked['status']['motor_control']['motor_ready']=True
+  blocked['availability']['first_run_calibrate']={'enabled':False,
+                                                  'reason':'Wait for the filament change to finish'}
+  ready=copy.deepcopy(blocked)
+  ready['availability']['first_run_calibrate']={'enabled':True,'reason':''}
+  items,commands=self.render('first_run',actions+[{'snapshot':blocked},'close',
+                                                 {'snapshot':ready}],data)
+  self.assertFalse(any(command['action']=='first_run_calibrate' for command in commands))
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_motor_wait_has_recovery_popup(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  data['status']['motor_control']={'motor_ready':False}
+  applied=copy.deepcopy(data)
+  applied['result']={'id':1,'action':'hardware_apply','success':True,'error':''}
+  applied['results']=[applied['result']]
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed',{'snapshot':applied},
+           {'advance_ms':60001}]
+  items,_=self.render('first_run',actions,data)
+  self.assertTrue(any(item['action']=='close' for item in items))
+  items,_=self.render('first_run',actions+['close'],data)
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_hardware_failure_times_out_when_printer_never_returns(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  rejected=copy.deepcopy(data)
+  rejected['connected']=False
+  rejected['status']['webhooks']['state']='shutdown'
+  rejected['result']={'id':1,'action':'hardware_apply','success':False,
+                      'error':'Klipper or the motors did not become ready within 60 seconds'}
+  rejected['results']=[rejected['result']]
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed',{'snapshot':rejected}]
+  items,_=self.render('first_run',actions+[{'advance_ms':15001}],data)
+  self.assertTrue(any(item['action']=='close' for item in items))
+  items,_=self.render('first_run',actions+[{'advance_ms':15001},'close'],data)
+  self.assertFalse(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_blocked_hardware_apply_does_not_wait_for_result(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  data['availability']['hardware_apply']={'enabled':False,'reason':'Configuration save pending'}
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed']
+  items,commands=self.render('first_run',actions,data)
+  self.assertFalse(any(command['action']=='hardware_apply' for command in commands))
+  self.assertTrue(any(item['action']=='close' for item in items))
+  items,_=self.render('first_run',actions+['close'],data)
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_wifi_join_shows_visible_progress_circle(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  actions=['first_run:start','wifi_select:{"ssid":"Demo","secured":false}','confirmed']
+  items,commands=self.render('first_run',actions,data)
+  self.assertTrue(any(command['action']=='wifi_join' for command in commands))
+  self.assertFalse(any(item['action']=='first_run:hardware' for item in items))
+  image=Image.open(self.path/'screen.ppm').convert('RGB')
+  circle=image.crop((370,170,430,230))
+  self.assertTrue(any(circle.getpixel((x,y))[2]>140 and
+                      circle.getpixel((x,y))[2]>circle.getpixel((x,y))[0]*1.5
+                      for x in range(circle.width) for y in range(circle.height)))
+
+ def test_first_run_guides_stay_fixed_and_wifi_scan_has_loading_state(self):
+  from PIL import Image, ImageChops
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  data['wifi']['networks']=[]
+  self.render('first_run',data=data)
+  welcome=Image.open(self.path/'screen.ppm').copy()
+  items,_=self.render('first_run',['first_run:start'],data)
+  scanning=Image.open(self.path/'screen.ppm').copy()
+  self.assertFalse(any(item['action']=='first_run:hardware' for item in items))
+  circle=scanning.crop((370,170,430,230))
+  self.assertTrue(any(circle.getpixel((x,y))[2]>140 and
+                      circle.getpixel((x,y))[2]>circle.getpixel((x,y))[0]*1.5
+                      for x in range(circle.width) for y in range(circle.height)))
+  self.assertIsNone(ImageChops.difference(welcome.crop((290,420,500,452)),
+                                            scanning.crop((290,420,500,452))).getbbox())
+  busy=copy.deepcopy(data)
+  busy['wifi']['busy']=True
+  self.render('first_run',['first_run:start',{'snapshot':busy},{'snapshot':data}],data)
+  completed=Image.open(self.path/'screen.ppm').copy()
+  self.assertIsNotNone(ImageChops.difference(scanning.crop((160,185,620,260)),
+                                                completed.crop((160,185,620,260))).getbbox())
+  fast=copy.deepcopy(data)
+  fast['result']={'id':1,'action':'wifi_scan','success':True,'error':''}
+  fast['results']=[fast['result']]
+  self.render('first_run',['first_run:start',{'snapshot':fast}],data)
+  fast_completed=Image.open(self.path/'screen.ppm').copy()
+  self.assertIsNone(ImageChops.difference(completed.crop((160,185,620,260)),
+                                             fast_completed.crop((160,185,620,260))).getbbox())
+  self.render('first_run',['first_run:start',{'advance_ms':15001}],data)
+  timed_out=Image.open(self.path/'screen.ppm').copy()
+  self.assertIsNone(ImageChops.difference(completed.crop((160,185,620,260)),
+                                             timed_out.crop((160,185,620,260))).getbbox())
 
  def test_first_run_rejected_calibration_returns_to_hardware(self):
   data=copy.deepcopy(self.data)

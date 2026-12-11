@@ -104,7 +104,8 @@ OBJECTS = (
     "gcode_macro _PA_STATIC_SAVE",
     "filament_switch_sensor filament_sensor",
     "idle_timeout",
-    "k2_motor_bus",
+    "configfile",
+    "motor_control",
 )
 
 # The filament catalog is queried separately from live slot telemetry.
@@ -130,6 +131,7 @@ LIVE_FIELDS = {
     "heater_fan hotend_fan": ("speed",),
     "output_pin chamber_led": ("value",),
     "stepper_enable": ("steppers",),
+    "configfile": ("save_config_pending",),
 }
 TUNING_FIELDS = ("speed_factor", "extrude_factor", "homing_origin")
 NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine", "first_run"))
@@ -140,7 +142,7 @@ PRESENTATION_OBJECTS = {
     "refill": ("hark_cfs_slots",),
     "heaters": ("extruder", "heater_bed", "hark_chamber", "temperature_sensor chamber_temperature"),
     "axes": ("gcode_move",),
-    "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "k2_motor_bus"),
+    "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "configfile", "motor_control"),
     "prefs": ("idle_timeout",),
     "filament_activity": ("k2_cfs", "hark_cfs_slots"),
     "cfs_units": ("k2_cfs", "hark_cfs_slots"),
@@ -169,7 +171,8 @@ class Moonraker:
 
     def status_snapshot(self, objects=None):
         objects = objects if objects is not None else {
-            name: list(SLOT_FIELDS) if name == "hark_cfs_slots" else None for name in OBJECTS
+            name: list(SLOT_FIELDS) if name == "hark_cfs_slots" else
+                  ["save_config_pending"] if name == "configfile" else None for name in OBJECTS
         }
         if hasattr(self,"integration"):
             objects=self.integration.subscription(objects)
@@ -471,18 +474,19 @@ class Service:
             self.hardware_stage = stage
             self.changed()
 
-    def wait_hardware_ready(self):
+    def wait_hardware_ready(self, *, motors=False):
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             try:
-                status = self.integration.status(self.mr.query(), {})
+                status = self.mr.query()
                 if (status.get("webhooks", {}).get("state") == "ready" and
-                    status.get("k2_motor_bus", {}).get("motors_ready") is True):
+                    (not motors or status.get("motor_control", {}).get("motor_ready") is True)):
                     return status
             except (OSError, RuntimeError, KeyError, ValueError):
                 pass
             time.sleep(0.5)
-        raise RuntimeError("Klipper or the motors did not become ready within 60 seconds")
+        raise RuntimeError("Klipper or the motors did not become ready within 60 seconds"
+                           if motors else "Klipper did not become ready within 60 seconds")
 
     def apply_hardware(self, request):
         if request.get("confirm") is not True:
@@ -552,8 +556,9 @@ class Service:
                     except Exception:
                         pass
                 raise
-            self.hardware_progress("Waiting for Klipper and motors…")
-            status = self.wait_hardware_ready()
+            self.hardware_progress("Waiting for Klipper and motors…" if "micro_swiss" in changes
+                                   else "Waiting for Klipper…")
+            status = self.wait_hardware_ready(motors="micro_swiss" in changes)
             if "micro_swiss" in changes:
                 self.hardware_progress("Checking filament before hotend calibration…")
                 if status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected") is not False:
