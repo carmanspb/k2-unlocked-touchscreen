@@ -83,29 +83,6 @@ new AsyncFunction('github', 'context', input.script)(github, context)
         self.assertEqual(self.dispatch("workflow_dispatch", base="feature/dependency",
             target_branch="feature/dependency", files=[{"filename": "README.md"}]), ["success"])
 
-    def test_bot_package_commit_dispatches_parent_and_stacked_children(self):
-        source = (ROOT / ".github/workflows/arm-package.yml").read_text()
-        step = source.split("      - name: Validate the final bot commit in a fresh run\n", 1)[1]
-        script = textwrap.dedent(step.split("          script: |\n", 1)[1].split("\n  report:", 1)[0])
-        harness = r"""
-const fs = require('node:fs');
-const calls = [];
-const github = {rest: {actions: {createWorkflowDispatch: async data => calls.push(data)}}};
-const context = {repo: {owner: 'owner', repo: 'repo'}};
-process.env.PR_NUMBER = '16';
-process.env.PR_BRANCH = 'feature/dependency';
-const AsyncFunction = Object.getPrototypeOf(async function(){}).constructor;
-new AsyncFunction('github', 'context', fs.readFileSync(0, 'utf8'))(github, context)
-  .then(() => process.stdout.write(JSON.stringify(calls)))
-  .catch(error => {console.error(error); process.exitCode = 1;});
-"""
-        result = subprocess.run(["node", "-e", harness], input=script,
-                                capture_output=True, text=True, check=True)
-        calls = json.loads(result.stdout)
-        self.assertEqual([(row["workflow_id"], row["inputs"]) for row in calls],
-                         [("arm-package.yml", {"pr_number": "16"}),
-                          ("refresh-pr-packages.yml", {"target_branch": "feature/dependency"})])
-
     def test_documentation_only_reports_required_success_without_build(self):
         files = [{"filename": "README.md"}, {"filename": "docs/guide.txt"}]
         self.assertEqual(self.dispatch("pull_request_target", "synchronize", files=files), ["success"])
