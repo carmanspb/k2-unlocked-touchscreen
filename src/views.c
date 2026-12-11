@@ -3452,32 +3452,22 @@ void views_overlay(void) {
             app.last_notice = id;
             const char *title = jstr(notice, "title", "Notice"),
                        *detail = jstr(notice, "detail", "");
-            if (jbool(notice, "timed",
-                      false)) { /* Timed notices are non-modal and do not steal touch. */
-                lv_obj_t *toast = box(app.screen, 210, 408, 540, 60, false);
-                text(toast, title, 20, 18, 500, &font_ui_18, false);
-                lv_obj_del_delayed(toast, 3000);
-                cJSON *ack = request("ack");
-                cJSON_AddNumberToObject(ack, "id", id);
-                ui_send(ack);
-            } else {
-                modal_frame(title, 120, 60, 560, 360, true);
-                modal_message(detail);
-                char action[180];
-                const char *slot = jstr(notice, "filament_slot", "");
-                if (*slot) {
-                    app.filament_notice_id = id;
-                    cJSON *payload = cJSON_CreateObject();
-                    cJSON_AddNumberToObject(payload, "id", id);
-                    cJSON_AddStringToObject(payload, "slot", slot);
-                    char *encoded = encode(payload);
-                    snprintf(action, sizeof(action), "filament_notice:%s", encoded);
-                    free(encoded);
-                } else
-                    snprintf(action, sizeof(action), "notice_ack:%llu", (unsigned long long)id);
-                button(app.body, "OK", 160, 282, 240, 60, action, true);
-                return;
-            }
+            modal_frame(title, 120, 60, 560, 360, true);
+            modal_message(detail);
+            char action[180];
+            const char *slot = jstr(notice, "filament_slot", "");
+            if (*slot) {
+                app.filament_notice_id = id;
+                cJSON *payload = cJSON_CreateObject();
+                cJSON_AddNumberToObject(payload, "id", id);
+                cJSON_AddStringToObject(payload, "slot", slot);
+                char *encoded = encode(payload);
+                snprintf(action, sizeof(action), "filament_notice:%s", encoded);
+                free(encoded);
+            } else
+                snprintf(action, sizeof(action), "notice_ack:%llu", (unsigned long long)id);
+            button(app.body, "OK", 160, 282, 240, 60, action, true);
+            return;
         }
     }
     if (*error && strcmp(error, app.last_fault) && app.connected) {

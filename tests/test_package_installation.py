@@ -20,13 +20,6 @@ package_check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package_check)
 
 
-class ShippedBuildPrivacy(unittest.TestCase):
-    def test_arm_runtime_does_not_embed_personal_build_paths(self):
-        binary = (ROOT / "precompiled/armv7/k2-unlocked-screen").read_bytes()
-        self.assertNotRegex(binary, rb"/(?:home|Users|root)/")
-        self.assertNotIn(str(ROOT).encode(), binary)
-
-
 class PackageProvenance(unittest.TestCase):
     def test_stale_squash_merged_package_is_rejected_before_reuse(self):
         source = Path("/fixture")
@@ -68,7 +61,6 @@ class PackageChecks(unittest.TestCase):
             destination = self.source / path
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_text("source input\n")
-        (self.source / "VERSION").write_text("1.0\n")
         files = (
             "k2-unlocked-screen",
             "integration.json",
@@ -175,14 +167,22 @@ class PackageChecks(unittest.TestCase):
             package_check.validate(self.source, self.package)
 
     def test_component_inputs_are_self_contained(self):
-        (self.source/'VERSION').write_text('0.1.0-dev')
-        values=package_check.source_inputs(self.source)
-        self.assertIn('touchscreen/VERSION',values)
-        self.assertNotIn('install.sh',values)
+        values = package_check.source_inputs(self.source)
+        self.assertIn('touchscreen/LICENSE', values)
+        self.assertNotIn('touchscreen/VERSION', values)
+        self.assertNotIn('install.sh', values)
+
+    def test_native_binary_cannot_leak_personal_build_paths(self):
+        name = "k2-unlocked-screen"
+        path = self.package / name
+        path.write_bytes(path.read_bytes() + b"/home/fixture/development")
+        self.manifest["files"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, "personal build path"):
+            package_check.validate(self.source, self.package)
 
 
     def native_package(self):
-        (self.source / "VERSION").write_text("0.1.0-dev")
         self.manifest["integration"] = {"profile": "unlocked", "api_version": 1}
         self.manifest["source_inputs"] = package_check.source_inputs(self.source)
         self.manifest["source_fingerprint"] = package_check.fingerprint(self.manifest["source_inputs"])

@@ -12,8 +12,12 @@ runs:
   steps:
   - name: Check the existing ARM bundle
     id: arm-package
+    env:
+      TOUCHSCREEN_RELEASE_VERSION: ${{ inputs.version }}
     run: |
-      if python3 installation/validate_package.py --source . --package precompiled/armv7; then
+      if [[ -f precompiled/armv7/VERSION ]] &&
+         [[ "$(<precompiled/armv7/VERSION)" == "${TOUCHSCREEN_RELEASE_VERSION#v}" ]] &&
+         python3 installation/validate_package.py --source . --package precompiled/armv7; then
         echo 'valid=true' >> "$GITHUB_OUTPUT"
       fi
     shell: bash
@@ -23,6 +27,8 @@ runs:
     with:
       node-version: '22'
   - name: Build the ARM bundle when source inputs changed
+    env:
+      TOUCHSCREEN_RELEASE_VERSION: ${{ inputs.version }}
     if: steps.arm-package.outputs.valid != 'true'
     run: |
       python3 developer-tools/ci_dependencies.py host
@@ -34,7 +40,7 @@ runs:
         -DCMAKE_TOOLCHAIN_FILE="$PWD/build/arm-linux.cmake" \
         -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
       cmake --build out/arm --parallel 4
-      python3 developer-tools/package_arm.py --build out/arm
+      python3 developer-tools/package_arm.py --build out/arm --version "$TOUCHSCREEN_RELEASE_VERSION"
     shell: bash
   - name: Assemble verified touchscreen payload
     run: |

@@ -444,8 +444,8 @@ and [HarkScreen rollback instructions](https://github.com/carmanspb/k2-unlocked-
 ## License
 
 Licensed under the [GNU General Public License version 3](LICENSE).
-Third-party libraries, fonts and icons retain their own notices in `assets/`
-and `precompiled/armv7/licenses/`.
+Third-party libraries, fonts and icons retain their notices in `assets/`
+and in the generated release bundle's `licenses/` directory.
 
 ## For developers
 

@@ -42,7 +42,7 @@ def source_inputs(source):
             "package-lock.json",
         )
     ]
-    paths += [source / "LICENSE", source / "VERSION"]
+    paths.append(source / "LICENSE")
     return {
         "touchscreen/" + p.relative_to(source).as_posix(): hashlib.sha256(
             p.read_bytes()
@@ -133,7 +133,10 @@ def validate(source, package):
             raise ValueError("OpenRC service differs from its source: " + name)
     if not os.access(package / "k2-unlocked-screen", os.X_OK):
         raise ValueError("Native touchscreen binary is not executable")
-    header = (package / "k2-unlocked-screen").read_bytes()[:20]
+    binary = (package / "k2-unlocked-screen").read_bytes()
+    if re.search(rb"/(?:home|Users|root)/", binary) or os.fsencode(source.resolve()) in binary:
+        raise ValueError("Native touchscreen binary contains a personal build path")
+    header = binary[:20]
     if (
         len(header) < 20
         or header[:6] != b"\x7fELF\x01\x01"
