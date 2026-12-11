@@ -2331,7 +2331,10 @@ static void timezone_view(void) {
 }
 
 static void history_view(bool errors) {
-    lv_obj_t *list = scroll_area(88, 462);
+    text(app.content, "Logs", 0, 23, 674, &font_heading_28, false);
+    button_fixed(app.content, "Status log", 0, 86, 328, 60, "route:history", !errors);
+    button_fixed(app.content, "Error log", 346, 86, 328, 60, "route:errors", errors);
+    lv_obj_t *list = scroll_area(162, 462);
     cJSON *events = J("events");
     int y = 0;
     if (!errors) {
@@ -2344,7 +2347,7 @@ static void history_view(bool errors) {
     }
     for (int i = cJSON_GetArraySize(events) - 1; i >= 0; i--) {
         cJSON *e = cJSON_GetArrayItem(events, i);
-        if (errors && !jbool(e, "fault", false))
+        if (jbool(e, "fault", false) != errors)
             continue;
         time_t stamp = (time_t)jnum(e, "time", 0);
         struct tm tm;
@@ -2352,7 +2355,14 @@ static void history_view(bool errors) {
         char title[260], when[30];
         strftime(when, sizeof(when), "%H:%M", &tm);
         snprintf(title, sizeof(title), "%s  %s", when, jstr(e, "title", ""));
-        row(list, y, title, "", jstr(e, "detail", ""), NULL);
+        char action[64], preview[100];
+        const char *detail = jstr(e, "detail", "");
+        size_t length = strcspn(detail, "\r\n");
+        if (length >= sizeof(preview))
+            length = sizeof(preview) - 1;
+        snprintf(preview, sizeof(preview), "%.*s", (int)length, detail);
+        snprintf(action, sizeof(action), "error_event:%llu", (unsigned long long)jnum(e, "id", 0));
+        row(list, y, title, errors ? "›" : "", errors ? preview : detail, errors ? action : NULL);
         y += SETTINGS_ROW_PITCH;
     }
     if (!y)
@@ -2570,7 +2580,8 @@ void views_render(void) {
         title = edit_title;
     }
     if (strcmp(p, "objects") && strcmp(p, "file") && strcmp(p, "mapping") &&
-        strcmp(p, "bed_screw") && strcmp(p, "first_run"))
+        strcmp(p, "bed_screw") && strcmp(p, "first_run") && strcmp(p, "history") &&
+        strcmp(p, "errors"))
         ui_header(title);
     if (!strcmp(p, "first_run"))
         first_run_view();
@@ -2658,8 +2669,8 @@ void views_render(void) {
     } else if (!strcmp(p, "language")) {
         setting_value(90, "Language", "English");
     } else if (!strcmp(p, "help")) {
-        setting_submenu(90, "Recent errors", "route:errors", NULL, NULL);
-        setting_submenu(90 + SETTINGS_ROW_PITCH, "Status history", "route:history", NULL, NULL);
+        setting_submenu(90, "Error log", "route:errors", NULL, NULL);
+        setting_submenu(90 + SETTINGS_ROW_PITCH, "Status log", "route:history", NULL, NULL);
         setting_action(90 + 2 * SETTINGS_ROW_PITCH, "Export logs to USB", "export_logs");
     } else if (!strcmp(p, "save")) {
         if (!ui_unavailable("Saving configuration", "saving configuration and restarting"))
@@ -2955,6 +2966,17 @@ bool views_control_key(const char *action, char *key, size_t size) {
     return false;
 }
 void views_action(const char *a) {
+    if (!strncmp(a, "error_event:", 12)) {
+        uint64_t id = strtoull(a + 12, NULL, 10);
+        cJSON *event;
+        cJSON_ArrayForEach(event, J("events")) {
+            if ((uint64_t)jnum(event, "id", 0) == id && jbool(event, "fault", false)) {
+                ui_notice(jstr(event, "title", "Printer error"), jstr(event, "detail", ""));
+                break;
+            }
+        }
+        return;
+    }
     if (!strcmp(a, "bridge_toggle")) {
         if (B("software_controls.bridge.available") && !B("software_controls.bridge.pending")) {
             cJSON *r = request("bridge_set");
@@ -3444,9 +3466,10 @@ void views_overlay(void) {
             app.dirty = true;
         }
     }
-    cJSON *notices = J("notices");
-    cJSON *notice = cJSON_GetArrayItem(notices, 0);
-    if (notice) {
+    cJSON *notice;
+    cJSON_ArrayForEach(notice, J("notices")) {
+        if (!strcmp(jstr(notice, "title", ""), "Printer error") && jbool(notice, "fault", false))
+            continue;
         uint64_t id = (uint64_t)jnum(notice, "id", 0);
         if (id > app.last_notice) {
             app.last_notice = id;

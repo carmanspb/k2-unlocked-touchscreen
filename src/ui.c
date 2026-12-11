@@ -933,6 +933,15 @@ static void report_visible_page(void) {
     }
 }
 
+static bool unread_printer_error(void) {
+    cJSON *notice;
+    cJSON_ArrayForEach(notice, J("notices")) {
+        if (jbool(notice, "fault", false) && !strcmp(jstr(notice, "title", ""), "Printer error"))
+            return true;
+    }
+    return false;
+}
+
 void ui_route(const char *route, bool back) {
     bool editing = !strcmp(app.route, "edit") || !strcmp(app.route, "materials") ||
                    !strcmp(app.route, "colors");
@@ -964,6 +973,11 @@ void ui_route(const char *route, bool back) {
     tune_entered_at = lv_tick_get();
     snprintf(app.route, sizeof(app.route), "%s", route);
     report_visible_page();
+    if (!strcmp(route, "errors") && unread_printer_error()) {
+        cJSON *request = cJSON_CreateObject();
+        cJSON_AddStringToObject(request, "action", "ack_errors");
+        ui_send(request);
+    }
     if (enter_files) {
         cJSON *r = cJSON_CreateObject();
         cJSON_AddStringToObject(r, "action", "files");
@@ -1391,7 +1405,7 @@ static const ActivitySpec *activity_spec(const char *action) {
     if (!strcmp(app.route, "filament") && (!strcmp(action, "load") || !strcmp(action, "unload")) &&
         !strcmp(action, S("filament_activity.action")) && *S("filament_activity.slot"))
         return NULL;
-    if (!strcmp(app.route, "history") || network ||
+    if (!strcmp(app.route, "history") || !strcmp(app.route, "errors") || network ||
         (print_home &&
          (!strcmp(action, "start") || !strcmp(action, "pause") || !strcmp(action, "resume") ||
           !strcmp(action, "cancel") || !strcmp(action, "plr"))))
@@ -1485,20 +1499,26 @@ static void navigation(void) {
     const ActivitySpec *activity = sidebar_activity();
     bool warning = policy->surface == WARNING;
     bool progress = policy->surface == PROGRESS;
-    if (!warning && !progress && !activity)
+    bool error_warning = !warning && unread_printer_error();
+    if (!warning && !error_warning && !progress && !activity)
         return;
-    const char *caption = warning || progress ? policy->caption : activity->caption;
+    const char *caption = warning         ? policy->caption
+                          : error_warning ? "Printer\nerror"
+                          : progress      ? policy->caption
+                                          : activity->caption;
     lv_obj_t *control = button_fixed(app.nav, "", 4, 391, 76, 70,
-                                     warning    ? "route:printer_status"
-                                     : progress ? NULL
-                                                : "route:history",
+                                     warning         ? "route:printer_status"
+                                     : error_warning ? "route:errors"
+                                     : progress      ? NULL
+                                                     : "route:history",
                                      false);
     lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(control, 0, 0);
     if (progress)
         lv_obj_set_style_opa(control, LV_OPA_COVER, 0);
-    if (warning) {
-        icon(control, "printer-unavailable", 22, 0, 32, lv_color_hex(0xe44747));
+    if (warning || error_warning) {
+        icon(control, warning ? "printer-unavailable" : "warning", 22, 0, 32,
+             lv_color_hex(0xe44747));
     } else {
         lv_obj_t *spinner = lv_spinner_create(control, 1000, 60);
         lv_obj_set_pos(spinner, 26, 6);

@@ -383,6 +383,42 @@ class NativeUI(unittest.TestCase):
   self.render('printer_status',drag+[{'snapshot':refreshed}],data)
   self.assertEqual(Image.open(self.path/'screen.ppm').crop(region).tobytes(),scrolled)
 
+ def test_log_tabs_show_full_fault_detail_without_recovery_shortcut(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['webhooks']={'state':'shutdown','state_message':'Latest Klipper fault'}
+  data['events']=[{'id':40,'title':'Preheating','detail':'Heating the nozzle.','time':1700000000,'fault':False},
+                  {'id':41,'title':'Klipper error','detail':'First fault with full details.','time':1700000001,'fault':True},
+                  {'id':42,'title':'Klipper error','detail':'Second fault with full details.','time':1700000002,'fault':True}]
+  items,_=self.render('printer_status',data=data)
+  self.assertNotIn('route:errors',{item['action'] for item in items})
+  items,_=self.render('errors',data=data)
+  actions={item['action'] for item in items}
+  self.assertTrue({'route:history','route:errors','error_event:41','error_event:42'} <= actions)
+  self.assertNotIn('back',actions)
+  items,_=self.render('history',data=data)
+  self.assertTrue({'route:history','route:errors'} <= {item['action'] for item in items})
+  self.assertFalse(any(item['action']=='back' for item in items))
+  self.assertFalse(any(item['action'].startswith('error_event:') for item in items))
+  items,commands=self.render('errors',['error_event:41'],data)
+  self.assertIn('close',{item['action'] for item in items})
+  self.assertEqual(commands,[])
+  first=Image.open(self.path/'screen.ppm').crop((144,132,656,331)).tobytes()
+  self.render('errors',['error_event:42'],data)
+  second=Image.open(self.path/'screen.ppm').crop((144,132,656,331)).tobytes()
+  self.assertNotEqual(first,second)
+
+ def test_printer_error_warns_in_sidebar_and_opens_error_log(self):
+  data=copy.deepcopy(self.data)
+  data['events']=[{'id':41,'title':'Printer error','detail':'Heater fault','time':1700000000,'fault':True}]
+  data['notices']=[data['events'][0]]
+  items,_=self.render('home',data=data)
+  self.assert_rect(items,'route:errors',[4,391,76,70])
+  self.assertFalse(any(item['action']=='notice_ack:41' for item in items))
+  items,commands=self.render('home',['route:errors'],data)
+  self.assertIn('error_event:41',{item['action'] for item in items})
+  self.assertIn({'action':'ack_errors'},commands)
+
  def test_startup_disables_file_entry_points_and_interlocks_files(self):
   starting=copy.deepcopy(self.data);starting['connected']=False
   items,commands=self.render('home',['open_files','route:files'],starting)

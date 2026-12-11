@@ -420,7 +420,7 @@ class NativeFeedback(unittest.TestCase):
         data["notices"] = [
             {
                 "id": 1,
-                "title": "Printer error",
+                "title": "Request failed",
                 "detail": "\n".join(
                     f"Line {i:02d}: diagnostic information" for i in range(30)
                 ),
