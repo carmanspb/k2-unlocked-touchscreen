@@ -177,7 +177,7 @@ class BackendReview(unittest.TestCase):
             self.run_action("usb_eject")
         eject.assert_called_once_with("demo")
         self.assertFalse(self.s.platform["usb"]["mounted"])
-        self.assertEqual(self.s.notices[-1]["title"], "USB ejected")
+        self.assertFalse(any(n["title"] == "USB ejected" for n in self.s.notices))
 
     def test_tune_speed_and_absolute_z_entry_keep_bounds(self):
         self.state["print_stats"]["state"] = "printing"

@@ -10,7 +10,7 @@ import test_service
 class WifiServiceTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
-    def test_success_updates_address_and_shows_a_timed_confirmation(self):
+    def test_success_updates_address_without_a_popup(self):
         self.s.wifi.message = "Connected to Demo network (192.0.2.21)"
         self.s.wifi.status = mock.Mock(
             return_value={"ssid": "Demo network", "ip_address": "192.0.2.21"}
@@ -23,8 +23,7 @@ class WifiServiceTests(unittest.TestCase):
         )
         self.assertTrue(self.s.result["success"])
         self.assertEqual(self.s.platform["wifi"]["ip_address"], "192.0.2.21")
-        self.assertEqual(self.s.notices[0]["title"], "Wi-Fi connected")
-        self.assertTrue(self.s.notices[0]["timed"])
+        self.assertEqual(self.s.notices, [])
         self.mr.run_gcode.assert_not_called()
 
     def test_failed_connection_shows_error_without_success_confirmation(self):
