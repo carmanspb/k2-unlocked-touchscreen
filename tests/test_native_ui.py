@@ -412,7 +412,7 @@ class NativeUI(unittest.TestCase):
   data=copy.deepcopy(self.data)
   data['events']=[{'id':41,'title':'Printer error','detail':'Heater fault','time':1700000000,'fault':True}]
   data['notices']=[data['events'][0]]
-  items,_=self.render('home',data=data)
+  items,_=self.render('home',[{'snapshot':data}],self.data)
   self.assert_rect(items,'route:errors',[4,391,76,70])
   self.assertFalse(any(item['action']=='notice_ack:41' for item in items))
   items,commands=self.render('home',['route:errors'],data)

@@ -933,13 +933,17 @@ static void report_visible_page(void) {
     }
 }
 
-static bool unread_printer_error(void) {
+static bool unread_printer_error_in(const cJSON *snapshot) {
     cJSON *notice;
-    cJSON_ArrayForEach(notice, J("notices")) {
+    cJSON_ArrayForEach(notice, jget(snapshot, "notices")) {
         if (jbool(notice, "fault", false) && !strcmp(jstr(notice, "title", ""), "Printer error"))
             return true;
     }
     return false;
+}
+
+static bool unread_printer_error(void) {
+    return unread_printer_error_in(app.data);
 }
 
 void ui_route(const char *route, bool back) {
@@ -1164,6 +1168,7 @@ void ui_data(cJSON *data) {
     PresentationStage previous_stage = presentation_policy()->stage;
     bool previous_motors = presentation_motors_pending();
     bool previous_link = app.service_link;
+    bool previous_error_warning = unread_printer_error();
     bool view_changed = ui_view_changed(app.data, data);
     bool policy_changed =
         !json_equal(J("availability"), json_update_value(app.data, data, "availability"));
@@ -1186,7 +1191,8 @@ void ui_data(cJSON *data) {
     bool old_fitted = B("status.k2_cfs.fitted");
     app.data = json_update(app.data, data);
     data = app.data;
-    if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy"))
+    if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
+        previous_error_warning != unread_printer_error())
         app.nav_dirty = true;
     if (app.file_waiting && !strcmp(S("file"), app.file) && B("file_read.busy"))
         app.file_waiting = false;
