@@ -367,6 +367,22 @@ class NativeUI(unittest.TestCase):
   self.assert_rect(items,'restart:firmware',[481,391,296,70])
   self.assertTrue(Image.open(self.path/'screen.ppm').crop(buttons).tobytes()==before,'Long detail overlaps the restart buttons')
 
+ def test_long_recovery_fault_keeps_scroll_position_after_snapshot(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['webhooks']={'state':'shutdown','state_message':'Heater verification failed. Inspect the heater. '*40}
+  region=(127,187,727,354)
+  self.render('printer_status',data=data)
+  top=Image.open(self.path/'screen.ppm').crop(region).tobytes()
+  drag=[{'queue_touch':[400,y,True]} for y in (330,310,290,270,250,230,210)]
+  drag.append({'queue_touch':[400,210,False]})
+  self.render('printer_status',drag,data)
+  scrolled=Image.open(self.path/'screen.ppm').crop(region).tobytes()
+  self.assertNotEqual(scrolled,top)
+  refreshed=copy.deepcopy(data);refreshed['sequence']+=1
+  self.render('printer_status',drag+[{'snapshot':refreshed}],data)
+  self.assertEqual(Image.open(self.path/'screen.ppm').crop(region).tobytes(),scrolled)
+
  def test_startup_disables_file_entry_points_and_interlocks_files(self):
   starting=copy.deepcopy(self.data);starting['connected']=False
   items,commands=self.render('home',['open_files','route:files'],starting)

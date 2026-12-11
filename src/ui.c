@@ -1526,6 +1526,7 @@ static void status_message_panel(const char *title, const char *detail, const ch
     lv_obj_set_height(heading, 34);
     text(card, source, 24, 58, 620, &font_ui_14, true);
     lv_obj_t *area = lv_obj_create(card);
+    current_scroll = area;
     lv_obj_remove_style_all(area);
     lv_obj_set_pos(area, 24, 91);
     lv_obj_set_size(area, 620, 166);
