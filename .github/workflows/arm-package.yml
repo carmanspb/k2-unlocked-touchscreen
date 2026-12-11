@@ -111,16 +111,6 @@ jobs:
           sh developer-tools/format.sh --check
           cmake -S build -B out/host -DCMAKE_BUILD_TYPE=Release -DSCREEN_X11=OFF -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
           cmake --build out/host --parallel 4
-      - name: Run regression and feature tests
-        working-directory: component
-        run: |
-          python -m unittest discover -s tests -v
-          cmake -S build -B out/host -DCMAKE_BUILD_TYPE=Release -DSCREEN_BED_SCREW_ADJUST=ON -DBED_SCREW_PREVIEW=ON
-          cmake --build out/host --parallel 4
-          python -m unittest discover -s tests -p test_bed_screw_adjust.py -v
-          cmake -S build -B out/host -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
-          PYTHONPATH="$PWD/backend:$PWD/tests" \
-            python -m unittest discover -s features/cartographer-toggle/tests -v
       - name: Rebuild the package only when stale
         working-directory: component
         run: |
@@ -134,8 +124,17 @@ jobs:
           fi
           python installation/validate_package.py --source . \
             --package precompiled/armv7 --require-ancestor
-          python -m unittest discover -s tests -p test_package_installation.py -v
           git diff --exit-code -- . ':!precompiled/armv7'
+      - name: Run regression and feature tests
+        working-directory: component
+        run: |
+          python -m unittest discover -s tests -v
+          cmake -S build -B out/host -DCMAKE_BUILD_TYPE=Release -DSCREEN_BED_SCREW_ADJUST=ON -DBED_SCREW_PREVIEW=ON
+          cmake --build out/host --parallel 4
+          python -m unittest discover -s tests -p test_bed_screw_adjust.py -v
+          cmake -S build -B out/host -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
+          PYTHONPATH="$PWD/backend:$PWD/tests" \
+            python -m unittest discover -s features/cartographer-toggle/tests -v
       - name: Upload validated package data
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

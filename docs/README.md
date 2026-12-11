@@ -148,7 +148,7 @@ Paths below are relative to the repository root:
 | `build/` | CMake, ARM toolchain and LVGL configuration |
 | `runtime/` | Startup scripts and example configuration |
 | `installation/` | ARM package validation |
-| `precompiled/armv7/` | Generated printer binary, assets, licenses and manifest (ignored by Git) |
+| `precompiled/armv7/` | Committed printer binary, assets, licenses and manifest |
 | `developer-tools/` | Development scripts and tooling |
 | `developer-tools/fixtures/` | Portable preview recipes and artwork |
 | `tests/` | Backend and native UI regression tests |
@@ -480,11 +480,11 @@ python3 installation/validate_package.py \
   --source . --package precompiled/armv7
 ```
 
-`build.sh arm` also runs `package_arm.py`. The generated package stays out of Git;
-the PR package workflow builds and uploads a validated ARM bundle. The manifest
-records source provenance and hashes build inputs and package files. Packaging
-rejects uncommitted source inputs; installation rejects a stale package.
-Documentation, fixtures and test-only edits do not require an updated binary.
+`build.sh arm` also runs `package_arm.py`. Commit the updated precompiled package
+in a second commit. The manifest records source provenance and hashes build inputs
+and package files. Packaging rejects uncommitted source inputs; installation
+rejects a stale package. Documentation, fixtures and test-only edits do not require
+an updated binary.
 
 The runtime is statically linked ARMv7/NEON/hard-float; verify compatibility before
 using another controller. The printer does not need Node/npm, X11 or asset-build
