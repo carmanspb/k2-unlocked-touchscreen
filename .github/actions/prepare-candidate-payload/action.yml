@@ -10,6 +10,32 @@ inputs:
 runs:
   using: composite
   steps:
+  - name: Check the existing ARM bundle
+    id: arm-package
+    run: |
+      if python3 installation/validate_package.py --source . --package precompiled/armv7; then
+        echo 'valid=true' >> "$GITHUB_OUTPUT"
+      fi
+    shell: bash
+  - name: Set up Node.js for asset generation
+    if: steps.arm-package.outputs.valid != 'true'
+    uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+    with:
+      node-version: '22'
+  - name: Build the ARM bundle when source inputs changed
+    if: steps.arm-package.outputs.valid != 'true'
+    run: |
+      python3 developer-tools/ci_dependencies.py host
+      python3 developer-tools/ci_dependencies.py assets
+      python3 developer-tools/ci_dependencies.py arm
+      npm ci --ignore-scripts --prefix developer-tools
+      python3 developer-tools/build_assets.py --dependencies developer-tools
+      cmake -S build -B out/arm -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_TOOLCHAIN_FILE="$PWD/build/arm-linux.cmake" \
+        -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
+      cmake --build out/arm --parallel 4
+      python3 developer-tools/package_arm.py --build out/arm
+    shell: bash
   - name: Assemble verified touchscreen payload
     run: |
       mkdir -p release-assets
