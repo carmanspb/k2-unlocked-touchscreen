@@ -134,6 +134,7 @@ jobs:
           fi
           python installation/validate_package.py --source . \
             --package precompiled/armv7 --require-ancestor
+          python -m unittest discover -s tests -p test_package_installation.py -v
           git diff --exit-code -- . ':!precompiled/armv7'
       - name: Upload validated package data
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

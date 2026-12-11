@@ -24,9 +24,9 @@ repository root.
 - Keep printer models, temperature limits and travel limits configuration-driven.
 - Preserve homing, temperature and operation safety checks.
 - Add regression tests for state handling and backend behavior changes.
-- Run the relevant tests, formatting checks and package validation. Refresh the
-  precompiled package when changing build or runtime inputs, or let the PR
-  preparation workflow refresh it before merging.
+- Run the relevant tests and formatting checks. Build and validate the generated
+  ARM package when changing build or runtime inputs; the PR package workflow
+  also builds and validates it before merging.
 - Describe simulator/automated checks separately from live printer testing.
   Do not run new motion, heater, cutter or CFS behavior unattended.
 - Do not include credentials, personal printer configuration, identifying logs

@@ -22,7 +22,10 @@ spec.loader.exec_module(package_check)
 
 class ShippedBuildPrivacy(unittest.TestCase):
     def test_arm_runtime_does_not_embed_personal_build_paths(self):
-        binary = (ROOT / "precompiled/armv7/k2-unlocked-screen").read_bytes()
+        binary_path = ROOT / "precompiled/armv7/k2-unlocked-screen"
+        if not binary_path.is_file():
+            self.skipTest("ARM bundle has not been generated")
+        binary = binary_path.read_bytes()
         self.assertNotRegex(binary, rb"/(?:home|Users|root)/")
         self.assertNotIn(str(ROOT).encode(), binary)
 
