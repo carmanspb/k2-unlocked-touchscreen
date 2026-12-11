@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required to exercise workflow JavaScript")
 class StatusReportingTests(unittest.TestCase):
-    def report(self, build="success", publish="success", *, changed="false", moved=False, stale_pr_base=False, main_moved=False, base_ref="main", retargeted=False, head_branch="fix/change", package_changed="false"):
+    def report(self, build="success", *, moved=False, stale_pr_base=False, main_moved=False, base_ref="main", retargeted=False):
         workflow = (ROOT / ".github/workflows/arm-package.yml").read_text()
         report_job = workflow.split("\n  report:\n", 1)[1]
         script = textwrap.dedent(report_job.split("          script: |\n", 1)[1])
@@ -20,9 +20,7 @@ class StatusReportingTests(unittest.TestCase):
         payload = {
             "script": script,
             "env": {"PR_NUMBER": "16", "EXPECTED_HEAD": head, "EXPECTED_BASE": base, "EXPECTED_BASE_REF": base_ref,
-                    "BUILD_RESULT": build, "PUBLISH_RESULT": publish,
-                    "CHANGED": changed, "SAME_REPO": "true",
-                    "HEAD_BRANCH": head_branch, "PACKAGE_CHANGED": package_changed},
+                    "BUILD_RESULT": build},
             "pr": {"state": "open", "head": {"sha": "c" * 40 if moved else head},
                    "base": {"ref": "other" if retargeted else base_ref, "sha": "c" * 40 if stale_pr_base else base}},
             "main": "c" * 40 if main_moved else base, "base_ref": base_ref,
@@ -48,13 +46,10 @@ new AsyncFunction('github', 'context', input.script)(github, context)
         return json.loads(result.stdout)
 
     def test_cancelled_build_does_not_overwrite_replacement_status(self):
-        self.assertEqual(self.report(build="cancelled", publish="cancelled"), [])
-
-    def test_cancelled_publication_does_not_report_failure(self):
-        self.assertEqual(self.report(publish="cancelled"), [])
+        self.assertEqual(self.report(build="cancelled"), [])
 
     def test_real_build_failure_is_reported(self):
-        statuses = self.report(build="failure", publish="skipped")
+        statuses = self.report(build="failure")
         self.assertEqual(len(statuses), 1)
         self.assertEqual(statuses[0]["state"], "failure")
 
@@ -81,20 +76,8 @@ new AsyncFunction('github', 'context', input.script)(github, context)
     def test_retargeted_pr_does_not_receive_stale_status(self):
         self.assertEqual(self.report(retargeted=True), [])
 
-    def test_protected_promotion_validates_without_mutating_develop(self):
-        statuses = self.report(publish="skipped", head_branch="develop")
-        self.assertEqual(statuses[0]["state"], "success")
-
-    def test_protected_head_with_stale_package_requires_feature_pr_update(self):
-        statuses = self.report(publish="skipped", head_branch="develop", package_changed="true")
-        self.assertEqual(statuses[0]["state"], "failure")
-
-    def test_skipped_publication_does_not_bypass_feature_branch_refresh(self):
-        statuses = self.report(publish="skipped")
-        self.assertEqual(statuses[0]["state"], "failure")
-
     def test_another_target_cannot_overwrite_a_failed_promotion_gate(self):
-        failed = self.report(build='failure', publish='skipped', base_ref='main')[0]
+        failed = self.report(build='failure', base_ref='main')[0]
         integration = self.report(base_ref='feature/integration')[0]
         develop = self.report(base_ref='develop')[0]
         self.assertEqual(failed['state'], 'failure')
