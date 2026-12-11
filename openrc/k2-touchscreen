@@ -4,7 +4,7 @@ description="K2 Unlocked touchscreen"
 
 : "${touchscreen_python:=/usr/bin/python3}"
 : "${touchscreen_root:=/usr/lib/k2-unlocked/touchscreen}"
-: "${touchscreen_config:=/mnt/UDISK/.k2-unlocked/printer_data/config/printer/touchscreen/native-screen.cfg}"
+: "${touchscreen_config:=/mnt/UDISK/.k2-unlocked/printer_data/config/touchscreen/native-screen.cfg}"
 : "${touchscreen_runtime:=/run/k2-unlocked/touchscreen}"
 
 command="$touchscreen_python"
