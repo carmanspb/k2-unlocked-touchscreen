@@ -1277,6 +1277,16 @@ class NativeUI(unittest.TestCase):
   items,_=self.render(data=waiting,actions=['route:tune',{'advance_ms':180},'route:home'])
   self.assertTrue(any(i['action']=='route:objects' for i in items))
 
+ def test_first_run_welcome_uses_bundled_printer_art_before_backend_artwork(self):
+  data=copy.deepcopy(self.data)
+  data['first_run']['required']=True
+  data['platform'].pop('printer_image',None)
+  self.render('first_run',data=data)
+  fallback=(self.path/'screen.ppm').read_bytes()
+  data['platform']['printer_image']=str(ASSETS/'printer-without-cfs-display.png')
+  self.render('first_run',data=data)
+  self.assertEqual((self.path/'screen.ppm').read_bytes(),fallback)
+
  def test_first_run_cartographer_done_applies_only_after_wizard_confirm(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
@@ -1392,7 +1402,7 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('first_run',actions+[{'advance_ms':15001}],data)
   self.assertTrue(any(item['action']=='close' for item in items))
   items,_=self.render('first_run',actions+[{'advance_ms':15001},'close'],data)
-  self.assertFalse(any(item['action']=='first_run:hardware_confirm' for item in items))
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
 
  def test_first_run_blocked_hardware_apply_does_not_wait_for_result(self):
   data=copy.deepcopy(self.data)
@@ -1466,6 +1476,38 @@ class NativeUI(unittest.TestCase):
   items,commands=self.render('first_run',actions,data)
   self.assertIn({'action':'first_run_calibrate','confirm':True},commands)
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_failed_calibration_keeps_setup_open(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  failed=copy.deepcopy(data)
+  failed['first_run'].update(stage='complete',step=1,failed=['home'])
+  failed['result']={'id':1,'action':'first_run_calibrate','success':True}
+  failed['results']=[failed['result']]
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm',
+           'close',{'snapshot':failed},'close']
+  items,commands=self.render('first_run',actions,data)
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+  self.assertFalse(any(command['action']=='first_run_finish' for command in commands))
+
+ def test_first_run_klipper_start_failure_shows_printer_log_address(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  failed=copy.deepcopy(data)
+  failed['result']={'id':1,'action':'hardware_apply','success':False,
+                    'error':'Klipper or the motors did not become ready within 60 seconds'}
+  failed['results']=[failed['result']]
+  failed['wifi']['ip_address']='192.0.2.21'
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed',{'snapshot':failed}]
+  _,commands=self.render('first_run',actions,data)
+  self.assertTrue(any(command['action']=='hardware_apply' for command in commands))
+  wifi_message=(self.path/'screen.ppm').read_bytes()
+  failed['wifi']['ip_address']=''
+  failed['platform']['interfaces']={'ethernet':{'link':True,'address':'192.0.2.22'}}
+  self.render('first_run',actions,data)
+  ethernet_message=(self.path/'screen.ppm').read_bytes()
+  self.assertNotEqual(wifi_message,ethernet_message)
 
  def test_first_run_backend_session_change_recovers_calibration(self):
   data=copy.deepcopy(self.data)
