@@ -2331,10 +2331,8 @@ static void timezone_view(void) {
 }
 
 static void history_view(bool errors) {
-    text(app.content, "Logs", 0, 23, 674, &font_heading_28, false);
-    button_fixed(app.content, "Status log", 0, 86, 328, 60, "route:history", !errors);
-    button_fixed(app.content, "Error log", 346, 86, 328, 60, "route:errors", errors);
-    lv_obj_t *list = scroll_area(162, 462);
+    ui_log_tabs(errors);
+    lv_obj_t *list = scroll_area(96, 462);
     cJSON *events = J("events");
     int y = 0;
     if (!errors) {

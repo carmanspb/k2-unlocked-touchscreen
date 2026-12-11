@@ -533,23 +533,14 @@ bool ui_unavailable(const char *title, const char *verb) {
         center_message(heading, detail, "Back to print", "route:home");
     return true;
 }
-void ui_tabs(bool settings, const char *selected) {
-    const char *control[][3] = {
-        {"move", "Move", "move"},  {"heat", "Thermals", "thermometer"},
-        {"fans", "Fans", "fan"},   {"filament", "Filament", "cfs"},
-        {"tune", "Tune", "gauge"}, {"calibration", "Calibrate", "activity"}};
-    const char *options[][3] = {
-        {"settings", "General", "monitor"},   {"network", "Network", "wifi"},
-        {"timelapse", "Time-lapse", "video"}, {"storage", "Storage", "hard-drive"},
-        {"hardware", "Hardware", "nozzle"},   {"system", "System", "settings"}};
-    int count = 6;
+static void tab_row(const char *items[][3], int count, const char *selected, bool control) {
     lv_obj_t *line = box(app.content, 0, 78, 674, 2, false);
     lv_obj_set_style_radius(line, 0, 0);
     lv_obj_set_style_bg_color(line, edge, 0);
     lv_obj_clear_flag(line, LV_OBJ_FLAG_CLICKABLE);
     int width = 674 / count;
     for (int i = 0; i < count; i++) {
-        const char **item = settings ? options[i] : control[i];
+        const char **item = items[i];
         bool active = !strcmp(item[0], selected);
         char action[100];
         snprintf(action, sizeof(action), "route:%s", item[0]);
@@ -558,8 +549,8 @@ void ui_tabs(bool settings, const char *selected) {
         lv_obj_set_style_border_width(tab, 0, 0);
         lv_obj_set_style_bg_opa(tab, active ? 120 : 0, 0);
         icon(tab,
-             !settings && !strcmp(item[0], "filament") && !B("status.k2_cfs.fitted") ? "disc-3"
-                                                                                     : item[2],
+             control && !strcmp(item[0], "filament") && !B("status.k2_cfs.fitted") ? "disc-3"
+                                                                                   : item[2],
              (width - 24) / 2, 5, 24, active ? app.accent : fg);
         lv_obj_t *label = text(tab, item[1], 2, 35, width - 4, &font_ui_17, false);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
@@ -572,6 +563,22 @@ void ui_tabs(bool settings, const char *selected) {
             lv_obj_set_style_bg_color(underline, app.accent, 0);
         }
     }
+}
+void ui_tabs(bool settings, const char *selected) {
+    const char *control[][3] = {
+        {"move", "Move", "move"},  {"heat", "Thermals", "thermometer"},
+        {"fans", "Fans", "fan"},   {"filament", "Filament", "cfs"},
+        {"tune", "Tune", "gauge"}, {"calibration", "Calibrate", "activity"}};
+    const char *options[][3] = {
+        {"settings", "General", "monitor"},   {"network", "Network", "wifi"},
+        {"timelapse", "Time-lapse", "video"}, {"storage", "Storage", "hard-drive"},
+        {"hardware", "Hardware", "nozzle"},   {"system", "System", "settings"}};
+    tab_row(settings ? options : control, 6, selected, !settings);
+}
+void ui_log_tabs(bool errors) {
+    const char *logs[][3] = {{"history", "Status log", "history"},
+                             {"errors", "Error log", "warning"}};
+    tab_row(logs, 2, errors ? "errors" : "history", false);
 }
 void close_modal(void) {
     app.update_install = NULL;

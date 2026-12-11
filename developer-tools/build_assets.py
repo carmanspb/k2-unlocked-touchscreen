@@ -86,7 +86,7 @@ icons = {
     "play": (28,),
     "square": (28,),
     "skip-object": (28,),
-    "history": (28,),
+    "history": (24, 28),
     "lightbulb": (28,),
     "lightbulb-off": (28,),
     "disc-3": (24,),
@@ -121,7 +121,7 @@ icons = {
     "cfs": (24, 28),
     "printer-3d": (44,),
     "printer-unavailable": (32,),
-    "warning": (32,),
+    "warning": (24, 32),
     "extruder": (36,),
 }
 for icon, sizes in icons.items():

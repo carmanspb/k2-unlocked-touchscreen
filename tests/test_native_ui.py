@@ -396,6 +396,9 @@ class NativeUI(unittest.TestCase):
   actions={item['action'] for item in items}
   self.assertTrue({'route:history','route:errors','error_event:41','error_event:42'} <= actions)
   self.assertNotIn('back',actions)
+  self.assert_rect(items,'route:history',[103,16,337,64])
+  self.assert_rect(items,'route:errors',[440,16,337,64])
+  self.assert_rect(items,'error_event:42',[103,96,673,78])
   items,_=self.render('history',data=data)
   self.assertTrue({'route:history','route:errors'} <= {item['action'] for item in items})
   self.assertFalse(any(item['action']=='back' for item in items))
