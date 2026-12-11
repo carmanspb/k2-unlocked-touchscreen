@@ -422,6 +422,15 @@ class NativeUI(unittest.TestCase):
   self.assertIn('error_event:41',{item['action'] for item in items})
   self.assertIn({'action':'ack_errors'},commands)
 
+ def test_error_log_acknowledges_fault_during_klipper_shutdown(self):
+  data=copy.deepcopy(self.data)
+  data['status']['webhooks']={'state':'shutdown','state_message':'Heater fault'}
+  data['events']=[{'id':41,'title':'Printer error','detail':'Heater fault','time':1700000000,'fault':True}]
+  data['notices']=[data['events'][0]]
+  items,commands=self.render('printer_status',['route:errors'],data)
+  self.assertIn('error_event:41',{item['action'] for item in items})
+  self.assertIn({'action':'ack_errors'},commands)
+
  def test_startup_disables_file_entry_points_and_interlocks_files(self):
   starting=copy.deepcopy(self.data);starting['connected']=False
   items,commands=self.render('home',['open_files','route:files'],starting)
