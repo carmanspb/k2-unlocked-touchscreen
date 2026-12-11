@@ -13,7 +13,6 @@ permissions:
 
 concurrency:
   group: package-pr-${{ inputs.pr_number }}
-  # A follow-up validation must wait for its publishing parent to finish.
   cancel-in-progress: false
 
 jobs:
@@ -29,7 +28,6 @@ jobs:
       head: ${{ steps.pr.outputs.head }}
       base: ${{ steps.pr.outputs.base }}
       base_ref: ${{ steps.pr.outputs.base_ref }}
-      branch: ${{ steps.pr.outputs.branch }}
       same_repo: ${{ steps.pr.outputs.same_repo }}
     steps:
       - id: pr
@@ -52,7 +50,6 @@ jobs:
             // The PR's base SHA can lag the live branch tip.
             core.setOutput('base', base);
             core.setOutput('base_ref', pr.base.ref);
-            core.setOutput('branch', pr.head.ref);
             core.setOutput('same_repo', pr.head.repo?.full_name === `${context.repo.owner}/${context.repo.repo}`);
 
   build:
@@ -61,9 +58,6 @@ jobs:
     if: needs.metadata.outputs.active == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    outputs:
-      source_sha: ${{ steps.prepare.outputs.sha }}
-      package_changed: ${{ steps.package.outputs.changed }}
     steps:
       - name: Check out trusted workflow tooling
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -79,7 +73,6 @@ jobs:
           path: component
           persist-credentials: false
       - name: Prepare the merge with the target branch
-        id: prepare
         env:
           PR_HEAD: ${{ needs.metadata.outputs.head }}
           BASE_SHA: ${{ needs.metadata.outputs.base }}
@@ -129,7 +122,6 @@ jobs:
           PYTHONPATH="$PWD/backend:$PWD/tests" \
             python -m unittest discover -s features/cartographer-toggle/tests -v
       - name: Rebuild the package only when stale
-        id: package
         working-directory: component
         run: |
           if ! python installation/validate_package.py --source . \
@@ -143,11 +135,6 @@ jobs:
           python installation/validate_package.py --source . \
             --package precompiled/armv7 --require-ancestor
           git diff --exit-code -- . ':!precompiled/armv7'
-          if git diff --quiet -- precompiled/armv7; then
-            echo 'changed=false' >> "$GITHUB_OUTPUT"
-          else
-            echo 'changed=true' >> "$GITHUB_OUTPUT"
-          fi
       - name: Upload validated package data
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -156,98 +143,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
-    name: Update the same PR branch
-    needs: [metadata, build]
-    # Release branches are changed only through reviewed PRs.
-    if: needs.metadata.outputs.same_repo == 'true' && needs.metadata.outputs.branch != 'develop' && needs.metadata.outputs.branch != 'main'
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions:
-      contents: write
-      pull-requests: read
-      actions: write
-    outputs:
-      changed: ${{ steps.push.outputs.changed }}
-      sha: ${{ steps.install.outputs.sha }}
-    steps:
-      - name: Check out trusted publication tooling
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: automation
-          persist-credentials: false
-      - name: Check out the expected PR head
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          ref: ${{ needs.metadata.outputs.head }}
-          path: component
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Recreate the exact tested merge
-        env:
-          PR_HEAD: ${{ needs.metadata.outputs.head }}
-          BASE_SHA: ${{ needs.metadata.outputs.base }}
-          TESTED_SOURCE: ${{ needs.build.outputs.source_sha }}
-        run: |
-          actual=$(python3 automation/developer-tools/ci_prepare_package.py prepare \
-            --repo component --head "$PR_HEAD" --base "$BASE_SHA")
-          test "$actual" = "$TESTED_SOURCE"
-      - name: Download package data
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: validated-arm-package
-          path: package-artifact
-      - name: Validate and commit only the generated package
-        id: install
-        run: |
-          python3 automation/developer-tools/ci_prepare_package.py install \
-            --repo component --package package-artifact
-      - name: Push only if the target branch and PR have not moved
-        id: push
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ needs.metadata.outputs.number }}
-          PR_HEAD: ${{ needs.metadata.outputs.head }}
-          PR_BRANCH: ${{ needs.metadata.outputs.branch }}
-          BASE_SHA: ${{ needs.metadata.outputs.base }}
-          BASE_REF: ${{ needs.metadata.outputs.base_ref }}
-        working-directory: component
-        run: |
-          test "$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" | jq -r --arg base "$BASE_REF" 'select(.state == "open" and .base.ref == $base and .draft == false) | .head.sha')" = "$PR_HEAD"
-          test "$(git ls-remote origin "refs/heads/$BASE_REF" | cut -f1)" = "$BASE_SHA"
-          git check-ref-format "refs/heads/$PR_BRANCH"
-          test "$(git ls-remote origin "refs/heads/$PR_BRANCH" | cut -f1)" = "$PR_HEAD"
-          if [ "$(git rev-parse HEAD)" = "$PR_HEAD" ]; then
-            echo 'changed=false' >> "$GITHUB_OUTPUT"
-          else
-            # A normal fast-forward push rejects any intervening branch edit.
-            git -c credential.helper='!gh auth git-credential' push origin "HEAD:refs/heads/$PR_BRANCH"
-            echo 'changed=true' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Validate the final bot commit in a fresh run
-        if: steps.push.outputs.changed == 'true'
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
-        env:
-          PR_NUMBER: ${{ needs.metadata.outputs.number }}
-          PR_BRANCH: ${{ needs.metadata.outputs.branch }}
-        with:
-          script: |
-            await github.rest.actions.createWorkflowDispatch({
-              ...context.repo, workflow_id: 'arm-package.yml', ref: 'main',
-              inputs: { pr_number: process.env.PR_NUMBER }
-            });
-            // GITHUB_TOKEN pushes do not trigger ordinary push workflows.
-            // Refresh child PRs whose target is this newly updated branch.
-            await github.rest.actions.createWorkflowDispatch({
-              ...context.repo, workflow_id: 'refresh-pr-packages.yml', ref: 'main',
-              inputs: {target_branch: process.env.PR_BRANCH}
-            });
-
   report:
     name: Report the exact validated head
-    needs: [metadata, build, publish]
+    needs: [metadata, build]
     if: always() && needs.metadata.outputs.active == 'true'
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -263,17 +161,11 @@ jobs:
           EXPECTED_BASE: ${{ needs.metadata.outputs.base }}
           EXPECTED_BASE_REF: ${{ needs.metadata.outputs.base_ref }}
           BUILD_RESULT: ${{ needs.build.result }}
-          PUBLISH_RESULT: ${{ needs.publish.result }}
-          CHANGED: ${{ needs.publish.outputs.changed }}
-          SAME_REPO: ${{ needs.metadata.outputs.same_repo }}
-          HEAD_BRANCH: ${{ needs.metadata.outputs.branch }}
-          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
-          PACKAGE_CHANGED: ${{ needs.build.outputs.package_changed }}
         with:
           script: |
             // Cancellation means a replacement run or a user stopped this
             // attempt; it is not evidence of a source/package failure.
-            if (process.env.BUILD_RESULT === 'cancelled' || process.env.PUBLISH_RESULT === 'cancelled') return;
+            if (process.env.BUILD_RESULT === 'cancelled') return;
             const { data: pr } = await github.rest.pulls.get({
               ...context.repo, pull_number: Number(process.env.PR_NUMBER)
             });
@@ -283,20 +175,12 @@ jobs:
               ...context.repo, ref: `heads/${process.env.EXPECTED_BASE_REF}`
             });
             if (base.object.sha !== process.env.EXPECTED_BASE) return;
-            const protectedHead = process.env.SAME_REPO === 'true' &&
-              ['develop', 'main'].includes(process.env.HEAD_BRANCH);
-            // Test the proposed merge, but never back-merge or refresh a protected head.
-            const branchIsFinal = protectedHead
-              ? process.env.PUBLISH_RESULT === 'skipped' && process.env.PACKAGE_CHANGED === 'false'
-              : process.env.SAME_REPO === 'true'
-              ? process.env.PUBLISH_RESULT === 'success' && process.env.CHANGED === 'false'
-              : process.env.SOURCE_SHA === pr.head.sha && process.env.PACKAGE_CHANGED === 'false';
-            const success = process.env.BUILD_RESULT === 'success' && branchIsFinal;
+            const success = process.env.BUILD_RESULT === 'success';
             const packageContext = ['main', 'develop'].includes(pr.base.ref)
               ? `touchscreen/package/${pr.base.ref}` : `touchscreen/package/pr-${process.env.PR_NUMBER}`;
             await github.rest.repos.createCommitStatus({
               ...context.repo, sha: pr.head.sha, context: packageContext,
               state: success ? 'success' : 'failure',
-              description: success ? 'Target branch, tests and package validated on this exact commit' : 'PR needs a source/package update or validation failed',
+              description: success ? 'Target branch, tests and package validated on this exact commit' : 'Source or package validation failed',
               target_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
             });
