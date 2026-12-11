@@ -323,6 +323,7 @@ class NativeUI(unittest.TestCase):
   steps=[{'snapshot':fault},{'tap':[42,425]}]
   items,commands=self.render(actions=steps)
   self.assertTrue({'route:home','route:settings','restart:firmware','restart:klipper'} <= {i['action'] for i in items})
+  self.assertFalse(any(i['action']=='back' for i in items))
   self.assert_rect(items,'restart:klipper',[103,391,296,70])
   self.assert_rect(items,'restart:firmware',[481,391,296,70])
   self.assertEqual(commands,[])
@@ -339,7 +340,7 @@ class NativeUI(unittest.TestCase):
     generic=copy.deepcopy(self.data)
     generic['status']['webhooks']={'state':state}
     self.render('printer_status',data=generic)
-    region=(138,252,742,381)
+    region=(127,187,747,365)
     before=Image.open(self.path/'screen.ppm').crop(region).tobytes()
     fault=copy.deepcopy(generic)
     fault['status']['webhooks']['state_message']='Heater verification failed. Inspect the heater.'
