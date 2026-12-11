@@ -59,6 +59,22 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(parents, [head, base])
         self.assertEqual(ci.git(self.repo, "status", "--porcelain").stdout, "")
 
+    def test_diverged_source_only_branches_merge_without_package_paths(self):
+        ci.git(self.repo, "rm", "-r", "--", ci.PACKAGE)
+        self.save("remove generated bundle")
+        ci.git(self.repo, "branch", "-f", "pr", "HEAD")
+        (self.repo / "src/main").write_text("main source")
+        base = self.save("target source change")
+        ci.git(self.repo, "checkout", "pr")
+        (self.repo / "src/pr").write_text("PR source")
+        head = self.save("PR source change")
+        source = ci.prepare(self.repo, head, base)
+
+        self.assertEqual(ci.git(self.repo, "show", "-s", "--format=%P", source).stdout.split(), [head, base])
+        self.assertFalse((self.repo / ci.PACKAGE).exists())
+        self.assertTrue((self.repo / "src/main").is_file())
+        self.assertTrue((self.repo / "src/pr").is_file())
+
     def test_source_conflict_stops_without_resolving_user_code(self):
         head, base = self.diverge(source_conflict=True)
         with self.assertRaisesRegex(ValueError, "Source conflict"):
