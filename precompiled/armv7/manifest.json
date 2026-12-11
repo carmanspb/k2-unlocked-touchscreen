@@ -7,7 +7,7 @@
     "bed_screw_adjust": false
   },
   "format": 1,
-  "built_from_commit": "201e55127b09efdf625c3143f7e0c8c2fe4ec663",
+  "built_from_commit": "b16b491f838589aed1dea065f729442ff853cd8f",
   "source_inputs": {
     "touchscreen/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "touchscreen/VERSION": "c2ef39e09593cca70be98a0fb0ab435b53e2eb3c3d4e812cd7d43794eafa7728",
@@ -102,13 +102,13 @@
     "touchscreen/src/printer_art.c": "4e266041be9b05fb73d65fa648e694688eda89da4ad9c15f5ee469cc1df706e5",
     "touchscreen/src/screen.h": "f863f35128e7b911e399130b102be0153c396faa3a2591673a4485da3fca6198",
     "touchscreen/src/ui.c": "faf589b8b7499ead1ae73b55247a10d089549a4064b68fa417d6fbedf30b2208",
-    "touchscreen/src/view_inputs.c": "e23795864afe12c488b329522655cb0e2043ebd4012f8b1288866adf9c985749",
+    "touchscreen/src/view_inputs.c": "be369964dd6f476a6fa06d7a7a58a023326879ce811f92c5add52c12def5c97a",
     "touchscreen/src/views.c": "70893457dfa4328319e7419231a8197083a672a477c6bfa252e1df0d22ea4bae"
   },
-  "source_fingerprint": "085da0f5d6059361ef9639ed9f6de676418d812f4a8f794cce0a46895c1ede44",
+  "source_fingerprint": "c2af9ea1d28754b9762808bbb06f7b64c67ba25c7127ca9c8ea48046ddedea9c",
   "target": "armv7-linux-gnueabihf",
   "files": {
-    "VERSION": "fcbdb39eb64ef5e7038ccce6159886061719384c8f3e5b82e8d13b5c5e4e5183",
+    "VERSION": "af8919ab3deceff65fdf368d8b4d29f739b1ac7d762bba59bba86804e74ca8e5",
     "assets/activity-24.png": "d9fb798d245bdb3bd4fc574f49484c7ed1a20bd02b634fc04b6e9c8592747850",
     "assets/arrow-big-up-28.png": "086133ee324a165a103a8f2a5fa8cce31c58a9cb3a5ebc01695bb8ee9e57bb5d",
     "assets/arrow-down-36.png": "7dd61cdbc605303f9ed4761ba4b3492177a21115e075571eb9640fff3a53fd22",
@@ -217,7 +217,7 @@
     "features/cartographer-toggle/cartographer_toggle.py": "563b198c16b14274ae303065bef905b517dc85b9b16e91a03f8567b08759c278",
     "features/cartographer-toggle/hardware_overrides.py": "530e2a27a759304587a39efdce0b8fa02c1bc961071c556a50acbc4e5770316c",
     "integration.json": "a5eef3187842d1dd8ab3ebd0fbebf221acb1840d16c4faed96607309599dc406",
-    "k2-unlocked-screen": "a42aeff3d1c7f05b39a156f33f794c66238384e0275659579a7cbf8515b7312b",
+    "k2-unlocked-screen": "f16625e08cc29c61eae98ca169895e16b0126dccf65b636bfded28e84d7248c2",
     "launch.py": "3a19b0e966d51bee16eedc2e8b2a0f26059f435dc85392abcbf9c7fb1197bd87",
     "licenses/LVGL-LICENSE": "6a916130a36e83a79bb0dca6c6a7bfe60a67af7d118605e2b7b23bd5ad5c4eb0",
     "licenses/Liberation-LICENSE": "f32df582a2aab128c07b2f7e36e7b928dc5f6bd82657b905c04f91459f9e5cf9",
