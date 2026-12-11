@@ -1490,6 +1490,18 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
   self.assertFalse(any(command['action']=='first_run_finish' for command in commands))
 
+ def test_first_run_z_alignment_updates_calibration_timeline(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True,stage='calibrating',step=0,
+                           z_align=False)
+  aligned=copy.deepcopy(data)
+  aligned['first_run']['z_align']=True
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm','close']
+  self.render('first_run',actions,data)
+  original=(self.path/'screen.ppm').read_bytes()
+  self.render('first_run',actions+[{'snapshot':aligned}],data)
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),original)
+
  def test_first_run_klipper_start_failure_shows_printer_log_address(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
