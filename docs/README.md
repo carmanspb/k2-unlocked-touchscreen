@@ -502,7 +502,7 @@ Record the model and package revision alongside the test result.
 | Private socket | `/run/k2-unlocked/touchscreen/screen.sock` |
 | Backend log | `/var/log/k2-unlocked/touchscreen/touchscreen-backend.log` |
 | UI log | `/var/log/k2-unlocked/touchscreen/touchscreen.log` |
-| Display configuration | `/mnt/UDISK/.k2-unlocked/printer_data/config/printer/touchscreen/native-screen.cfg` |
+| Display configuration | `/mnt/UDISK/.k2-unlocked/printer_data/config/touchscreen/native-screen.cfg` |
 | Preferences | `native-screen-settings.json` beside the display configuration |
 
 ### Slow responses and connection recovery
