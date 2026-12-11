@@ -12,8 +12,12 @@ runs:
   steps:
   - name: Check the existing ARM bundle
     id: arm-package
+    env:
+      TOUCHSCREEN_RELEASE_VERSION: ${{ inputs.version }}
     run: |
-      if python3 installation/validate_package.py --source . --package precompiled/armv7; then
+      if [[ -f precompiled/armv7/VERSION ]] &&
+         [[ "$(<precompiled/armv7/VERSION)" == "${TOUCHSCREEN_RELEASE_VERSION#v}" ]] &&
+         python3 installation/validate_package.py --source . --package precompiled/armv7; then
         echo 'valid=true' >> "$GITHUB_OUTPUT"
       fi
     shell: bash

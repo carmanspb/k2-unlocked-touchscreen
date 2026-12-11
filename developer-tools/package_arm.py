@@ -70,8 +70,8 @@ def main():
     parser.add_argument("--output",type=Path)
     parser.add_argument("--version", help="Automatically selected release version")
     args = parser.parse_args()
-    release_version = args.version.removeprefix("v") if args.version else None
-    if release_version and not re.fullmatch(r"\d+\.\d+\.\d+(?:-(?:alpha|beta)\.[1-9]\d*)?", release_version):
+    release_version = args.version.removeprefix("v") if args.version is not None else None
+    if release_version is not None and not re.fullmatch(r"\d+\.\d+\.\d+(?:-(?:alpha|beta)\.[1-9]\d*)?", release_version):
         parser.error("--version must be a stable, alpha, or beta release version")
     component_repo = ROOT
     binary = args.build / "k2-unlocked-screen"
