@@ -107,6 +107,8 @@ class HardwareOverridesTests(unittest.TestCase):
         self.assertEqual(service.system.patch_hardware.call_args_list, [
             mock.call("dxc2", "enabled", True, ""),
             mock.call("cartographer", "x_offset", -5.0, "draft-token"),
+            mock.call("cartographer", "mesh_min", [10.0, 29.0], "draft-token"),
+            mock.call("cartographer", "mesh_max", [330.0, 334.0], "draft-token"),
         ])
         service.system.restart_klipper_service.assert_called_once_with("draft-token")
 
@@ -146,7 +148,7 @@ class HardwareOverridesTests(unittest.TestCase):
                                     "cartographer_offsets": {"x_offset": 400.0}})
         service.system.patch_hardware.assert_not_called()
 
-    def test_offset_round_trip_preserves_installed_mesh(self):
+    def test_offset_round_trip_preserves_nozzle_scan_area(self):
         profile = self.root / "screen.cfg"
         profile.write_text("[integration]\nprofile: unlocked\n")
         service = Service(profile, self.mr)
@@ -162,10 +164,34 @@ class HardwareOverridesTests(unittest.TestCase):
         for offset in (-5.0, 0.0):
             service.apply_hardware({"confirm": True, "changes": {},
                                     "cartographer_offsets": {"x_offset": offset}})
+            self.assertEqual(scanner["mesh_min"][0] - scanner["x_offset"], 15.0)
+            self.assertEqual(scanner["mesh_max"][0] - scanner["x_offset"], 335.0)
         self.assertEqual(scanner["mesh_min"], [15.0, 29.0])
         self.assertEqual(scanner["mesh_max"], [335.0, 334.0])
         self.assertEqual([call.args[1] for call in service.system.patch_hardware.call_args_list],
-                         ["x_offset", "x_offset"])
+                         ["x_offset", "mesh_min", "mesh_max"] * 2)
+
+    def test_y_offset_shifts_only_y_mesh_bounds(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        limits = settings()
+        limits["stepper_y"]["position_max"] = 400
+        service.fresh = mock.Mock(return_value=(status(), limits))
+        scanner = {"enabled": False, "x_offset": 0.0, "y_offset": -21.0,
+                   "mesh_min": [15.0, 29.0], "mesh_max": [335.0, 334.0],
+                   "mesh_direction": "x", "mesh_max_corner_radius": 5.0}
+        service.system.hardware = mock.Mock(side_effect=lambda _: scanner)
+        service.system.patch_hardware = mock.Mock(side_effect=lambda name, key, value, token: (
+            scanner.__setitem__(key, value) or {"transaction": "draft-token"}))
+        service.system.restart_klipper_service = mock.Mock()
+        service.wait_hardware_ready = mock.Mock(return_value=status())
+        service.apply_hardware({"confirm": True, "changes": {},
+                                "cartographer_offsets": {"y_offset": -30.0}})
+        self.assertEqual(scanner["mesh_min"], [15.0, 20.0])
+        self.assertEqual(scanner["mesh_max"], [335.0, 325.0])
+        self.assertEqual(scanner["mesh_min"][1] - scanner["y_offset"], 50.0)
+        self.assertEqual(scanner["mesh_max"][1] - scanner["y_offset"], 355.0)
 
     def test_flowtech_batch_requires_unloaded_sensor_before_patching(self):
         profile = self.root / "screen.cfg"
