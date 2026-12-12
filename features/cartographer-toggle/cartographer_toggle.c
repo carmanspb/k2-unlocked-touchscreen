@@ -153,7 +153,12 @@ void cartographer_tick(void) {
             const char *address = S("wifi.ip_address");
             if (!*address)
                 address = S("platform.interfaces.ethernet.address");
-            if (strstr(batch_error, "Klipper") || strstr(batch_error, "motors"))
+            if (strstr(batch_error, "Klipper"))
+                snprintf(
+                    message, sizeof(message),
+                    "Klipper is not available. Please check Klipper logs for details.\nhttp://%s",
+                    *address ? address : "<printer IP>");
+            else if (strstr(batch_error, "motors"))
                 snprintf(message, sizeof(message), "%s\nCheck Klipper logs at http://%s",
                          batch_error, *address ? address : "<printer IP>");
             else

@@ -224,6 +224,12 @@ static void hardware_failure_message(const char *error, char *message, size_t si
     const char *address = S("wifi.ip_address");
     if (!*address)
         address = S("platform.interfaces.ethernet.address");
+    if (strstr(error, "Klipper")) {
+        snprintf(message, size,
+                 "Klipper is not available. Please check Klipper logs for details.\nhttp://%s",
+                 *address ? address : "<printer IP>");
+        return;
+    }
     if (*address)
         snprintf(message, size, "%s\nCheck Klipper logs at http://%s", error, address);
     else
