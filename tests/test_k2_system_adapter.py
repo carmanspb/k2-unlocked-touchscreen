@@ -206,6 +206,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.s.system.eject_usb.assert_called_once_with("selected")
         self.assertFalse(self.s.platform["usb"]["mounted"])
         self.assertTrue(self.s.platform["usb"]["ejected"])
+        self.assertEqual(self.s.notices, [])
 
     def test_usb_query_failure_keeps_other_platform_refreshes_running(self):
         disk = {"id": "selected", "mounted": True}
@@ -232,6 +233,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.s.system.export_usb = mock.Mock()
         with mock.patch("storage.exportable_logs", return_value=["klippy.log", "moonraker.log"]):
             self.s.execute({"action": "export", "kind": "logs"})
+        self.assertEqual(self.s.notices, [])
         self.assertEqual(self.s.system.export_usb.call_args_list, [
             mock.call("selected", "logs", "klippy.log"),
             mock.call("selected", "logs", "moonraker.log"),

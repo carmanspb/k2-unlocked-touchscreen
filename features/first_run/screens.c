@@ -25,7 +25,6 @@ static bool connection_notice_pending;
 static bool connection_succeeded;
 static bool hardware_confirm_pending;
 static bool hardware_failure_pending, hardware_failure_notice_pending;
-static bool hardware_failure_without_printer;
 static uint32_t hardware_failure_started;
 static bool chamber_notice_pending;
 static bool calibration_failure_notice_pending;
@@ -66,8 +65,11 @@ static void centered_label(const char *value, int x, int y, int width, const lv_
 }
 static void printer_art(int zoom, int x, int y) {
     const char *path = S("platform.printer_image");
-    if (!*path)
-        return;
+    char fallback[sizeof(app.assets) + 40];
+    if (!*path) {
+        snprintf(fallback, sizeof(fallback), "%s/printer-without-cfs-display.png", app.assets);
+        path = fallback;
+    }
     char source[1400];
     snprintf(source, sizeof(source), "A:%s", path);
     lv_obj_t *img = lv_img_create(app.content);
@@ -214,6 +216,20 @@ static bool printer_reconnected(void) {
     return B("connected") && !strcmp(S("status.webhooks.state"), "ready");
 }
 
+static void hardware_failure_message(const char *error, char *message, size_t size) {
+    if (!strstr(error, "Klipper") && !strstr(error, "motors")) {
+        snprintf(message, size, "%s", error);
+        return;
+    }
+    const char *address = S("wifi.ip_address");
+    if (!*address)
+        address = S("platform.interfaces.ethernet.address");
+    if (*address)
+        snprintf(message, size, "%s\nCheck Klipper logs at http://%s", error, address);
+    else
+        snprintf(message, size, "%s\nCheck Klipper logs at http://<printer IP>", error);
+}
+
 static void send_setup_request(const char *action, bool confirm) {
     cJSON *request = cJSON_CreateObject();
     cJSON_AddStringToObject(request, "action", action);
@@ -237,6 +253,7 @@ static void start_calibration(void) {
         const char *reason = ui_control_reason("{\"action\":\"first_run_calibrate\"}");
         if (*reason) {
             screen = HARDWARE_SETUP;
+            app.dirty = true;
             ui_notice("Calibration unavailable", reason);
             return;
         }
@@ -281,7 +298,6 @@ void first_run_tick(void) {
         (uint32_t)(lv_tick_get() - motors_wait_started) >= 60000) {
         hardware_waiting_for_motors = false;
         hardware_failure_notice_pending = true;
-        hardware_failure_without_printer = false;
         ui_notice("Motors did not initialize", "Check printer status");
     }
     if (!hardware_failure_pending || strcmp(app.route, "first_run"))
@@ -290,9 +306,10 @@ void first_run_tick(void) {
     if (!ready && (uint32_t)(lv_tick_get() - hardware_failure_started) < 15000)
         return;
     hardware_failure_pending = false;
-    hardware_failure_without_printer = !ready;
     hardware_failure_notice_pending = true;
-    ui_notice("Hardware setup failed", hardware_error);
+    char message[512];
+    hardware_failure_message(hardware_error, message, sizeof(message));
+    ui_notice("Hardware setup failed", message);
 }
 
 bool first_run_hardware_spinner_visible(void) {
@@ -314,7 +331,6 @@ void first_run_data(bool session_changed) {
             finish_waiting = false;
         connection_notice_pending = hardware_confirm_pending = chamber_notice_pending = false;
         hardware_failure_pending = hardware_failure_notice_pending = false;
-        hardware_failure_without_printer = false;
         hardware_spinner_visible = false;
         calibration_failure_notice_pending = false;
         screen = retry;
@@ -325,8 +341,10 @@ void first_run_data(bool session_changed) {
         }
         ui_notice("Setup interrupted", "Printer control restarted. Check settings and retry");
     }
-    if (!wifi_joining && !strcmp(S("wifi.wpa_state"), "COMPLETED"))
+    if (!wifi_joining && !wifi_connected && !strcmp(S("wifi.wpa_state"), "COMPLETED")) {
         wifi_connected = true;
+        app.dirty = true;
+    }
     if (wifi_scan_pending) {
         if (B("wifi.busy"))
             wifi_scan_seen_busy = true;
@@ -403,6 +421,7 @@ void first_run_data(bool session_changed) {
             !jbool(result, "success", false) && !calibration_reported) {
             calibration_started = false;
             screen = HARDWARE_SETUP;
+            app.dirty = true;
             ui_notice("Calibration could not start", jstr(result, "error", "Check printer status"));
         }
     }
@@ -443,11 +462,6 @@ bool first_run_action(const char *action) {
         !strcmp(action, "close")) {
         hardware_failure_notice_pending = false;
         ui_action("close");
-        if (hardware_failure_without_printer) {
-            hardware_failure_without_printer = false;
-            ui_route("home", true);
-            return true;
-        }
         screen = HARDWARE_SETUP;
         app.dirty = true;
         return true;
@@ -458,9 +472,10 @@ bool first_run_action(const char *action) {
         bool finished = calibration_failure_notice_pending;
         chamber_notice_pending = calibration_failure_notice_pending = false;
         ui_action("close");
-        if (finished)
-            finish_setup();
-        else
+        if (finished) {
+            screen = HARDWARE_SETUP;
+            app.dirty = true;
+        } else
             start_calibration();
         return true;
     }

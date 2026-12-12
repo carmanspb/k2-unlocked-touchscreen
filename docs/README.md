@@ -148,7 +148,7 @@ Paths below are relative to the repository root:
 | `build/` | CMake, ARM toolchain and LVGL configuration |
 | `runtime/` | Startup scripts and example configuration |
 | `installation/` | ARM package validation |
-| `precompiled/armv7/` | Committed printer binary, assets, licenses and manifest |
+| `precompiled/armv7/` | Generated printer binary, assets, licenses and manifest |
 | `developer-tools/` | Development scripts and tooling |
 | `developer-tools/fixtures/` | Portable preview recipes and artwork |
 | `tests/` | Backend and native UI regression tests |
@@ -467,9 +467,8 @@ Commit reviewed fixture artwork and documentation screenshots. Do not commit
 
 ## 7. Build and ship the printer package
 
-K2 Unlocked firmware assembly installs the matching `precompiled/armv7/`
-runtime with its action profile. The printer starts the UI and backend through
-managed OpenRC services.
+K2 Unlocked firmware assembly installs the verified Touchscreen release payload.
+The printer starts the UI and backend through managed OpenRC services.
 
 After runtime/build changes, commit the source first, then build and validate:
 
@@ -480,11 +479,15 @@ python3 installation/validate_package.py \
   --source . --package precompiled/armv7
 ```
 
-`build.sh arm` also runs `package_arm.py`. Commit the updated precompiled package
-in a second commit. The manifest records source provenance and hashes build inputs
-and package files. Packaging rejects uncommitted source inputs; installation
-rejects a stale package. Documentation, fixtures and test-only edits do not require
-an updated binary.
+`build.sh arm` also runs `package_arm.py`, which writes the generated bundle to
+the ignored `precompiled/armv7/` directory. PR CI uploads the verified bundle as
+a workflow artifact. Release preparation puts the selected release version in
+the bundle's `VERSION` file. Local builds use a development identifier derived
+from their build inputs.
+
+The manifest records source provenance and hashes the build inputs and package
+files. Commit the source before packaging. Documentation, fixtures and test-only
+edits do not require a new binary.
 
 The runtime is statically linked ARMv7/NEON/hard-float; verify compatibility before
 using another controller. The printer does not need Node/npm, X11 or asset-build

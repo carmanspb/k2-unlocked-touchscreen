@@ -712,13 +712,14 @@ class Service:
                 self.presentation_deadline = self.next_snapshot_deadline()
             return self.presentation
 
-    def event(self, title, detail="", fault=False, timed=False, filament_slot=None):
+    def event(self, title, detail="", fault=False, modal=False, filament_slot=None,
+              history_only=False, silent=False):
         with self.lock:
             if fault and any(
                 e.get("fault")
                 and e.get("detail") == str(detail).strip().lstrip("!").strip()
                 and time.time() - e["time"] < 3
-                for e in self.notices
+                for e in (self.events if history_only else self.notices)
             ):
                 return
             if fault:
@@ -730,15 +731,16 @@ class Service:
                 "detail": str(detail),
                 "time": time.time(),
                 "fault": fault,
-                "timed": timed,
+                "silent": silent,
+                "timed": False,
             }
             if filament_slot is not None:
                 event["filament_slot"] = filament_slot
             self.events = (self.events + [event])[-200:]
-            if fault or timed or filament_slot is not None:
+            if not history_only and (fault or modal or filament_slot is not None):
                 self.notices.append(event)
             self.changed()
-        if fault or filament_slot is not None:
+        if not history_only and (fault or filament_slot is not None):
             self.wake_screen()
         return event
 
@@ -877,6 +879,12 @@ class Service:
         if action == "ack":
             with self.lock:
                 self.notices = [n for n in self.notices if n["id"] != request.get("id")]
+                self.changed()
+            return
+        if action == "ack_errors":
+            with self.lock:
+                self.notices = [n for n in self.notices
+                                if not n.get("fault")]
                 self.changed()
             return
         if action == "screw_wizard":
@@ -1080,12 +1088,15 @@ class Service:
                 )
         except Exception as error:
             failure = str(error)
+            printer_fault = action in action_policy.PRINTER_ERROR_ACTIONS and action != "screw_wizard"
             self.event(
                 "Wi-Fi connection failed"
                 if action == "wifi_join"
                 else spec.label + " failed",
                 failure,
-                fault=action != "screw_wizard",
+                fault=printer_fault,
+                modal=not printer_fault and action != "screw_wizard",
+                silent=action in ("load", "unload", "extrude"),
             )
         finally:
             with self.lock:
@@ -1550,13 +1561,7 @@ class Service:
                     raise ValueError("Invalid ratio")
                 self.gcode(self.action_command("print." + key, value=value))
         elif action in ("load", "unload", "rfid_refresh"):
-            operation = self.filament_action(action, r, status)
-            if action == "rfid_refresh":
-                outcome = (operation.get("result") or {}).get("outcome")
-                if outcome == "no_tag":
-                    self.event("No RFID tag found", timed=True)
-                elif outcome == "applied":
-                    self.event("RFID read complete", timed=True)
+            self.filament_action(action, r, status)
         elif action == "slot_clear":
             slot = str(r.get("slot", ""))
             if r.get("confirm") is not True or (
@@ -1788,12 +1793,6 @@ class Service:
             if not done.wait(45) or not outcome or not outcome[0]:
                 raise RuntimeError(self.wifi.message or "Wi-Fi connection timed out")
             self.platform["wifi"] = self.wifi.status()
-            has_address = bool(self.platform["wifi"].get("ip_address"))
-            self.event(
-                "Wi-Fi connected" if has_address else "Wi-Fi joined",
-                self.wifi.message or "Connected to " + ssid,
-                timed=True,
-            )
         elif action == "timezone":
             name = r["name"]
             if name not in storage.timezones():
@@ -1819,9 +1818,6 @@ class Service:
             with self.lock:
                 self.platform["usb"] = updated
                 self.changed()
-            self.event(
-                "USB formatted" if action == "usb_format" else "USB ejected", timed=True
-            )
         elif action == "recordings":
             self.platform["recordings"] = storage.list_recordings(self.mr)
         elif action == "export":
@@ -1836,7 +1832,6 @@ class Service:
                     self.system.export_usb(disk["id"], "logs", path)
             else:
                 self.system.export_usb(disk["id"], "timelapse", r["path"])
-            self.event("Export complete", timed=True)
         elif action == "timelapse":
             value = bool(r["enabled"])
             self.action_request("timelapse.set", {"enabled": value})
@@ -2043,6 +2038,9 @@ class Service:
             delta = self.integration.status(delta, self.status)
             state_changed = not self.connected or new_epoch or reset_clock
             initialized = bool(self.status)
+            previous_webhooks = self.status.get("webhooks", {})
+            previous_fault = (previous_webhooks.get("state_message", "")
+                              if previous_webhooks.get("state") in ("error", "shutdown") else "")
             previous_file = self.status.get("print_stats", {}).get("filename", "")
             previous_state = self.status.get("print_stats", {}).get("state", "")
             for name, values in delta.items():
@@ -2062,6 +2060,10 @@ class Service:
                     changed_objects.add(name)
                     state_changed = True
             self.integration.observe(self.status)
+            webhooks = self.status.get("webhooks", {})
+            fault = webhooks.get("state_message", "")
+            if webhooks.get("state") in ("error", "shutdown") and fault and fault != previous_fault:
+                self.event("Klipper error", fault, fault=True, history_only=True)
             self.connected = True
             self.last_status_at = time.monotonic()
             state_changed |= "connection_error" in self.platform
@@ -2441,7 +2443,7 @@ class Service:
                     if not on:
                         self.last_activity = time.monotonic()
                     self.changed()
-                self.event("Display control unavailable", str(error), timed=True)
+                self.event("Display control unavailable", str(error), modal=not on)
             else:
                 with self.lock:
                     self.backlight_off = not on
@@ -2779,9 +2781,7 @@ class Service:
             info["usb_free"] = storage.free_space(storage.USB_MOUNT)
         uid = disk.get("id") if disk else None
         if self.usb_initialized and uid != self.usb_id:
-            self.event(
-                "USB drive connected" if uid else "USB drive removed", timed=True
-            )
+            self.event("USB drive connected" if uid else "USB drive removed")
             if not uid and self.files_source == "usb":
                 self.files = []
                 self.file_generation += 1
@@ -3178,7 +3178,7 @@ class Service:
                             with self.lock:
                                 self.changed()
                         except Exception as error:
-                            self.event("Request failed", str(error), fault=True)
+                            self.event("Request failed", str(error), modal=True)
                 started, cpu_started = time.monotonic(), time.thread_time()
                 with self.lock:
                     lock_wait = time.monotonic() - started

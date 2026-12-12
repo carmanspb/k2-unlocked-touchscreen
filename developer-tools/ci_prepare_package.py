@@ -45,7 +45,9 @@ def prepare(repo, head, base):
         raise ValueError("Source conflict: update the PR manually.\n" + result.stdout + result.stderr)
     # Regenerate the package after merging; never guess how source conflicts
     # should be resolved. Restoring the old package also handles deleted assets.
-    git(repo, "restore", "--source=HEAD", "--staged", "--worktree", "--", PACKAGE)
+    if (git(repo, "ls-files", "--", PACKAGE).stdout
+            or git(repo, "ls-tree", "-r", "--name-only", head, "--", PACKAGE).stdout):
+        git(repo, "restore", "--source=HEAD", "--staged", "--worktree", "--", PACKAGE)
     timestamp = max(int(git(repo, "show", "-s", "--format=%ct", sha).stdout) for sha in (head, base))
     commit(repo, f"Merge target branch before touchscreen package validation\n\nHead: {head}\nBase: {base}", timestamp)
     return git(repo, "rev-parse", "HEAD").stdout.strip()

@@ -323,6 +323,7 @@ class NativeUI(unittest.TestCase):
   steps=[{'snapshot':fault},{'tap':[42,425]}]
   items,commands=self.render(actions=steps)
   self.assertTrue({'route:home','route:settings','restart:firmware','restart:klipper'} <= {i['action'] for i in items})
+  self.assertFalse(any(i['action']=='back' for i in items))
   self.assert_rect(items,'restart:klipper',[103,391,296,70])
   self.assert_rect(items,'restart:firmware',[481,391,296,70])
   self.assertEqual(commands,[])
@@ -339,7 +340,7 @@ class NativeUI(unittest.TestCase):
     generic=copy.deepcopy(self.data)
     generic['status']['webhooks']={'state':state}
     self.render('printer_status',data=generic)
-    region=(138,252,742,381)
+    region=(127,187,747,365)
     before=Image.open(self.path/'screen.ppm').crop(region).tobytes()
     fault=copy.deepcopy(generic)
     fault['status']['webhooks']['state_message']='Heater verification failed. Inspect the heater.'
@@ -365,6 +366,84 @@ class NativeUI(unittest.TestCase):
   self.assert_rect(items,'restart:klipper',[103,391,296,70])
   self.assert_rect(items,'restart:firmware',[481,391,296,70])
   self.assertTrue(Image.open(self.path/'screen.ppm').crop(buttons).tobytes()==before,'Long detail overlaps the restart buttons')
+
+ def test_long_recovery_fault_keeps_scroll_position_after_snapshot(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['webhooks']={'state':'shutdown','state_message':'Heater verification failed. Inspect the heater. '*40}
+  region=(127,187,727,354)
+  self.render('printer_status',data=data)
+  top=Image.open(self.path/'screen.ppm').crop(region).tobytes()
+  drag=[{'queue_touch':[400,y,True]} for y in (330,310,290,270,250,230,210)]
+  drag.append({'queue_touch':[400,210,False]})
+  self.render('printer_status',drag,data)
+  scrolled=Image.open(self.path/'screen.ppm').crop(region).tobytes()
+  self.assertNotEqual(scrolled,top)
+  refreshed=copy.deepcopy(data);refreshed['sequence']+=1
+  self.render('printer_status',drag+[{'snapshot':refreshed}],data)
+  self.assertEqual(Image.open(self.path/'screen.ppm').crop(region).tobytes(),scrolled)
+
+ def test_log_tabs_show_full_fault_detail_without_recovery_shortcut(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['webhooks']={'state':'shutdown','state_message':'Latest Klipper fault'}
+  data['events']=[{'id':40,'title':'Preheating','detail':'Heating the nozzle.','time':1700000000,'fault':False},
+                  {'id':41,'title':'Klipper error','detail':'First fault with full details.','time':1700000001,'fault':True},
+                  {'id':42,'title':'Klipper error','detail':'Second fault with full details.','time':1700000002,'fault':True}]
+  items,_=self.render('printer_status',data=data)
+  self.assertNotIn('route:errors',{item['action'] for item in items})
+  items,_=self.render('errors',data=data)
+  actions={item['action'] for item in items}
+  self.assertTrue({'route:history','route:errors','error_event:41','error_event:42'} <= actions)
+  self.assertNotIn('back',actions)
+  self.assert_rect(items,'route:history',[103,16,337,64])
+  self.assert_rect(items,'route:errors',[440,16,337,64])
+  self.assert_rect(items,'error_event:42',[103,96,673,78])
+  items,_=self.render('history',data=data)
+  self.assertTrue({'route:history','route:errors'} <= {item['action'] for item in items})
+  self.assertFalse(any(item['action']=='back' for item in items))
+  self.assertFalse(any(item['action'].startswith('error_event:') for item in items))
+  items,commands=self.render('errors',['error_event:41'],data)
+  self.assertIn('close',{item['action'] for item in items})
+  self.assertEqual(commands,[])
+  first=Image.open(self.path/'screen.ppm').crop((144,132,656,331)).tobytes()
+  self.render('errors',['error_event:42'],data)
+  second=Image.open(self.path/'screen.ppm').crop((144,132,656,331)).tobytes()
+  self.assertNotEqual(first,second)
+
+ def test_printer_error_warns_in_sidebar_and_opens_error_log(self):
+  data=copy.deepcopy(self.data)
+  data['events']=[{'id':41,'title':'Printer error','detail':'Heater fault','time':1700000000,'fault':True}]
+  data['notices']=[data['events'][0]]
+  items,_=self.render('home',[{'snapshot':data}],self.data)
+  self.assert_rect(items,'route:errors',[4,391,76,70])
+  self.assertFalse(any(item['action']=='notice_ack:41' for item in items))
+  items,commands=self.render('home',['route:errors'],data)
+  self.assertIn('error_event:41',{item['action'] for item in items})
+  self.assertIn({'action':'ack_errors'},commands)
+
+ def test_filament_failure_warns_without_popup_and_wifi_failure_uses_popup(self):
+  data=copy.deepcopy(self.data)
+  data['events']=[{'id':41,'title':'Loading filament failed','detail':'CFS jammed','time':1700000000,'fault':True,'silent':True}]
+  data['notices']=data['events'][:]
+  items,_=self.render('home',data=data)
+  self.assert_rect(items,'route:errors',[4,391,76,70])
+  self.assertFalse(any(item['action']=='notice_ack:41' for item in items))
+  data['events']=[{'id':42,'title':'Wi-Fi connection failed','detail':'Incorrect password','time':1700000001,'fault':False}]
+  data['notices']=data['events'][:]
+  items,_=self.render('home',data=data)
+  self.assertIn('notice_ack:42',{item['action'] for item in items})
+  items,_=self.render('errors',data=data)
+  self.assertFalse(any(item['action'].startswith('error_event:') for item in items))
+
+ def test_error_log_acknowledges_fault_during_klipper_shutdown(self):
+  data=copy.deepcopy(self.data)
+  data['status']['webhooks']={'state':'shutdown','state_message':'Heater fault'}
+  data['events']=[{'id':41,'title':'Printer error','detail':'Heater fault','time':1700000000,'fault':True}]
+  data['notices']=[data['events'][0]]
+  items,commands=self.render('printer_status',['route:errors'],data)
+  self.assertIn('error_event:41',{item['action'] for item in items})
+  self.assertIn({'action':'ack_errors'},commands)
 
  def test_startup_disables_file_entry_points_and_interlocks_files(self):
   starting=copy.deepcopy(self.data);starting['connected']=False
@@ -1277,6 +1356,16 @@ class NativeUI(unittest.TestCase):
   items,_=self.render(data=waiting,actions=['route:tune',{'advance_ms':180},'route:home'])
   self.assertTrue(any(i['action']=='route:objects' for i in items))
 
+ def test_first_run_welcome_uses_bundled_printer_art_before_backend_artwork(self):
+  data=copy.deepcopy(self.data)
+  data['first_run']['required']=True
+  data['platform'].pop('printer_image',None)
+  self.render('first_run',data=data)
+  fallback=(self.path/'screen.ppm').read_bytes()
+  data['platform']['printer_image']=str(ASSETS/'printer-without-cfs-display.png')
+  self.render('first_run',data=data)
+  self.assertEqual((self.path/'screen.ppm').read_bytes(),fallback)
+
  def test_first_run_cartographer_done_applies_only_after_wizard_confirm(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
@@ -1392,7 +1481,7 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('first_run',actions+[{'advance_ms':15001}],data)
   self.assertTrue(any(item['action']=='close' for item in items))
   items,_=self.render('first_run',actions+[{'advance_ms':15001},'close'],data)
-  self.assertFalse(any(item['action']=='first_run:hardware_confirm' for item in items))
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
 
  def test_first_run_blocked_hardware_apply_does_not_wait_for_result(self):
   data=copy.deepcopy(self.data)
@@ -1466,6 +1555,50 @@ class NativeUI(unittest.TestCase):
   items,commands=self.render('first_run',actions,data)
   self.assertIn({'action':'first_run_calibrate','confirm':True},commands)
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_failed_calibration_keeps_setup_open(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  failed=copy.deepcopy(data)
+  failed['first_run'].update(stage='complete',step=1,failed=['home'])
+  failed['result']={'id':1,'action':'first_run_calibrate','success':True}
+  failed['results']=[failed['result']]
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm',
+           'close',{'snapshot':failed},'close']
+  items,commands=self.render('first_run',actions,data)
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+  self.assertFalse(any(command['action']=='first_run_finish' for command in commands))
+
+ def test_first_run_z_alignment_updates_calibration_timeline(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True,stage='calibrating',step=0,
+                           z_align=False)
+  aligned=copy.deepcopy(data)
+  aligned['first_run']['z_align']=True
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm','close']
+  self.render('first_run',actions,data)
+  original=(self.path/'screen.ppm').read_bytes()
+  self.render('first_run',actions+[{'snapshot':aligned}],data)
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),original)
+
+ def test_first_run_klipper_start_failure_shows_printer_log_address(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  failed=copy.deepcopy(data)
+  failed['result']={'id':1,'action':'hardware_apply','success':False,
+                    'error':'Klipper or the motors did not become ready within 60 seconds'}
+  failed['results']=[failed['result']]
+  failed['wifi']['ip_address']='192.0.2.21'
+  actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm','confirmed',{'snapshot':failed}]
+  _,commands=self.render('first_run',actions,data)
+  self.assertTrue(any(command['action']=='hardware_apply' for command in commands))
+  wifi_message=(self.path/'screen.ppm').read_bytes()
+  failed['wifi']['ip_address']=''
+  failed['platform']['interfaces']={'ethernet':{'link':True,'address':'192.0.2.22'}}
+  self.render('first_run',actions,data)
+  ethernet_message=(self.path/'screen.ppm').read_bytes()
+  self.assertNotEqual(wifi_message,ethernet_message)
 
  def test_first_run_backend_session_change_recovers_calibration(self):
   data=copy.deepcopy(self.data)
