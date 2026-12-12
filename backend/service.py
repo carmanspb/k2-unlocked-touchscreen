@@ -372,6 +372,8 @@ class Service:
         self.listeners = set()
         self.presentation = None
         self.presentation_deadline = None
+        self.cartographer_device_seen = cartographer_toggle.device_connected()
+        self.cartographer_device_probe_at = time.monotonic() + 1
         self.status, self.settings, self.materials = {}, {}, []
         self.events, self.notices, self.files, self.metadata = [], [], [], {}
         self.operations = {}
@@ -696,11 +698,21 @@ class Service:
             self.notify_state(objects=objects)
 
     def next_snapshot_deadline(self):
-        return min((entry[1] for entry in self.requested_values.values()), default=None)
+        deadlines = [entry[1] for entry in self.requested_values.values()]
+        if self.visible_page in {"hardware", "cartographer", "first_run"}:
+            deadlines.append(self.cartographer_device_probe_at)
+        return min(deadlines, default=None)
 
     def screen_snapshot(self):
         """Build once per state revision, shared by all local connections."""
         with self.lock:
+            if (self.visible_page in {"hardware", "cartographer", "first_run"}
+                    and time.monotonic() >= self.cartographer_device_probe_at):
+                connected = cartographer_toggle.device_connected()
+                self.cartographer_device_probe_at = time.monotonic() + 1
+                if connected != self.cartographer_device_seen:
+                    self.cartographer_device_seen = connected
+                    self.notify_state()
             if self.presentation_deadline is not None and time.monotonic() >= self.presentation_deadline:
                 self.notify_state()
                 self.presentation_deadline = None
