@@ -189,16 +189,29 @@ class HardwareOverridesTests(unittest.TestCase):
         service.system.patch_hardware = mock.Mock(side_effect=[{"transaction": "draft-token"}, RuntimeError("patch failed")])
         service.system.discard_hardware = mock.Mock()
         service.system.restart_klipper_service = mock.Mock()
-        with self.assertRaisesRegex(RuntimeError, "patch failed"):
-            service.apply_hardware({"confirm": True,
-                                    "changes": {"cartographer": True, "dxc2": True},
-                                    "cartographer_offsets": {}})
+        with mock.patch("service.cartographer_toggle.device_connected", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "patch failed"):
+                service.apply_hardware({"confirm": True,
+                                        "changes": {"cartographer": True, "dxc2": True},
+                                        "cartographer_offsets": {}})
         self.assertEqual(service.system.patch_hardware.call_args_list, [
             mock.call("cartographer", "enabled", True, ""),
             mock.call("dxc2", "enabled", True, "draft-token"),
         ])
         service.system.discard_hardware.assert_called_once_with("draft-token")
         service.system.restart_klipper_service.assert_not_called()
+
+    def test_cartographer_batch_requires_connected_device_before_patching(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        service.system.patch_hardware = mock.Mock()
+        with mock.patch("service.cartographer_toggle.device_connected", return_value=False):
+            with self.assertRaisesRegex(ValueError, "Cartographer 3D is connected properly"):
+                service.apply_hardware({"confirm": True,
+                                        "changes": {"cartographer": True},
+                                        "cartographer_offsets": {}})
+        service.system.patch_hardware.assert_not_called()
 
     def test_emergency_stop_bypasses_the_active_tuning_operation(self):
         profile = self.root / "screen.cfg"

@@ -506,6 +506,8 @@ class Service:
             raise ValueError("Invalid Cartographer offset")
         if not changes and not offsets:
             raise ValueError("No hardware settings were changed")
+        if changes.get("cartographer") is True:
+            cartographer_toggle.require_device()
         status, settings = self.fresh(idle=True)
         if "micro_swiss" in changes:
             sensor = status.get("filament_switch_sensor filament_sensor", {})
@@ -620,6 +622,8 @@ class Service:
         if request.get("confirm") is not True or type(request.get("enabled")) is not bool:
             raise ValueError(f"{label} changes require confirmation and an on/off value")
         desired = request["enabled"]
+        if name == "cartographer" and desired:
+            cartographer_toggle.require_device()
         hardware_id = {"micro_swiss": "micro-swiss-flowtech"}.get(name, name)
         state_name = name + "_state"
         self.refresh_hardware(name)
@@ -1262,6 +1266,7 @@ class Service:
                 )
             return {
                 "cartographer": self.cartographer_state,
+                "cartographer_device_connected": cartographer_toggle.device_connected(),
                 "dxc2": self.dxc2_state,
                 "micro_swiss": self.micro_swiss_state,
                 "hardware_stage": self.hardware_stage,

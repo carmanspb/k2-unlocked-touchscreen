@@ -1289,6 +1289,7 @@ class NativeUI(unittest.TestCase):
 
  def test_first_run_cartographer_done_applies_only_after_wizard_confirm(self):
   data=copy.deepcopy(self.data)
+  data['cartographer_device_connected']=True
   data['first_run'].update(required=True,live_fixture=True)
   actions=['first_run:start','first_run:hardware','first_run:cartographer',
            'hardware_preview:cartographer','hardware_preview:apply']
