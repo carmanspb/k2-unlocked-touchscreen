@@ -150,17 +150,12 @@ void cartographer_tick(void) {
         if (ready || (uint32_t)(lv_tick_get() - batch_failure_started) >= 15000) {
             batch_failure_pending = false;
             char message[512];
-            const char *address = S("wifi.ip_address");
-            if (!*address)
-                address = S("platform.interfaces.ethernet.address");
             if (strstr(batch_error, "Klipper"))
-                snprintf(
-                    message, sizeof(message),
-                    "Klipper is not available. Please check Klipper logs for details.\nhttp://%s",
-                    *address ? address : "<printer IP>");
+                snprintf(message, sizeof(message),
+                         "Klipper is not available. Please check Klipper logs for details.");
             else if (strstr(batch_error, "motors"))
-                snprintf(message, sizeof(message), "%s\nCheck Klipper logs at http://%s",
-                         batch_error, *address ? address : "<printer IP>");
+                snprintf(message, sizeof(message), "%s\nPlease check Klipper logs for details.",
+                         batch_error);
             else
                 snprintf(message, sizeof(message), "%s", batch_error);
             ui_route("hardware", true);

@@ -221,19 +221,11 @@ static void hardware_failure_message(const char *error, char *message, size_t si
         snprintf(message, size, "%s", error);
         return;
     }
-    const char *address = S("wifi.ip_address");
-    if (!*address)
-        address = S("platform.interfaces.ethernet.address");
     if (strstr(error, "Klipper")) {
-        snprintf(message, size,
-                 "Klipper is not available. Please check Klipper logs for details.\nhttp://%s",
-                 *address ? address : "<printer IP>");
+        snprintf(message, size, "Klipper is not available. Please check Klipper logs for details.");
         return;
     }
-    if (*address)
-        snprintf(message, size, "%s\nCheck Klipper logs at http://%s", error, address);
-    else
-        snprintf(message, size, "%s\nCheck Klipper logs at http://<printer IP>", error);
+    snprintf(message, size, "%s\nPlease check Klipper logs for details.", error);
 }
 
 static void send_setup_request(const char *action, bool confirm) {
