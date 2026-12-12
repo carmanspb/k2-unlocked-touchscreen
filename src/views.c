@@ -3466,7 +3466,8 @@ void views_overlay(void) {
     }
     cJSON *notice;
     cJSON_ArrayForEach(notice, J("notices")) {
-        if (!strcmp(jstr(notice, "title", ""), "Printer error") && jbool(notice, "fault", false))
+        if (jbool(notice, "silent", false) ||
+            (!strcmp(jstr(notice, "title", ""), "Printer error") && jbool(notice, "fault", false)))
             continue;
         uint64_t id = (uint64_t)jnum(notice, "id", 0);
         if (id > app.last_notice) {

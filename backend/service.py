@@ -713,7 +713,7 @@ class Service:
             return self.presentation
 
     def event(self, title, detail="", fault=False, modal=False, filament_slot=None,
-              history_only=False):
+              history_only=False, silent=False):
         with self.lock:
             if fault and any(
                 e.get("fault")
@@ -731,6 +731,7 @@ class Service:
                 "detail": str(detail),
                 "time": time.time(),
                 "fault": fault,
+                "silent": silent,
                 "timed": False,
             }
             if filament_slot is not None:
@@ -883,7 +884,7 @@ class Service:
         if action == "ack_errors":
             with self.lock:
                 self.notices = [n for n in self.notices
-                                if not (n.get("fault") and n.get("title") == "Printer error")]
+                                if not n.get("fault")]
                 self.changed()
             return
         if action == "screw_wizard":
@@ -1087,12 +1088,15 @@ class Service:
                 )
         except Exception as error:
             failure = str(error)
+            printer_fault = action in action_policy.PRINTER_ERROR_ACTIONS and action != "screw_wizard"
             self.event(
                 "Wi-Fi connection failed"
                 if action == "wifi_join"
                 else spec.label + " failed",
                 failure,
-                fault=action != "screw_wizard",
+                fault=printer_fault,
+                modal=not printer_fault and action != "screw_wizard",
+                silent=action in ("load", "unload", "extrude"),
             )
         finally:
             with self.lock:
@@ -3174,7 +3178,7 @@ class Service:
                             with self.lock:
                                 self.changed()
                         except Exception as error:
-                            self.event("Request failed", str(error), fault=True)
+                            self.event("Request failed", str(error), modal=True)
                 started, cpu_started = time.monotonic(), time.thread_time()
                 with self.lock:
                     lock_wait = time.monotonic() - started

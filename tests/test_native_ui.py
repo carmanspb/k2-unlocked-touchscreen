@@ -422,6 +422,20 @@ class NativeUI(unittest.TestCase):
   self.assertIn('error_event:41',{item['action'] for item in items})
   self.assertIn({'action':'ack_errors'},commands)
 
+ def test_filament_failure_warns_without_popup_and_wifi_failure_uses_popup(self):
+  data=copy.deepcopy(self.data)
+  data['events']=[{'id':41,'title':'Loading filament failed','detail':'CFS jammed','time':1700000000,'fault':True,'silent':True}]
+  data['notices']=data['events'][:]
+  items,_=self.render('home',data=data)
+  self.assert_rect(items,'route:errors',[4,391,76,70])
+  self.assertFalse(any(item['action']=='notice_ack:41' for item in items))
+  data['events']=[{'id':42,'title':'Wi-Fi connection failed','detail':'Incorrect password','time':1700000001,'fault':False}]
+  data['notices']=data['events'][:]
+  items,_=self.render('home',data=data)
+  self.assertIn('notice_ack:42',{item['action'] for item in items})
+  items,_=self.render('errors',data=data)
+  self.assertFalse(any(item['action'].startswith('error_event:') for item in items))
+
  def test_error_log_acknowledges_fault_during_klipper_shutdown(self):
   data=copy.deepcopy(self.data)
   data['status']['webhooks']={'state':'shutdown','state_message':'Heater fault'}

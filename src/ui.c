@@ -943,7 +943,7 @@ static void report_visible_page(void) {
 static bool unread_printer_error_in(const cJSON *snapshot) {
     cJSON *notice;
     cJSON_ArrayForEach(notice, jget(snapshot, "notices")) {
-        if (jbool(notice, "fault", false) && !strcmp(jstr(notice, "title", ""), "Printer error"))
+        if (jbool(notice, "fault", false))
             return true;
     }
     return false;
