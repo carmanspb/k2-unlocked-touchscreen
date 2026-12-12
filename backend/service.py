@@ -135,6 +135,8 @@ LIVE_FIELDS = {
 }
 TUNING_FIELDS = ("speed_factor", "extrude_factor", "homing_origin")
 NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine", "first_run"))
+# Measured collision-free K2 Plus nozzle travel, excluding the Y=400 clean area.
+K2_PLUS_SCAN_TRAVEL = ((-10.0, 352.4), (-4.8, 355.0))
 
 
 PRESENTATION_OBJECTS = {
@@ -534,17 +536,22 @@ class Service:
                     stepper = settings["stepper_" + ("x", "y")[axis]]
                     lower = float(stepper["position_min"])
                     upper = float(stepper["position_max"])
-                    previous = float(scanner[key])
-                    delta = offsets[key] - previous
-                    mesh_bounds["mesh_min"][axis] += delta
-                    mesh_bounds["mesh_max"][axis] += delta
+                    # Mesh coordinates are the coil's position over the plate.
+                    # Moving the mount must not move the reliable sensing area.
                     turn = radius if direction == ("x", "y")[axis] else 0
+                    # The installed screen profile may leave model blank; only
+                    # K2 Plus has the Y=400 cleaning extension in these models.
+                    plus_model = self.config.get("brand", "model", fallback="").strip().lower().endswith("k2 plus")
+                    plus_travel = float(settings["stepper_y"]["position_max"]) > 355
+                    if plus_model or plus_travel:
+                        safe_lower, safe_upper = K2_PLUS_SCAN_TRAVEL[axis]
+                        lower, upper = max(lower, safe_lower), min(upper, safe_upper)
                     mesh_min = max(mesh_bounds["mesh_min"][axis], lower + turn,
                                    lower + turn + offsets[key])
                     mesh_max = min(mesh_bounds["mesh_max"][axis], upper - turn,
                                    upper - turn + offsets[key])
                     if not all(math.isfinite(value) for value in
-                               (lower, upper, previous, mesh_min, mesh_max)) or mesh_min >= mesh_max:
+                               (lower, upper, mesh_min, mesh_max)) or mesh_min >= mesh_max:
                         raise ValueError("Cartographer offset exceeds safe travel for the installed mesh")
                     mesh_bounds["mesh_min"][axis] = mesh_min
                     mesh_bounds["mesh_max"][axis] = mesh_max
