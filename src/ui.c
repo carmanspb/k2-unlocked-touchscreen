@@ -533,23 +533,14 @@ bool ui_unavailable(const char *title, const char *verb) {
         center_message(heading, detail, "Back to print", "route:home");
     return true;
 }
-void ui_tabs(bool settings, const char *selected) {
-    const char *control[][3] = {
-        {"move", "Move", "move"},  {"heat", "Thermals", "thermometer"},
-        {"fans", "Fans", "fan"},   {"filament", "Filament", "cfs"},
-        {"tune", "Tune", "gauge"}, {"calibration", "Calibrate", "activity"}};
-    const char *options[][3] = {
-        {"settings", "General", "monitor"},   {"network", "Network", "wifi"},
-        {"timelapse", "Time-lapse", "video"}, {"storage", "Storage", "hard-drive"},
-        {"hardware", "Hardware", "nozzle"},   {"system", "System", "settings"}};
-    int count = 6;
+static void tab_row(const char *items[][3], int count, const char *selected, bool control) {
     lv_obj_t *line = box(app.content, 0, 78, 674, 2, false);
     lv_obj_set_style_radius(line, 0, 0);
     lv_obj_set_style_bg_color(line, edge, 0);
     lv_obj_clear_flag(line, LV_OBJ_FLAG_CLICKABLE);
     int width = 674 / count;
     for (int i = 0; i < count; i++) {
-        const char **item = settings ? options[i] : control[i];
+        const char **item = items[i];
         bool active = !strcmp(item[0], selected);
         char action[100];
         snprintf(action, sizeof(action), "route:%s", item[0]);
@@ -558,8 +549,8 @@ void ui_tabs(bool settings, const char *selected) {
         lv_obj_set_style_border_width(tab, 0, 0);
         lv_obj_set_style_bg_opa(tab, active ? 120 : 0, 0);
         icon(tab,
-             !settings && !strcmp(item[0], "filament") && !B("status.k2_cfs.fitted") ? "disc-3"
-                                                                                     : item[2],
+             control && !strcmp(item[0], "filament") && !B("status.k2_cfs.fitted") ? "disc-3"
+                                                                                   : item[2],
              (width - 24) / 2, 5, 24, active ? app.accent : fg);
         lv_obj_t *label = text(tab, item[1], 2, 35, width - 4, &font_ui_17, false);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
@@ -572,6 +563,22 @@ void ui_tabs(bool settings, const char *selected) {
             lv_obj_set_style_bg_color(underline, app.accent, 0);
         }
     }
+}
+void ui_tabs(bool settings, const char *selected) {
+    const char *control[][3] = {
+        {"move", "Move", "move"},  {"heat", "Thermals", "thermometer"},
+        {"fans", "Fans", "fan"},   {"filament", "Filament", "cfs"},
+        {"tune", "Tune", "gauge"}, {"calibration", "Calibrate", "activity"}};
+    const char *options[][3] = {
+        {"settings", "General", "monitor"},   {"network", "Network", "wifi"},
+        {"timelapse", "Time-lapse", "video"}, {"storage", "Storage", "hard-drive"},
+        {"hardware", "Hardware", "nozzle"},   {"system", "System", "settings"}};
+    tab_row(settings ? options : control, 6, selected, !settings);
+}
+void ui_log_tabs(bool errors) {
+    const char *logs[][3] = {{"history", "Status log", "history"},
+                             {"errors", "Error log", "warning"}};
+    tab_row(logs, 2, errors ? "errors" : "history", false);
 }
 void close_modal(void) {
     app.update_install = NULL;
@@ -933,6 +940,19 @@ static void report_visible_page(void) {
     }
 }
 
+static bool unread_printer_error_in(const cJSON *snapshot) {
+    cJSON *notice;
+    cJSON_ArrayForEach(notice, jget(snapshot, "notices")) {
+        if (jbool(notice, "fault", false))
+            return true;
+    }
+    return false;
+}
+
+static bool unread_printer_error(void) {
+    return unread_printer_error_in(app.data);
+}
+
 void ui_route(const char *route, bool back) {
     bool editing = !strcmp(app.route, "edit") || !strcmp(app.route, "materials") ||
                    !strcmp(app.route, "colors");
@@ -964,6 +984,11 @@ void ui_route(const char *route, bool back) {
     tune_entered_at = lv_tick_get();
     snprintf(app.route, sizeof(app.route), "%s", route);
     report_visible_page();
+    if (!strcmp(route, "errors") && unread_printer_error()) {
+        cJSON *request = cJSON_CreateObject();
+        cJSON_AddStringToObject(request, "action", "ack_errors");
+        ui_send(request);
+    }
     if (enter_files) {
         cJSON *r = cJSON_CreateObject();
         cJSON_AddStringToObject(r, "action", "files");
@@ -1150,6 +1175,7 @@ void ui_data(cJSON *data) {
     PresentationStage previous_stage = presentation_policy()->stage;
     bool previous_motors = presentation_motors_pending();
     bool previous_link = app.service_link;
+    bool previous_error_warning = unread_printer_error();
     bool view_changed = ui_view_changed(app.data, data);
     bool policy_changed =
         !json_equal(J("availability"), json_update_value(app.data, data, "availability"));
@@ -1172,7 +1198,8 @@ void ui_data(cJSON *data) {
     bool old_fitted = B("status.k2_cfs.fitted");
     app.data = json_update(app.data, data);
     data = app.data;
-    if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy"))
+    if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
+        previous_error_warning != unread_printer_error())
         app.nav_dirty = true;
     if (app.file_waiting && !strcmp(S("file"), app.file) && B("file_read.busy"))
         app.file_waiting = false;
@@ -1391,7 +1418,7 @@ static const ActivitySpec *activity_spec(const char *action) {
     if (!strcmp(app.route, "filament") && (!strcmp(action, "load") || !strcmp(action, "unload")) &&
         !strcmp(action, S("filament_activity.action")) && *S("filament_activity.slot"))
         return NULL;
-    if (!strcmp(app.route, "history") || network ||
+    if (!strcmp(app.route, "history") || !strcmp(app.route, "errors") || network ||
         (print_home &&
          (!strcmp(action, "start") || !strcmp(action, "pause") || !strcmp(action, "resume") ||
           !strcmp(action, "cancel") || !strcmp(action, "plr"))))
@@ -1485,20 +1512,26 @@ static void navigation(void) {
     const ActivitySpec *activity = sidebar_activity();
     bool warning = policy->surface == WARNING;
     bool progress = policy->surface == PROGRESS;
-    if (!warning && !progress && !activity)
+    bool error_warning = !warning && unread_printer_error();
+    if (!warning && !error_warning && !progress && !activity)
         return;
-    const char *caption = warning || progress ? policy->caption : activity->caption;
+    const char *caption = warning         ? policy->caption
+                          : error_warning ? "Printer\nerror"
+                          : progress      ? policy->caption
+                                          : activity->caption;
     lv_obj_t *control = button_fixed(app.nav, "", 4, 391, 76, 70,
-                                     warning    ? "route:printer_status"
-                                     : progress ? NULL
-                                                : "route:history",
+                                     warning         ? "route:printer_status"
+                                     : error_warning ? "route:errors"
+                                     : progress      ? NULL
+                                                     : "route:history",
                                      false);
     lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(control, 0, 0);
     if (progress)
         lv_obj_set_style_opa(control, LV_OPA_COVER, 0);
-    if (warning) {
-        icon(control, "printer-unavailable", 22, 0, 32, lv_color_hex(0xe44747));
+    if (warning || error_warning) {
+        icon(control, warning ? "printer-unavailable" : "warning", 22, 0, 32,
+             lv_color_hex(0xe44747));
     } else {
         lv_obj_t *spinner = lv_spinner_create(control, 1000, 60);
         lv_obj_set_pos(spinner, 26, 6);
@@ -1515,30 +1548,58 @@ static void navigation(void) {
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 }
 
+static void status_message_panel(const char *title, const char *detail, const char *source,
+                                 bool warning) {
+    lv_obj_t *card = box(app.content, 0, 96, 674, 278, false);
+    lv_obj_t *accent = box(card, 0, 0, 5, 278, false);
+    lv_obj_set_style_radius(accent, 0, 0);
+    lv_obj_set_style_bg_color(accent, warning ? lv_color_hex(0xe44747) : app.accent, 0);
+    lv_obj_set_style_border_width(accent, 0, 0);
+    lv_obj_t *heading = text(card, title, 24, 18, 620, &font_ui_24, false);
+    lv_obj_set_height(heading, 34);
+    text(card, source, 24, 58, 620, &font_ui_14, true);
+    lv_obj_t *area = lv_obj_create(card);
+    current_scroll = area;
+    lv_obj_remove_style_all(area);
+    lv_obj_set_pos(area, 24, 91);
+    lv_obj_set_size(area, 620, 166);
+    lv_obj_set_scroll_dir(area, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(area, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_width(area, 3, LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_color(area, muted, LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(area, 120, LV_PART_SCROLLBAR);
+    text(area, detail, 0, 0, 600, &font_ui_18, false);
+}
+
 static void printer_status_view(const PresentationPolicy *policy) {
-    ui_header("Printer status");
+    text(app.content, "Printer status", 0, 23, 674, &font_heading_28, false);
     const char *detail = policy->detail;
+    const char *source = "PRINTER STATUS";
     if (policy->surface == WARNING) {
         const char *state = S("status.webhooks.state");
         const char *fault = S("status.webhooks.state_message");
         if (app.service_link && app.connected &&
-            (!strcmp(state, "error") || !strcmp(state, "shutdown")) && *fault)
+            (!strcmp(state, "error") || !strcmp(state, "shutdown")) && *fault) {
             detail = fault;
+            source = "KLIPPER MESSAGE";
+        }
         if ((!strcmp(S("result.action"), "firmware_restart") ||
              !strcmp(S("result.action"), "restart")) &&
-            !B("result.success") && *S("result.error"))
+            !B("result.success") && *S("result.error")) {
             detail = S("result.error");
+            source = "RESTART FAILED";
+        }
     } else if (policy->surface == NORMAL) {
-        center_message("Printer ready", "Printer control is connected.", NULL, NULL);
+        status_message_panel("Printer ready", "Printer control is connected.", source, false);
         return;
     } else if (policy->surface == PROGRESS) {
         detail = "The touchscreen will update when initialization finishes.";
     }
-    if (presentation_firmware_recovery())
-        presentation_dialog(policy->title, detail, "Restart Klipper", "restart:klipper",
-                            "Restart firmware", "restart:firmware");
-    else
-        center_message(policy->title, detail, NULL, NULL);
+    status_message_panel(policy->title, detail, source, policy->surface == WARNING);
+    if (presentation_firmware_recovery()) {
+        button_fixed(app.content, "Restart Klipper", 0, 391, 296, 70, "restart:klipper", false);
+        button_fixed(app.content, "Restart firmware", 378, 391, 296, 70, "restart:firmware", true);
+    }
 }
 
 void ui_render(void) {
@@ -1574,7 +1635,8 @@ void ui_render(void) {
         navigation();
         lv_obj_set_pos(app.content, 61, 0);
         lv_obj_set_size(app.content, 678, HEIGHT);
-        center_message(policy->title, policy->detail, NULL, NULL);
+        text(app.content, "Connection", 0, 23, 674, &font_heading_28, false);
+        status_message_panel(policy->title, policy->detail, "TOUCHSCREEN SERVICE", true);
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;

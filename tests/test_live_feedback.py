@@ -367,7 +367,7 @@ class NativeFeedback(unittest.TestCase):
                 "id": 1,
                 "title": "Wi-Fi connection failed",
                 "detail": "Could not connect. Check the password and try again.",
-                "fault": True,
+                "fault": False,
             }
         ]
         cases.append(("wifi", [], failed))
@@ -420,11 +420,11 @@ class NativeFeedback(unittest.TestCase):
         data["notices"] = [
             {
                 "id": 1,
-                "title": "Printer error",
+                "title": "Request failed",
                 "detail": "\n".join(
                     f"Line {i:02d}: diagnostic information" for i in range(30)
                 ),
-                "fault": True,
+                "fault": False,
             }
         ]
         self.render("home", data=data)

@@ -125,12 +125,12 @@ bool presentation_blocks_page(const char *route) {
 }
 
 bool presentation_allows_command(const char *name) {
-    static const char *const local[] = {"wifi_scan",    "wifi_join",          "first_run_finish",
-                                        "preference",   "timezone",           "timelapse",
-                                        "recordings",   "delete_recording",   "export",
-                                        "usb_eject",    "usb_format",         "ack",
-                                        "file_window",  "stop_hotend_tuning", "update_inventory",
-                                        "update_check", "update_details",     "update_automatic"};
+    static const char *const local[] = {
+        "wifi_scan",    "wifi_join",      "first_run_finish",   "preference",
+        "timezone",     "timelapse",      "recordings",         "delete_recording",
+        "export",       "usb_eject",      "usb_format",         "ack",
+        "ack_errors",   "file_window",    "stop_hotend_tuning", "update_inventory",
+        "update_check", "update_details", "update_automatic"};
     static const char *const motor[] = {"home",
                                         "jog",
                                         "position",

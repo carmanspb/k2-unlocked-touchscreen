@@ -128,6 +128,7 @@ bool ui_section_root(void);
 void ui_header(const char *);
 void modal_message(const char *);
 void ui_tabs(bool, const char *);
+void ui_log_tabs(bool);
 lv_obj_t *box(lv_obj_t *, int, int, int, int, bool);
 lv_obj_t *text(lv_obj_t *, const char *, int, int, int, const lv_font_t *, bool);
 lv_obj_t *button(lv_obj_t *, const char *, int, int, int, int, const char *, bool);

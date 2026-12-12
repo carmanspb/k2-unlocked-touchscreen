@@ -36,7 +36,8 @@ class WifiServiceTests(unittest.TestCase):
         )
         self.assertFalse(self.s.result["success"])
         self.assertEqual(self.s.notices[0]["title"], "Wi-Fi connection failed")
-        self.assertTrue(self.s.notices[0]["fault"])
+        self.assertFalse(self.s.notices[0]["fault"])
+        self.assertFalse(self.s.events[0]["fault"])
         self.assertNotIn("Wi-Fi connected", [n["title"] for n in self.s.notices])
 
     def test_credentials_are_validated_by_k2_system(self):
