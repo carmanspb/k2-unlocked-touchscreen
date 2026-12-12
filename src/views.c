@@ -836,8 +836,8 @@ static void filament_view(void) {
         int tab_width = (524 - 8 * (boxes - 1)) / boxes;
         for (int i = 0; i < boxes; i++) {
             char label[32], action[32];
-            snprintf(label, sizeof(label), "CFS %s", groups[i]);
-            snprintf(action, sizeof(action), "unit:%s", groups[i]);
+            snprintf(label, sizeof(label), "CFS %.15s", groups[i]);
+            snprintf(action, sizeof(action), "unit:%.15s", groups[i]);
             lv_obj_t *tab = button(app.content, "", i * (tab_width + 8), 88, tab_width, 56, action,
                                    !strcmp(app.cfs_unit, groups[i]));
             centered(text(tab, label, 2, 5, tab_width - 4, &font_ui_16, false));
@@ -905,7 +905,7 @@ static void filament_view(void) {
         int content_y = (tile_height - 166) / 2;
         char display_slot[64];
         bool rfid_supported = !external && B("status.k2_cfs.rfid_supported");
-        snprintf(display_slot, sizeof(display_slot), "%s",
+        snprintf(display_slot, sizeof(display_slot), "%.63s",
                  strlen(slot) > 1 ? slot : slot_label(slot));
         bool identified = !external && jbool(r, "rfid_identified", false);
         bool present = external ? feeding_slot("E") : jbool(r, "loaded", false);
