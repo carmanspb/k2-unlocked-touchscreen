@@ -135,8 +135,22 @@ LIVE_FIELDS = {
 }
 TUNING_FIELDS = ("speed_factor", "extrude_factor", "homing_origin")
 NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine", "first_run"))
-# Measured collision-free K2 Plus nozzle travel, excluding the Y=400 clean area.
-K2_PLUS_SCAN_TRAVEL = ((-10.0, 352.4), (-4.8, 355.0))
+
+
+def cartographer_scan_travel(settings, name):
+    profiles = configparser.ConfigParser()
+    if not profiles.read(Path(__file__).with_name("cartographer-scan-limits.ini")):
+        raise RuntimeError("Cartographer scan-safe travel settings are unavailable")
+    model = name.strip().lower()
+    y_max = float(settings["stepper_y"]["position_max"])
+    matches = [section for section in profiles.sections()
+               if model.endswith(profiles.get(section, "model")) or
+               math.isclose(y_max, profiles.getfloat(section, "match_y_position_max"), abs_tol=1.0)]
+    if len(matches) != 1:
+        raise ValueError("No unambiguous Cartographer scan-safe travel for this printer")
+    section = matches[0]
+    return tuple((profiles.getfloat(section, axis + "_min"),
+                  profiles.getfloat(section, axis + "_max")) for axis in ("x", "y"))
 
 
 PRESENTATION_OBJECTS = {
@@ -530,6 +544,8 @@ class Service:
                     raise ValueError("Cartographer scan clearance is invalid")
                 mesh_bounds = {key: [float(value) for value in scanner[key]]
                                for key in ("mesh_min", "mesh_max")}
+                safe_travel = cartographer_scan_travel(
+                    settings, self.config.get("brand", "model", fallback=""))
                 for axis, key in enumerate(("x_offset", "y_offset")):
                     if key not in offsets:
                         continue
@@ -539,13 +555,8 @@ class Service:
                     # Mesh coordinates are the coil's position over the plate.
                     # Moving the mount must not move the reliable sensing area.
                     turn = radius if direction == ("x", "y")[axis] else 0
-                    # The installed screen profile may leave model blank; only
-                    # K2 Plus has the Y=400 cleaning extension in these models.
-                    plus_model = self.config.get("brand", "model", fallback="").strip().lower().endswith("k2 plus")
-                    plus_travel = float(settings["stepper_y"]["position_max"]) > 355
-                    if plus_model or plus_travel:
-                        safe_lower, safe_upper = K2_PLUS_SCAN_TRAVEL[axis]
-                        lower, upper = max(lower, safe_lower), min(upper, safe_upper)
+                    safe_lower, safe_upper = safe_travel[axis]
+                    lower, upper = max(lower, safe_lower), min(upper, safe_upper)
                     mesh_min = max(mesh_bounds["mesh_min"][axis], lower + turn,
                                    lower + turn + offsets[key])
                     mesh_max = min(mesh_bounds["mesh_max"][axis], upper - turn,
