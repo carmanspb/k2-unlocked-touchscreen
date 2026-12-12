@@ -260,6 +260,27 @@ class HardwareOverridesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No unambiguous Cartographer"):
             cartographer_scan_travel(limits, "")
 
+    def test_k2_pro_default_offsets_keep_current_mesh(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[brand]\nmodel: K2 Pro\n[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        limits = settings()
+        limits["stepper_x"].update(position_min=-4, position_max=302)
+        limits["stepper_y"].update(position_min=-6.5, position_max=302)
+        service.fresh = mock.Mock(return_value=(status(), limits))
+        scanner = {"enabled": False, "x_offset": 0.0, "y_offset": -21.0,
+                   "mesh_min": [15.0, 29.0], "mesh_max": [285.0, 274.0],
+                   "mesh_direction": "x", "mesh_max_corner_radius": 5.0}
+        service.system.hardware = mock.Mock(side_effect=lambda _: scanner)
+        service.system.patch_hardware = mock.Mock(side_effect=lambda name, key, value, token: (
+            scanner.__setitem__(key, value) or {"transaction": "draft-token"}))
+        service.system.restart_klipper_service = mock.Mock()
+        service.wait_hardware_ready = mock.Mock(return_value=status())
+        service.apply_hardware({"confirm": True, "changes": {},
+                                "cartographer_offsets": {"x_offset": 0, "y_offset": -21}})
+        self.assertEqual(scanner["mesh_min"], [15.0, 29.0])
+        self.assertEqual(scanner["mesh_max"], [285.0, 274.0])
+
     def test_flowtech_batch_requires_unloaded_sensor_before_patching(self):
         profile = self.root / "screen.cfg"
         profile.write_text("[integration]\nprofile: unlocked\n")
