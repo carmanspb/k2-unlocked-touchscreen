@@ -506,6 +506,7 @@ class Service:
             raise ValueError("Invalid Cartographer offset")
         if not changes and not offsets:
             raise ValueError("No hardware settings were changed")
+        wizard_calibration = request.get("wizard_calibration") is True and self.first_run_required
         status, settings = self.fresh(idle=True)
         if "micro_swiss" in changes:
             sensor = status.get("filament_switch_sensor filament_sensor", {})
@@ -559,7 +560,7 @@ class Service:
             self.hardware_progress("Waiting for Klipper and motors…" if "micro_swiss" in changes
                                    else "Waiting for Klipper…")
             status = self.wait_hardware_ready(motors="micro_swiss" in changes)
-            if "micro_swiss" in changes:
+            if "micro_swiss" in changes and not wizard_calibration:
                 self.hardware_progress("Checking filament before hotend calibration…")
                 if status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected") is not False:
                     raise RuntimeError("Filament is loaded. Unload it in the Filament screen before PID calibration")
@@ -712,13 +713,14 @@ class Service:
                 self.presentation_deadline = self.next_snapshot_deadline()
             return self.presentation
 
-    def event(self, title, detail="", fault=False, modal=False, filament_slot=None):
+    def event(self, title, detail="", fault=False, modal=False, filament_slot=None,
+              history_only=False):
         with self.lock:
             if fault and any(
                 e.get("fault")
                 and e.get("detail") == str(detail).strip().lstrip("!").strip()
                 and time.time() - e["time"] < 3
-                for e in self.notices
+                for e in (self.events if history_only else self.notices)
             ):
                 return
             if fault:
@@ -735,10 +737,10 @@ class Service:
             if filament_slot is not None:
                 event["filament_slot"] = filament_slot
             self.events = (self.events + [event])[-200:]
-            if fault or modal or filament_slot is not None:
+            if not history_only and (fault or modal or filament_slot is not None):
                 self.notices.append(event)
             self.changed()
-        if fault or filament_slot is not None:
+        if not history_only and (fault or filament_slot is not None):
             self.wake_screen()
         return event
 
@@ -1086,6 +1088,7 @@ class Service:
                 else spec.label + " failed",
                 failure,
                 fault=action != "screw_wizard",
+                history_only=action == "hardware_apply",
             )
         finally:
             with self.lock:

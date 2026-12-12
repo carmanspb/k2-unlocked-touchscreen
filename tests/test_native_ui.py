@@ -1299,6 +1299,7 @@ class NativeUI(unittest.TestCase):
   applied=[command for command in commands if command['action']=='hardware_apply']
   self.assertEqual(len(applied),1)
   self.assertEqual(applied[0]['changes'],{'cartographer':True})
+  self.assertTrue(applied[0]['wizard_calibration'])
 
  def test_first_run_cartographer_cancel_preserves_other_hardware_draft(self):
   data=copy.deepcopy(self.data)

@@ -620,6 +620,7 @@ bool first_run_action(const char *action) {
     } else if (!strcmp(a, "hardware_confirm")) {
         if (hardware_preview_dirty()) {
             cJSON *request = hardware_preview_request();
+            cJSON_AddBoolToObject(request, "wizard_calibration", true);
             char *raw = cJSON_PrintUnformatted(request);
             hardware_confirm_pending = true;
             ui_confirm("Make sure the chamber is empty and the selected hardware is "

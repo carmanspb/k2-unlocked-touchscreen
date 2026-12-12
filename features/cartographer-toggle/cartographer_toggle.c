@@ -109,9 +109,11 @@ static const char *error_text(const HardwareSwitch *feature) {
 
 static bool pending, desired, failed, dismissed, timed_out;
 static bool batch_active, batch_result;
+static bool batch_failure_pending;
 static char batch_error[240];
 static char observed_stage[100];
 static uint32_t started;
+static uint32_t batch_failure_started;
 static uint64_t result_after;
 
 bool cartographer_waiting(void) {
@@ -128,6 +130,7 @@ void cartographer_sent(const cJSON *request) {
     batch_active = batch;
     batch_result = batch;
     batch_error[0] = 0;
+    batch_failure_pending = false;
     observed_stage[0] = 0;
     pending = true;
     failed = dismissed = timed_out = false;
@@ -136,10 +139,31 @@ void cartographer_sent(const cJSON *request) {
     result_after = (uint64_t)N("result.id");
     if (strcmp(app.route, "first_run"))
         snprintf(app.route, sizeof(app.route), "%s",
-                 active == &switches[0] ? active->name : "hardware");
+                 batch                    ? "hardware"
+                 : active == &switches[0] ? active->name
+                                          : "hardware");
     app.dirty = true;
 }
 void cartographer_tick(void) {
+    if (batch_failure_pending) {
+        bool ready = B("connected") && !strcmp(S("status.webhooks.state"), "ready");
+        if (ready || (uint32_t)(lv_tick_get() - batch_failure_started) >= 15000) {
+            batch_failure_pending = false;
+            char message[512];
+            const char *address = S("wifi.ip_address");
+            if (!*address)
+                address = S("platform.interfaces.ethernet.address");
+            if (strstr(batch_error, "Klipper") || strstr(batch_error, "motors"))
+                snprintf(message, sizeof(message), "%s\nCheck Klipper logs at http://%s",
+                         batch_error, *address ? address : "<printer IP>");
+            else
+                snprintf(message, sizeof(message), "%s", batch_error);
+            ui_route("hardware", true);
+            ui_notice("Hardware setup failed", message);
+            app.dirty = true;
+        }
+        return;
+    }
     if (!pending && !timed_out)
         return;
     if (batch_active && strcmp(observed_stage, S("hardware_stage"))) {
@@ -157,7 +181,13 @@ void cartographer_tick(void) {
                 dismissed = strstr(batch_error, "did not become ready within 60 seconds") != NULL;
                 batch_result = false;
                 batch_active = false;
-                if (!failed) {
+                if (failed) {
+                    dismissed = true;
+                    if (strcmp(app.route, "first_run")) {
+                        batch_failure_pending = true;
+                        batch_failure_started = lv_tick_get();
+                    }
+                } else {
                     cJSON_Delete(app.hardware_draft);
                     app.hardware_draft = NULL;
                     if (!strcmp(app.route, "cartographer"))
@@ -320,11 +350,13 @@ bool cartographer_action(const char *action) {
                 cJSON *request = hardware_preview_request();
                 char *command = cJSON_PrintUnformatted(request);
                 const char *message = hardware_preview_pending("micro_swiss")
-                                          ? "Make sure the selected hardware is installed and "
-                                            "unload the filament. Klipper will restart, then the "
-                                            "nozzle will heat to 200 °C for calibration."
-                                          : "Make sure the selected hardware is installed. "
-                                            "Applying these settings will restart Klipper.";
+                                          ? "Make sure the chamber is empty, the selected "
+                                            "hardware is installed, and filament is unloaded. "
+                                            "Applying these settings will restart Klipper and "
+                                            "calibrate nozzle PID."
+                                          : "Make sure the chamber is empty and the selected "
+                                            "hardware is installed. Applying these settings "
+                                            "will restart Klipper.";
                 ui_confirm(message, command);
                 free(command);
                 cJSON_Delete(request);
@@ -428,23 +460,19 @@ void cartographer_screen(void) {
         lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
         char message[100];
         if (batch_active)
-            snprintf(message, sizeof(message), "Applying hardware settings…");
+            snprintf(message, sizeof(message), "Applying hardware settings");
         else if (preview_apply)
-            snprintf(message, sizeof(message), "Applying hardware settings…");
+            snprintf(message, sizeof(message), "Applying hardware settings");
         else
             snprintf(message, sizeof(message), "%s %s…", enable ? "Enabling" : "Disabling",
                      active->label);
         bool tuning = enabled_field(active, "tuning");
         const char *stage = S("hardware_stage");
-        lv_obj_t *label = text(app.content,
-                               batch_active && *stage     ? stage
-                               : tuning && !preview_apply ? "Calibrating hotend temperature…"
-                                                          : message,
-                               40, 218, 720, &font_heading_28, false);
+        lv_obj_t *label = text(app.content, message, 40, 214, 720, &font_ui_36, false);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
         label =
             text(app.content,
-                 batch_active    ? "Please wait while the printer completes this change."
+                 batch_active && *stage ? stage
                  : preview_apply ? "Restarting Klipper. Please wait for the printer to reconnect."
                  : tuning        ? "Heating the nozzle and saving PID settings. Please wait."
                                  : "Applying settings and restarting Klipper. Please wait.",
