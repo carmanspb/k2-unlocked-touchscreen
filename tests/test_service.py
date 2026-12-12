@@ -887,6 +887,34 @@ class ServiceTests(unittest.TestCase):
         self.s.status["webhooks"]["state"] = "error"
         self.assertEqual(self.s.snapshot()["error"], "Printer is not ready")
 
+    def test_distinct_klipper_faults_remain_in_history_without_queued_modals(self):
+        self.s.merge_status({"webhooks": {"state": "shutdown", "state_message": "Heater fault"}})
+        self.s.merge_status({"webhooks": {"state_message": "Probe fault"}})
+        self.s.merge_status({"webhooks": {"state_message": "Probe fault"}})
+        faults = [event for event in self.s.events if event["fault"]]
+        self.assertEqual([event["detail"] for event in faults], ["Heater fault", "Probe fault"])
+        self.assertEqual(self.s.notices, [])
+        self.assertEqual(self.s.snapshot()["error"], "Probe fault")
+
+    def test_opening_error_log_clears_only_printer_error_warnings(self):
+        self.s.event("Printer error", "Heater fault", fault=True)
+        self.s.event("Request failed", "USB export failed", modal=True)
+        self.s.submit({"action": "ack_errors"})
+        self.assertEqual([notice["title"] for notice in self.s.notices], ["Request failed"])
+        self.assertEqual(len(self.s.events), 2)
+
+    def test_operation_failures_route_only_printer_errors_to_error_log(self):
+        with mock.patch.object(self.s, "execute", side_effect=RuntimeError("Example failure")):
+            for token, action in enumerate(("wifi_join", "wifi_scan", "load", "usb_format"), 1):
+                self.s.run_operation({"action": action}, token)
+        events = {event["title"]: event for event in self.s.events}
+        self.assertFalse(events["Wi-Fi connection failed"]["fault"])
+        self.assertFalse(events["Scanning Wi-Fi failed"]["fault"])
+        self.assertTrue(events["Loading filament failed"]["fault"])
+        self.assertFalse(events["Formatting USB failed"]["fault"])
+        self.assertEqual([notice["title"] for notice in self.s.notices],
+                         [event["title"] for event in self.s.events])
+
 
 
     def test_starting_survives_previous_terminal_job_telemetry(self):

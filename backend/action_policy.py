@@ -110,6 +110,17 @@ ACTIONS = {
 }
 
 
+# Only printer-control and print-workflow failures belong in Error log.
+PRINTER_ERROR_ACTIONS = frozenset({
+    "first_run_calibrate", "hardware_apply", "screw_wizard", "micro_swiss",
+    "dxc2", "cartographer", "home", "jog", "position", "move_step",
+    "motors", "extrude", "load", "unload", "rfid_refresh", "calibrate",
+    "calibration_result", "start", "mesh_profile", "save_config",
+    "temperature", "fan", "light", "heaters_off", "tune", "exclude",
+    "pause", "resume", "cancel", "restart", "firmware_restart", "plr",
+})
+
+
 def describe(request):
     action = request.get("action")
     if action not in ACTIONS:
