@@ -137,6 +137,22 @@ TUNING_FIELDS = ("speed_factor", "extrude_factor", "homing_origin")
 NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine", "first_run"))
 
 
+def cartographer_scan_travel(settings, name):
+    profiles = configparser.ConfigParser()
+    if not profiles.read(Path(__file__).with_name("cartographer-scan-limits.ini")):
+        raise RuntimeError("Cartographer scan-safe travel settings are unavailable")
+    model = name.strip().lower()
+    y_max = float(settings["stepper_y"]["position_max"])
+    matches = [section for section in profiles.sections()
+               if model.endswith(profiles.get(section, "model")) or
+               math.isclose(y_max, profiles.getfloat(section, "match_y_position_max"), abs_tol=1.0)]
+    if len(matches) != 1:
+        raise ValueError("No unambiguous Cartographer scan-safe travel for this printer")
+    section = matches[0]
+    return tuple((profiles.getfloat(section, axis + "_min"),
+                  profiles.getfloat(section, axis + "_max")) for axis in ("x", "y"))
+
+
 PRESENTATION_OBJECTS = {
     "slots": ("hark_cfs_slots",),
     "refill": ("hark_cfs_slots",),
@@ -519,6 +535,7 @@ class Service:
         edits = [("micro-swiss-flowtech" if key == "micro_swiss" else key,
                   "enabled", value) for key, value in changes.items()]
         edits.extend(("cartographer", key, value) for key, value in offsets.items())
+        mesh_bounds = {}
         try:
             self.hardware_progress("Applying hardware settings and restarting Klipper…")
             if offsets:
@@ -529,20 +546,31 @@ class Service:
                 radius = float(scanner["mesh_max_corner_radius"])
                 if direction not in ("x", "y") or not math.isfinite(radius) or radius < 0:
                     raise ValueError("Cartographer scan clearance is invalid")
+                mesh_bounds = {key: [float(value) for value in scanner[key]]
+                               for key in ("mesh_min", "mesh_max")}
+                safe_travel = cartographer_scan_travel(
+                    settings, self.config.get("brand", "model", fallback=""))
                 for axis, key in enumerate(("x_offset", "y_offset")):
                     if key not in offsets:
                         continue
                     stepper = settings["stepper_" + ("x", "y")[axis]]
                     lower = float(stepper["position_min"])
                     upper = float(stepper["position_max"])
-                    mesh_min = float(scanner["mesh_min"][axis])
-                    mesh_max = float(scanner["mesh_max"][axis])
+                    # Mesh coordinates are the coil's position over the plate.
+                    # Moving the mount must not move the reliable sensing area.
                     turn = radius if direction == ("x", "y")[axis] else 0
+                    safe_lower, safe_upper = safe_travel[axis]
+                    lower, upper = max(lower, safe_lower), min(upper, safe_upper)
+                    mesh_min = max(mesh_bounds["mesh_min"][axis], lower + turn,
+                                   lower + turn + offsets[key])
+                    mesh_max = min(mesh_bounds["mesh_max"][axis], upper - turn,
+                                   upper - turn + offsets[key])
                     if not all(math.isfinite(value) for value in
                                (lower, upper, mesh_min, mesh_max)) or mesh_min >= mesh_max:
-                        raise ValueError("Cartographer travel settings are invalid")
-                    if mesh_min - offsets[key] - turn < lower or mesh_max - offsets[key] + turn > upper:
                         raise ValueError("Cartographer offset exceeds safe travel for the installed mesh")
+                    mesh_bounds["mesh_min"][axis] = mesh_min
+                    mesh_bounds["mesh_max"][axis] = mesh_max
+                edits.extend(("cartographer", key, value) for key, value in mesh_bounds.items())
             for hardware_id, key, _ in edits:
                 state = self.system.hardware(hardware_id)
                 if not isinstance(state, dict) or key not in state:
@@ -587,6 +615,9 @@ class Service:
                 if getattr(self, name + "_state").get("enabled") is not desired:
                     raise RuntimeError(f"K2 System could not verify the {name} setting")
             for key, desired in offsets.items():
+                if self.cartographer_state.get(key) != desired:
+                    raise RuntimeError(f"K2 System could not verify the Cartographer {key}")
+            for key, desired in mesh_bounds.items():
                 if self.cartographer_state.get(key) != desired:
                     raise RuntimeError(f"K2 System could not verify the Cartographer {key}")
         finally:
