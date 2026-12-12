@@ -294,6 +294,44 @@ class HardwareOverridesTests(unittest.TestCase):
                                     "cartographer_offsets": {}})
         service.system.patch_hardware.assert_not_called()
 
+    def test_wizard_defers_nozzle_pid_but_hardware_settings_runs_it(self):
+        for wizard in (True, False):
+            with self.subTest(wizard=wizard):
+                profile = self.root / "screen.cfg"
+                profile.write_text("[integration]\nprofile: unlocked\n")
+                service = Service(profile, self.mr)
+                service.first_run_required = True
+                ready = status()
+                ready["filament_switch_sensor filament_sensor"] = {"filament_detected": False}
+                service.fresh = mock.Mock(return_value=(ready, settings()))
+                current = {"enabled": False}
+                service.system.hardware = mock.Mock(return_value=current)
+                service.system.patch_hardware = mock.Mock(
+                    side_effect=lambda name, key, value, token: (
+                        current.__setitem__(key, value) or {"transaction": "draft-token"}))
+                service.system.restart_klipper_service = mock.Mock()
+                service.wait_hardware_ready = mock.Mock(return_value=ready)
+                with mock.patch.object(hardware_overrides, "check_hotend_tune"), \
+                     mock.patch.object(hardware_overrides, "prepare_hotend_tune") as prepare, \
+                     mock.patch.object(hardware_overrides, "tune_hotend") as tune:
+                    service.apply_hardware({"confirm": True,
+                                            "changes": {"micro_swiss": True},
+                                            "cartographer_offsets": {},
+                                            "wizard_calibration": wizard})
+                self.assertEqual(prepare.call_count, 0 if wizard else 1)
+                self.assertEqual(tune.call_count, 0 if wizard else 1)
+                service.system.restart_klipper_service.assert_called_once_with("draft-token")
+
+    def test_hardware_apply_failure_uses_workflow_popup_without_generic_notice(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        service.execute = mock.Mock(side_effect=RuntimeError("Klipper did not become ready"))
+        service.run_operation({"action": "hardware_apply"}, 1)
+        self.assertFalse(service.result["success"])
+        self.assertEqual(service.notices, [])
+        self.assertEqual(service.events[-1]["detail"], "Klipper did not become ready")
+
     def test_batch_discards_draft_when_later_patch_fails(self):
         profile = self.root / "screen.cfg"
         profile.write_text("[integration]\nprofile: unlocked\n")
@@ -414,8 +452,10 @@ class HardwareSwitchUITests(unittest.TestCase):
                               "changes": {"dxc2": True}, "cartographer_offsets": {}})
         items, _ = ui.render("hardware", [
             request, {"snapshot": waiting}, {"advance_ms": 61000}, {"snapshot": failed},
+            {"advance_ms": 16},
         ], data)
-        self.assertTrue(any(item["action"] == "cartographer_dismiss" for item in items))
+        self.assertTrue(any(item["action"] == "close" for item in items))
+        self.assertFalse(any(item["action"] == "cartographer_dismiss" for item in items))
 
     def test_late_batch_success_after_restart_timeout_returns_to_hardware(self):
         ui = test_native_ui.NativeUI()

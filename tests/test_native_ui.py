@@ -1379,6 +1379,7 @@ class NativeUI(unittest.TestCase):
   applied=[command for command in commands if command['action']=='hardware_apply']
   self.assertEqual(len(applied),1)
   self.assertEqual(applied[0]['changes'],{'cartographer':True})
+  self.assertTrue(applied[0]['wizard_calibration'])
 
  def test_first_run_cartographer_cancel_preserves_other_hardware_draft(self):
   data=copy.deepcopy(self.data)
@@ -1582,7 +1583,7 @@ class NativeUI(unittest.TestCase):
   self.render('first_run',actions+[{'snapshot':aligned}],data)
   self.assertNotEqual((self.path/'screen.ppm').read_bytes(),original)
 
- def test_first_run_klipper_start_failure_shows_printer_log_address(self):
+ def test_first_run_klipper_start_failure_omits_printer_log_address(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
   failed=copy.deepcopy(data)
@@ -1599,7 +1600,7 @@ class NativeUI(unittest.TestCase):
   failed['platform']['interfaces']={'ethernet':{'link':True,'address':'192.0.2.22'}}
   self.render('first_run',actions,data)
   ethernet_message=(self.path/'screen.ppm').read_bytes()
-  self.assertNotEqual(wifi_message,ethernet_message)
+  self.assertEqual(wifi_message,ethernet_message)
 
  def test_first_run_backend_session_change_recovers_calibration(self):
   data=copy.deepcopy(self.data)

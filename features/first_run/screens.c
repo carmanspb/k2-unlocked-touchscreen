@@ -221,13 +221,11 @@ static void hardware_failure_message(const char *error, char *message, size_t si
         snprintf(message, size, "%s", error);
         return;
     }
-    const char *address = S("wifi.ip_address");
-    if (!*address)
-        address = S("platform.interfaces.ethernet.address");
-    if (*address)
-        snprintf(message, size, "%s\nCheck Klipper logs at http://%s", error, address);
-    else
-        snprintf(message, size, "%s\nCheck Klipper logs at http://<printer IP>", error);
+    if (strstr(error, "Klipper")) {
+        snprintf(message, size, "Klipper is not available. Please check Klipper logs for details.");
+        return;
+    }
+    snprintf(message, size, "%s\nPlease check Klipper logs for details.", error);
 }
 
 static void send_setup_request(const char *action, bool confirm) {
@@ -620,6 +618,7 @@ bool first_run_action(const char *action) {
     } else if (!strcmp(a, "hardware_confirm")) {
         if (hardware_preview_dirty()) {
             cJSON *request = hardware_preview_request();
+            cJSON_AddBoolToObject(request, "wizard_calibration", true);
             char *raw = cJSON_PrintUnformatted(request);
             hardware_confirm_pending = true;
             ui_confirm("Make sure the chamber is empty and the selected hardware is "

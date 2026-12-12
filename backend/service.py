@@ -524,6 +524,7 @@ class Service:
             raise ValueError("Invalid Cartographer offset")
         if not changes and not offsets:
             raise ValueError("No hardware settings were changed")
+        wizard_calibration = request.get("wizard_calibration") is True and self.first_run_required
         if changes.get("cartographer") is True:
             cartographer_toggle.require_device()
         status, settings = self.fresh(idle=True)
@@ -591,7 +592,7 @@ class Service:
             self.hardware_progress("Waiting for Klipper and motors…" if "micro_swiss" in changes
                                    else "Waiting for Klipper…")
             status = self.wait_hardware_ready(motors="micro_swiss" in changes)
-            if "micro_swiss" in changes:
+            if "micro_swiss" in changes and not wizard_calibration:
                 self.hardware_progress("Checking filament before hotend calibration…")
                 if status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected") is not False:
                     raise RuntimeError("Filament is loaded. Unload it in the Filament screen before PID calibration")
@@ -1143,6 +1144,7 @@ class Service:
                 failure,
                 fault=printer_fault,
                 modal=not printer_fault and action != "screw_wizard",
+                history_only=action == "hardware_apply",
                 silent=action in ("load", "unload", "extrude"),
             )
         finally:
