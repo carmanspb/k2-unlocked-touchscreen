@@ -39,6 +39,20 @@ class StateUpdates(unittest.TestCase):
     def quiet(self, peer, seconds=.3):
         self.assertFalse(select.select([peer], [], [], seconds)[0])
 
+    def test_cartographer_connection_updates_open_settings_without_touch(self):
+        connected = False
+        with mock.patch('service.cartographer_toggle.device_connected',
+                        side_effect=lambda: connected):
+            self.s.visible_page = 'cartographer'
+            self.s.cartographer_device_seen = False
+            self.s.cartographer_device_probe_at = time.monotonic() + .1
+            peer, reader, baseline = self.connect()
+            self.assertFalse(baseline['cartographer_device_connected'])
+            connected = True
+            self.assertTrue(select.select([peer], [], [], 2)[0])
+            update = json.loads(reader.readline())
+            self.assertTrue(update['set']['cartographer_device_connected'])
+
     def test_quiet_client_does_not_construct_snapshots_and_duplicate_updates_stay_quiet(self):
         self.s.status['extruder'] = {'temperature':20, 'target':0}
         with mock.patch.object(self.s, 'snapshot', wraps=self.s.snapshot) as build:

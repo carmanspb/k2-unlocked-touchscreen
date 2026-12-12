@@ -381,6 +381,13 @@ bool cartographer_action(const char *action) {
         } else if (!strcmp(name, "cartographer") || !strcmp(name, "dxc2") ||
                    !strcmp(name, "micro_swiss")) {
             bool next = !hardware_preview_enabled(name);
+            if (!strcmp(name, "cartographer") && next &&
+                cJSON_IsFalse(J("cartographer_device_connected"))) {
+                ui_notice("Cartographer 3D not connected",
+                          "Please make sure Cartographer 3D is connected properly.\n"
+                          "Guides: k2unlocked.org");
+                return true;
+            }
             cJSON_DeleteItemFromObject(draft, name);
             cJSON_AddBoolToObject(draft, name, next);
         }

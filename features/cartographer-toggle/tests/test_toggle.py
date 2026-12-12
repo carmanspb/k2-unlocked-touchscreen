@@ -68,6 +68,9 @@ class PolicyTests(unittest.TestCase):
 
 class ServiceTests(unittest.TestCase):
     def setUp(self):
+        connected = mock.patch.object(feature, "device_connected", return_value=True)
+        connected.start()
+        self.addCleanup(connected.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         config = Path(self.tmp.name) / "native.cfg"
@@ -80,6 +83,14 @@ class ServiceTests(unittest.TestCase):
         self.s.system.set_hardware = mock.Mock()
         self.s.refresh_cartographer()
         self.s.fresh = mock.Mock(return_value=(status(), settings()))
+
+    def test_missing_device_blocks_enable_before_hardware_change(self):
+        with mock.patch.object(feature, "device_connected", return_value=False):
+            with self.assertRaisesRegex(ValueError, "Cartographer 3D is connected properly"):
+                self.s.execute({"action": "cartographer", "enabled": True, "confirm": True})
+            self.assertFalse(self.s.snapshot()["cartographer_device_connected"])
+        self.assertFalse(self.s.cartographer_state["enabled"])
+        self.s.system.set_hardware.assert_not_called()
 
     def test_hardware_is_refreshed_on_every_settings_entry(self):
         config = Path(self.tmp.name) / "startup.cfg"
@@ -208,6 +219,19 @@ class NativeToggleTests(unittest.TestCase):
         toggle = next(i for i in items if i["action"] == "hardware_preview:cartographer")
         self.assertTrue(toggle["enabled"])
         self.assertEqual(commands, [])
+
+    def test_missing_device_shows_guidance_and_keeps_toggle_off(self):
+        self.data["cartographer_device_connected"] = False
+        items, commands = self.ui.render(
+            "cartographer", ["hardware_preview:cartographer"], self.data
+        )
+        self.assertEqual(commands, [])
+        self.assertIn("close", {item["action"] for item in items})
+        self.assertFalse(self.data["cartographer"]["enabled"])
+        items, _ = self.ui.render(
+            "cartographer", ["hardware_preview:cartographer", "close"], self.data
+        )
+        self.assertFalse(any(item["action"] == "hardware_preview:apply" for item in items))
 
     def test_cancel_keeps_state_and_confirmation_sends_exactly_once(self):
         _, commands = self.ui.render(
