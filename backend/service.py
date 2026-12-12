@@ -538,16 +538,16 @@ class Service:
                     delta = offsets[key] - previous
                     mesh_bounds["mesh_min"][axis] += delta
                     mesh_bounds["mesh_max"][axis] += delta
-                    mesh_min = mesh_bounds["mesh_min"][axis]
-                    mesh_max = mesh_bounds["mesh_max"][axis]
                     turn = radius if direction == ("x", "y")[axis] else 0
+                    mesh_min = max(mesh_bounds["mesh_min"][axis], lower + turn,
+                                   lower + turn + offsets[key])
+                    mesh_max = min(mesh_bounds["mesh_max"][axis], upper - turn,
+                                   upper - turn + offsets[key])
                     if not all(math.isfinite(value) for value in
                                (lower, upper, previous, mesh_min, mesh_max)) or mesh_min >= mesh_max:
-                        raise ValueError("Cartographer travel settings are invalid")
-                    if (mesh_min - turn < lower or mesh_max + turn > upper or
-                            mesh_min - offsets[key] - turn < lower or
-                            mesh_max - offsets[key] + turn > upper):
                         raise ValueError("Cartographer offset exceeds safe travel for the installed mesh")
+                    mesh_bounds["mesh_min"][axis] = mesh_min
+                    mesh_bounds["mesh_max"][axis] = mesh_max
                 edits.extend(("cartographer", key, value) for key, value in mesh_bounds.items())
             for hardware_id, key, _ in edits:
                 state = self.system.hardware(hardware_id)
