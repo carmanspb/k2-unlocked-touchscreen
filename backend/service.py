@@ -372,6 +372,8 @@ class Service:
         self.listeners = set()
         self.presentation = None
         self.presentation_deadline = None
+        self.cartographer_device_seen = cartographer_toggle.device_connected()
+        self.cartographer_device_probe_at = time.monotonic() + 1
         self.status, self.settings, self.materials = {}, {}, []
         self.events, self.notices, self.files, self.metadata = [], [], [], {}
         self.operations = {}
@@ -506,6 +508,8 @@ class Service:
             raise ValueError("Invalid Cartographer offset")
         if not changes and not offsets:
             raise ValueError("No hardware settings were changed")
+        if changes.get("cartographer") is True:
+            cartographer_toggle.require_device()
         status, settings = self.fresh(idle=True)
         if "micro_swiss" in changes:
             sensor = status.get("filament_switch_sensor filament_sensor", {})
@@ -620,6 +624,8 @@ class Service:
         if request.get("confirm") is not True or type(request.get("enabled")) is not bool:
             raise ValueError(f"{label} changes require confirmation and an on/off value")
         desired = request["enabled"]
+        if name == "cartographer" and desired:
+            cartographer_toggle.require_device()
         hardware_id = {"micro_swiss": "micro-swiss-flowtech"}.get(name, name)
         state_name = name + "_state"
         self.refresh_hardware(name)
@@ -692,11 +698,21 @@ class Service:
             self.notify_state(objects=objects)
 
     def next_snapshot_deadline(self):
-        return min((entry[1] for entry in self.requested_values.values()), default=None)
+        deadlines = [entry[1] for entry in self.requested_values.values()]
+        if self.visible_page in {"hardware", "cartographer", "first_run"}:
+            deadlines.append(self.cartographer_device_probe_at)
+        return min(deadlines, default=None)
 
     def screen_snapshot(self):
         """Build once per state revision, shared by all local connections."""
         with self.lock:
+            if (self.visible_page in {"hardware", "cartographer", "first_run"}
+                    and time.monotonic() >= self.cartographer_device_probe_at):
+                connected = cartographer_toggle.device_connected()
+                self.cartographer_device_probe_at = time.monotonic() + 1
+                if connected != self.cartographer_device_seen:
+                    self.cartographer_device_seen = connected
+                    self.notify_state()
             if self.presentation_deadline is not None and time.monotonic() >= self.presentation_deadline:
                 self.notify_state()
                 self.presentation_deadline = None
@@ -1273,6 +1289,7 @@ class Service:
                 )
             return {
                 "cartographer": self.cartographer_state,
+                "cartographer_device_connected": cartographer_toggle.device_connected(),
                 "dxc2": self.dxc2_state,
                 "micro_swiss": self.micro_swiss_state,
                 "hardware_stage": self.hardware_stage,
