@@ -11,7 +11,7 @@ STEPS = (
     ("z_align", "calibration.tilt", None),
     ("cutter", "calibration.cutter", None),
     ("nozzle_pid", "calibration.nozzle_pid", ("extruder", 230)),
-    ("bed_pid", "calibration.bed_pid", ("heater_bed", 100)),
+    ("bed_pid", "calibration.bed_pid", ("heater_bed", 60)),
     ("shaper", "calibration.shaper", None),
 )
 

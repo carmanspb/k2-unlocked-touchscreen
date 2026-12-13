@@ -137,7 +137,7 @@
       "requires": "extruder"
     },
     "calibration.bed_pid": {
-      "gcode": "PID_CALIBRATE HEATER=heater_bed TARGET=100",
+      "gcode": "PID_CALIBRATE HEATER=heater_bed TARGET=60",
       "requires": "heater_bed"
     },
     "printer.emergency_stop": {

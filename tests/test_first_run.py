@@ -56,7 +56,7 @@ class FirstRunTests(unittest.TestCase):
              "SAVE_GCODE_STATE NAME=NATIVE_MOVE\nG90\nG1 Z125.0000 F300.0\n"
              "RESTORE_GCODE_STATE NAME=NATIVE_MOVE", "M400", "CALIBRATE_CUT_POS",
              "PID_CALIBRATE HEATER=extruder TARGET=230",
-             "PID_CALIBRATE HEATER=heater_bed TARGET=100", "SHAPER_CALIBRATE", "SAVE_CONFIG"],
+             "PID_CALIBRATE HEATER=heater_bed TARGET=60", "SHAPER_CALIBRATE", "SAVE_CONFIG"],
         )
         self.assertEqual(self.service.first_run_state["stage"], "complete")
         self.assertEqual(self.service.first_run_state["step"], 6)
@@ -105,10 +105,10 @@ class FirstRunTests(unittest.TestCase):
 
     @mock.patch.object(first_run, "wait_reconnected")
     def test_pid_target_respects_printer_limits(self, wait):
-        self.configured["heater_bed"]["max_temp"] = 80
+        self.configured["heater_bed"]["max_temp"] = 60
         first_run.run(self.service)
         self.assertIn("bed_pid", self.service.first_run_state["failed"])
-        self.assertNotIn("PID_CALIBRATE HEATER=heater_bed TARGET=100",
+        self.assertNotIn("PID_CALIBRATE HEATER=heater_bed TARGET=60",
                          [call.args[0] for call in self.mr.run_gcode.call_args_list])
         self.assertEqual(self.mr.run_gcode.call_args.args[0], "SAVE_CONFIG")
         wait.assert_called_once()
@@ -188,7 +188,7 @@ class FirstRunTests(unittest.TestCase):
         first_run.run(self.service)
         stop.assert_called_once_with(self.mr)
         commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
-        self.assertNotIn("PID_CALIBRATE HEATER=heater_bed TARGET=100", commands)
+        self.assertNotIn("PID_CALIBRATE HEATER=heater_bed TARGET=60", commands)
         self.assertNotIn("SHAPER_CALIBRATE", commands)
         self.assertNotIn("SAVE_CONFIG", commands)
         self.assertEqual(self.service.first_run_state["stage"], "complete")
