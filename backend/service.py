@@ -393,6 +393,12 @@ class Service:
         self.status, self.settings, self.materials = {}, {}, []
         self.events, self.notices, self.files, self.metadata = [], [], [], {}
         self.operations = {}
+        if self.prefs.get("calibration_completion_unknown"):
+            self.operations[-1] = {
+                "id": -1, "action": "calibration_completion_unknown",
+                "label": "Calibration completion unconfirmed", "resources": ["*"],
+                "interrupt": False,
+            }
         self.pending_temperatures = {}
         self.pending_fans = {}
         self.requested_values = {}
@@ -604,6 +610,9 @@ class Service:
                     self.changed()
                 try:
                     hardware_overrides.tune_hotend(self.mr, self.mr.settings())
+                except hardware_overrides.TuningCompletionUnknown:
+                    self.mark_calibration_completion_unknown()
+                    raise
                 finally:
                     with self.lock:
                         self.micro_swiss_state = dict(self.micro_swiss_state, tuning=False)
@@ -685,6 +694,11 @@ class Service:
                     self.changed()
                 try:
                     hardware_overrides.tune_hotend(self.mr, settings)
+                except hardware_overrides.TuningCompletionUnknown as error:
+                    self.mark_calibration_completion_unknown()
+                    raise RuntimeError(
+                        f"Hotend settings applied. PID tuning could not be completed. {error}"
+                    ) from error
                 except (OSError, RuntimeError, ValueError, KeyError) as error:
                     raise RuntimeError(
                         f"Hotend settings applied. PID tuning could not be completed. {error}"
@@ -833,6 +847,24 @@ class Service:
         temp.write_text(json.dumps(self.prefs, indent=2))
         os.chmod(temp, 0o600)
         temp.replace(self.prefs_path)
+
+    def mark_calibration_completion_unknown(self):
+        with self.lock:
+            self.prefs["calibration_completion_unknown"] = True
+            self.operations[-1] = {
+                "id": -1, "action": "calibration_completion_unknown",
+                "label": "Calibration completion unconfirmed", "resources": ["*"],
+                "interrupt": False,
+            }
+            self.changed()
+            self.save_preferences()
+
+    def clear_calibration_completion_unknown(self):
+        if -1 in self.operations:
+            self.operations.pop(-1)
+            self.prefs.pop("calibration_completion_unknown", None)
+            self.save_preferences()
+            self.changed()
 
     def submit(self, request):
         action = request.get("action")
@@ -2102,6 +2134,8 @@ class Service:
                     state_changed = True
             self.integration.observe(self.status)
             webhooks = self.status.get("webhooks", {})
+            if webhooks.get("state") in ("shutdown", "error"):
+                self.clear_calibration_completion_unknown()
             fault = webhooks.get("state_message", "")
             if webhooks.get("state") in ("error", "shutdown") and fault and fault != previous_fault:
                 self.event("Klipper error", fault, fault=True, history_only=True)

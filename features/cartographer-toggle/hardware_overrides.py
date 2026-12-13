@@ -7,6 +7,10 @@ PID_FIELDS = ("control", "pid_kp", "pid_ki", "pid_kd")
 PID_STATUS = "/printer/objects/query?configfile=save_config_pending,save_config_pending_items"
 
 
+class TuningCompletionUnknown(RuntimeError):
+    """The PID request ended before Klipper confirmed its completion."""
+
+
 def pending_config(mr):
     return mr.request(PID_STATUS)["status"]["configfile"]
 
@@ -49,7 +53,7 @@ def tune_hotend(mr, settings):
     try:
         mr.run_gcode(f"PID_CALIBRATE HEATER=extruder TARGET={HOTEND_PID_TARGET}")
     except OSError as error:
-        raise RuntimeError(
+        raise TuningCompletionUnknown(
             "PID tuning did not confirm completion. Check printer status before retrying."
         ) from error
     pending = pending_config(mr)["save_config_pending_items"]

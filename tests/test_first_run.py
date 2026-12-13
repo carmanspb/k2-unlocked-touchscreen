@@ -184,7 +184,11 @@ class FirstRunTests(unittest.TestCase):
             if command == "PID_CALIBRATE HEATER=extruder TARGET=230":
                 raise TimeoutError("Moonraker response timed out")
         self.mr.run_gcode.side_effect = run
-        first_run.run(self.service)
+        self.service.operations[42] = {
+            "id": 42, "action": "first_run_calibrate", "label": "Initial calibration",
+            "resources": ["*"], "interrupt": False,
+        }
+        self.service.run_operation({"action": "first_run_calibrate", "confirm": True}, 42)
         self.assertFalse(any(call.args[0] == "/printer/emergency_stop"
                              for call in self.mr.request.call_args_list))
         commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
@@ -195,6 +199,15 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(self.service.first_run_state["failed"], ["nozzle_pid"])
         self.assertIn("did not confirm completion",
                       self.service.first_run_state["errors"]["nozzle_pid"])
+        self.assertIn(-1, self.service.operations)
+        self.assertNotIn(42, self.service.operations)
+        with self.assertRaisesRegex(action_policy.ActionBusy, "completion is unconfirmed"):
+            self.service.submit({"action": "first_run_calibrate", "confirm": True})
+        restarted = Service(self.config, self.mr)
+        self.assertIn(-1, restarted.operations)
+        restarted.merge_status({"webhooks": {"state": "shutdown"}})
+        self.assertNotIn(-1, restarted.operations)
+        self.assertNotIn("calibration_completion_unknown", restarted.prefs)
 
 
 if __name__ == "__main__":

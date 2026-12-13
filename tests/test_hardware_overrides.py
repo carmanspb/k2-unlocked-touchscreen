@@ -399,6 +399,29 @@ class HardwareOverridesTests(unittest.TestCase):
         self.mr.request.assert_not_called()
         self.mr.run_gcode.assert_called_once_with("PID_CALIBRATE HEATER=extruder TARGET=200")
 
+    def test_hotend_timeout_reserves_printer_until_shutdown(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        service.status, service.settings, service.connected = status(), settings(), True
+        service.fresh = mock.Mock(return_value=(status(), settings()))
+        applied = {"enabled": False}
+        service.system.hardware = mock.Mock(side_effect=lambda _: dict(applied))
+        service.system.set_hardware = mock.Mock(
+            side_effect=lambda _, enabled: applied.update(enabled=enabled)
+        )
+        with (mock.patch.object(hardware_overrides, "check_hotend_tune"),
+              mock.patch.object(hardware_overrides, "tune_hotend",
+                                side_effect=hardware_overrides.TuningCompletionUnknown("unconfirmed")),
+              self.assertRaisesRegex(RuntimeError, "unconfirmed")):
+            service.set_hardware("micro_swiss", {"enabled": True, "confirm": True})
+        self.assertIn(-1, service.operations)
+        self.assertEqual(action_policy.reason({"action": "hardware_apply"},
+                                              service.status, True, service.operations.values()),
+                         "Calibration completion is unconfirmed. Restart Klipper before another action")
+        service.merge_status({"webhooks": {"state": "shutdown"}})
+        self.assertNotIn(-1, service.operations)
+
     def test_pending_or_unsafe_temperature_blocks_heating(self):
         with mock.patch.object(hardware_overrides, "pending_config",
                                return_value={"save_config_pending": True}):

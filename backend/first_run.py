@@ -24,6 +24,7 @@ def run_command(service, command):
     try:
         service.gcode(command)
     except OSError as error:
+        service.mark_calibration_completion_unknown()
         raise CalibrationCompletionUnknown(
             "Calibration did not confirm completion. Check printer status before retrying."
         ) from error
