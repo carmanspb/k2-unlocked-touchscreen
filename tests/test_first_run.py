@@ -208,6 +208,14 @@ class FirstRunTests(unittest.TestCase):
         restarted.merge_status({"webhooks": {"state": "shutdown"}})
         self.assertNotIn(-1, restarted.operations)
         self.assertNotIn("calibration_completion_unknown", restarted.prefs)
+        restarted.mark_calibration_completion_unknown()
+        with self.assertRaises(EOFError):
+            restarted.stream_message({"method": "notify_klippy_disconnected"})
+        self.assertIn(-1, restarted.operations)
+        with self.assertRaises(EOFError):
+            restarted.stream_message({"method": "notify_klippy_ready"})
+        self.assertNotIn(-1, restarted.operations)
+        self.assertNotIn("calibration_completion_unknown", restarted.prefs)
 
 
 if __name__ == "__main__":

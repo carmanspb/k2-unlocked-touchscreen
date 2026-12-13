@@ -860,11 +860,12 @@ class Service:
             self.save_preferences()
 
     def clear_calibration_completion_unknown(self):
-        if -1 in self.operations:
-            self.operations.pop(-1)
-            self.prefs.pop("calibration_completion_unknown", None)
-            self.save_preferences()
-            self.changed()
+        with self.lock:
+            if -1 in self.operations:
+                self.operations.pop(-1)
+                self.prefs.pop("calibration_completion_unknown", None)
+                self.save_preferences()
+                self.changed()
 
     def submit(self, request):
         action = request.get("action")
@@ -2258,6 +2259,8 @@ class Service:
             self.settings_refresh_needed = True
             if method == "notify_klippy_ready":
                 self.printer_generation += 1
+            if method in ("notify_klippy_shutdown", "notify_klippy_ready"):
+                self.clear_calibration_completion_unknown()
             self.bed_screws.abort()
             self.stream_connected = False
             self.connected = False
