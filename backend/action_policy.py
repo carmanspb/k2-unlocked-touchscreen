@@ -163,7 +163,9 @@ def reason(request, status, connected, operations):
     spec = describe(request)
     operations = tuple(operations)
     if any(op.get("action") == "calibration_completion_unknown" for op in operations):
-        if request.get("action") not in ("restart", "firmware_restart", "ack", "ack_errors"):
+        if request.get("action") in ("first_run_finish", "ack", "ack_errors"):
+            return ""
+        if request.get("action") not in ("restart", "firmware_restart"):
             return "Calibration completion is unconfirmed. Restart Klipper before another action"
     if any(op.get("action") in HARDWARE_ACTIONS for op in operations):
         return "Hardware change in progress"

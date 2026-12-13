@@ -203,6 +203,11 @@ class FirstRunTests(unittest.TestCase):
         self.assertNotIn(42, self.service.operations)
         with self.assertRaisesRegex(action_policy.ActionBusy, "completion is unconfirmed"):
             self.service.submit({"action": "first_run_calibrate", "confirm": True})
+        self.assertEqual(action_policy.reason(
+            {"action": "first_run_finish"}, self.service.status, True,
+            self.service.operations.values()), "")
+        self.service.execute({"action": "first_run_finish"})
+        self.assertIn(-1, self.service.operations)
         restarted = Service(self.config, self.mr)
         self.assertIn(-1, restarted.operations)
         restarted.merge_status({"webhooks": {"state": "shutdown"}})
