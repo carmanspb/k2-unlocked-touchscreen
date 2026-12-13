@@ -836,15 +836,6 @@ class Service:
 
     def submit(self, request):
         action = request.get("action")
-        if action == "stop_hotend_tuning":
-            with self.lock:
-                tuning = self.micro_swiss_state.get("tuning")
-            if not tuning:
-                raise action_policy.ActionBusy("Hotend tuning is not active")
-            # Moonraker forwards this directly to Klipper's emergency endpoint.
-            # A G-code command would wait behind the active PID_CALIBRATE.
-            self.action_request("printer.emergency_stop")
-            return
         if action == "screw_wizard" and request.get("verb") != "start":
             self.bed_screws.command(request)
             return

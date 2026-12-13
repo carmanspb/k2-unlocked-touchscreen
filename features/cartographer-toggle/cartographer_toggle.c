@@ -400,11 +400,6 @@ bool cartographer_action(const char *action) {
         app.dirty = true;
         return true;
     }
-    if (!strcmp(action, "stop_hotend_tuning")) {
-        if (B("micro_swiss.tuning"))
-            ui_command("{\"action\":\"stop_hotend_tuning\"}");
-        return true;
-    }
     const HardwareSwitch *feature = find_switch(action, true);
     if (feature) {
         if (!enabled_field(feature, "available") || *ui_control_reason(action))
@@ -485,9 +480,6 @@ void cartographer_screen(void) {
                                  : "Applying settings and restarting Klipper. Please wait.",
                  60, 282, 680, &font_ui_20, true);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-        if (tuning && !preview_apply)
-            button_fixed(app.content, "Emergency stop", 260, 360, 280, 64, "stop_hotend_tuning",
-                         false);
     } else {
         char message[100];
         snprintf(message, sizeof(message), "%s",

@@ -16,19 +16,16 @@ STEPS = (
 )
 
 
-class CalibrationTransportLost(RuntimeError):
-    """Klipper may still be executing a command whose response was lost."""
+class CalibrationCompletionUnknown(RuntimeError):
+    """Klipper may still be executing a command after a request error."""
 
 
 def run_command(service, command):
     try:
         service.gcode(command)
     except OSError as error:
-        # A lost Moonraker response cannot prove that Klipper stopped the
-        # command. Keep the operation reserved until shutdown is confirmed.
-        hardware_overrides.stop_uncertain_tuning(service.mr)
-        raise CalibrationTransportLost(
-            "Calibration lost its connection. Klipper was stopped for safety."
+        raise CalibrationCompletionUnknown(
+            "Calibration did not confirm completion. Check printer status before retrying."
         ) from error
 
 
@@ -122,7 +119,7 @@ def run(service):
                     "motion.position", axis="Z", value=125, speed=speed
                 ))
                 run_command(service, "M400")
-        except CalibrationTransportLost as error:
+        except CalibrationCompletionUnknown as error:
             failed.append(name)
             errors[name] = str(error)
             publish(service, "complete", index + 1, failed, errors, steps)
