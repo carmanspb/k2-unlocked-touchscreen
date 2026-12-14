@@ -66,8 +66,10 @@ static void centered_label(const char *value, int x, int y, int width, const lv_
 static void printer_art(int zoom, int x, int y) {
     const char *path = S("platform.printer_image");
     char fallback[sizeof(app.assets) + 40];
-    if (!*path) {
-        snprintf(fallback, sizeof(fallback), "%s/printer-without-cfs-display.png", app.assets);
+    if (screen == WELCOME || !*path) {
+        snprintf(fallback, sizeof(fallback), "%s/%s", app.assets,
+                 screen == WELCOME ? "printer-with-cfs-base.png"
+                                   : "printer-without-cfs-display.png");
         path = fallback;
     }
     char source[1400];
@@ -675,7 +677,7 @@ void first_run_view(void) {
     lv_obj_set_pos(app.content, 16, 0);
     lv_obj_set_size(app.content, 768, 480);
     if (screen == WELCOME) {
-        printer_art(256, -80, 82);
+        printer_art(256, -80, 97);
         centered_label("Welcome to K2 Unlocked", 213, 165, 420, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
         centered_label("Finish setup to get your printer ready", 213, 229, 420, &font_ui_24,

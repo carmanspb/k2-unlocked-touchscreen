@@ -1356,13 +1356,16 @@ class NativeUI(unittest.TestCase):
   items,_=self.render(data=waiting,actions=['route:tune',{'advance_ms':180},'route:home'])
   self.assertTrue(any(i['action']=='route:objects' for i in items))
 
- def test_first_run_welcome_uses_bundled_printer_art_before_backend_artwork(self):
+ def test_first_run_welcome_always_shows_cfs_printer_art(self):
   data=copy.deepcopy(self.data)
   data['first_run']['required']=True
   data['platform'].pop('printer_image',None)
   self.render('first_run',data=data)
   fallback=(self.path/'screen.ppm').read_bytes()
   data['platform']['printer_image']=str(ASSETS/'printer-without-cfs-display.png')
+  self.render('first_run',data=data)
+  self.assertEqual((self.path/'screen.ppm').read_bytes(),fallback)
+  data['platform']['printer_image']=str(ASSETS/'printer-with-cfs-base.png')
   self.render('first_run',data=data)
   self.assertEqual((self.path/'screen.ppm').read_bytes(),fallback)
 
