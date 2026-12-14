@@ -133,7 +133,7 @@
       "requires": "motor_control"
     },
     "calibration.nozzle_pid": {
-      "gcode": "PID_CALIBRATE HEATER=extruder TARGET=230",
+      "gcode": "PID_CALIBRATE HEATER=extruder TARGET=200",
       "requires": "extruder"
     },
     "calibration.bed_pid": {

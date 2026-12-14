@@ -55,7 +55,7 @@ class FirstRunTests(unittest.TestCase):
             ["G28", "Z_TILT_ADJUST", "G28 Z",
              "SAVE_GCODE_STATE NAME=NATIVE_MOVE\nG90\nG1 Z125.0000 F300.0\n"
              "RESTORE_GCODE_STATE NAME=NATIVE_MOVE", "M400", "CALIBRATE_CUT_POS",
-             "PID_CALIBRATE HEATER=extruder TARGET=230",
+             "PID_CALIBRATE HEATER=extruder TARGET=200",
              "PID_CALIBRATE HEATER=heater_bed TARGET=60", "SHAPER_CALIBRATE", "SAVE_CONFIG"],
         )
         self.assertEqual(self.service.first_run_state["stage"], "complete")
@@ -120,7 +120,7 @@ class FirstRunTests(unittest.TestCase):
         }
         first_run.run(self.service)
         commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
-        self.assertNotIn("PID_CALIBRATE HEATER=extruder TARGET=230", commands)
+        self.assertNotIn("PID_CALIBRATE HEATER=extruder TARGET=200", commands)
         self.assertIn("nozzle_pid", self.service.first_run_state["failed"])
         self.assertIn("Unload filament", self.service.first_run_state["errors"]["nozzle_pid"])
         self.assertEqual(commands[-1], "SAVE_CONFIG")
@@ -181,7 +181,7 @@ class FirstRunTests(unittest.TestCase):
 
     def test_pid_timeout_aborts_sequence_without_emergency_stop(self):
         def run(command):
-            if command == "PID_CALIBRATE HEATER=extruder TARGET=230":
+            if command == "PID_CALIBRATE HEATER=extruder TARGET=200":
                 raise TimeoutError("Moonraker response timed out")
         self.mr.run_gcode.side_effect = run
         self.service.operations[42] = {
