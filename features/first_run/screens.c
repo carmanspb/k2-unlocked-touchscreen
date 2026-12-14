@@ -677,7 +677,7 @@ void first_run_view(void) {
     lv_obj_set_pos(app.content, 16, 0);
     lv_obj_set_size(app.content, 768, 480);
     if (screen == WELCOME) {
-        printer_art(256, -80, 97);
+        printer_art(256, -80, 72);
         centered_label("Welcome to K2 Unlocked", 213, 165, 420, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
         centered_label("Finish setup to get your printer ready", 213, 229, 420, &font_ui_24,
