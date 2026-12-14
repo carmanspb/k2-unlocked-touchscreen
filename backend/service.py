@@ -212,7 +212,7 @@ class Moonraker:
             return self.integration.settings(settings)
         return settings
 
-    def run_gcode(self, script, timeout=600):
+    def run_gcode(self, script, timeout=None):
         return self.request("/printer/gcode/script", {"script": script}, timeout)
 
     def files(self, root="gcodes"):

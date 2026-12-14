@@ -10,7 +10,7 @@ STEPS = (
     ("home", "calibration.home", None),
     ("z_align", "calibration.tilt", None),
     ("cutter", "calibration.cutter", None),
-    ("nozzle_pid", "calibration.nozzle_pid", ("extruder", 230)),
+    ("nozzle_pid", "calibration.nozzle_pid", ("extruder", 200)),
     ("bed_pid", "calibration.bed_pid", ("heater_bed", 60)),
     ("shaper", "calibration.shaper", None),
 )
@@ -54,7 +54,7 @@ def _heater_target(settings, heater, target):
         raise ValueError(f"{heater} PID target is outside configured limits")
 
 
-def wait_reconnected(service, generation, timeout=75):
+def wait_reconnected(service, generation, timeout=120):
     """Observe the SAVE_CONFIG restart before accepting a ready printer."""
     deadline = time.monotonic() + timeout
     restart_seen = False
