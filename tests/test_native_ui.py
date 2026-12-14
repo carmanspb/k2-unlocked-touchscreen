@@ -1369,6 +1369,22 @@ class NativeUI(unittest.TestCase):
   self.render('first_run',data=data)
   self.assertEqual((self.path/'screen.ppm').read_bytes(),fallback)
 
+ def test_first_run_printer_art_stays_in_the_same_place(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['first_run']['required']=True
+  data['platform']['printer_image']=str(ASSETS/'printer-without-cfs-display.png')
+  screens=[[],['first_run:skip'],['first_run:start','first_run:wifi'],
+           ['first_run:start','first_run:hardware','first_run:calibration'],
+           ['first_run:start','first_run:hardware','first_run:calibration']+
+           ['first_run:calibration_advance']*5]
+  art=[]
+  for actions in screens:
+   self.render('first_run',actions,data)
+   with Image.open(self.path/'screen.ppm') as picture:
+    art.append(picture.crop((50,75,250,350)).tobytes())
+  self.assertTrue(all(pixels==art[0] for pixels in art[1:]))
+
  def test_first_run_cartographer_done_applies_only_after_wizard_confirm(self):
   data=copy.deepcopy(self.data)
   data['cartographer_device_connected']=True
