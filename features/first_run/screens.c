@@ -11,8 +11,6 @@ typedef enum {
     WELCOME,
     SKIP_WARNING,
     NETWORK,
-    WIFI_LIST,
-    WIFI_PASSWORD,
     HARDWARE_SETUP,
     HARDWARE_APPLYING,
     CALIBRATION,
@@ -40,6 +38,7 @@ static uint64_t wifi_result_after, hardware_result_after, calibration_result_aft
 static uint64_t wifi_scan_result_after;
 static uint64_t finish_result_after;
 static int calibration_step;
+static lv_obj_t *printer_image;
 static bool calibration_failed[7];
 static const char *calibration_names[] = {"Home axes",           "Z alignment",
                                           "Cutter calibration",  "Nozzle PID calibration",
@@ -63,20 +62,14 @@ static void centered_label(const char *value, int x, int y, int width, const lv_
     lv_obj_set_style_text_color(t, color, 0);
     lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
 }
-static void printer_art(int zoom, int x, int y) {
-    const char *path = S("platform.printer_image");
-    char fallback[sizeof(app.assets) + 40];
-    if (!*path) {
-        snprintf(fallback, sizeof(fallback), "%s/printer-without-cfs-display.png", app.assets);
-        path = fallback;
-    }
+static void printer_art(void) {
     char source[1400];
-    snprintf(source, sizeof(source), "A:%s", path);
-    lv_obj_t *img = lv_img_create(app.content);
-    lv_img_set_src(img, source);
-    lv_img_set_pivot(img, 0, 0);
-    lv_img_set_zoom(img, zoom);
-    lv_obj_set_pos(img, x, y);
+    snprintf(source, sizeof(source), "A:%s/printer-with-cfs-base.png", app.assets);
+    printer_image = lv_img_create(app.content);
+    lv_img_set_src(printer_image, source);
+    lv_img_set_pivot(printer_image, 0, 0);
+    lv_img_set_zoom(printer_image, 256);
+    lv_obj_set_pos(printer_image, -60, 72);
 }
 static void wizard_progress(int active) {
     const int x[] = {0, 194, 388, 582};
@@ -113,26 +106,16 @@ static void primary(const char *value, const char *action) {
 static void secondary(const char *value, const char *action) {
     button_fixed(app.content, value, 0, 402, 180, 64, action, false);
 }
-static void option(const char *symbol, const char *heading, const char *detail, int x, int y,
-                   int width, const char *action) {
-    lv_obj_t *b = button_fixed(app.content, "", x, y, width, 73, action, false);
-    int icon_size = !strcmp(symbol, "printer-3d") ? 44 : !strcmp(symbol, "settings") ? 24 : 28;
-    icon(b, symbol, 17, (73 - icon_size) / 2, icon_size, app.accent);
-    text(b, heading, 68, 11, width - 112, &font_ui_20, false);
-    lv_obj_t *d = text(b, detail, 68, 40, width - 112, &font_ui_15, true);
-    lv_obj_set_style_text_color(d, lv_color_hex(0xaeb9c6), 0);
-    icon(b, "chevron-right", width - 47, 23, 28, lv_color_hex(0x8e9bab));
-}
 static void calibration_timeline(void) {
     const lv_color_t green = lv_color_hex(0x77bfa8);
     const lv_color_t red = lv_color_hex(0xe56969);
     const lv_color_t muted = lv_color_hex(0x667381);
-    printer_art(256, -80, 82);
+    printer_art();
     bool align = B("first_run.z_align");
     int count = align ? 6 : 5;
     for (int row = 0; row < count; row++) {
         int i = row >= 1 && !align ? row + 1 : row;
-        int y = count == 6 ? 90 + row * 55 : 113 + row * 59;
+        int y = count == 6 ? 74 + row * 55 : 95 + row * 59;
         bool done = row < calibration_step;
         bool failed = done && calibration_failed[i];
         lv_color_t color = failed                    ? red
@@ -160,17 +143,17 @@ static void calibration_timeline(void) {
     }
 }
 static void calibration_wait(const char *title, const char *detail) {
-    printer_art(256, -80, 82);
+    printer_art();
     lv_obj_t *spinner = lv_spinner_create(app.content, 1000, 70);
-    lv_obj_set_pos(spinner, 505, 152);
+    lv_obj_set_pos(spinner, 505, 132);
     lv_obj_set_size(spinner, 44, 44);
     lv_obj_set_style_arc_width(spinner, 5, LV_PART_MAIN);
     lv_obj_set_style_arc_width(spinner, 5, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(spinner, lv_color_hex(0x333d4a), LV_PART_MAIN);
     lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
     lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-    centered_label(title, 286, 217, 482, &font_ui_36, lv_color_hex(0xf2f4f7));
-    centered_label(detail, 286, 267, 482, &font_ui_24, lv_color_hex(0xb5bfcb));
+    centered_label(title, 286, 197, 482, &font_ui_36, lv_color_hex(0xf2f4f7));
+    centered_label(detail, 286, 247, 482, &font_ui_24, lv_color_hex(0xb5bfcb));
 }
 static void calibration_failure_modal(void) {
     modal_frame("Some calibrations failed", 120, 60, 560, 360, true);
@@ -595,16 +578,6 @@ bool first_run_action(const char *action) {
     else if (!strcmp(a, "skip_confirm")) {
         finish_setup();
         return true;
-    } else if (!strcmp(a, "wifi"))
-        screen = WIFI_LIST;
-    else if (!strcmp(a, "wifi_pick")) {
-        screen = WIFI_PASSWORD;
-        app.dirty = true;
-        ui_keyboard("Workshop", "wifi", "");
-        return true;
-    } else if (!strcmp(a, "wifi_connect")) {
-        wifi_connected = true;
-        screen = NETWORK;
     } else if (!strcmp(a, "network_back"))
         screen = WELCOME;
     else if (!strcmp(a, "hardware"))
@@ -675,7 +648,7 @@ void first_run_view(void) {
     lv_obj_set_pos(app.content, 16, 0);
     lv_obj_set_size(app.content, 768, 480);
     if (screen == WELCOME) {
-        printer_art(256, -80, 82);
+        printer_art();
         centered_label("Welcome to K2 Unlocked", 213, 165, 420, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
         centered_label("Finish setup to get your printer ready", 213, 229, 420, &font_ui_24,
@@ -683,11 +656,11 @@ void first_run_view(void) {
         button_fixed(app.content, "Skip setup", 0, 402, 220, 64, "first_run:skip", false);
         primary("Start setup", "first_run:start");
     } else if (screen == SKIP_WARNING) {
-        printer_art(330, -65, 55);
-        centered_label("Skip initial setup?", 345, 144, 329, &font_ui_30, lv_color_hex(0xe8ae69));
-        centered_label("Before printing, home the axes, calibrate the cutter, nozzle and bed "
-                       "temperature control, and input shaping",
-                       345, 207, 329, &font_ui_20, lv_color_hex(0xf2f4f7));
+        printer_art();
+        centered_label("Skip initial setup?", 250, 137, 424, &font_ui_36, lv_color_hex(0xe8ae69));
+        centered_label("Before printing, home the axes and calibrate the cutter, heaters, "
+                       "and input shaping.",
+                       250, 207, 424, &font_ui_22, lv_color_hex(0xf2f4f7));
         secondary("Go back", "first_run:skip_back");
         primary("Skip anyway", "first_run:skip_confirm");
     } else if (screen == NETWORK) {
@@ -742,13 +715,6 @@ void first_run_view(void) {
             button_fixed(app.content, wifi_connected ? "Continue" : "Skip", 517, 402, 251, 64,
                          "first_run:hardware", true);
         }
-    } else if (screen == WIFI_LIST) {
-        printer_art(330, -65, 55);
-        option("wifi", "Workshop", "Secured · Strong signal", 345, 169, 329, "first_run:wifi_pick");
-        option("wifi", "Guest", "Secured · Good signal", 345, 255, 329, "first_run:wifi_pick");
-        secondary("Back", "first_run:network_back");
-    } else if (screen == WIFI_PASSWORD) {
-        printer_art(330, -65, 55);
     } else if (screen == HARDWARE_SETUP) {
         centered_label("Tell me what mods you have installed", 0, 36, 768, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
@@ -795,8 +761,8 @@ void first_run_view(void) {
     }
     /* Match the full-width layout used by the bed screw wizard. */
     lv_obj_update_layout(app.content);
-    if (screen == NETWORK || screen == WIFI_PASSWORD || screen == HARDWARE_SETUP ||
-        screen == HARDWARE_APPLYING || screen == CALIBRATION || screen == CALIBRATION_SAVING ||
+    if (screen == NETWORK || screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING ||
+        screen == CALIBRATION || screen == CALIBRATION_SAVING ||
         screen == CALIBRATION_RECONNECTING) {
         wizard_progress(screen == CALIBRATION_SAVING || screen == CALIBRATION_RECONNECTING ? 4
                         : screen == CALIBRATION                                            ? 3
@@ -808,6 +774,8 @@ void first_run_view(void) {
     }
     for (unsigned i = 0; i < lv_obj_get_child_cnt(app.content); i++) {
         lv_obj_t *child = lv_obj_get_child(app.content, i);
+        if (child == printer_image)
+            continue;
         int x = lv_obj_get_x(child), width = lv_obj_get_width(child);
         if (lv_obj_get_style_align(child, 0) == LV_ALIGN_DEFAULT ||
             lv_obj_get_style_align(child, 0) == LV_ALIGN_TOP_LEFT)
@@ -815,7 +783,7 @@ void first_run_view(void) {
         if (width > 80 && lv_obj_get_style_width(child, 0) != LV_SIZE_CONTENT)
             lv_obj_set_width(child, (x + width) * 768 / 674 - x * 768 / 674);
     }
-    wizard_progress(screen == WIFI_LIST ? 1 : 0);
+    wizard_progress(0);
     if (screen == WELCOME)
         guides();
 }
