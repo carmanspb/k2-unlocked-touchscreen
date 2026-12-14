@@ -12,11 +12,35 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 import first_run
 import action_policy
-from service import Service
+from service import Moonraker, Service
 from tests.test_service import settings, status
 
 
 class FirstRunTests(unittest.TestCase):
+    def test_gcode_request_has_no_fixed_completion_timeout(self):
+        moonraker = Moonraker("http://localhost")
+        with mock.patch.object(moonraker, "request") as request:
+            moonraker.run_gcode("PID_CALIBRATE HEATER=heater_bed TARGET=60")
+        request.assert_called_once_with(
+            "/printer/gcode/script",
+            {"script": "PID_CALIBRATE HEATER=heater_bed TARGET=60"},
+            None,
+        )
+
+    def test_save_config_reconnect_returns_as_soon_as_ready(self):
+        service = mock.Mock()
+        service.lock = mock.MagicMock()
+        service.printer_generation = 3
+        service.mr.query.side_effect = [
+            {"webhooks": {"state": "startup"}},
+            {"webhooks": {"state": "ready"}},
+        ]
+        service.integration.status.side_effect = lambda status, _: status
+        with mock.patch.object(first_run.time, "sleep") as sleep:
+            first_run.wait_reconnected(service, 3)
+        self.assertEqual(service.mr.query.call_count, 2)
+        sleep.assert_called_once_with(0.5)
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)

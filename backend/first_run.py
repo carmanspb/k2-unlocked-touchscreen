@@ -54,7 +54,7 @@ def _heater_target(settings, heater, target):
         raise ValueError(f"{heater} PID target is outside configured limits")
 
 
-def wait_reconnected(service, generation, timeout=75):
+def wait_reconnected(service, generation, timeout=120):
     """Observe the SAVE_CONFIG restart before accepting a ready printer."""
     deadline = time.monotonic() + timeout
     restart_seen = False
