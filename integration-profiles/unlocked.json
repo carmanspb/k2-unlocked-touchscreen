@@ -140,10 +140,6 @@
       "gcode": "PID_CALIBRATE HEATER=heater_bed TARGET=60",
       "requires": "heater_bed"
     },
-    "printer.emergency_stop": {
-      "path": "/printer/emergency_stop",
-      "method": "POST"
-    },
     "printer.restart": {
       "path": "/printer/restart",
       "method": "POST"

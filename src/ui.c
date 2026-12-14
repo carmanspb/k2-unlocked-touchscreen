@@ -155,7 +155,7 @@ void ui_transport_lost(void) {
     app.dirty = true;
 }
 static bool recovery_action(const char *action) {
-    if (!strcmp(action, "cartographer_dismiss") || !strcmp(action, "stop_hotend_tuning"))
+    if (!strcmp(action, "cartographer_dismiss"))
         return true;
     const char *command = !strcmp(action, "confirmed") ? app.confirm : action;
     if (!strcmp(command, "restart:klipper") || !strcmp(command, "restart:firmware"))
@@ -1016,8 +1016,7 @@ void ui_action(const char *action) {
     PresentationStage stage = presentation_policy()->stage;
     if (stage == PRESENTATION_BACKEND_LOST)
         return;
-    if (stage == PRESENTATION_HARDWARE_WORKFLOW && strcmp(action, "cartographer_dismiss") &&
-        strcmp(action, "stop_hotend_tuning"))
+    if (stage == PRESENTATION_HARDWARE_WORKFLOW && strcmp(action, "cartographer_dismiss"))
         return;
     bool navigating = !strncmp(action, "route:", 6) || !strcmp(action, "back");
     bool discarding =

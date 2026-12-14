@@ -179,20 +179,48 @@ class FirstRunTests(unittest.TestCase):
             self.service.submit(request)
         self.assertEqual(self.service.result["error"], reason)
 
-    @mock.patch.object(first_run.hardware_overrides, "stop_uncertain_tuning")
-    def test_lost_pid_response_stops_klipper_and_aborts_sequence(self, stop):
+    def test_pid_timeout_aborts_sequence_without_emergency_stop(self):
         def run(command):
             if command == "PID_CALIBRATE HEATER=extruder TARGET=230":
                 raise TimeoutError("Moonraker response timed out")
         self.mr.run_gcode.side_effect = run
-        first_run.run(self.service)
-        stop.assert_called_once_with(self.mr)
+        self.service.operations[42] = {
+            "id": 42, "action": "first_run_calibrate", "label": "Initial calibration",
+            "resources": ["*"], "interrupt": False,
+        }
+        self.service.run_operation({"action": "first_run_calibrate", "confirm": True}, 42)
+        self.assertFalse(any(call.args[0] == "/printer/emergency_stop"
+                             for call in self.mr.request.call_args_list))
         commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
         self.assertNotIn("PID_CALIBRATE HEATER=heater_bed TARGET=60", commands)
         self.assertNotIn("SHAPER_CALIBRATE", commands)
         self.assertNotIn("SAVE_CONFIG", commands)
         self.assertEqual(self.service.first_run_state["stage"], "complete")
         self.assertEqual(self.service.first_run_state["failed"], ["nozzle_pid"])
+        self.assertIn("did not confirm completion",
+                      self.service.first_run_state["errors"]["nozzle_pid"])
+        self.assertIn(-1, self.service.operations)
+        self.assertNotIn(42, self.service.operations)
+        with self.assertRaisesRegex(action_policy.ActionBusy, "completion is unconfirmed"):
+            self.service.submit({"action": "first_run_calibrate", "confirm": True})
+        self.assertEqual(action_policy.reason(
+            {"action": "first_run_finish"}, self.service.status, True,
+            self.service.operations.values()), "")
+        self.service.execute({"action": "first_run_finish"})
+        self.assertIn(-1, self.service.operations)
+        restarted = Service(self.config, self.mr)
+        self.assertIn(-1, restarted.operations)
+        restarted.merge_status({"webhooks": {"state": "shutdown"}})
+        self.assertNotIn(-1, restarted.operations)
+        self.assertNotIn("calibration_completion_unknown", restarted.prefs)
+        restarted.mark_calibration_completion_unknown()
+        with self.assertRaises(EOFError):
+            restarted.stream_message({"method": "notify_klippy_disconnected"})
+        self.assertIn(-1, restarted.operations)
+        with self.assertRaises(EOFError):
+            restarted.stream_message({"method": "notify_klippy_ready"})
+        self.assertNotIn(-1, restarted.operations)
+        self.assertNotIn("calibration_completion_unknown", restarted.prefs)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ class Profiles(unittest.TestCase):
 
     def test_unmapped_commands_are_rejected(self):
         mr=mock.Mock();client=Unlocked()
-        for command in ('UNKNOWN_MACRO', 'G28\nUNKNOWN_MACRO'):
+        for command in ('UNKNOWN_MACRO', 'G28\nUNKNOWN_MACRO', 'M112'):
             with self.assertRaises(ValueError):client.gcode(mr,command,{})
         mr.run_gcode.assert_not_called()
         client.gcode(mr,'G28\nBED_MESH_CALIBRATE',{})

@@ -393,6 +393,12 @@ class Service:
         self.status, self.settings, self.materials = {}, {}, []
         self.events, self.notices, self.files, self.metadata = [], [], [], {}
         self.operations = {}
+        if self.prefs.get("calibration_completion_unknown"):
+            self.operations[-1] = {
+                "id": -1, "action": "calibration_completion_unknown",
+                "label": "Calibration completion unconfirmed", "resources": ["*"],
+                "interrupt": False,
+            }
         self.pending_temperatures = {}
         self.pending_fans = {}
         self.requested_values = {}
@@ -604,6 +610,9 @@ class Service:
                     self.changed()
                 try:
                     hardware_overrides.tune_hotend(self.mr, self.mr.settings())
+                except hardware_overrides.TuningCompletionUnknown:
+                    self.mark_calibration_completion_unknown()
+                    raise
                 finally:
                     with self.lock:
                         self.micro_swiss_state = dict(self.micro_swiss_state, tuning=False)
@@ -685,6 +694,11 @@ class Service:
                     self.changed()
                 try:
                     hardware_overrides.tune_hotend(self.mr, settings)
+                except hardware_overrides.TuningCompletionUnknown as error:
+                    self.mark_calibration_completion_unknown()
+                    raise RuntimeError(
+                        f"Hotend settings applied. PID tuning could not be completed. {error}"
+                    ) from error
                 except (OSError, RuntimeError, ValueError, KeyError) as error:
                     raise RuntimeError(
                         f"Hotend settings applied. PID tuning could not be completed. {error}"
@@ -834,17 +848,27 @@ class Service:
         os.chmod(temp, 0o600)
         temp.replace(self.prefs_path)
 
+    def mark_calibration_completion_unknown(self):
+        with self.lock:
+            self.prefs["calibration_completion_unknown"] = True
+            self.operations[-1] = {
+                "id": -1, "action": "calibration_completion_unknown",
+                "label": "Calibration completion unconfirmed", "resources": ["*"],
+                "interrupt": False,
+            }
+            self.changed()
+            self.save_preferences()
+
+    def clear_calibration_completion_unknown(self):
+        with self.lock:
+            if -1 in self.operations:
+                self.operations.pop(-1)
+                self.prefs.pop("calibration_completion_unknown", None)
+                self.save_preferences()
+                self.changed()
+
     def submit(self, request):
         action = request.get("action")
-        if action == "stop_hotend_tuning":
-            with self.lock:
-                tuning = self.micro_swiss_state.get("tuning")
-            if not tuning:
-                raise action_policy.ActionBusy("Hotend tuning is not active")
-            # Moonraker forwards this directly to Klipper's emergency endpoint.
-            # A G-code command would wait behind the active PID_CALIBRATE.
-            self.action_request("printer.emergency_stop")
-            return
         if action == "screw_wizard" and request.get("verb") != "start":
             self.bed_screws.command(request)
             return
@@ -2111,6 +2135,8 @@ class Service:
                     state_changed = True
             self.integration.observe(self.status)
             webhooks = self.status.get("webhooks", {})
+            if webhooks.get("state") in ("shutdown", "error"):
+                self.clear_calibration_completion_unknown()
             fault = webhooks.get("state_message", "")
             if webhooks.get("state") in ("error", "shutdown") and fault and fault != previous_fault:
                 self.event("Klipper error", fault, fault=True, history_only=True)
@@ -2233,6 +2259,8 @@ class Service:
             self.settings_refresh_needed = True
             if method == "notify_klippy_ready":
                 self.printer_generation += 1
+            if method in ("notify_klippy_shutdown", "notify_klippy_ready"):
+                self.clear_calibration_completion_unknown()
             self.bed_screws.abort()
             self.stream_connected = False
             self.connected = False

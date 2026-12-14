@@ -365,18 +365,14 @@ class HardwareOverridesTests(unittest.TestCase):
                                         "cartographer_offsets": {}})
         service.system.patch_hardware.assert_not_called()
 
-    def test_emergency_stop_bypasses_the_active_tuning_operation(self):
+    def test_emergency_stop_action_is_not_exposed(self):
         profile = self.root / "screen.cfg"
         profile.write_text("[integration]\nprofile: unlocked\n")
         service = Service(profile, self.mr)
         request = {"action": "stop_hotend_tuning"}
-        with self.assertRaises(action_policy.ActionBusy):
+        with self.assertRaisesRegex(ValueError, "Unknown touchscreen action"):
             service.submit(request)
         self.mr.request.assert_not_called()
-        service.micro_swiss_state["tuning"] = True
-        service.operations[1] = {"action": "micro_swiss"}
-        service.submit(request)
-        self.mr.request.assert_called_once_with("/printer/emergency_stop", {})
 
     def test_hotend_tunes_and_saves_only_its_pid_settings(self):
         expected = {"control": "pid", "pid_kp": "12", "pid_ki": "1", "pid_kd": "40"}
@@ -392,20 +388,39 @@ class HardwareOverridesTests(unittest.TestCase):
             mock.call("PID_CALIBRATE HEATER=extruder TARGET=200"), mock.call("SAVE_CONFIG")
         ])
 
-    def test_lost_pid_response_stops_klipper_before_releasing_the_operation(self):
+    def test_pid_timeout_does_not_send_emergency_stop(self):
         self.mr.run_gcode.side_effect = TimeoutError("test timeout")
-        self.mr.request.side_effect = [OSError("Moonraker unavailable"), {}]
         self.mr.query.return_value = {"filament_switch_sensor filament_sensor": {"filament_detected": False}}
         with (
             mock.patch.object(hardware_overrides, "check_hotend_tune"),
-            mock.patch.object(hardware_overrides.time, "sleep"),
-            self.assertRaisesRegex(RuntimeError, "Klipper was stopped"),
+            self.assertRaisesRegex(RuntimeError, "did not confirm completion"),
         ):
             hardware_overrides.tune_hotend(self.mr, settings())
-        self.assertEqual(self.mr.request.call_args_list, [
-            mock.call("/printer/emergency_stop", {}), mock.call("/printer/emergency_stop", {})
-        ])
+        self.mr.request.assert_not_called()
         self.mr.run_gcode.assert_called_once_with("PID_CALIBRATE HEATER=extruder TARGET=200")
+
+    def test_hotend_timeout_reserves_printer_until_shutdown(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        service.status, service.settings, service.connected = status(), settings(), True
+        service.fresh = mock.Mock(return_value=(status(), settings()))
+        applied = {"enabled": False}
+        service.system.hardware = mock.Mock(side_effect=lambda _: dict(applied))
+        service.system.set_hardware = mock.Mock(
+            side_effect=lambda _, enabled: applied.update(enabled=enabled)
+        )
+        with (mock.patch.object(hardware_overrides, "check_hotend_tune"),
+              mock.patch.object(hardware_overrides, "tune_hotend",
+                                side_effect=hardware_overrides.TuningCompletionUnknown("unconfirmed")),
+              self.assertRaisesRegex(RuntimeError, "unconfirmed")):
+            service.set_hardware("micro_swiss", {"enabled": True, "confirm": True})
+        self.assertIn(-1, service.operations)
+        self.assertEqual(action_policy.reason({"action": "hardware_apply"},
+                                              service.status, True, service.operations.values()),
+                         "Calibration completion is unconfirmed. Restart Klipper before another action")
+        service.merge_status({"webhooks": {"state": "shutdown"}})
+        self.assertNotIn(-1, service.operations)
 
     def test_pending_or_unsafe_temperature_blocks_heating(self):
         with mock.patch.object(hardware_overrides, "pending_config",
@@ -434,7 +449,7 @@ class HardwareSwitchUITests(unittest.TestCase):
         items, commands = ui.render("hardware", [
             request, {"snapshot": tuning},
         ], data)
-        self.assertTrue(any(item["action"] == "stop_hotend_tuning" for item in items))
+        self.assertFalse(any(item["action"] == "stop_hotend_tuning" for item in items))
         self.assertTrue(any(command["action"] == "hardware_apply" for command in commands))
 
     def test_late_batch_error_after_restart_timeout_is_shown(self):
@@ -557,7 +572,7 @@ class HardwareSwitchUITests(unittest.TestCase):
         items, _ = ui.render("hardware", ["route:cartographer", "back"], data)
         self.assertTrue(any(item["action"] == "route:cartographer" for item in items))
 
-    def test_emergency_stop_is_available_during_tuning(self):
+    def test_emergency_stop_is_not_available_during_tuning(self):
         ui = test_native_ui.NativeUI()
         ui.setUp()
         self.addCleanup(ui.doCleanups)
@@ -567,10 +582,10 @@ class HardwareSwitchUITests(unittest.TestCase):
         tuning = copy.deepcopy(data)
         tuning["micro_swiss"].update(busy=True, tuning=True, desired=True)
         items, commands = ui.render("hardware", [
-            "micro_swiss_toggle", "confirmed", {"snapshot": tuning}, "stop_hotend_tuning"
+            "micro_swiss_toggle", "confirmed", {"snapshot": tuning}
         ], data)
-        self.assertTrue(any(item["action"] == "stop_hotend_tuning" for item in items))
-        self.assertEqual(commands[-1], {"action": "stop_hotend_tuning"})
+        self.assertFalse(any(item["action"] == "stop_hotend_tuning" for item in items))
+        self.assertFalse(any(command.get("action") == "stop_hotend_tuning" for command in commands))
 
     def test_switching_back_requires_stock_hotend_confirmation(self):
         ui = test_native_ui.NativeUI()
