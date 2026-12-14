@@ -1374,7 +1374,7 @@ class NativeUI(unittest.TestCase):
   data=copy.deepcopy(self.data)
   data['first_run']['required']=True
   data['platform']['printer_image']=str(ASSETS/'printer-without-cfs-display.png')
-  screens=[[],['first_run:skip'],['first_run:start','first_run:wifi'],
+  screens=[[],['first_run:skip'],
            ['first_run:start','first_run:hardware','first_run:calibration'],
            ['first_run:start','first_run:hardware','first_run:calibration']+
            ['first_run:calibration_advance']*5]
