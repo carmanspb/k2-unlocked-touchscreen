@@ -657,10 +657,10 @@ void first_run_view(void) {
         primary("Start setup", "first_run:start");
     } else if (screen == SKIP_WARNING) {
         printer_art();
-        centered_label("Skip initial setup?", 281, 135, 455, &font_ui_36, lv_color_hex(0xe8ae69));
+        centered_label("Skip initial setup?", 250, 137, 424, &font_ui_36, lv_color_hex(0xe8ae69));
         centered_label("Before printing, home the axes and calibrate the cutter, heaters, "
                        "and input shaping.",
-                       281, 211, 455, &font_ui_22, lv_color_hex(0xf2f4f7));
+                       250, 207, 424, &font_ui_22, lv_color_hex(0xf2f4f7));
         secondary("Go back", "first_run:skip_back");
         primary("Skip anyway", "first_run:skip_confirm");
     } else if (screen == NETWORK) {
