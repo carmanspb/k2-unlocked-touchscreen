@@ -1930,8 +1930,11 @@ static void software_view(void) {
                                              webui_ready ? "webui_select:mainsail" : NULL}};
     settings_item(list, webui_y, &webui);
     SettingsItem foreign_object = {.kind = SETTINGS_ITEM_TOGGLE,
-                                   .label = "Foreign object detection"};
-    SettingsItem failed_print = {.kind = SETTINGS_ITEM_TOGGLE, .label = "Failed print detection"};
+                                   .label = "Foreign object detection",
+                                   .help_action = "foreign_object_help"};
+    SettingsItem failed_print = {.kind = SETTINGS_ITEM_TOGGLE,
+                                 .label = "Failed print detection",
+                                 .help_action = "failed_print_help"};
     settings_item(list, foreign_object_y, &foreign_object);
     settings_item(list, failed_print_y, &failed_print);
     bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
@@ -3026,6 +3029,21 @@ void views_action(const char *a) {
         software_message("SSH access", "Username: root\nDefault password: k2unlocked\n\n"
                                        "Change the default password the next time you "
                                        "connect to the printer over SSH.");
+        return;
+    }
+    if (!strcmp(a, "foreign_object_help")) {
+        software_message("Foreign object detection",
+                         "Checks for loose debris or leftover prints on the bed before every Z "
+                         "homing and print start. Objects on the bed may interfere with homing "
+                         "or printing. Detection may be less accurate on highly reflective "
+                         "build plates.");
+        return;
+    }
+    if (!strcmp(a, "failed_print_help")) {
+        software_message("Failed print detection",
+                         "Checks for signs of a failed print while printing, such as a print "
+                         "detaching from the bed or tangled extrusion. Detection is not "
+                         "guaranteed.");
         return;
     }
     if (!strncmp(a, "webui_select:", 13)) {

@@ -165,6 +165,14 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('software',data=data)
   self.assertFalse(any(item['action']=='ssh_toggle' for item in items))
 
+ def test_detection_help_is_available_without_enabling_unimplemented_switches(self):
+  items,commands=self.render('software')
+  self.assertEqual(commands,[])
+  for action in ('foreign_object_help','failed_print_help'):
+   self.assertTrue(any(item['action']==action for item in items))
+   _,commands=self.render('software',actions=[action])
+   self.assertEqual(commands,[])
+
  def test_creality_bridge_submenu_toggles_from_live_status(self):
   data=copy.deepcopy(self.data)
   data['software_controls']['bridge']={'available':True,'running':False,
