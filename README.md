@@ -390,20 +390,27 @@ The Hardware tab opens CFS preferences when a CFS is connected.
 | --- | --- |
 | ![Connected](screenshots/wifi-connected.png) | ![Connection failed](screenshots/wifi-failed.png) |
 
-### Time-lapse and storage
+### Storage
 
-- Enable/disable recording when the time-lapse component is available, including during printing.
 - Save recordings to USB or confirm deletion using the icons beside each recording.
 - View printer/USB storage, eject or format when allowed. Ejected drives stay
   unavailable until remounted. Restricted operations explain why they cannot run during printing.
 
-| Software settings | Recordings |
-| --- | --- |
-| ![Software settings](screenshots/software.png) | ![Recordings](screenshots/recordings.png) |
+![Recordings](screenshots/recordings.png)
 
 | Storage | USB actions |
 | --- | --- |
 | ![Storage](screenshots/storage.png) | ![USB actions](screenshots/usb.png) |
+
+### Software
+
+- Choose Fluidd or Mainsail for the printer's WebUI and manage SSH access.
+- View Foreign object detection with guidance about bed checks and lighting.
+  The switch is disabled until detection is available. Failed print detection
+  stays hidden until it is available.
+- Open Creality Bridge settings.
+
+![Software settings](screenshots/software.png)
 
 ### System
 

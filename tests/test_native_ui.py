@@ -361,6 +361,17 @@ class NativeUI(unittest.TestCase):
                       and item['rect'][2]>=674
                       for item in system))
 
+ def test_general_timelapse_switch_refreshes_after_external_change(self):
+  data=copy.deepcopy(self.data)
+  data['platform']['timelapse']={'enabled':False}
+  self.render('settings',data=data)
+  before=(self.path/'screen.ppm').read_bytes()
+  changed=copy.deepcopy(data)
+  changed['platform']['timelapse']['enabled']=True
+  _,commands=self.render('settings',actions=[{'snapshot':changed}],data=data)
+  self.assertEqual(commands,[])
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),before)
+
  def test_cfs_preferences_are_first_on_hardware(self):
   general,_=self.render('settings')
   self.assertFalse(any(item['action']=='route:refill' for item in general))

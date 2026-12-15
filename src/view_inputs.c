@@ -39,7 +39,7 @@ static const ViewSpec views[] = {
      {"wifi.networks", "wifi.wpa_state", "platform.printer_image", "hardware_draft", "cartographer",
       "dxc2", "micro_swiss", "first_run.z_align"}},
     {"network|ethernet|wifi|networks", {"wifi", "platform.interfaces"}},
-    {"timelapse|recordings|storage|usb",
+    {"recordings|storage|usb",
      {"platform.timelapse", "platform.recordings", "platform.usb", "platform.usb_free",
       "platform.free"}},
     {"system|machine|language|help|restart|save",
