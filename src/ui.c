@@ -1191,6 +1191,7 @@ void ui_data(cJSON *data) {
     bool old_asleep = B("platform.asleep");
     bool files_busy = B("files_refresh.busy");
     bool wifi_busy = B("wifi.busy");
+    bool webui_pending = B("software_controls.webui.pending");
     bool old_print = app.printing, old_pause = app.paused;
     char previous_file[1024];
     snprintf(previous_file, sizeof(previous_file), "%s", S("status.print_stats.filename"));
@@ -1199,6 +1200,7 @@ void ui_data(cJSON *data) {
     app.data = json_update(app.data, data);
     data = app.data;
     if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
+        webui_pending != B("software_controls.webui.pending") ||
         previous_error_warning != unread_printer_error())
         app.nav_dirty = true;
     if (app.file_waiting && !strcmp(S("file"), app.file) && B("file_read.busy"))
@@ -1467,6 +1469,10 @@ static const ActivitySpec *sidebar_activity(void) {
     const ActivitySpec *filament = activity_spec(S("filament_activity.action"));
     if (filament && (!selected || activity_priority(filament) >= activity_priority(selected)))
         selected = filament;
+    static const ActivitySpec webui = {"webui_set", "Switching\nWeb UI"};
+    if (B("software_controls.webui.pending") &&
+        (!selected || activity_priority(&webui) >= activity_priority(selected)))
+        selected = &webui;
     return selected;
 }
 
@@ -1666,7 +1672,7 @@ void ui_update(void) {
 void ui_tick(void) {
     cartographer_tick();
     first_run_tick();
-    if (!app.service_link && !app.ever_service && app.nav &&
+    if (!app.service_link && !app.ever_service && !app.rendered &&
         presentation_policy()->surface == EXCEPTION)
         app.dirty = true;
     if (!app.restart_expired &&
@@ -1688,7 +1694,10 @@ void ui_tick(void) {
     if (app.dirty && !rebuild && !app.overlay && first_run_hardware_spinner_visible() &&
         presentation_policy()->surface != EXCEPTION)
         app.dirty = false;
-    if ((app.dirty || rebuild) && !pressing && !app.overlay && !defer_tune_render())
+    bool first_snapshot_pending = !app.fixture && !app.service_link && !app.ever_service &&
+                                  presentation_policy()->surface != EXCEPTION;
+    if ((app.dirty || rebuild) && !first_snapshot_pending && !pressing && !app.overlay &&
+        !defer_tune_render())
         ui_render();
 }
 

@@ -1,5 +1,6 @@
 """Exercise the real LVGL tree, events and native geometry without hardware."""
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -108,6 +109,10 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(item['action']=='webui_help' for item in items))
   self.assertTrue(any(item['action']=='webui_select:mainsail' for item in items))
   self.assertEqual(commands,[])
+  ready_screen=hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest()
+  from PIL import Image
+  with Image.open(self.path/'screen.ppm') as picture:
+   ready_sidebar=picture.crop((0,370,84,480)).tobytes()
   _,commands=self.render('software',actions=['webui_select:mainsail'],data=data)
   self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
                       for command in commands))
@@ -115,8 +120,22 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
                       for command in commands))
   data['software_controls']['webui']['pending']=True
+  data['software_controls']['webui']['id']='mainsail'
   items,_=self.render('software',data=data)
   self.assertFalse(any(item['action'].startswith('webui_select:') for item in items))
+  self.assertNotEqual(hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest(),ready_screen)
+  with Image.open(self.path/'screen.ppm') as picture:
+   self.assertNotEqual(picture.crop((0,370,84,480)).tobytes(),ready_sidebar)
+
+ def test_software_control_update_redraws_selected_webui(self):
+  data=copy.deepcopy(self.data)
+  data['software_controls']['webui']={'available':True,'id':'mainsail','pending':False}
+  self.render('software',data=data)
+  mainsail=hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest()
+  changed=copy.deepcopy(data)
+  changed['software_controls']['webui']['id']='fluidd'
+  self.render('software',actions=[{'snapshot':changed}],data=data)
+  self.assertNotEqual(hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest(),mainsail)
 
  def test_creality_bridge_submenu_toggles_from_live_status(self):
   data=copy.deepcopy(self.data)
@@ -953,12 +972,12 @@ class NativeUI(unittest.TestCase):
   self.assertFalse(any(i['action'] in ('calibrate:mesh','mesh_reset') for i in items))
   self.assertEqual(commands,[])
 
- def test_first_frame_without_a_backend_snapshot_shows_home(self):
+ def test_first_frame_without_a_backend_snapshot_keeps_boot_splash(self):
   output=self.path/'screen.ppm';geometry=self.path/'geometry.json'
   subprocess.run([str(BINARY),'--assets',str(ASSETS),'--geometry',str(geometry),
                   '--snapshot',str(output)],check=True,timeout=20)
-  actions={item['action'] for item in json.loads(geometry.read_text())}
-  self.assertTrue({'route:home','route:settings','open_files'} <= actions)
+  self.assertEqual(json.loads(geometry.read_text()),[])
+  self.assertTrue(output.exists())
 
  def test_socket_loss_has_its_own_screen_without_restart_actions(self):
   items,commands=self.render('move',[{'transport_lost':True},'restart:klipper','confirmed'])

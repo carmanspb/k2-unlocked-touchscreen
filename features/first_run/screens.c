@@ -41,12 +41,15 @@ static uint64_t finish_result_after;
 static int calibration_step;
 static lv_obj_t *printer_image;
 static bool calibration_failed[7];
-static const char *calibration_names[] = {"Home axes",           "Z alignment",
-                                          "Cutter calibration",  "Nozzle PID calibration",
-                                          "Bed PID calibration", "Input shaping calibration",
+static const char *calibration_names[] = {"Home axes",
+                                          "Z alignment",
+                                          "Cutter calibration",
+                                          "Nozzle PID calibration",
+                                          "Bed heat check (40°C)",
+                                          "Input shaping calibration",
                                           "Saving calibration"};
-static const char *calibration_keys[] = {"home",    "z_align", "cutter", "nozzle_pid",
-                                         "bed_pid", "shaper",  "save"};
+static const char *calibration_keys[] = {"home",     "z_align", "cutter", "nozzle_pid",
+                                         "bed_heat", "shaper",  "save"};
 
 static bool simulated_fixture(void) {
     return app.fixture && !B("first_run.live_fixture");
@@ -650,17 +653,19 @@ void first_run_view(void) {
     lv_obj_set_size(app.content, 768, 480);
     if (screen == WELCOME) {
         printer_art();
-        centered_label("Welcome to K2 Unlocked", 213, 165, 420, &font_ui_36,
+        centered_label("Welcome to K2 Unlocked", 213, 145, 420, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
-        centered_label("Finish setup to get your printer ready", 213, 229, 420, &font_ui_24,
+        centered_label("Let's get your printer ready", 213, 209, 420, &font_ui_24,
+                       lv_color_hex(0xb5bfcb));
+        centered_label("It will take 15 minutes", 213, 253, 420, &font_ui_20,
                        lv_color_hex(0xb5bfcb));
         button_fixed(app.content, "Skip setup", 0, 402, 220, 64, "first_run:skip", false);
         primary("Start setup", "first_run:start");
     } else if (screen == SKIP_WARNING) {
         printer_art();
         centered_label("Skip initial setup?", 250, 137, 424, &font_ui_36, lv_color_hex(0xe8ae69));
-        centered_label("Before printing, home the axes and calibrate the cutter, heaters, "
-                       "and input shaping.",
+        centered_label("Before printing, home the axes, calibrate the cutter and nozzle, "
+                       "check bed heating, and tune input shaping.",
                        250, 207, 424, &font_ui_22, lv_color_hex(0xf2f4f7));
         secondary("Go back", "first_run:skip_back");
         primary("Skip anyway", "first_run:skip_confirm");
