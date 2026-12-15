@@ -989,12 +989,12 @@ class NativeUI(unittest.TestCase):
   self.assertFalse(any(i['action'] in ('calibrate:mesh','mesh_reset') for i in items))
   self.assertEqual(commands,[])
 
- def test_first_frame_without_a_backend_snapshot_shows_home(self):
+ def test_first_frame_without_a_backend_snapshot_keeps_boot_splash(self):
   output=self.path/'screen.ppm';geometry=self.path/'geometry.json'
   subprocess.run([str(BINARY),'--assets',str(ASSETS),'--geometry',str(geometry),
                   '--snapshot',str(output)],check=True,timeout=20)
-  actions={item['action'] for item in json.loads(geometry.read_text())}
-  self.assertTrue({'route:home','route:settings','open_files'} <= actions)
+  self.assertEqual(json.loads(geometry.read_text()),[])
+  self.assertTrue(output.exists())
 
  def test_socket_loss_has_its_own_screen_without_restart_actions(self):
   items,commands=self.render('move',[{'transport_lost':True},'restart:klipper','confirmed'])
