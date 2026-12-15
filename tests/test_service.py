@@ -738,6 +738,8 @@ class ServiceTests(unittest.TestCase):
         self.config["extruder"]["max_temp"] = 300
         _, loaded = self.s.fresh()
         self.assertEqual(loaded["extruder"]["max_temp"], 300)
+        resource = json.loads(Path(self.s.resources.descriptor["path"]).read_text())
+        self.assertEqual(resource["settings"]["extruder"]["max_temp"], 300)
         self.s.fresh()
         self.mr.settings.assert_called_once_with()
 
