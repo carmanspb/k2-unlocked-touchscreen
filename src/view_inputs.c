@@ -43,7 +43,7 @@ static const ViewSpec views[] = {
      {"platform.timelapse", "platform.recordings", "platform.usb", "platform.usb_free",
       "platform.free"}},
     {"system|machine|language|help|restart|save",
-     {"platform", "settings", "model", "status.toolhead.homed_axes",
+     {"platform", "settings", "model", "software.release_id", "status.toolhead.homed_axes",
       "status.motor_control.motor_ready"}},
     {"software|update",
      {"software", "software_controls", "software_pending", "operations", "status.print_stats.state",

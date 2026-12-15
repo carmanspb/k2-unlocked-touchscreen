@@ -372,6 +372,17 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
   self.assertNotEqual((self.path/'screen.ppm').read_bytes(),before)
 
+ def test_system_update_badge_refreshes_when_release_changes(self):
+  data=copy.deepcopy(self.data)
+  data['software']['release_id']=''
+  self.render('system',data=data)
+  before=(self.path/'screen.ppm').read_bytes()
+  changed=copy.deepcopy(data)
+  changed['software']['release_id']='release-1'
+  _,commands=self.render('system',actions=[{'snapshot':changed}],data=data)
+  self.assertEqual(commands,[])
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),before)
+
  def test_cfs_preferences_are_first_on_hardware(self):
   general,_=self.render('settings')
   self.assertFalse(any(item['action']=='route:refill' for item in general))
