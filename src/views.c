@@ -1905,15 +1905,14 @@ static bool software_idle(void) {
 
 static void software_view(void) {
     ui_tabs(true, "software");
-    const int bridge_y = 100;
-    const int webui_y = bridge_y + SETTINGS_ROW_PITCH;
+    const int webui_y = 100;
     const int ssh_y = webui_y + SETTINGS_ROW_PITCH;
+    const int bridge_y = ssh_y + SETTINGS_ROW_PITCH;
     const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
                                 : !B("software_controls.bridge.available") ? "Unavailable"
                                 : B("software_controls.bridge.running")    ? "On"
                                 : B("software_controls.bridge.enabled")    ? "Stopped"
                                                                            : "Off";
-    setting_submenu(bridge_y, "Creality Bridge", "route:creality_bridge", NULL, bridge_status);
     const char *selected = S("software_controls.webui.id");
     bool webui_ready =
         B("software_controls.webui.available") && !B("software_controls.webui.pending");
@@ -1935,13 +1934,14 @@ static void software_view(void) {
                         .action = ssh_ready ? "ssh_toggle" : NULL,
                         .help_action = "ssh_help"};
     settings_item(app.content, ssh_y, &ssh);
+    setting_submenu(bridge_y, "Creality Bridge", "route:creality_bridge", NULL, bridge_status);
     const char *error = S("software_controls.ssh.error");
     if (!*error)
         error = S("software_controls.webui.error");
     if (!*error)
         error = S("software_controls.bridge.error");
     if (*error)
-        text(app.content, error, 16, ssh_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
+        text(app.content, error, 16, bridge_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
 }
 
 static void creality_bridge_view(void) {
