@@ -68,7 +68,7 @@ class NativeUI(unittest.TestCase):
  def test_all_pages_build_without_issuing_commands(self):
   pages=['home','move','heat','fans','filament','tune','calibration','files','file','mapping','mapping_pick',
          'mesh','cartographer','settings','display','timers','refill','refill_sequence','network','ethernet','wifi','networks',
-         'timelapse','recordings','storage','usb','system','machine','software','creality_bridge','timezone','restart','save',
+         'recordings','storage','usb','system','machine','software','creality_bridge','timezone','restart','save',
          'history','errors','help','language','objects','edit','materials','colors']
   lowercase=copy.deepcopy(self.data)
   lowercase['settings']={name.lower():{key.lower():value for key,value in options.items()}
@@ -111,7 +111,9 @@ class NativeUI(unittest.TestCase):
   _,commands=self.render('software',actions=['webui_select:mainsail'],data=data)
   self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
                       for command in commands))
-  _,commands=self.render('software',actions=[{'tap':[690,317]}],data=data)
+  target=next(item['rect'] for item in items if item['action']=='webui_select:mainsail')
+  _,commands=self.render('software',actions=[{'tap':[target[0]+target[2]//2,
+                                                  target[1]+target[3]//2]}],data=data)
   self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
                       for command in commands))
   data['software_controls']['webui']['pending']=True
@@ -257,7 +259,7 @@ class NativeUI(unittest.TestCase):
      self.assertGreaterEqual(min(item['rect'][2:]),52)
 
  def test_section_roots_use_sidebar_and_taller_tabs(self):
-  for page in ('move','heat','fans','filament','tune','calibration','files','settings','network','timelapse','storage','hardware','system'):
+  for page in ('move','heat','fans','filament','tune','calibration','files','settings','network','storage','software','hardware','system'):
    items,_=self.render(page)
    with self.subTest(page=page):
     self.assertFalse(any(i['action']=='back' for i in items))
@@ -273,6 +275,28 @@ class NativeUI(unittest.TestCase):
    items,commands=self.render(root,['route:'+page,'back'])
    self.assertFalse(any(i['action']=='back' for i in items))
    self.assertTrue(all(c['action']=='files' for c in commands))
+
+ def test_settings_tabs_and_storage_timelapse_navigation(self):
+  items,_=self.render('settings')
+  tabs=[item['action'] for item in items if item['action'].startswith('route:')
+        and item['rect'][0]>=103 and item['rect'][1]==16]
+  self.assertEqual(tabs,['route:settings','route:network','route:storage',
+                         'route:software','route:hardware','route:system'])
+  storage,_=self.render('storage')
+  self.assertTrue(any(item['action']=='recordings' for item in storage))
+  self.assertFalse(any(item['action']=='toggle_timelapse' for item in storage))
+  recordings,commands=self.render('storage',['recordings'])
+  self.assertTrue(any(item['action']=='back' for item in recordings))
+  self.assertEqual(commands,[{'action':'recordings'}])
+  software,_=self.render('software')
+  self.assertTrue(any(item['action']=='toggle_timelapse' for item in software))
+  self.assertFalse(any(item['action']=='route:update' for item in software))
+  system,_=self.render('system')
+  self.assertFalse(any(item['action']=='route:software' and item['rect'][1]>80
+                       for item in system))
+  self.assertTrue(any(item['action']=='route:update' and item['rect'][1]==100
+                      and item['rect'][2]>=674
+                      for item in system))
 
  def test_error_popup_has_one_centered_acknowledgment_without_restart(self):
   data=copy.deepcopy(self.data);data['error']='Example printer fault'

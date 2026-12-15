@@ -1808,16 +1808,6 @@ static void wifi_networks(void) {
              620, &font_ui_20, true);
     footer(NULL, NULL, "Scan again", "scan_wifi");
 }
-static void timelapse_view(void) {
-    ui_tabs(true, "timelapse");
-    if (!has("platform.timelapse")) {
-        center_message("Time-lapse unavailable",
-                       "The Moonraker time-lapse component is not installed.", NULL, NULL);
-        return;
-    }
-    setting_toggle(100, "Time-lapse", B("platform.timelapse.enabled"), "toggle_timelapse");
-    setting_submenu(100 + SETTINGS_ROW_PITCH, "Time-lapse videos", "recordings", NULL, NULL);
-}
 static void recordings_view(void) {
     lv_obj_t *list = scroll_area(88, 462);
     cJSON *record;
@@ -1859,6 +1849,7 @@ static void storage_view(void) {
     else
         setting_value(100 + SETTINGS_ROW_PITCH, "USB drive",
                       has("platform.usb") ? "Ejected" : "Not connected");
+    setting_submenu(100 + 2 * SETTINGS_ROW_PITCH, "Time-lapse videos", "recordings", NULL, NULL);
 }
 static void usb_view(void) {
     if (ui_unavailable("USB storage changes", "ejecting or formatting USB"))
@@ -1897,11 +1888,9 @@ static bool software_idle(void) {
 }
 
 static void software_view(void) {
-    const int update_y = 90, bridge_y = update_y + SETTINGS_ROW_PITCH;
+    ui_tabs(true, "software");
+    const int bridge_y = 100;
     const int webui_y = bridge_y + SETTINGS_ROW_PITCH;
-    lv_obj_t *open = setting_submenu(update_y, "Update", "route:update", NULL, NULL);
-    if (*S("software.release_id"))
-        icon(open, "circle-arrow-up", 591, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, app.accent);
     const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
                                 : !B("software_controls.bridge.available") ? "Unavailable"
                                 : B("software_controls.bridge.running")    ? "On"
@@ -1925,7 +1914,10 @@ static void software_view(void) {
     if (!*error)
         error = S("software_controls.bridge.error");
     if (*error)
-        text(app.content, error, 16, webui_y + SETTINGS_ROW_PITCH, 642, &font_ui_16, true);
+        text(app.content, error, 16, webui_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
+    if (has("platform.timelapse"))
+        setting_toggle(webui_y + SETTINGS_ROW_PITCH + (*error ? 14 : 0), "Time-lapse",
+                       B("platform.timelapse.enabled"), "toggle_timelapse");
 }
 
 static void creality_bridge_view(void) {
@@ -2207,16 +2199,21 @@ static void software_overlay(void) {
 
 static void system_view(void) {
     ui_tabs(true, "system");
-    const char *labels[] = {"Machine information", software_title, "Time zone", "Help & logs",
-                            "Restart"};
-    const char *routes[] = {"machine", "software", "timezone", "help", "restart"};
+    lv_obj_t *update = button(app.content, "", 0, 100, 674, 100, "route:update", false);
+    lv_obj_set_style_border_width(update, 0, 0);
+    text(update, "Update", 16, 38, 550, &font_ui_20, false);
+    if (*S("software.release_id"))
+        icon(update, "circle-arrow-up", 591, 36, 28, app.accent);
+    icon(update, "chevron-right", 640, 36, 28, colour("a4aebb"));
+    const char *labels[] = {"Machine information", "Time zone", "Help & logs", "Restart"};
+    const char *routes[] = {"machine", "timezone", "help", "restart"};
     int width = (674 - SETTINGS_CARD_GAP) / 2;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 4; i++) {
         char action[80];
         snprintf(action, sizeof(action), "route:%s", routes[i]);
         lv_obj_t *card =
             button(app.content, "", (i % 2) * (width + SETTINGS_CARD_GAP),
-                   100 + (i / 2) * (100 + SETTINGS_CARD_GAP), width, 100, action, false);
+                   216 + (i / 2) * (100 + SETTINGS_CARD_GAP), width, 100, action, false);
         lv_obj_set_style_border_width(card, 0, 0);
         lv_obj_t *label = text(card, labels[i], 16, 38, 262, &font_ui_20, false);
         lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
@@ -2635,8 +2632,6 @@ void views_render(void) {
         ethernet_view();
     else if (!strcmp(p, "networks"))
         wifi_networks();
-    else if (!strcmp(p, "timelapse"))
-        timelapse_view();
     else if (!strcmp(p, "recordings"))
         recordings_view();
     else if (!strcmp(p, "storage"))
