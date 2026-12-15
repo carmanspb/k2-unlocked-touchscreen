@@ -816,9 +816,8 @@ class Service:
             epoch = self.status_epoch
             baseline = max(self.status_times.values(), default=float("-inf"))
         snapshot = self.mr.status_snapshot()
-        settings = self.mr.settings()
-        # A slower HTTP response must not overwrite newer subscription state.
         with self.lock:
+            # A slower HTTP response must not overwrite newer subscription state.
             if not self.merge_status(
                 snapshot["status"],
                 snapshot.get("eventtime"),
@@ -830,10 +829,18 @@ class Service:
             # Status objects are replaced by merge_status, never edited in
             # place. Retain unchanged references through the presentation layer.
             status = dict(self.status)
-            if not same_value(self.settings, settings):
+            refresh_settings = self.settings_refresh_needed or not self.settings
+            settings = self.settings
+        if refresh_settings:
+            settings = self.mr.settings()
+            with self.lock:
+                if epoch != self.status_epoch:
+                    raise RuntimeError("Printer connection changed; retry the action.")
+                settings_changed = not same_value(self.settings, settings)
                 self.settings = settings
-                self.notify_state()
-            self.settings_refresh_needed = False
+                self.settings_refresh_needed = False
+                if settings_changed:
+                    self.notify_state()
         if model.stopped(status):
             raise RuntimeError("Printer stopped. Resolve its error first.")
         if idle and model.active(status):
@@ -2925,7 +2932,7 @@ class Service:
             self.notify_state()
 
     def poll(self):
-        config_at = platform_at = alerts_at = 0
+        timelapse_at = platform_at = alerts_at = 0
         while True:
             querying_status = False
             try:
@@ -2948,10 +2955,8 @@ class Service:
                         clock_baseline=baseline,
                     )
                     querying_status = False
-                if (
-                    now - config_at > 30
-                    or not self.settings
-                    or self.settings_refresh_needed
+                if (self.settings_refresh_needed or not self.settings) and self.connected and (
+                    self.status.get("webhooks", {}).get("state") == "ready"
                 ):
                     with self.lock:
                         epoch = self.status_epoch
@@ -2971,7 +2976,8 @@ class Service:
                     with self.lock:
                         if settings_changed or previous_resource != self.resources.descriptor:
                             self.notify_state()
-                    config_at = now
+                if now - timelapse_at > 30:
+                    timelapse_at = now
                     previous_timelapse = self.platform.get("timelapse")
                     try:
                         timelapse = self.action_request("timelapse.get")

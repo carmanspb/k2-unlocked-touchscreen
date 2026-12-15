@@ -202,12 +202,14 @@ class ServiceTests(unittest.TestCase):
         self.run_action("temperature", heater="extruder", value=350)
         self.mr.run_gcode.assert_called_with("M104 S350")
         self.config["extruder"]["max_temp"] = 285
+        self.s.settings_refresh_needed = True
         with self.assertRaises(ValueError):
             self.run_action("temperature", heater="extruder", value=300)
         self.run_action("temperature", heater="chamber", value=60)
         with self.assertRaises(ValueError):
             self.run_action("temperature", heater="chamber", value=61)
         self.config.pop("extruder")
+        self.s.settings_refresh_needed = True
         with self.assertRaises(ValueError):
             self.run_action("temperature", heater="extruder", value=200)
 
@@ -717,6 +719,40 @@ class ServiceTests(unittest.TestCase):
                 self.s.poll()
         self.mr.run_gcode.assert_called_once()
         self.assertFalse(self.s.timer_preferences_pending)
+
+    def test_settings_are_cached_until_klipper_requires_refresh(self):
+        self.s.settings_refresh_needed = False
+        self.s.stream_connected = True
+        self.s.update_screen_idle = mock.Mock()
+        self.s.preload_files = mock.Mock()
+        self.s.refresh_platform = mock.Mock()
+        with mock.patch("service.time.sleep", side_effect=[None, StopIteration]):
+            with self.assertRaises(StopIteration):
+                self.s.poll()
+        self.mr.settings.assert_not_called()
+        self.assertIn("timelapse", self.s.platform)
+        self.s.fresh()
+        self.mr.settings.assert_not_called()
+
+        self.s.settings_refresh_needed = True
+        self.config["extruder"]["max_temp"] = 300
+        _, loaded = self.s.fresh()
+        self.assertEqual(loaded["extruder"]["max_temp"], 300)
+        self.s.fresh()
+        self.mr.settings.assert_called_once_with()
+
+    def test_settings_poll_waits_for_klipper_ready(self):
+        self.s.settings_refresh_needed = True
+        self.s.status["webhooks"]["state"] = "startup"
+        self.s.stream_connected = True
+        self.s.update_screen_idle = mock.Mock()
+        self.s.preload_files = mock.Mock()
+        self.s.refresh_platform = mock.Mock()
+        with mock.patch("service.time.sleep", side_effect=StopIteration):
+            with self.assertRaises(StopIteration):
+                self.s.poll()
+        self.mr.settings.assert_not_called()
+        self.assertTrue(self.s.settings_refresh_needed)
 
 
     def test_background_refresh_failure_does_not_disconnect_live_printer(self):
