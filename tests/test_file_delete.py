@@ -226,11 +226,11 @@ class FileDeleteUITests(unittest.TestCase):
     def test_timelapse_switch_changes_preview_state(self):
         data = copy.deepcopy(self.data)
         data["platform"]["timelapse"] = {"enabled": True}
-        items, commands = self.render("software", ["toggle_timelapse"], data=data)
+        items, commands = self.render("settings", ["toggle_timelapse"], data=data)
         self.assertTrue(any(i["action"] == "toggle_timelapse" for i in items))
         self.assertEqual(commands, [{"action": "timelapse", "enabled": False}])
         _, commands = self.render(
-            "software", ["toggle_timelapse", "toggle_timelapse"], data=data
+            "settings", ["toggle_timelapse", "toggle_timelapse"], data=data
         )
         self.assertEqual(
             commands,

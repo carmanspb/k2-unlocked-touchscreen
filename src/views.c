@@ -1553,6 +1553,9 @@ static void settings_view(void) {
     ui_tabs(true, "settings");
     setting_submenu(100, "Display & appearance", "route:display", NULL, NULL);
     setting_submenu(100 + SETTINGS_ROW_PITCH, "Light & idle timers", "route:timers", NULL, NULL);
+    if (has("platform.timelapse"))
+        setting_toggle(100 + 2 * SETTINGS_ROW_PITCH, "Time-lapse", B("platform.timelapse.enabled"),
+                       "toggle_timelapse");
 }
 static void choices(int y, const char *title, const char *key, const int *values,
                     const char **labels, int count, int current) {
@@ -1939,9 +1942,6 @@ static void software_view(void) {
         error = S("software_controls.bridge.error");
     if (*error)
         text(app.content, error, 16, ssh_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
-    if (has("platform.timelapse"))
-        setting_toggle(ssh_y + SETTINGS_ROW_PITCH + (*error ? 14 : 0), "Time-lapse",
-                       B("platform.timelapse.enabled"), "toggle_timelapse");
 }
 
 static void creality_bridge_view(void) {

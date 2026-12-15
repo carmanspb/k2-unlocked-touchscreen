@@ -29,7 +29,7 @@ static const ViewSpec views[] = {
      {"files", "files_refresh", "metadata", "file", "file_read", "platform.file_thumbnail",
       "platform.file_thumbnails", "slots", "settings"}},
     {"settings|display|timers|refill|refill_sequence",
-     {"prefs", "refill", "settings", "cfs_units", "status.k2_cfs.fitted"}},
+     {"prefs", "refill", "settings", "cfs_units", "status.k2_cfs.fitted", "platform.timelapse"}},
     {"cartographer",
      {"cartographer", "availability.cartographer", "hardware_stage", "micro_swiss.tuning"}},
     {"hardware",

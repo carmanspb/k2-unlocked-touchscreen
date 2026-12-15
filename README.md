@@ -357,7 +357,7 @@ checked at screen startup, without periodic polling. See the
 
 ### General
 
-- Change brightness and the highlight colour.
+- Change brightness and the highlight colour; toggle time-lapse recording when available.
 - Set screen sleep and idle timers. Printing, operations and urgent
   messages keep the screen awake. The first touch wakes it without activating a control.
 
