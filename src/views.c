@@ -3033,10 +3033,9 @@ void views_action(const char *a) {
     }
     if (!strcmp(a, "foreign_object_help")) {
         software_message("Foreign object detection",
-                         "Checks for loose debris or leftover prints on the bed before every Z "
-                         "homing and print start. Objects on the bed may interfere with homing "
-                         "or printing. Detection may be less accurate on highly reflective "
-                         "build plates.");
+                         "Checks for loose debris, leftover prints, or other objects on the bed "
+                         "before every Z homing and print start. Detection may be less accurate "
+                         "on highly reflective build plates. Good lighting improves detection.");
         return;
     }
     if (!strcmp(a, "failed_print_help")) {
