@@ -144,7 +144,6 @@ static void calibration_timeline(void) {
             icon(app.content, "activity", 369, y, 24, color);
         label(calibration_names[i], 413, y - 3, 330, &font_ui_24, color);
     }
-    label("Usually 15–20 minutes total", 413, 407, 330, &font_ui_16, lv_color_hex(0xa4aebb));
 }
 static void calibration_wait(const char *title, const char *detail) {
     printer_art();
