@@ -364,3 +364,4 @@ class WebSocket:
 
     def close(self):
         self.sock.close()
+

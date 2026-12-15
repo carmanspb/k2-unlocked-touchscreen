@@ -344,7 +344,7 @@ are not used to guess material.
 
 ## Settings
 
-When our standalone Cartographer add-on is installed, **Settings → General →
+When our standalone Cartographer add-on is installed, **Settings → Hardware →
 Cartographer** provides an On/Off toggle. A confirmed change restarts Klipper
 under a dedicated progress screen and returns to the setting when complete.
 The toggle is disabled during printing or another operation. Installation is
@@ -357,13 +357,15 @@ checked at screen startup, without periodic polling. See the
 
 ### General
 
-- Change brightness and the highlight colour; open CFS refill preferences when connected.
+- Change brightness and the highlight colour.
 - Set screen sleep and idle timers. Printing, operations and urgent
   messages keep the screen awake. The first touch wakes it without activating a control.
 
 | Display and appearance | Screen sleep and idle timers |
 | --- | --- |
 | ![Display and appearance](screenshots/display.png) | ![Screen sleep and idle timers](screenshots/timers.png) |
+
+The Hardware tab opens CFS preferences when a CFS is connected.
 
 ### Network
 

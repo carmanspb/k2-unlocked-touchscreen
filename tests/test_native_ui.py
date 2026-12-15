@@ -344,6 +344,19 @@ class NativeUI(unittest.TestCase):
                       and item['rect'][2]>=674
                       for item in system))
 
+ def test_cfs_preferences_are_first_on_hardware(self):
+  general,_=self.render('settings')
+  self.assertFalse(any(item['action']=='route:refill' for item in general))
+  hardware,_=self.render('hardware')
+  cfs=next(item for item in hardware if item['action']=='route:refill')
+  self.assertEqual(cfs['rect'][1],90)
+  detail,_=self.render('hardware',['route:refill'])
+  self.assertTrue(any(item['action']=='back' for item in detail))
+  no_cfs=copy.deepcopy(self.data)
+  no_cfs['status']['k2_cfs']['fitted']=False
+  hardware,_=self.render('hardware',data=no_cfs)
+  self.assertFalse(any(item['action']=='route:refill' for item in hardware))
+
  def test_error_popup_has_one_centered_acknowledgment_without_restart(self):
   data=copy.deepcopy(self.data);data['error']='Example printer fault'
   items,commands=self.render(data=data)

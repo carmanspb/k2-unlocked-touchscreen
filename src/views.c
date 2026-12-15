@@ -1553,9 +1553,6 @@ static void settings_view(void) {
     ui_tabs(true, "settings");
     setting_submenu(100, "Display & appearance", "route:display", NULL, NULL);
     setting_submenu(100 + SETTINGS_ROW_PITCH, "Light & idle timers", "route:timers", NULL, NULL);
-    if (fitted())
-        setting_submenu(100 + 2 * SETTINGS_ROW_PITCH, "CFS preferences", "route:refill", NULL,
-                        NULL);
 }
 static void choices(int y, const char *title, const char *key, const int *values,
                     const char **labels, int count, int current) {
@@ -1605,36 +1602,52 @@ static void timers_view(void) {
     choices(198, "Idle shutdown", "idle", idle, il, 4, (int)jnum(app.data, "prefs.idle", 1800));
 }
 
+static void hardware_preview_view(int top) {
+    const char *names[] = {"cartographer", "dxc2", "micro_swiss"};
+    const char *labels[] = {"Cartographer", "DXC2 extruder", "Microswiss FlowTech Hotend"};
+    lv_obj_t *list = scroll_area(top, hardware_preview_dirty() ? 391 : 470);
+    int y = 0;
+    for (size_t i = 0; i < 3; i++) {
+        bool enabled = hardware_preview_enabled(names[i]);
+        bool pending = hardware_preview_pending(names[i]);
+        char action[80];
+        snprintf(action, sizeof(action), "hardware_preview:%s", names[i]);
+        lv_obj_t *card;
+        if (i == 0) {
+            SettingsItem item = {.kind = SETTINGS_ITEM_SUBMENU,
+                                 .label = labels[i],
+                                 .value = enabled ? "On" : "Off",
+                                 .action = "route:cartographer"};
+            card = settings_item(list, y, &item);
+        } else {
+            SettingsItem item = {.kind = SETTINGS_ITEM_TOGGLE,
+                                 .label = labels[i],
+                                 .enabled = enabled,
+                                 .action = action};
+            card = settings_item(list, y, &item);
+        }
+        if (pending) {
+            lv_point_t size;
+            lv_txt_get_size(&size, labels[i], &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
+            icon(card, "pending", 16 + size.x + 12, 27, 24, colour("e5ad42"));
+        }
+        y += SETTINGS_ROW_PITCH;
+    }
+    if (hardware_preview_dirty())
+        footer("Cancel", "hardware_preview:cancel", "Apply", "hardware_preview:apply");
+}
+
 static void hardware_view(void) {
     ui_tabs(true, "hardware");
+    int top = 90;
+    if (fitted()) {
+        setting_submenu(top, "CFS preferences", "route:refill", NULL, NULL);
+        top += SETTINGS_ROW_PITCH;
+    }
     if (hardware_preview_mode()) {
-        const char *names[] = {"cartographer", "dxc2", "micro_swiss"};
-        const char *labels[] = {"Cartographer", "DXC2 extruder", "Microswiss FlowTech Hotend"};
-        int y = 90;
-        for (size_t i = 0; i < 3; i++) {
-            bool enabled = hardware_preview_enabled(names[i]);
-            bool pending = hardware_preview_pending(names[i]);
-            char action[80];
-            snprintf(action, sizeof(action), "hardware_preview:%s", names[i]);
-            lv_obj_t *card;
-            if (i == 0) {
-                card = setting_submenu(y, labels[i], "route:cartographer", NULL,
-                                       enabled ? "On" : "Off");
-            } else {
-                card = setting_toggle(y, labels[i], enabled, action);
-            }
-            if (pending) {
-                lv_point_t size;
-                lv_txt_get_size(&size, labels[i], &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
-                icon(card, "pending", 16 + size.x + 12, 27, 24, colour("e5ad42"));
-            }
-            y += SETTINGS_ROW_PITCH;
-        }
-        if (hardware_preview_dirty())
-            footer("Cancel", "hardware_preview:cancel", "Apply", "hardware_preview:apply");
+        hardware_preview_view(top);
         return;
     }
-    const int top = 90;
     int y = top;
     if (B("cartographer.available")) {
         bool enabled = B("cartographer.enabled");
