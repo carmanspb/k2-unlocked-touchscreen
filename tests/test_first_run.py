@@ -43,6 +43,17 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(service.mr.query.call_count, 2)
         sleep.assert_called_once_with(0.5)
 
+    def test_save_config_checks_ready_state_after_response_deadline(self):
+        service = mock.Mock()
+        service.lock = mock.MagicMock()
+        service.printer_generation = 4
+        service.mr.query.return_value = {"webhooks": {"state": "ready"}}
+        service.integration.status.side_effect = lambda status, _: status
+        with mock.patch.object(first_run.time, "sleep") as sleep:
+            first_run.wait_reconnected(service, 3, timeout=0)
+        service.mr.query.assert_called_once()
+        sleep.assert_not_called()
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)

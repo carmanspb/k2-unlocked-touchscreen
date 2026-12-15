@@ -60,7 +60,7 @@ def wait_reconnected(service, generation, timeout=None):
         timeout = service.timeouts.startup
     deadline = time.monotonic() + timeout
     restart_seen = False
-    while time.monotonic() < deadline:
+    while True:
         with service.lock:
             restart_seen |= service.printer_generation != generation
         try:
@@ -72,7 +72,10 @@ def wait_reconnected(service, generation, timeout=None):
                 return
         except (OSError, RuntimeError, KeyError, ValueError):
             restart_seen = True
-        time.sleep(0.5)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.5, remaining))
     raise RuntimeError("Klipper did not reconnect after saving calibration")
 
 
