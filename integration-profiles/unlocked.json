@@ -136,8 +136,8 @@
       "gcode": "PID_CALIBRATE HEATER=extruder TARGET=200",
       "requires": "extruder"
     },
-    "calibration.bed_pid": {
-      "gcode": "PID_CALIBRATE HEATER=heater_bed TARGET=60",
+    "calibration.bed_heat": {
+      "gcode": "M140 S40\nTEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=40\nM140 S0",
       "requires": "heater_bed"
     },
     "printer.restart": {

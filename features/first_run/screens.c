@@ -40,12 +40,15 @@ static uint64_t finish_result_after;
 static int calibration_step;
 static lv_obj_t *printer_image;
 static bool calibration_failed[7];
-static const char *calibration_names[] = {"Home axes",           "Z alignment",
-                                          "Cutter calibration",  "Nozzle PID calibration",
-                                          "Bed PID calibration", "Input shaping calibration",
+static const char *calibration_names[] = {"Home axes",
+                                          "Z alignment",
+                                          "Cutter calibration",
+                                          "Nozzle PID calibration",
+                                          "Bed heat check (40°C)",
+                                          "Input shaping calibration",
                                           "Saving calibration"};
-static const char *calibration_keys[] = {"home",    "z_align", "cutter", "nozzle_pid",
-                                         "bed_pid", "shaper",  "save"};
+static const char *calibration_keys[] = {"home",     "z_align", "cutter", "nozzle_pid",
+                                         "bed_heat", "shaper",  "save"};
 
 static bool simulated_fixture(void) {
     return app.fixture && !B("first_run.live_fixture");
@@ -141,6 +144,7 @@ static void calibration_timeline(void) {
             icon(app.content, "activity", 369, y, 24, color);
         label(calibration_names[i], 413, y - 3, 330, &font_ui_24, color);
     }
+    label("Usually 15–20 minutes total", 413, 407, 330, &font_ui_16, lv_color_hex(0xa4aebb));
 }
 static void calibration_wait(const char *title, const char *detail) {
     printer_art();
@@ -658,8 +662,8 @@ void first_run_view(void) {
     } else if (screen == SKIP_WARNING) {
         printer_art();
         centered_label("Skip initial setup?", 250, 137, 424, &font_ui_36, lv_color_hex(0xe8ae69));
-        centered_label("Before printing, home the axes and calibrate the cutter, heaters, "
-                       "and input shaping.",
+        centered_label("Before printing, home the axes, calibrate the cutter and nozzle, "
+                       "check bed heating, and tune input shaping.",
                        250, 207, 424, &font_ui_22, lv_color_hex(0xf2f4f7));
         secondary("Go back", "first_run:skip_back");
         primary("Skip anyway", "first_run:skip_confirm");
