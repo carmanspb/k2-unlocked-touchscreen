@@ -171,7 +171,8 @@ const char *ui_control_reason(const char *action) {
     char key[160], path[200];
     if (!action)
         return "";
-    if ((!strcmp(action, "open_files") || !strcmp(action, "route:files")) &&
+    if ((!strcmp(action, "open_files") || !strcmp(action, "route:files") ||
+         !strcmp(action, "home_fans")) &&
         !presentation_printer_ready())
         return "Printer unavailable";
     if (!views_control_key(action, key, sizeof(key)))
