@@ -1891,6 +1891,7 @@ static void software_view(void) {
     ui_tabs(true, "software");
     const int bridge_y = 100;
     const int webui_y = bridge_y + SETTINGS_ROW_PITCH;
+    const int ssh_y = webui_y + SETTINGS_ROW_PITCH;
     const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
                                 : !B("software_controls.bridge.available") ? "Unavailable"
                                 : B("software_controls.bridge.running")    ? "On"
@@ -1910,13 +1911,23 @@ static void software_view(void) {
                           .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
                                              webui_ready ? "webui_select:mainsail" : NULL}};
     settings_item(app.content, webui_y, &webui);
-    const char *error = S("software_controls.webui.error");
+    bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
+    bool ssh_running = B("software_controls.ssh.running");
+    SettingsItem ssh = {.kind = SETTINGS_ITEM_TOGGLE,
+                        .label = "SSH",
+                        .enabled = ssh_running,
+                        .action = ssh_ready ? "ssh_toggle" : NULL,
+                        .help_action = "ssh_help"};
+    settings_item(app.content, ssh_y, &ssh);
+    const char *error = S("software_controls.ssh.error");
+    if (!*error)
+        error = S("software_controls.webui.error");
     if (!*error)
         error = S("software_controls.bridge.error");
     if (*error)
-        text(app.content, error, 16, webui_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
+        text(app.content, error, 16, ssh_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
     if (has("platform.timelapse"))
-        setting_toggle(webui_y + SETTINGS_ROW_PITCH + (*error ? 14 : 0), "Time-lapse",
+        setting_toggle(ssh_y + SETTINGS_ROW_PITCH + (*error ? 14 : 0), "Time-lapse",
                        B("platform.timelapse.enabled"), "toggle_timelapse");
 }
 
@@ -2976,6 +2987,20 @@ void views_action(const char *a) {
             cJSON_AddBoolToObject(r, "enabled", !B("software_controls.bridge.enabled"));
             ui_send(r);
         }
+        return;
+    }
+    if (!strcmp(a, "ssh_toggle")) {
+        if (B("software_controls.ssh.available") && !B("software_controls.ssh.pending")) {
+            cJSON *r = request("ssh_set");
+            cJSON_AddBoolToObject(r, "enabled", !B("software_controls.ssh.running"));
+            ui_send(r);
+        }
+        return;
+    }
+    if (!strcmp(a, "ssh_help")) {
+        software_message("SSH access", "Username: root\nDefault password: k2unlocked\n\n"
+                                       "Change the default password the next time you "
+                                       "connect to the printer over SSH.");
         return;
     }
     if (!strncmp(a, "webui_select:", 13)) {

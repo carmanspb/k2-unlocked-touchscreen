@@ -108,7 +108,7 @@ class FileDeleteServiceTests(unittest.TestCase):
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = b'{"result": {}}'
         with mock.patch(
-            "service.urllib.request.urlopen", return_value=response
+            "moonraker_client.urllib.request.urlopen", return_value=response
         ) as urlopen:
             Moonraker("http://localhost").request(
                 "/server/files/gcodes/part.gcode", method="DELETE"

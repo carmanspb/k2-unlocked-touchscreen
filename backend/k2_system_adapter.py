@@ -9,6 +9,7 @@ from system_api import SystemAPI, SystemAPIError
 
 class K2SystemAdapter:
     BRIDGE_SERVICE = "k2-creality-bridge"
+    SSH_SERVICE = "dropbear"
 
     def __init__(self, api=None):
         self.api = api or SystemAPI()
@@ -65,15 +66,27 @@ class K2SystemAdapter:
                                           "transaction": transaction}, timeout=50)
 
     def bridge_status(self):
-        state = self._call("service.get", {"id": self.BRIDGE_SERVICE}, timeout=3)
+        return self._service_status(self.BRIDGE_SERVICE, "Creality Bridge")
+
+    def ssh_status(self):
+        return self._service_status(self.SSH_SERVICE, "SSH")
+
+    def _service_status(self, service, label):
+        state = self._call("service.get", {"id": service}, timeout=3)
         if type(state.get("running")) is not bool or type(state.get("enabled")) is not bool:
-            raise RuntimeError("K2 System returned an invalid Creality Bridge status.")
+            raise RuntimeError(f"K2 System returned an invalid {label} status.")
         return state
 
     def set_bridge_enabled(self, enabled):
+        return self._set_service_enabled(self.BRIDGE_SERVICE, "Creality Bridge", enabled)
+
+    def set_ssh_enabled(self, enabled):
+        return self._set_service_enabled(self.SSH_SERVICE, "SSH", enabled)
+
+    def _set_service_enabled(self, service, label, enabled):
         if type(enabled) is not bool:
-            raise ValueError("Invalid Creality Bridge setting")
-        before = self.bridge_status()
+            raise ValueError(f"Invalid {label} setting")
+        before = self._service_status(service, label)
         actions = (["enable"] if enabled and not before["enabled"] else [])
         actions += (["start"] if enabled and not before["running"] else [])
         actions += (["stop"] if not enabled and before["running"] else [])
@@ -82,21 +95,21 @@ class K2SystemAdapter:
         applied = []
         try:
             for action in actions:
-                self._call("service.set", {"id": self.BRIDGE_SERVICE, "action": action},
+                self._call("service.set", {"id": service, "action": action},
                            timeout=15)
                 applied.append(action)
-            after = self.bridge_status()
+            after = self._service_status(service, label)
             if after["enabled"] is not enabled or after["running"] is not enabled:
-                raise RuntimeError("Creality Bridge did not reach the requested state.")
+                raise RuntimeError(f"{label} did not reach the requested state.")
             return after
         except RuntimeError as error:
             for action in reversed(applied):
                 try:
-                    self._call("service.set", {"id": self.BRIDGE_SERVICE,
+                    self._call("service.set", {"id": service,
                                                "action": inverse[action]}, timeout=15)
                 except RuntimeError as rollback_error:
                     raise RuntimeError(
-                        "Creality Bridge could not be restored after a failed change. "
+                        f"{label} could not be restored after a failed change. "
                         "Check its service status."
                     ) from rollback_error
             raise error

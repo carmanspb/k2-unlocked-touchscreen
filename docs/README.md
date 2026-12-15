@@ -101,6 +101,19 @@ under `thumbnails/` and the backend writes versioned resource files at the
 cache root. If the setting is absent or blank, the backend keeps all generated
 files in `native-screen-cache/` beside the configuration file.
 
+Moonraker HTTP requests and status streaming go through `backend/moonraker_client.py`.
+The optional `[moonraker_timeouts]` section in `native-screen.cfg` sets response
+limits in seconds. `read` covers status and file queries, `quick_setting` covers
+short POST/DELETE requests, `media` covers thumbnail downloads, and `upload`
+covers streaming USB imports. `restart`
+applies to Restart Klipper, firmware restart, and `SAVE_CONFIG`; its default is
+120 seconds. `startup` sets the matching backend and on-screen readiness wait.
+The optional screw adjustment uses `bed_adjustment`, `bed_mesh`, and `cleanup`.
+`stream_connect`, `stream_handshake`, and `stream_idle` cover the Moonraker status
+WebSocket. `long_command` defaults to 0, meaning no HTTP response limit for
+calibration and other long G-code. A dropped restart response does not by itself
+mean the printer failed to restart; the status screen keeps watching readiness.
+
 The backend publishes these versioned resource files:
 
 - `screen-resources.json`: printer configuration and capabilities, time-zone

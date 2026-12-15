@@ -1,5 +1,6 @@
 """Exercise the real LVGL tree, events and native geometry without hardware."""
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -108,6 +109,10 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(item['action']=='webui_help' for item in items))
   self.assertTrue(any(item['action']=='webui_select:mainsail' for item in items))
   self.assertEqual(commands,[])
+  ready_screen=hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest()
+  from PIL import Image
+  with Image.open(self.path/'screen.ppm') as picture:
+   ready_sidebar=picture.crop((0,370,84,480)).tobytes()
   _,commands=self.render('software',actions=['webui_select:mainsail'],data=data)
   self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
                       for command in commands))
@@ -117,8 +122,48 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
                       for command in commands))
   data['software_controls']['webui']['pending']=True
+  data['software_controls']['webui']['id']='mainsail'
   items,_=self.render('software',data=data)
   self.assertFalse(any(item['action'].startswith('webui_select:') for item in items))
+  self.assertNotEqual(hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest(),ready_screen)
+  with Image.open(self.path/'screen.ppm') as picture:
+   self.assertNotEqual(picture.crop((0,370,84,480)).tobytes(),ready_sidebar)
+
+ def test_software_control_update_redraws_selected_webui(self):
+  data=copy.deepcopy(self.data)
+  data['software_controls']['webui']={'available':True,'id':'mainsail','pending':False}
+  self.render('software',data=data)
+  mainsail=hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest()
+  changed=copy.deepcopy(data)
+  changed['software_controls']['webui']['id']='fluidd'
+  self.render('software',actions=[{'snapshot':changed}],data=data)
+  self.assertNotEqual(hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest(),mainsail)
+
+ def test_ssh_switch_sends_live_service_change_below_webui(self):
+  data=copy.deepcopy(self.data)
+  data['software_controls']['ssh']={'available':True,'running':False,
+                                    'enabled':False,'pending':False}
+  items,commands=self.render('software',data=data)
+  self.assertTrue(any(item['action']=='ssh_toggle' for item in items))
+  self.assertTrue(any(item['action']=='ssh_help' for item in items))
+  _,commands=self.render('software',actions=['ssh_help'],data=data)
+  self.assertEqual(commands,[])
+  _,commands=self.render('software',actions=['ssh_toggle'],data=data)
+  self.assertIn({'action':'ssh_set','enabled':True},commands)
+  target=next(item['rect'] for item in items if item['action']=='ssh_toggle')
+  _,commands=self.render('software',actions=[{'tap':[target[0]+target[2]//2,
+                                                  target[1]+target[3]//2]}],data=data)
+  self.assertIn({'action':'ssh_set','enabled':True},commands)
+  data['software_controls']['ssh']['running']=True
+  data['software_controls']['ssh']['enabled']=True
+  _,commands=self.render('software',actions=['ssh_toggle'],data=data)
+  self.assertIn({'action':'ssh_set','enabled':False},commands)
+  data['software_controls']['ssh']['enabled']=False
+  _,commands=self.render('software',actions=['ssh_toggle'],data=data)
+  self.assertIn({'action':'ssh_set','enabled':False},commands)
+  data['software_controls']['ssh']['pending']=True
+  items,_=self.render('software',data=data)
+  self.assertFalse(any(item['action']=='ssh_toggle' for item in items))
 
  def test_creality_bridge_submenu_toggles_from_live_status(self):
   data=copy.deepcopy(self.data)
@@ -290,6 +335,7 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[{'action':'recordings'}])
   software,_=self.render('software')
   self.assertTrue(any(item['action']=='toggle_timelapse' for item in software))
+  self.assertTrue(any(item['action']=='ssh_help' for item in software))
   self.assertFalse(any(item['action']=='route:update' for item in software))
   system,_=self.render('system')
   self.assertFalse(any(item['action']=='route:software' and item['rect'][1]>80
@@ -604,7 +650,7 @@ class NativeUI(unittest.TestCase):
  def test_motor_timeout_has_its_own_warning_and_interlock(self):
   data=copy.deepcopy(self.data)
   data['status']['motor_control']={'motor_ready':False}
-  items,commands=self.render('move',[{'advance_ms':60001},
+  items,commands=self.render('move',[{'advance_ms':120001},
                                      '{"action":"home","axis":"XY"}'],data)
   actions={i['action'] for i in items}
   self.assertTrue({'route:settings','route:printer_status'} <= actions)
@@ -670,7 +716,7 @@ class NativeUI(unittest.TestCase):
    self.assertTrue(any(i['action']=='open_files' for i in items))
 
  def test_restart_timeout_warns_and_still_recovers(self):
-  steps=['restart:klipper','confirmed',{'advance_ms':60001},'route:printer_status']
+  steps=['restart:klipper','confirmed',{'advance_ms':120001},'route:printer_status']
   items,commands=self.render(actions=steps)
   actions={i['action'] for i in items}
   self.assertTrue({'route:home','route:printer_status'} <= actions)
@@ -680,9 +726,16 @@ class NativeUI(unittest.TestCase):
   items,_=self.render(actions=steps+[{'snapshot':lost},{'snapshot':self.data},'route:home'])
   self.assertTrue(any(i['action']=='open_files' for i in items))
 
+ def test_restart_wait_uses_backend_configured_window(self):
+  data=copy.deepcopy(self.data)
+  data['printer_startup_timeout_ms']=3000
+  steps=['restart:klipper','confirmed',{'advance_ms':3001},'route:printer_status']
+  items,_=self.render(data=data,actions=steps)
+  self.assertTrue(any(i['action']=='restart:klipper' for i in items))
+
  def test_initial_startup_timeout_exposes_status_with_sidebar(self):
   starting=copy.deepcopy(self.data);starting['connected']=False
-  items,commands=self.render(data=starting,actions=[{'advance_ms':60001},'route:printer_status'])
+  items,commands=self.render(data=starting,actions=[{'advance_ms':120001},'route:printer_status'])
   actions={i['action'] for i in items}
   self.assertTrue({'route:home','route:printer_status','route:settings'} <= actions)
   self.assertTrue({'restart:klipper','restart:firmware'} <= actions)
@@ -970,12 +1023,12 @@ class NativeUI(unittest.TestCase):
   self.assertFalse(any(i['action'] in ('calibrate:mesh','mesh_reset') for i in items))
   self.assertEqual(commands,[])
 
- def test_first_frame_without_a_backend_snapshot_shows_home(self):
+ def test_first_frame_without_a_backend_snapshot_keeps_boot_splash(self):
   output=self.path/'screen.ppm';geometry=self.path/'geometry.json'
   subprocess.run([str(BINARY),'--assets',str(ASSETS),'--geometry',str(geometry),
                   '--snapshot',str(output)],check=True,timeout=20)
-  actions={item['action'] for item in json.loads(geometry.read_text())}
-  self.assertTrue({'route:home','route:settings','open_files'} <= actions)
+  self.assertEqual(json.loads(geometry.read_text()),[])
+  self.assertTrue(output.exists())
 
  def test_socket_loss_has_its_own_screen_without_restart_actions(self):
   items,commands=self.render('move',[{'transport_lost':True},'restart:klipper','confirmed'])
@@ -1518,7 +1571,7 @@ class NativeUI(unittest.TestCase):
   applied['results']=[applied['result']]
   actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
            'first_run:hardware_confirm','confirmed',{'snapshot':applied},
-           {'advance_ms':60001}]
+           {'advance_ms':120001}]
   items,_=self.render('first_run',actions,data)
   self.assertTrue(any(item['action']=='close' for item in items))
   items,_=self.render('first_run',actions+['close'],data)
@@ -1531,7 +1584,7 @@ class NativeUI(unittest.TestCase):
   rejected['connected']=False
   rejected['status']['webhooks']['state']='shutdown'
   rejected['result']={'id':1,'action':'hardware_apply','success':False,
-                      'error':'Klipper or the motors did not become ready within 60 seconds'}
+                      'error':'Klipper or the motors did not become ready within 120 seconds'}
   rejected['results']=[rejected['result']]
   actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
            'first_run:hardware_confirm','confirmed',{'snapshot':rejected}]
@@ -1643,7 +1696,7 @@ class NativeUI(unittest.TestCase):
   data['first_run'].update(required=True,live_fixture=True)
   failed=copy.deepcopy(data)
   failed['result']={'id':1,'action':'hardware_apply','success':False,
-                    'error':'Klipper or the motors did not become ready within 60 seconds'}
+                    'error':'Klipper or the motors did not become ready within 120 seconds'}
   failed['results']=[failed['result']]
   failed['wifi']['ip_address']='192.0.2.21'
   actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',

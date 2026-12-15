@@ -1,6 +1,7 @@
 /* Optional Cartographer settings. Only the backend controls the installation.
  */
 #include "cartographer_toggle.h"
+#include "presentation_policy.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -178,7 +179,7 @@ void cartographer_tick(void) {
             failed = !jbool(result, "success", false);
             if (batch_result) {
                 snprintf(batch_error, sizeof(batch_error), "%s", jstr(result, "error", ""));
-                dismissed = strstr(batch_error, "did not become ready within 60 seconds") != NULL;
+                dismissed = strstr(batch_error, "did not become ready within") != NULL;
                 batch_result = false;
                 batch_active = false;
                 if (failed) {
@@ -201,7 +202,7 @@ void cartographer_tick(void) {
         }
     }
     bool restart_timeout = batch_active && strstr(observed_stage, "Waiting for Klipper") &&
-                           (uint32_t)(lv_tick_get() - started) > 60000;
+                           (uint32_t)(lv_tick_get() - started) > printer_startup_timeout_ms();
     if ((!timed_out && !batch_active && !B("micro_swiss.tuning") &&
          (uint32_t)(lv_tick_get() - started) > (active == &switches[2] ? 700000 : 240000)) ||
         restart_timeout) {

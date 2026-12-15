@@ -395,9 +395,9 @@ checked at screen startup, without periodic polling. See the
 - View printer/USB storage, eject or format when allowed. Ejected drives stay
   unavailable until remounted. Restricted operations explain why they cannot run during printing.
 
-| Time-lapse settings | Recordings |
+| Software settings | Recordings |
 | --- | --- |
-| ![Time-lapse settings](screenshots/timelapse.png) | ![Recordings](screenshots/recordings.png) |
+| ![Software settings](screenshots/software.png) | ![Recordings](screenshots/recordings.png) |
 
 | Storage | USB actions |
 | --- | --- |
