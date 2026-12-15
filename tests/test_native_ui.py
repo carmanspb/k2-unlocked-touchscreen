@@ -196,6 +196,18 @@ class NativeUI(unittest.TestCase):
   self.assert_rect(items,'home_fans',[691,391,90,70])
   self.assert_rect(items,'{"action":"light"}',[591,391,90,70])
 
+ def test_home_fans_is_disabled_until_printer_ready(self):
+  ready,_=self.render()
+  self.assertTrue(next(i['enabled'] for i in ready if i['action']=='home_fans'))
+  for connected,state in ((False,'ready'),(True,'startup'),(True,'shutdown')):
+   with self.subTest(connected=connected,state=state):
+    data=copy.deepcopy(self.data)
+    data['connected']=connected
+    data['status']['webhooks']['state']=state
+    items,commands=self.render(data=data)
+    self.assertFalse(next(i['enabled'] for i in items if i['action']=='home_fans'))
+    self.assertEqual(commands,[])
+
  def test_cfs_shortcut_is_tappable_across_its_height(self):
   for point in ([600,300],[650,325],[700,325],[772,350],[750,360]):
    with self.subTest(point=point):
