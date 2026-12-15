@@ -137,7 +137,7 @@
       "requires": "extruder"
     },
     "calibration.bed_heat": {
-      "gcode": "M140 S40\nTEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=40\nM140 S0",
+      "gcode": "M140 S40\nTEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=39\nM140 S0",
       "requires": "heater_bed"
     },
     "printer.restart": {

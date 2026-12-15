@@ -80,7 +80,7 @@ class FirstRunTests(unittest.TestCase):
              "SAVE_GCODE_STATE NAME=NATIVE_MOVE\nG90\nG1 Z125.0000 F300.0\n"
              "RESTORE_GCODE_STATE NAME=NATIVE_MOVE", "M400", "CALIBRATE_CUT_POS",
              "PID_CALIBRATE HEATER=extruder TARGET=200",
-             "M140 S40\nTEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=40\nM140 S0",
+             "M140 S40\nTEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=39\nM140 S0",
              "SHAPER_CALIBRATE", "SAVE_CONFIG"],
         )
         self.assertEqual(self.service.first_run_state["stage"], "complete")
