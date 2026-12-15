@@ -652,9 +652,11 @@ void first_run_view(void) {
     lv_obj_set_size(app.content, 768, 480);
     if (screen == WELCOME) {
         printer_art();
-        centered_label("Welcome to K2 Unlocked", 213, 165, 420, &font_ui_36,
+        centered_label("Welcome to K2 Unlocked", 213, 145, 420, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
-        centered_label("Finish setup to get your printer ready", 213, 229, 420, &font_ui_24,
+        centered_label("Let's get your printer ready", 213, 209, 420, &font_ui_24,
+                       lv_color_hex(0xb5bfcb));
+        centered_label("It will just take 10–15 minutes", 213, 250, 420, &font_ui_24,
                        lv_color_hex(0xb5bfcb));
         button_fixed(app.content, "Skip setup", 0, 402, 220, 64, "first_run:skip", false);
         primary("Start setup", "first_run:start");
