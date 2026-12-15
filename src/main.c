@@ -101,7 +101,9 @@ int main(int argc, char **argv) {
         ui_data(data);
     }
     ui_route(route, true);
-    ui_render();
+    /* Keep the boot splash until the first backend snapshot chooses wizard or Home. */
+    if (fixture)
+        ui_render();
     if (actions) {
         char *raw = read_file(actions);
         cJSON *steps = cJSON_Parse(raw);
