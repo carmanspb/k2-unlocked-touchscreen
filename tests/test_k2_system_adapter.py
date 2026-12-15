@@ -91,6 +91,34 @@ class K2SystemAdapterTests(unittest.TestCase):
         self.assertEqual([call.args[1]["action"] for call in self.api.call.call_args_list
                           if call.args[0] == "service.set"], ["enable", "start", "disable"])
 
+    def test_ssh_enable_and_disable_control_dropbear(self):
+        self.api.call.side_effect = [
+            {"running": False, "enabled": False}, {}, {},
+            {"running": True, "enabled": True},
+            {"running": True, "enabled": True}, {}, {},
+            {"running": False, "enabled": False},
+        ]
+        self.assertTrue(self.system.set_ssh_enabled(True)["running"])
+        self.assertFalse(self.system.set_ssh_enabled(False)["enabled"])
+        service_calls = [call.args[1] for call in self.api.call.call_args_list
+                         if call.args[0] == "service.set"]
+        self.assertEqual(service_calls, [
+            {"id": "dropbear", "action": "enable"},
+            {"id": "dropbear", "action": "start"},
+            {"id": "dropbear", "action": "stop"},
+            {"id": "dropbear", "action": "disable"},
+        ])
+
+    def test_failed_ssh_start_restores_boot_setting(self):
+        self.api.call.side_effect = [
+            {"running": False, "enabled": False}, {},
+            SystemAPIError("Could not start SSH", "operation_failed"), {},
+        ]
+        with self.assertRaisesRegex(RuntimeError, "Could not start SSH"):
+            self.system.set_ssh_enabled(True)
+        self.assertEqual([call.args[1]["action"] for call in self.api.call.call_args_list
+                          if call.args[0] == "service.set"], ["enable", "start", "disable"])
+
     def test_web_selection_reads_and_confirms_platform_choice(self):
         self.api.call.side_effect = [{"id": "mainsail"}, {"id": "mainsail"},
                                      {"id": "fluidd"}, {"id": "fluidd"}]
@@ -137,6 +165,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
 
     def test_software_pages_read_live_controls_on_each_open(self):
         self.s.system.bridge_status = mock.Mock(return_value={"running": False, "enabled": False})
+        self.s.system.ssh_status = mock.Mock(return_value={"running": False, "enabled": False})
         self.s.system.web_selection = mock.Mock(return_value="mainsail")
         with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
             self.s.submit({"action": "view", "page": "software"})
@@ -144,9 +173,33 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
             self.s.submit({"action": "view", "page": "creality_bridge"})
         self.assertEqual(self.s.system.bridge_status.call_count, 3)
         self.assertEqual(self.s.system.web_selection.call_count, 2)
+        self.assertEqual(self.s.system.ssh_status.call_count, 2)
         controls = self.s.snapshot()["software_controls"]
         self.assertFalse(controls["bridge"]["enabled"])
         self.assertEqual(controls["webui"]["id"], "mainsail")
+        self.assertFalse(controls["ssh"]["enabled"])
+
+    def test_ssh_change_confirms_state_and_rejects_invalid_value(self):
+        self.s.system.set_ssh_enabled = mock.Mock()
+        self.s.system.ssh_status = mock.Mock(return_value={"running": True, "enabled": True})
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "ssh_set", "enabled": True})
+        self.s.system.set_ssh_enabled.assert_called_once_with(True)
+        state = self.s.snapshot()["software_controls"]["ssh"]
+        self.assertTrue(state["running"])
+        self.assertFalse(state["pending"])
+        with self.assertRaisesRegex(ValueError, "Invalid SSH setting"):
+            self.s.submit({"action": "ssh_set", "enabled": "yes"})
+
+    def test_failed_ssh_change_shows_error_and_current_state(self):
+        self.s.system.set_ssh_enabled = mock.Mock(side_effect=RuntimeError("SSH did not start"))
+        self.s.system.ssh_status = mock.Mock(return_value={"running": False, "enabled": False})
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "ssh_set", "enabled": True})
+        state = self.s.snapshot()["software_controls"]["ssh"]
+        self.assertFalse(state["running"])
+        self.assertEqual(state["error"], "SSH did not start")
+        self.assertFalse(state["pending"])
 
     def test_bridge_and_webui_changes_confirm_state_from_k2_system(self):
         self.s.system.set_bridge_enabled = mock.Mock()
