@@ -1666,7 +1666,8 @@ void ui_update(void) {
 void ui_tick(void) {
     cartographer_tick();
     first_run_tick();
-    if (!app.service_link && !app.ever_service && presentation_policy()->surface == EXCEPTION)
+    if (!app.service_link && !app.ever_service && !app.rendered &&
+        presentation_policy()->surface == EXCEPTION)
         app.dirty = true;
     if (!app.restart_expired &&
         (app.restart_waiting || presentation_motors_pending() ||
