@@ -914,11 +914,14 @@ class Service:
                 if self.software_controls[kind]["pending"]:
                     return
                 self.software_control_generation[kind] += 1
-                self.software_controls[kind] = dict(self.software_controls[kind], pending=True,
-                                                    error="")
+                previous_id = self.software_controls[kind].get("id", "")
+                pending_state = dict(self.software_controls[kind], pending=True, error="")
+                if kind == "webui":
+                    pending_state["id"] = value
+                self.software_controls[kind] = pending_state
                 self.notify_state()
             threading.Thread(target=self.change_software_control,
-                             args=(kind, value), daemon=True).start()
+                             args=(kind, value, previous_id), daemon=True).start()
             return
         if action == "view":
             page = str(request.get("page", ""))[:48]
@@ -3065,7 +3068,7 @@ class Service:
                     self.software_controls[kind] = updated
                     self.notify_state()
 
-    def change_software_control(self, kind, value):
+    def change_software_control(self, kind, value, previous_id=""):
         error = ""
         try:
             if kind == "bridge":
@@ -3078,6 +3081,8 @@ class Service:
             state = self.read_software_control(kind)
         except RuntimeError as failure:
             state = {"available": False}
+            if kind == "webui":
+                state["id"] = previous_id
             if not error:
                 error = str(failure)
         with self.lock:

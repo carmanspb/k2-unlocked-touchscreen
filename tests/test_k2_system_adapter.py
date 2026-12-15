@@ -164,6 +164,28 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.assertFalse(controls["bridge"]["pending"])
         self.assertFalse(controls["webui"]["pending"])
 
+    def test_webui_selection_moves_immediately_then_confirms_or_reverts(self):
+        self.s.software_controls["webui"] = {"available": True, "id": "mainsail",
+                                             "pending": False}
+        workers = []
+
+        def deferred_thread(target, args=(), daemon=True):
+            return mock.Mock(start=lambda: workers.append((target, args)))
+
+        with mock.patch("service.threading.Thread", side_effect=deferred_thread):
+            self.s.submit({"action": "webui_set", "id": "fluidd"})
+        state = self.s.snapshot()["software_controls"]["webui"]
+        self.assertEqual(state["id"], "fluidd")
+        self.assertTrue(state["pending"])
+
+        self.s.system.set_web_selection = mock.Mock(side_effect=RuntimeError("switch failed"))
+        self.s.system.web_selection = mock.Mock(return_value="mainsail")
+        workers[0][0](*workers[0][1])
+        state = self.s.snapshot()["software_controls"]["webui"]
+        self.assertEqual(state["id"], "mainsail")
+        self.assertFalse(state["pending"])
+        self.assertIn("switch failed", state["error"])
+
     def test_failed_bridge_change_reports_error_and_actual_service_state(self):
         self.s.system.set_bridge_enabled = mock.Mock(side_effect=RuntimeError("Bridge did not start"))
         self.s.system.bridge_status = mock.Mock(return_value={"running": False, "enabled": False})
