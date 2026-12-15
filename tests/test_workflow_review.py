@@ -117,11 +117,13 @@ class BackendReview(unittest.TestCase):
         self.run_action("calibrate", kind="tilt", confirm=True)
         self.mr.run_gcode.assert_called_with("Z_TILT_ADJUST")
         self.config.pop("z_tilt")
+        self.s.settings_refresh_needed = True
         with self.assertRaises(ValueError):
             self.run_action("calibrate", kind="tilt", confirm=True)
 
     def test_input_shaper_homes_missing_axes_before_calibration(self):
         self.config["resonance_tester"] = {}
+        self.s.settings_refresh_needed = True
         for axes in ("", "xy", "z", "xyz"):
             with self.subTest(homed_axes=axes):
                 self.state["toolhead"]["homed_axes"] = axes
@@ -129,6 +131,7 @@ class BackendReview(unittest.TestCase):
                 prefix = "" if axes == "xyz" else "G28\n"
                 self.mr.run_gcode.assert_called_with(prefix + "SHAPER_CALIBRATE")
         self.config.pop("resonance_tester")
+        self.s.settings_refresh_needed = True
         with self.assertRaises(ValueError):
             self.run_action("calibrate", kind="shaper", confirm=True)
 
@@ -140,6 +143,7 @@ class BackendReview(unittest.TestCase):
         }
         for kind, (capability, command) in cases.items():
             self.config[capability] = {}
+            self.s.settings_refresh_needed = True
             for axes in ("", "x", "y", "z", "xy", "xz", "yz", "xyz"):
                 with self.subTest(kind=kind, homed_axes=axes):
                     self.state["toolhead"]["homed_axes"] = axes
