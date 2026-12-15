@@ -1923,7 +1923,7 @@ static void software_view(void) {
                                              webui_ready ? "webui_select:mainsail" : NULL}};
     settings_item(app.content, webui_y, &webui);
     bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
-    bool ssh_running = B("software_controls.ssh.enabled") && B("software_controls.ssh.running");
+    bool ssh_running = B("software_controls.ssh.running");
     SettingsItem ssh = {.kind = SETTINGS_ITEM_TOGGLE,
                         .label = "SSH",
                         .enabled = ssh_running,

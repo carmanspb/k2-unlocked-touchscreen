@@ -154,6 +154,9 @@ class NativeUI(unittest.TestCase):
   data['software_controls']['ssh']['enabled']=True
   _,commands=self.render('software',actions=['ssh_toggle'],data=data)
   self.assertIn({'action':'ssh_set','enabled':False},commands)
+  data['software_controls']['ssh']['enabled']=False
+  _,commands=self.render('software',actions=['ssh_toggle'],data=data)
+  self.assertIn({'action':'ssh_set','enabled':False},commands)
   data['software_controls']['ssh']['pending']=True
   items,_=self.render('software',data=data)
   self.assertFalse(any(item['action']=='ssh_toggle' for item in items))
