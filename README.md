@@ -413,9 +413,9 @@ checked at screen startup, without periodic polling. See the
 | --- | --- |
 | ![System](screenshots/system.png) | ![Machine information](screenshots/machine.png) |
 
-| Software settings | Time zone |
+| Software version | Time zone |
 | --- | --- |
-| ![Software settings](screenshots/software.png) | ![Time zone](screenshots/timezone.png) |
+| ![Software version](screenshots/software.png) | ![Time zone](screenshots/timezone.png) |
 
 | Help and logs | Restart options |
 | --- | --- |

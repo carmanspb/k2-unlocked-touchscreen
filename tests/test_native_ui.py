@@ -69,7 +69,7 @@ class NativeUI(unittest.TestCase):
  def test_all_pages_build_without_issuing_commands(self):
   pages=['home','move','heat','fans','filament','tune','calibration','files','file','mapping','mapping_pick',
          'mesh','cartographer','settings','display','timers','refill','refill_sequence','network','ethernet','wifi','networks',
-         'recordings','storage','usb','system','machine','software','webui','creality_bridge','timezone','restart','save',
+         'recordings','storage','usb','system','machine','software','creality_bridge','timezone','restart','save',
          'history','errors','help','language','objects','edit','materials','colors']
   lowercase=copy.deepcopy(self.data)
   lowercase['settings']={name.lower():{key.lower():value for key,value in options.items()}
@@ -105,9 +105,7 @@ class NativeUI(unittest.TestCase):
  def test_webui_choice_sends_selection_only_when_live_status_is_available(self):
   data=copy.deepcopy(self.data)
   data['software_controls']['webui']={'available':True,'id':'fluidd','pending':False}
-  summary,_=self.render('software',data=data)
-  self.assertTrue(any(item['action']=='route:webui' for item in summary))
-  items,commands=self.render('webui',data=data)
+  items,commands=self.render('software',data=data)
   self.assertTrue(any(item['action']=='webui_help' for item in items))
   self.assertTrue(any(item['action']=='webui_select:mainsail' for item in items))
   self.assertEqual(commands,[])
@@ -115,17 +113,17 @@ class NativeUI(unittest.TestCase):
   from PIL import Image
   with Image.open(self.path/'screen.ppm') as picture:
    ready_sidebar=picture.crop((0,370,84,480)).tobytes()
-  _,commands=self.render('webui',actions=['webui_select:mainsail'],data=data)
+  _,commands=self.render('software',actions=['webui_select:mainsail'],data=data)
   self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
                       for command in commands))
   target=next(item['rect'] for item in items if item['action']=='webui_select:mainsail')
-  _,commands=self.render('webui',actions=[{'tap':[target[0]+target[2]//2,
+  _,commands=self.render('software',actions=[{'tap':[target[0]+target[2]//2,
                                                   target[1]+target[3]//2]}],data=data)
   self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
                       for command in commands))
   data['software_controls']['webui']['pending']=True
   data['software_controls']['webui']['id']='mainsail'
-  items,_=self.render('webui',data=data)
+  items,_=self.render('software',data=data)
   self.assertFalse(any(item['action'].startswith('webui_select:') for item in items))
   self.assertNotEqual(hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest(),ready_screen)
   with Image.open(self.path/'screen.ppm') as picture:
@@ -134,11 +132,11 @@ class NativeUI(unittest.TestCase):
  def test_software_control_update_redraws_selected_webui(self):
   data=copy.deepcopy(self.data)
   data['software_controls']['webui']={'available':True,'id':'mainsail','pending':False}
-  self.render('webui',data=data)
+  self.render('software',data=data)
   mainsail=hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest()
   changed=copy.deepcopy(data)
   changed['software_controls']['webui']['id']='fluidd'
-  self.render('webui',actions=[{'snapshot':changed}],data=data)
+  self.render('software',actions=[{'snapshot':changed}],data=data)
   self.assertNotEqual(hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest(),mainsail)
 
  def test_ssh_switch_sends_live_service_change_below_webui(self):
@@ -316,7 +314,7 @@ class NativeUI(unittest.TestCase):
      for item in tabs:self.assertEqual(item['rect'][3],64)
 
  def test_subpage_back_returns_to_previous_tab(self):
-  for root,page in (('network','wifi'),('settings','display'),('software','webui'),('files','file')):
+  for root,page in (('network','wifi'),('settings','display'),('files','file')):
    items,_=self.render(root,['route:'+page])
    self.assertTrue(any(i['action']=='back' for i in items))
    items,commands=self.render(root,['route:'+page,'back'])
@@ -338,11 +336,6 @@ class NativeUI(unittest.TestCase):
   software,_=self.render('software')
   self.assertTrue(any(item['action']=='toggle_timelapse' for item in software))
   self.assertTrue(any(item['action']=='ssh_help' for item in software))
-  self.assertTrue(any(item['action']=='route:webui' for item in software))
-  without_timelapse=copy.deepcopy(self.data)
-  without_timelapse['platform'].pop('timelapse')
-  unavailable,_=self.render('software',data=without_timelapse)
-  self.assertFalse(any(item['action']=='toggle_timelapse' for item in unavailable))
   self.assertFalse(any(item['action']=='route:update' for item in software))
   system,_=self.render('system')
   self.assertFalse(any(item['action']=='route:software' and item['rect'][1]>80

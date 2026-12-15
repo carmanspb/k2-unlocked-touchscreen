@@ -726,9 +726,8 @@ class Service:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
-            if page in {"software", "creality_bridge", "webui"}:
-                names = ("bridge", "webui", "ssh") if page == "software" else (
-                    "bridge" if page == "creality_bridge" else "webui",)
+            if page in {"software", "creality_bridge"}:
+                names = ("bridge", "webui", "ssh") if page == "software" else ("bridge",)
                 threading.Thread(target=self.refresh_software_controls,
                                  args=(names,), daemon=True).start()
             if page == "files":
