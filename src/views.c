@@ -1920,7 +1920,12 @@ static void software_view(void) {
                           .choices = {"Fluidd", "Mainsail"},
                           .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
                                              webui_ready ? "webui_select:mainsail" : NULL}};
-    settings_item(app.content, webui_y, &webui);
+    lv_obj_t *webui_card = settings_item(app.content, webui_y, &webui);
+    if (B("software_controls.webui.pending")) {
+        lv_obj_t *status = text(webui_card, "Applying…", 264, 28, 112, &font_ui_16, false);
+        lv_obj_set_style_text_color(status, lv_color_hex(0xa4aebb), 0);
+        lv_obj_set_style_text_align(status, LV_TEXT_ALIGN_RIGHT, 0);
+    }
     const char *error = S("software_controls.webui.error");
     if (!*error)
         error = S("software_controls.bridge.error");

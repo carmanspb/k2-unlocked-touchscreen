@@ -1,5 +1,6 @@
 """Exercise the real LVGL tree, events and native geometry without hardware."""
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -108,6 +109,7 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(item['action']=='webui_help' for item in items))
   self.assertTrue(any(item['action']=='webui_select:mainsail' for item in items))
   self.assertEqual(commands,[])
+  ready_screen=hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest()
   _,commands=self.render('software',actions=['webui_select:mainsail'],data=data)
   self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
                       for command in commands))
@@ -117,6 +119,17 @@ class NativeUI(unittest.TestCase):
   data['software_controls']['webui']['pending']=True
   items,_=self.render('software',data=data)
   self.assertFalse(any(item['action'].startswith('webui_select:') for item in items))
+  self.assertNotEqual(hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest(),ready_screen)
+
+ def test_software_control_update_redraws_selected_webui(self):
+  data=copy.deepcopy(self.data)
+  data['software_controls']['webui']={'available':True,'id':'mainsail','pending':False}
+  self.render('software',data=data)
+  mainsail=hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest()
+  changed=copy.deepcopy(data)
+  changed['software_controls']['webui']['id']='fluidd'
+  self.render('software',actions=[{'snapshot':changed}],data=data)
+  self.assertNotEqual(hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest(),mainsail)
 
  def test_creality_bridge_submenu_toggles_from_live_status(self):
   data=copy.deepcopy(self.data)
