@@ -1905,8 +1905,11 @@ static bool software_idle(void) {
 
 static void software_view(void) {
     ui_tabs(true, "software");
-    const int webui_y = 100;
-    const int ssh_y = webui_y + SETTINGS_ROW_PITCH;
+    lv_obj_t *list = scroll_area(100, 470);
+    const int webui_y = 0;
+    const int foreign_object_y = webui_y + SETTINGS_ROW_PITCH;
+    const int failed_print_y = foreign_object_y + SETTINGS_ROW_PITCH;
+    const int ssh_y = failed_print_y + SETTINGS_ROW_PITCH;
     const int bridge_y = ssh_y + SETTINGS_ROW_PITCH;
     const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
                                 : !B("software_controls.bridge.available") ? "Unavailable"
@@ -1925,7 +1928,12 @@ static void software_view(void) {
                           .choices = {"Fluidd", "Mainsail"},
                           .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
                                              webui_ready ? "webui_select:mainsail" : NULL}};
-    settings_item(app.content, webui_y, &webui);
+    settings_item(list, webui_y, &webui);
+    SettingsItem foreign_object = {.kind = SETTINGS_ITEM_TOGGLE,
+                                   .label = "Foreign object detection"};
+    SettingsItem failed_print = {.kind = SETTINGS_ITEM_TOGGLE, .label = "Failed print detection"};
+    settings_item(list, foreign_object_y, &foreign_object);
+    settings_item(list, failed_print_y, &failed_print);
     bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
     bool ssh_running = B("software_controls.ssh.running");
     SettingsItem ssh = {.kind = SETTINGS_ITEM_TOGGLE,
@@ -1933,15 +1941,19 @@ static void software_view(void) {
                         .enabled = ssh_running,
                         .action = ssh_ready ? "ssh_toggle" : NULL,
                         .help_action = "ssh_help"};
-    settings_item(app.content, ssh_y, &ssh);
-    setting_submenu(bridge_y, "Creality Bridge", "route:creality_bridge", NULL, bridge_status);
+    settings_item(list, ssh_y, &ssh);
+    SettingsItem bridge = {.kind = SETTINGS_ITEM_SUBMENU,
+                           .label = "Creality Bridge",
+                           .value = bridge_status,
+                           .action = "route:creality_bridge"};
+    settings_item(list, bridge_y, &bridge);
     const char *error = S("software_controls.ssh.error");
     if (!*error)
         error = S("software_controls.webui.error");
     if (!*error)
         error = S("software_controls.bridge.error");
     if (*error)
-        text(app.content, error, 16, bridge_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
+        text(list, error, 16, bridge_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
 }
 
 static void creality_bridge_view(void) {
