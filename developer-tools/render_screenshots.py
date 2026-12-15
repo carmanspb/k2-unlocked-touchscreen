@@ -112,6 +112,7 @@ def main():
             ("tune-loading", "tune", "printing", []),
             ("calibrate", "calibration", "idle", []),
             ("general", "settings", "idle", []),
+            ("hardware", "hardware", "idle", []),
             ("network", "network", "idle", []),
             ("storage", "storage", "idle", []),
             ("system", "system", "idle", []),
