@@ -1897,6 +1897,10 @@ static bool software_idle(void) {
 }
 
 static void software_view(void) {
+    ui_track_scroll(app.content);
+    lv_obj_add_flag(app.content, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(app.content, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(app.content, LV_SCROLLBAR_MODE_AUTO);
     const int update_y = 78, bridge_y = update_y + SETTINGS_ROW_PITCH;
     const int webui_y = bridge_y + SETTINGS_ROW_PITCH;
     const int ssh_y = webui_y + SETTINGS_ROW_PITCH;
