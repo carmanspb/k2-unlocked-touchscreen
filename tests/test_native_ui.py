@@ -161,6 +161,19 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('software',data=data)
   self.assertFalse(any(item['action']=='ssh_toggle' for item in items))
 
+ def test_print_watch_toggles_use_feature_actions(self):
+  data=copy.deepcopy(self.data)
+  data['software_controls']['bed_debris']={'available':True,'enabled':False,'pending':False}
+  data['software_controls']['failed_print']={'available':False,'enabled':False,'pending':False}
+  items,_=self.render('software',data=data)
+  self.assertTrue(any(item['action']=='bed_debris_toggle' for item in items))
+  self.assertFalse(any(item['action']=='failed_print_toggle' for item in items))
+  _,commands=self.render('software',actions=['bed_debris_toggle'],data=data)
+  self.assertIn({'action':'print_watch_set','feature':'bed_debris','enabled':True},commands)
+  data['software_controls']['bed_debris']['pending']=True
+  items,_=self.render('software',data=data)
+  self.assertFalse(any(item['action']=='bed_debris_toggle' for item in items))
+
  def test_creality_bridge_submenu_toggles_from_live_status(self):
   data=copy.deepcopy(self.data)
   data['software_controls']['bridge']={'available':True,'running':False,
