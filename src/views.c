@@ -1909,7 +1909,8 @@ static void software_view(void) {
     const int webui_y = 0;
     const int foreign_object_y = webui_y + SETTINGS_ROW_PITCH;
     const int failed_print_y = foreign_object_y + SETTINGS_ROW_PITCH;
-    const int ssh_y = failed_print_y + SETTINGS_ROW_PITCH;
+    bool show_failed_print = B("software_controls.failed_print.visible");
+    const int ssh_y = failed_print_y + (show_failed_print ? SETTINGS_ROW_PITCH : 0);
     const int bridge_y = ssh_y + SETTINGS_ROW_PITCH;
     const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
                                 : !B("software_controls.bridge.available") ? "Unavailable"
@@ -1936,7 +1937,8 @@ static void software_view(void) {
                                  .label = "Failed print detection",
                                  .help_action = "failed_print_help"};
     settings_item(list, foreign_object_y, &foreign_object);
-    settings_item(list, failed_print_y, &failed_print);
+    if (show_failed_print)
+        settings_item(list, failed_print_y, &failed_print);
     bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
     bool ssh_running = B("software_controls.ssh.running");
     SettingsItem ssh = {.kind = SETTINGS_ITEM_TOGGLE,

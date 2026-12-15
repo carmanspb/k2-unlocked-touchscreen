@@ -168,9 +168,16 @@ class NativeUI(unittest.TestCase):
  def test_detection_help_is_available_without_enabling_unimplemented_switches(self):
   items,commands=self.render('software')
   self.assertEqual(commands,[])
+  self.assertTrue(any(item['action']=='foreign_object_help' for item in items))
+  self.assertFalse(any(item['action']=='failed_print_help' for item in items))
+  ssh_y=next(item['rect'][1] for item in items if item['action']=='ssh_help')
+  data=copy.deepcopy(self.data)
+  data['software_controls']['failed_print']={'visible':True}
+  visible,_=self.render('software',data=data)
+  self.assertTrue(any(item['action']=='failed_print_help' for item in visible))
+  self.assertEqual(next(item['rect'][1] for item in visible if item['action']=='ssh_help')-ssh_y,94)
   for action in ('foreign_object_help','failed_print_help'):
-   self.assertTrue(any(item['action']==action for item in items))
-   _,commands=self.render('software',actions=[action])
+   _,commands=self.render('software',actions=[action],data=data)
    self.assertEqual(commands,[])
 
  def test_creality_bridge_submenu_toggles_from_live_status(self):
