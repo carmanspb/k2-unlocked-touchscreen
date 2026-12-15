@@ -1897,8 +1897,9 @@ static bool software_idle(void) {
 }
 
 static void software_view(void) {
-    const int update_y = 90, bridge_y = update_y + SETTINGS_ROW_PITCH;
+    const int update_y = 78, bridge_y = update_y + SETTINGS_ROW_PITCH;
     const int webui_y = bridge_y + SETTINGS_ROW_PITCH;
+    const int ssh_y = webui_y + SETTINGS_ROW_PITCH;
     lv_obj_t *open = setting_submenu(update_y, "Update", "route:update", NULL, NULL);
     if (*S("software.release_id"))
         icon(open, "circle-arrow-up", 591, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, app.accent);
@@ -1921,11 +1922,16 @@ static void software_view(void) {
                           .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
                                              webui_ready ? "webui_select:mainsail" : NULL}};
     settings_item(app.content, webui_y, &webui);
-    const char *error = S("software_controls.webui.error");
+    bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
+    bool ssh_running = B("software_controls.ssh.enabled") && B("software_controls.ssh.running");
+    setting_toggle(ssh_y, "SSH", ssh_running, ssh_ready ? "ssh_toggle" : NULL);
+    const char *error = S("software_controls.ssh.error");
+    if (!*error)
+        error = S("software_controls.webui.error");
     if (!*error)
         error = S("software_controls.bridge.error");
     if (*error)
-        text(app.content, error, 16, webui_y + SETTINGS_ROW_PITCH, 642, &font_ui_16, true);
+        text(app.content, error, 16, ssh_y + SETTINGS_ROW_PITCH - 2, 642, &font_ui_16, true);
 }
 
 static void creality_bridge_view(void) {
@@ -2979,6 +2985,14 @@ void views_action(const char *a) {
         if (B("software_controls.bridge.available") && !B("software_controls.bridge.pending")) {
             cJSON *r = request("bridge_set");
             cJSON_AddBoolToObject(r, "enabled", !B("software_controls.bridge.enabled"));
+            ui_send(r);
+        }
+        return;
+    }
+    if (!strcmp(a, "ssh_toggle")) {
+        if (B("software_controls.ssh.available") && !B("software_controls.ssh.pending")) {
+            cJSON *r = request("ssh_set");
+            cJSON_AddBoolToObject(r, "enabled", !B("software_controls.ssh.running"));
             ui_send(r);
         }
         return;

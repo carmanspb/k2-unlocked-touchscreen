@@ -137,6 +137,25 @@ class NativeUI(unittest.TestCase):
   self.render('software',actions=[{'snapshot':changed}],data=data)
   self.assertNotEqual(hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest(),mainsail)
 
+ def test_ssh_switch_sends_live_service_change_below_webui(self):
+  data=copy.deepcopy(self.data)
+  data['software_controls']['ssh']={'available':True,'running':False,
+                                    'enabled':False,'pending':False}
+  items,commands=self.render('software',data=data)
+  self.assertTrue(any(item['action']=='ssh_toggle' for item in items))
+  self.assertEqual(commands,[])
+  _,commands=self.render('software',actions=['ssh_toggle'],data=data)
+  self.assertIn({'action':'ssh_set','enabled':True},commands)
+  _,commands=self.render('software',actions=[{'tap':[720,399]}],data=data)
+  self.assertIn({'action':'ssh_set','enabled':True},commands)
+  data['software_controls']['ssh']['running']=True
+  data['software_controls']['ssh']['enabled']=True
+  _,commands=self.render('software',actions=['ssh_toggle'],data=data)
+  self.assertIn({'action':'ssh_set','enabled':False},commands)
+  data['software_controls']['ssh']['pending']=True
+  items,_=self.render('software',data=data)
+  self.assertFalse(any(item['action']=='ssh_toggle' for item in items))
+
  def test_creality_bridge_submenu_toggles_from_live_status(self):
   data=copy.deepcopy(self.data)
   data['software_controls']['bridge']={'available':True,'running':False,

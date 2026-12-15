@@ -223,6 +223,14 @@ def main():
                     for heater in data["heaters"]:
                         if heater["key"] == key:
                             heater.update(current=value, target=value)
+            if name == "software":
+                data["software_controls"]["webui"] = {
+                    "available": True, "id": "fluidd", "pending": False,
+                }
+                data["software_controls"]["ssh"] = {
+                    "available": True, "enabled": False, "running": False,
+                    "pending": False,
+                }
             if name == "mapping":
                 for record in data["slots"]:
                     if record["slot"] == "B":
