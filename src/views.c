@@ -1924,7 +1924,12 @@ static void software_view(void) {
     settings_item(app.content, webui_y, &webui);
     bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
     bool ssh_running = B("software_controls.ssh.enabled") && B("software_controls.ssh.running");
-    setting_toggle(ssh_y, "SSH", ssh_running, ssh_ready ? "ssh_toggle" : NULL);
+    SettingsItem ssh = {.kind = SETTINGS_ITEM_TOGGLE,
+                        .label = "SSH",
+                        .enabled = ssh_running,
+                        .action = ssh_ready ? "ssh_toggle" : NULL,
+                        .help_action = "ssh_help"};
+    settings_item(app.content, ssh_y, &ssh);
     const char *error = S("software_controls.ssh.error");
     if (!*error)
         error = S("software_controls.webui.error");
@@ -2995,6 +3000,12 @@ void views_action(const char *a) {
             cJSON_AddBoolToObject(r, "enabled", !B("software_controls.ssh.running"));
             ui_send(r);
         }
+        return;
+    }
+    if (!strcmp(a, "ssh_help")) {
+        software_message("SSH access", "Username: root\nDefault password: k2unlocked\n\n"
+                                       "Change the default password the next time you "
+                                       "connect to the printer over SSH.");
         return;
     }
     if (!strncmp(a, "webui_select:", 13)) {
