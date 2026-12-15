@@ -1903,15 +1903,27 @@ static bool software_idle(void) {
            !cJSON_GetArraySize(J("operations"));
 }
 
+static int software_detection_rows(lv_obj_t *list, int y) {
+    SettingsItem foreign_object = {.kind = SETTINGS_ITEM_TOGGLE,
+                                   .label = "Foreign object detection",
+                                   .help_action = "foreign_object_help"};
+    settings_item(list, y, &foreign_object);
+    y += SETTINGS_ROW_PITCH;
+    /* The backend does not expose this feature yet, so the row defaults to hidden. */
+    if (B("software_controls.failed_print.visible")) {
+        SettingsItem failed_print = {.kind = SETTINGS_ITEM_TOGGLE,
+                                     .label = "Failed print detection",
+                                     .help_action = "failed_print_help"};
+        settings_item(list, y, &failed_print);
+        y += SETTINGS_ROW_PITCH;
+    }
+    return y;
+}
+
 static void software_view(void) {
     ui_tabs(true, "software");
     lv_obj_t *list = scroll_area(100, 470);
     const int webui_y = 0;
-    const int foreign_object_y = webui_y + SETTINGS_ROW_PITCH;
-    const int failed_print_y = foreign_object_y + SETTINGS_ROW_PITCH;
-    bool show_failed_print = B("software_controls.failed_print.visible");
-    const int ssh_y = failed_print_y + (show_failed_print ? SETTINGS_ROW_PITCH : 0);
-    const int bridge_y = ssh_y + SETTINGS_ROW_PITCH;
     const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
                                 : !B("software_controls.bridge.available") ? "Unavailable"
                                 : B("software_controls.bridge.running")    ? "On"
@@ -1930,15 +1942,7 @@ static void software_view(void) {
                           .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
                                              webui_ready ? "webui_select:mainsail" : NULL}};
     settings_item(list, webui_y, &webui);
-    SettingsItem foreign_object = {.kind = SETTINGS_ITEM_TOGGLE,
-                                   .label = "Foreign object detection",
-                                   .help_action = "foreign_object_help"};
-    SettingsItem failed_print = {.kind = SETTINGS_ITEM_TOGGLE,
-                                 .label = "Failed print detection",
-                                 .help_action = "failed_print_help"};
-    settings_item(list, foreign_object_y, &foreign_object);
-    if (show_failed_print)
-        settings_item(list, failed_print_y, &failed_print);
+    int ssh_y = software_detection_rows(list, webui_y + SETTINGS_ROW_PITCH);
     bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
     bool ssh_running = B("software_controls.ssh.running");
     SettingsItem ssh = {.kind = SETTINGS_ITEM_TOGGLE,
@@ -1947,6 +1951,7 @@ static void software_view(void) {
                         .action = ssh_ready ? "ssh_toggle" : NULL,
                         .help_action = "ssh_help"};
     settings_item(list, ssh_y, &ssh);
+    int bridge_y = ssh_y + SETTINGS_ROW_PITCH;
     SettingsItem bridge = {.kind = SETTINGS_ITEM_SUBMENU,
                            .label = "Creality Bridge",
                            .value = bridge_status,
