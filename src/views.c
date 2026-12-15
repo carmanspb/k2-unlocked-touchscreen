@@ -1887,17 +1887,52 @@ static bool software_idle(void) {
            !cJSON_GetArraySize(J("operations"));
 }
 
-static void software_view(void) {
-    ui_tabs(true, "software");
-    const int bridge_y = 100;
-    const int webui_y = bridge_y + SETTINGS_ROW_PITCH;
-    const int ssh_y = webui_y + SETTINGS_ROW_PITCH;
-    const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
-                                : !B("software_controls.bridge.available") ? "Unavailable"
-                                : B("software_controls.bridge.running")    ? "On"
-                                : B("software_controls.bridge.enabled")    ? "Stopped"
-                                                                           : "Off";
-    setting_submenu(bridge_y, "Creality Bridge", "route:creality_bridge", NULL, bridge_status);
+static lv_obj_t *software_card(int column, int row, const char *label, const char *action) {
+    int width = (674 - SETTINGS_CARD_GAP) / 2;
+    lv_obj_t *card = button(app.content, "", column * (width + SETTINGS_CARD_GAP), 100 + row * 116,
+                            width, 108, action, false);
+    lv_obj_set_style_border_width(card, 0, 0);
+    lv_obj_t *title = text(card, label, 16, 0, 210, &font_ui_20, false);
+    lv_obj_set_height(title, 54);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_WRAP);
+    lv_obj_align(title, LV_ALIGN_LEFT_MID, 16, 0);
+    return card;
+}
+
+static void software_toggle_card(int column, int row, const char *label, const char *action,
+                                 bool enabled, const char *help_action) {
+    lv_obj_t *card = software_card(column, row, label, action);
+    int width = (674 - SETTINGS_CARD_GAP) / 2;
+    lv_obj_t *track = box(card, width - 92, 34, 76, 40, false);
+    lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(track, 20, 0);
+    lv_obj_set_style_border_width(track, 0, 0);
+    lv_obj_set_style_bg_color(track, enabled ? app.accent : lv_color_hex(0x596371), 0);
+    if (!action)
+        lv_obj_set_style_opa(track, 100, 0);
+    lv_obj_t *thumb = box(track, enabled ? 39 : 5, 5, 30, 30, false);
+    lv_obj_clear_flag(thumb, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(thumb, 15, 0);
+    lv_obj_set_style_border_width(thumb, 0, 0);
+    lv_obj_set_style_bg_color(thumb, lv_color_hex(0xf0f3f7), 0);
+    if (help_action) {
+        lv_obj_t *help = button_fixed(card, "", 63, 30, 48, 48, help_action, false);
+        lv_obj_set_style_bg_opa(help, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(help, 0, 0);
+        lv_obj_t *mark = box(help, 0, 0, 24, 24, false);
+        lv_obj_center(mark);
+        lv_obj_clear_flag(mark, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_opa(mark, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_radius(mark, 12, 0);
+        lv_obj_set_style_border_width(mark, 1, 0);
+        lv_obj_set_style_border_color(mark, colour("a4aebb"), 0);
+        lv_obj_t *symbol = text(mark, "?", 0, 0, 24, &font_ui_16, true);
+        lv_obj_center(symbol);
+        lv_obj_set_style_text_align(symbol, LV_TEXT_ALIGN_CENTER, 0);
+    }
+}
+
+static void software_webui_view(void) {
     const char *selected = S("software_controls.webui.id");
     bool webui_ready =
         B("software_controls.webui.available") && !B("software_controls.webui.pending");
@@ -1910,25 +1945,34 @@ static void software_view(void) {
                           .choices = {"Fluidd", "Mainsail"},
                           .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
                                              webui_ready ? "webui_select:mainsail" : NULL}};
-    settings_item(app.content, webui_y, &webui);
+    settings_item(app.content, 100, &webui);
+    const char *error = S("software_controls.webui.error");
+    if (*error)
+        text(app.content, error, 16, 100 + SETTINGS_ROW_PITCH, 642, &font_ui_16, true);
+}
+
+static void software_view(void) {
+    ui_tabs(true, "software");
+    bool webui_available = B("software_controls.webui.available");
+    lv_obj_t *webui = software_card(1, 0, "WebUI", "route:webui");
+    if (webui_available) {
+        const char *selected = S("software_controls.webui.id");
+        text(webui, !strcmp(selected, "mainsail") ? "Mainsail" : "Fluidd", 175, 43, 120,
+             &font_ui_16, true);
+    }
+    icon(webui, "chevron-right", 295, 40, 28, colour("a4aebb"));
+    software_toggle_card(0, 0, "Time-lapse", has("platform.timelapse") ? "toggle_timelapse" : NULL,
+                         B("platform.timelapse.enabled"), NULL);
     bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
-    bool ssh_running = B("software_controls.ssh.running");
-    SettingsItem ssh = {.kind = SETTINGS_ITEM_TOGGLE,
-                        .label = "SSH",
-                        .enabled = ssh_running,
-                        .action = ssh_ready ? "ssh_toggle" : NULL,
-                        .help_action = "ssh_help"};
-    settings_item(app.content, ssh_y, &ssh);
+    software_toggle_card(0, 1, "SSH", ssh_ready ? "ssh_toggle" : NULL,
+                         B("software_controls.ssh.running"), "ssh_help");
+    lv_obj_t *bridge = software_card(1, 1, "Creality Bridge", "route:creality_bridge");
+    icon(bridge, "chevron-right", 295, 40, 28, colour("a4aebb"));
     const char *error = S("software_controls.ssh.error");
-    if (!*error)
-        error = S("software_controls.webui.error");
     if (!*error)
         error = S("software_controls.bridge.error");
     if (*error)
-        text(app.content, error, 16, ssh_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
-    if (has("platform.timelapse"))
-        setting_toggle(ssh_y + SETTINGS_ROW_PITCH + (*error ? 14 : 0), "Time-lapse",
-                       B("platform.timelapse.enabled"), "toggle_timelapse");
+        text(app.content, error, 16, 340, 642, &font_ui_16, true);
 }
 
 static void creality_bridge_view(void) {
@@ -2550,6 +2594,8 @@ void views_render(void) {
         title = "Machine information";
     else if (!strcmp(p, "software"))
         title = software_title;
+    else if (!strcmp(p, "webui"))
+        title = "WebUI";
     else if (!strcmp(p, "creality_bridge"))
         title = "Creality Bridge";
     else if (!strcmp(p, "update"))
@@ -2666,6 +2712,8 @@ void views_render(void) {
         setting_action(90 + SETTINGS_ROW_PITCH, "Firmware restart", "restart:firmware");
     } else if (!strcmp(p, "software")) {
         software_view();
+    } else if (!strcmp(p, "webui")) {
+        software_webui_view();
     } else if (!strcmp(p, "creality_bridge")) {
         creality_bridge_view();
     } else if (!strcmp(p, "update")) {

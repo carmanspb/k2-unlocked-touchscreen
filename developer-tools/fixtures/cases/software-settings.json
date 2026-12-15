@@ -6,7 +6,8 @@
   "actions": ["close"],
   "software_controls": {
     "bridge": {"available": true, "enabled": false, "running": false, "pending": false},
-    "webui": {"available": true, "id": "fluidd", "pending": false}
+    "webui": {"available": true, "id": "fluidd", "pending": false},
+    "ssh": {"available": true, "enabled": false, "running": false, "pending": false}
   },
   "software": {
     "supported": true,
