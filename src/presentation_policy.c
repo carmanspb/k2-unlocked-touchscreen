@@ -2,7 +2,15 @@
 #include "../features/cartographer-toggle/cartographer_toggle.h"
 #include "../features/first_run/screens.h"
 #include "presentation_policy.h"
+#include <math.h>
 #include <string.h>
+
+uint32_t printer_startup_timeout_ms(void) {
+    double configured = N("printer_startup_timeout_ms");
+    return isfinite(configured) && configured >= 1000 && configured <= 7200000
+               ? (uint32_t)configured
+               : PRINTER_STARTUP_TIMEOUT_MS;
+}
 
 static const PresentationPolicy policies[] = {
 #define POLICY(name, surface, caption, title, detail)                                              \

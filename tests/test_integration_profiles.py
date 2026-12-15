@@ -99,10 +99,18 @@ class Profiles(unittest.TestCase):
             service.fresh = mock.Mock(return_value=(status, settings))
             service.execute({"action": "temperature", "heater": "chamber", "value": 42})
             mr.run_gcode.assert_called_with(
-                "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=42")
+                "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=42",
+                timeout=service.timeouts.quick_setting)
             service.execute({"action": "fan", "fan": "exhaust", "value": 25})
             mr.run_gcode.assert_called_with(
-                "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=0.25")
+                "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=0.25",
+                timeout=service.timeouts.quick_setting)
+            mr.run_gcode.side_effect = TimeoutError("response lost")
+            mr.status_snapshot.return_value = {
+                "status": {"heater_generic chamber_heater": {"target": 42}}
+            }
+            service.quick_gcode("SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=42",
+                                "hark_chamber", "requested", 42)
 
     def test_unlocked_preserves_stricter_or_disabled_chamber_policy(self):
         from model import heater_limits
@@ -139,7 +147,7 @@ class Profiles(unittest.TestCase):
                 service.execute({"action": "tune", "key": "speed", "value": 95})
             status["print_stats"]["state"] = "printing"
             service.execute({"action": "tune", "key": "speed", "value": 95})
-            mr.run_gcode.assert_called_with("M220 S95")
+            mr.run_gcode.assert_called_with("M220 S95", timeout=10)
 
     def test_native_filament_metadata_uses_native_commands_without_motion(self):
         native = Unlocked()

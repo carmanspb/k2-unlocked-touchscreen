@@ -14,6 +14,21 @@ touch_swap_xy: no
 touch_invert_x: no
 touch_invert_y: no
 sleep_after: 600
+[moonraker_timeouts]
+# Seconds. Existing installations use these defaults when this section is absent.
+# read: 10
+# quick_setting: 10
+# media: 15
+# upload: 30
+# restart: 120
+# long_command: 0
+# bed_adjustment: 900
+# bed_mesh: 3600
+# cleanup: 30
+# startup: 120
+# stream_connect: 5
+# stream_handshake: 3
+# stream_idle: 15
 [icons]
 # Optional installation-supplied PNG assets. Leave blank for the original,
 # open-source default skin. These files are not required to build the UI.

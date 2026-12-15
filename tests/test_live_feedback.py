@@ -14,6 +14,7 @@ import gcode_metadata
 import platform_services
 import test_native_ui
 import test_service
+from service import Moonraker
 from PIL import Image
 
 
@@ -289,8 +290,8 @@ class GcodeMetadata(unittest.TestCase):
         response.__enter__.return_value = response
         response.status = 200
         response.read.return_value = b"; filament_type = PLA\n"
-        with mock.patch("gcode_metadata.urllib.request.urlopen", return_value=response):
-            result, _ = gcode_metadata.read("http://example.invalid", "part.gcode")
+        with mock.patch("moonraker_client.urllib.request.urlopen", return_value=response):
+            result, _ = gcode_metadata.read(Moonraker("http://example.invalid"), "part.gcode")
         self.assertEqual(result["filament_type"], "PLA")
         self.assertTrue(
             all(
@@ -299,7 +300,7 @@ class GcodeMetadata(unittest.TestCase):
             )
         )
         with self.assertRaises(ValueError):
-            gcode_metadata.read("http://example.invalid", "../config.cfg")
+            gcode_metadata.read(Moonraker("http://example.invalid"), "../config.cfg")
 
 
 class NativeFeedback(unittest.TestCase):

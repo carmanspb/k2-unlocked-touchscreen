@@ -580,7 +580,7 @@ class NativeUI(unittest.TestCase):
  def test_motor_timeout_has_its_own_warning_and_interlock(self):
   data=copy.deepcopy(self.data)
   data['status']['motor_control']={'motor_ready':False}
-  items,commands=self.render('move',[{'advance_ms':60001},
+  items,commands=self.render('move',[{'advance_ms':120001},
                                      '{"action":"home","axis":"XY"}'],data)
   actions={i['action'] for i in items}
   self.assertTrue({'route:settings','route:printer_status'} <= actions)
@@ -646,7 +646,7 @@ class NativeUI(unittest.TestCase):
    self.assertTrue(any(i['action']=='open_files' for i in items))
 
  def test_restart_timeout_warns_and_still_recovers(self):
-  steps=['restart:klipper','confirmed',{'advance_ms':60001},'route:printer_status']
+  steps=['restart:klipper','confirmed',{'advance_ms':120001},'route:printer_status']
   items,commands=self.render(actions=steps)
   actions={i['action'] for i in items}
   self.assertTrue({'route:home','route:printer_status'} <= actions)
@@ -656,9 +656,16 @@ class NativeUI(unittest.TestCase):
   items,_=self.render(actions=steps+[{'snapshot':lost},{'snapshot':self.data},'route:home'])
   self.assertTrue(any(i['action']=='open_files' for i in items))
 
+ def test_restart_wait_uses_backend_configured_window(self):
+  data=copy.deepcopy(self.data)
+  data['printer_startup_timeout_ms']=3000
+  steps=['restart:klipper','confirmed',{'advance_ms':3001},'route:printer_status']
+  items,_=self.render(data=data,actions=steps)
+  self.assertTrue(any(i['action']=='restart:klipper' for i in items))
+
  def test_initial_startup_timeout_exposes_status_with_sidebar(self):
   starting=copy.deepcopy(self.data);starting['connected']=False
-  items,commands=self.render(data=starting,actions=[{'advance_ms':60001},'route:printer_status'])
+  items,commands=self.render(data=starting,actions=[{'advance_ms':120001},'route:printer_status'])
   actions={i['action'] for i in items}
   self.assertTrue({'route:home','route:printer_status','route:settings'} <= actions)
   self.assertTrue({'restart:klipper','restart:firmware'} <= actions)
@@ -1494,7 +1501,7 @@ class NativeUI(unittest.TestCase):
   applied['results']=[applied['result']]
   actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
            'first_run:hardware_confirm','confirmed',{'snapshot':applied},
-           {'advance_ms':60001}]
+           {'advance_ms':120001}]
   items,_=self.render('first_run',actions,data)
   self.assertTrue(any(item['action']=='close' for item in items))
   items,_=self.render('first_run',actions+['close'],data)
@@ -1507,7 +1514,7 @@ class NativeUI(unittest.TestCase):
   rejected['connected']=False
   rejected['status']['webhooks']['state']='shutdown'
   rejected['result']={'id':1,'action':'hardware_apply','success':False,
-                      'error':'Klipper or the motors did not become ready within 60 seconds'}
+                      'error':'Klipper or the motors did not become ready within 120 seconds'}
   rejected['results']=[rejected['result']]
   actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',
            'first_run:hardware_confirm','confirmed',{'snapshot':rejected}]
@@ -1619,7 +1626,7 @@ class NativeUI(unittest.TestCase):
   data['first_run'].update(required=True,live_fixture=True)
   failed=copy.deepcopy(data)
   failed['result']={'id':1,'action':'hardware_apply','success':False,
-                    'error':'Klipper or the motors did not become ready within 60 seconds'}
+                    'error':'Klipper or the motors did not become ready within 120 seconds'}
   failed['results']=[failed['result']]
   failed['wifi']['ip_address']='192.0.2.21'
   actions=['first_run:start','first_run:hardware','hardware_preview:dxc2',

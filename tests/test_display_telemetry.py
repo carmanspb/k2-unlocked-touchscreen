@@ -114,6 +114,8 @@ class DisplayTelemetry(unittest.TestCase):
         left, right = socket.socketpair()
         wake = WakeChannel()
         ws = WebSocket.__new__(WebSocket)
+        from moonraker_client import DEFAULT_TIMEOUTS
+        ws.timeouts = DEFAULT_TIMEOUTS
         ws.sock, ws.buffer, ws.wake = left, b'ab', wake
         renewed = threading.Event()
         ws.on_wake = renewed.set

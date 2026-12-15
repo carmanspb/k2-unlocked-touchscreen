@@ -29,6 +29,8 @@ class FirstRunTests(unittest.TestCase):
 
     def test_save_config_reconnect_returns_as_soon_as_ready(self):
         service = mock.Mock()
+        from moonraker_client import DEFAULT_TIMEOUTS
+        service.timeouts = DEFAULT_TIMEOUTS
         service.lock = mock.MagicMock()
         service.printer_generation = 3
         service.mr.query.side_effect = [

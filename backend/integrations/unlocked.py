@@ -43,14 +43,14 @@ class Unlocked:
         self.condition=threading.Condition()
         self.api_status={}
 
-    def gcode(self, mr, command, settings):
+    def gcode(self, mr, command, settings, timeout=None):
         for line in command.splitlines():
             name = line.strip().split(' ', 1)[0].upper()
             if name=='M106' and re.search(r'\bP[0-9]',line,re.I):
                 raise ValueError('Vendor fan channels are not part of mainstream Klipper')
             if name and name not in self._standard:
                 raise ValueError('Operation is not implemented by the Unlocked integration: ' + name)
-        return mr.run_gcode(command)
+        return mr.run_gcode(command, timeout=timeout) if timeout is not None else mr.run_gcode(command)
 
     def settings(self, settings):
         # Preserve the renderer's existing chamber and exhaust fields.

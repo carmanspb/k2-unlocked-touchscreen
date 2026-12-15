@@ -1672,7 +1672,7 @@ void ui_tick(void) {
     if (!app.restart_expired &&
         (app.restart_waiting || presentation_motors_pending() ||
          presentation_connection_state() == CONNECTION_STARTING) &&
-        (uint32_t)(lv_tick_get() - app.restart_started) >= PRINTER_STARTUP_TIMEOUT_MS) {
+        (uint32_t)(lv_tick_get() - app.restart_started) >= printer_startup_timeout_ms()) {
         app.restart_expired = true;
         app.nav_dirty = true;
         app.dirty = true;
