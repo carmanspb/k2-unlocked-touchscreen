@@ -29,6 +29,8 @@ class FirstRunTests(unittest.TestCase):
 
     def test_save_config_reconnect_returns_as_soon_as_ready(self):
         service = mock.Mock()
+        from moonraker_client import DEFAULT_TIMEOUTS
+        service.timeouts = DEFAULT_TIMEOUTS
         service.lock = mock.MagicMock()
         service.printer_generation = 3
         service.mr.query.side_effect = [
@@ -40,6 +42,17 @@ class FirstRunTests(unittest.TestCase):
             first_run.wait_reconnected(service, 3)
         self.assertEqual(service.mr.query.call_count, 2)
         sleep.assert_called_once_with(0.5)
+
+    def test_save_config_checks_ready_state_after_response_deadline(self):
+        service = mock.Mock()
+        service.lock = mock.MagicMock()
+        service.printer_generation = 4
+        service.mr.query.return_value = {"webhooks": {"state": "ready"}}
+        service.integration.status.side_effect = lambda status, _: status
+        with mock.patch.object(first_run.time, "sleep") as sleep:
+            first_run.wait_reconnected(service, 3, timeout=0)
+        service.mr.query.assert_called_once()
+        sleep.assert_not_called()
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()

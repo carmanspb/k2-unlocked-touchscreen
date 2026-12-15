@@ -2,6 +2,7 @@
 #include "screens.h"
 #include "../cartographer-toggle/cartographer_toggle.h"
 #include "screen.h"
+#include "presentation_policy.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -279,7 +280,7 @@ void first_run_tick(void) {
         app.dirty = true;
     }
     if (hardware_waiting_for_motors && !strcmp(app.route, "first_run") &&
-        (uint32_t)(lv_tick_get() - motors_wait_started) >= 60000) {
+        (uint32_t)(lv_tick_get() - motors_wait_started) >= printer_startup_timeout_ms()) {
         hardware_waiting_for_motors = false;
         hardware_failure_notice_pending = true;
         ui_notice("Motors did not initialize", "Check printer status");

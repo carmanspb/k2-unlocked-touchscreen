@@ -32,5 +32,6 @@ bool presentation_blocks_page(const char *route);
 bool presentation_allows_command(const char *name);
 bool presentation_firmware_recovery(void);
 bool bed_screw_navigation_locked(void);
+uint32_t printer_startup_timeout_ms(void);
 
 #endif

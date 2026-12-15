@@ -54,11 +54,13 @@ def _heater_target(settings, heater, target):
         raise ValueError(f"{heater} target is outside configured limits")
 
 
-def wait_reconnected(service, generation, timeout=120):
+def wait_reconnected(service, generation, timeout=None):
     """Observe the SAVE_CONFIG restart before accepting a ready printer."""
+    if timeout is None:
+        timeout = service.timeouts.startup
     deadline = time.monotonic() + timeout
     restart_seen = False
-    while time.monotonic() < deadline:
+    while True:
         with service.lock:
             restart_seen |= service.printer_generation != generation
         try:
@@ -70,7 +72,10 @@ def wait_reconnected(service, generation, timeout=120):
                 return
         except (OSError, RuntimeError, KeyError, ValueError):
             restart_seen = True
-        time.sleep(0.5)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.5, remaining))
     raise RuntimeError("Klipper did not reconnect after saving calibration")
 
 
@@ -147,11 +152,13 @@ def run(service):
     publish(service, "saving", completed_steps, failed, errors, steps)
     if save_needed:
         try:
+            reconnect_deadline = time.monotonic() + service.timeouts.startup
             with service.lock:
                 generation = service.printer_generation
             run_command(service, service.action_command("config.save"))
             publish(service, "reconnecting", completed_steps, failed, errors, steps)
-            wait_reconnected(service, generation)
+            wait_reconnected(service, generation,
+                             timeout=max(0, reconnect_deadline - time.monotonic()))
         except Exception as error:
             failed.append("save")
             errors["save"] = str(error)

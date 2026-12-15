@@ -9,7 +9,6 @@ The Unix socket is private to the current user.
 """
 
 import argparse
-import base64
 import configparser
 import hashlib
 import io
@@ -19,14 +18,11 @@ import os
 import re
 import select
 import socket
-import struct
 import sys
 import subprocess
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 from collections import deque
 from copy import deepcopy
@@ -35,6 +31,7 @@ from pathlib import Path
 import action_policy
 from integrations import select as select_integration
 import gcode_metadata
+from moonraker_client import Moonraker, MoonrakerTimeouts, WebSocket, OBJECTS, SLOT_FIELDS
 import model
 # Features live beside backend/ in source checkouts and installed runtimes.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -76,43 +73,6 @@ import storage
 
 cartographer_toggle = action_policy.cartographer_toggle
 hardware_overrides = action_policy.hardware_overrides
-
-OBJECTS = (
-    "webhooks",
-    "print_stats",
-    "virtual_sdcard",
-    "display_status",
-    "extruder",
-    "heater_bed",
-    "heater_generic chamber_heater",
-    "hark_chamber",
-    "temperature_sensor chamber_temperature",
-    "fan",
-    "fan_generic auxiliary_fan",
-    "fan_generic exhaust_fan",
-    "heater_fan hotend_fan",
-    "output_pin chamber_led",
-    "stepper_enable",
-    "toolhead",
-    "gcode_move",
-    "exclude_object",
-    "bed_mesh",
-    "k2_cfs",
-    "hark_cfs_slots",
-    "gcode_macro START_PRINT",
-    "pa_pressure_log",
-    "gcode_macro _PA_STATIC_SAVE",
-    "filament_switch_sensor filament_sensor",
-    "idle_timeout",
-    "configfile",
-    "motor_control",
-)
-
-# The filament catalog is queried separately from live slot telemetry.
-SLOT_FIELDS = (
-    "slots", "revision", "tool_map", "tool_map_set", "tool_map_file",
-    "tool_map_external", "map_tools", "map_targets",
-)
 
 
 # Only standard fields consumed by the UI/model are subscribed. Dynamic CFS
@@ -165,185 +125,6 @@ PRESENTATION_OBJECTS = {
     "wifi": (),
 }
 
-
-class Moonraker:
-    def __init__(self, base):
-        self.base = base.rstrip("/")
-
-    def request(self, path, body=None, timeout=10, method=None):
-        data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(
-            self.base + path, data, {"Content-Type": "application/json"}, method=method
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return json.load(response)["result"]
-        except urllib.error.HTTPError as error:
-            try:
-                message = json.load(error).get("error", {}).get("message", str(error))
-            finally:
-                error.close()
-            raise RuntimeError(message) from None
-
-    def status_snapshot(self, objects=None):
-        objects = objects if objects is not None else {
-            name: list(SLOT_FIELDS) if name == "hark_cfs_slots" else
-                  ["save_config_pending"] if name == "configfile" else None for name in OBJECTS
-        }
-        if hasattr(self,"integration"):
-            objects=self.integration.subscription(objects)
-        return self.request(
-            "/printer/objects/query?"
-            + "&".join(
-                urllib.parse.quote(name)
-                + ("=" + ",".join(fields) if fields is not None else "")
-                for name, fields in objects.items()
-            )
-        )
-
-    def query(self):
-        return self.status_snapshot()["status"]
-
-    def settings(self):
-        settings = self.request("/printer/objects/query?configfile=settings")["status"][
-            "configfile"
-        ]["settings"]
-        if getattr(self, "integration", None):
-            return self.integration.settings(settings)
-        return settings
-
-    def run_gcode(self, script, timeout=None):
-        return self.request("/printer/gcode/script", {"script": script}, timeout)
-
-    def files(self, root="gcodes"):
-        if hasattr(self, "integration") and root in {"gcodes", "timelapse"}:
-            action = "files.list" if root == "gcodes" else "recordings.list"
-            return self.integration.profile.request(self, action)
-        return self.request("/server/files/list?root=" + root)
-
-    def metadata(self, path):
-        return self.request(
-            "/server/files/metadata?filename=" + urllib.parse.quote(path, safe="")
-        )
-
-
-class WebSocket:
-    """Small RFC6455 client for Moonraker's local JSON-RPC status stream.
-
-    HTTP queries are retained for startup, reconnect and command validation.
-    Fragmented messages and ping/close frames are handled; frame sizes bounded.
-    """
-
-    def __init__(self, base):
-        self.wake = None
-        self.on_wake = None
-        parsed = urllib.parse.urlsplit(base)
-        if parsed.scheme != "http":
-            raise ValueError(
-                "WebSocket stream requires local HTTP; use bounded polling for HTTPS"
-            )
-        host, port = parsed.hostname, parsed.port or 80
-        self.sock = socket.create_connection((host, port), timeout=5)
-        try:
-            self.sock.settimeout(3)
-            key = base64.b64encode(os.urandom(16)).decode()
-            path = parsed.path.rstrip("/") + "/websocket"
-            self.sock.sendall(
-                (
-                    "GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\n"
-                    "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
-                    "Sec-WebSocket-Version: 13\r\n\r\n" % (path, host, port, key)
-                ).encode()
-            )
-            self.buffer = b""
-            while b"\r\n\r\n" not in self.buffer:
-                chunk = self.sock.recv(4096)
-                if not chunk:
-                    raise EOFError("Moonraker closed the WebSocket handshake")
-                self.buffer += chunk
-                if len(self.buffer) > 16384:
-                    raise RuntimeError("Invalid WebSocket handshake")
-            header, self.buffer = self.buffer.split(b"\r\n\r\n", 1)
-            accept = base64.b64encode(
-                hashlib.sha1(
-                    (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
-                ).digest()
-            )
-            if not header.startswith(b"HTTP/1.1 101") or accept not in header:
-                raise RuntimeError("Moonraker rejected WebSocket upgrade")
-        except Exception:
-            self.sock.close()
-            raise
-
-    def send(self, value, opcode=1):
-        payload = json.dumps(value).encode() if opcode == 1 else value
-        mask = os.urandom(4)
-        length = len(payload)
-        head = bytes([0x80 | opcode, 0x80 | (length if length < 126 else 126)])
-        if length >= 126:
-            head += struct.pack("!H", length)
-        self.sock.sendall(
-            head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-        )
-
-    def read(self, count):
-        idle_since = time.monotonic()
-        while len(self.buffer) < count:
-            try:
-                if self.wake is not None:
-                    readable, _, _ = select.select([self.sock, self.wake.reader], [], [], 3)
-                    if self.wake.reader in readable:
-                        self.wake.drain()
-                        self.on_wake()
-                    if self.sock not in readable:
-                        if readable:
-                            continue
-                        raise socket.timeout()
-                chunk = self.sock.recv(65536)
-            except socket.timeout:
-                if time.monotonic() - idle_since > 15:
-                    raise TimeoutError("Moonraker status stream timed out")
-                self.send(b"", 9)
-                continue
-            idle_since = time.monotonic()
-            if not chunk:
-                raise EOFError("Moonraker disconnected")
-            self.buffer += chunk
-        result, self.buffer = self.buffer[:count], self.buffer[count:]
-        return result
-
-    def receive(self):
-        fragments = []
-        while True:
-            first, second = self.read(2)
-            length = second & 127
-            if length == 126:
-                length = struct.unpack("!H", self.read(2))[0]
-            elif length == 127:
-                length = struct.unpack("!Q", self.read(8))[0]
-            if length > 2 * 1024 * 1024:
-                raise RuntimeError("Oversize status frame")
-            if second & 128:
-                raise RuntimeError("Masked server frame")
-            payload = self.read(length)
-            opcode = first & 15
-            if opcode == 8:
-                raise EOFError("Moonraker closed stream")
-            if opcode == 9:
-                self.send(payload, 10)
-                continue
-            if opcode == 10:
-                continue
-            fragments.append(payload)
-            if sum(map(len, fragments)) > 2 * 1024 * 1024:
-                raise RuntimeError("Oversize status message")
-            if first & 128:
-                return json.loads(b"".join(fragments))
-
-    def close(self):
-        self.sock.close()
-
-
 TIMER_CHOICES = {"idle": (0, 900, 1800, 3600, 86400)}
 
 
@@ -352,10 +133,14 @@ class Service:
         self.config_path = Path(config)
         self.config = configparser.ConfigParser()
         self.config.read(config)
+        self.timeouts = MoonrakerTimeouts.from_config(self.config)
         self.integration = select_integration(self.config)
         self.mr = mr or Moonraker(
-            self.config.get("screen", "moonraker", fallback="http://127.0.0.1:7125")
+            self.config.get("screen", "moonraker", fallback="http://127.0.0.1:7125"),
+            timeouts=self.timeouts,
         )
+        if isinstance(self.mr, Moonraker):
+            self.mr.timeouts = self.timeouts
         self.prefs_path = self.config_path.with_name("native-screen-settings.json")
         try:
             self.prefs = json.loads(self.prefs_path.read_text())
@@ -500,7 +285,7 @@ class Service:
             self.changed()
 
     def wait_hardware_ready(self, *, motors=False):
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + self.timeouts.startup
         while time.monotonic() < deadline:
             try:
                 status = self.mr.query()
@@ -510,8 +295,11 @@ class Service:
             except (OSError, RuntimeError, KeyError, ValueError):
                 pass
             time.sleep(0.5)
-        raise RuntimeError("Klipper or the motors did not become ready within 60 seconds"
-                           if motors else "Klipper did not become ready within 60 seconds")
+        seconds = self.timeouts.startup
+        raise RuntimeError(
+            f"Klipper or the motors did not become ready within {seconds:g} seconds"
+            if motors else f"Klipper did not become ready within {seconds:g} seconds"
+        )
 
     def apply_hardware(self, request):
         if request.get("confirm") is not True:
@@ -1188,6 +976,8 @@ class Service:
             self.event(
                 "Wi-Fi connection failed"
                 if action == "wifi_join"
+                else "Calibration completion unconfirmed"
+                if isinstance(error, first_run.CalibrationCompletionUnknown)
                 else spec.label + " failed",
                 failure,
                 fault=printer_fault,
@@ -1377,6 +1167,7 @@ class Service:
                 "first_run": dict(self.first_run_state),
                 "session": self.session,
                 "printer_generation": self.printer_generation,
+                "printer_startup_timeout_ms": int(self.timeouts.startup * 1000),
                 "sequence": self.sequence,
                 "connected": self.connected,
                 "print_stage": self.print_stage,
@@ -1446,6 +1237,30 @@ class Service:
 
     def gcode(self, command):
         return self.integration.gcode(self.mr, command, self.settings)
+
+    def quick_gcode(self, command, object_name, field, expected):
+        """Recheck a setter after a lost response before reporting failure."""
+        try:
+            return self.integration.gcode(
+                self.mr, command, self.settings, timeout=self.timeouts.quick_setting
+            )
+        except OSError as error:
+            deadline = time.monotonic() + self.timeouts.quick_setting
+            while time.monotonic() < deadline:
+                try:
+                    remaining = deadline - time.monotonic()
+                    snapshot = self.mr.status_snapshot(
+                        objects={object_name: [field]},
+                        timeout=max(0.001, min(self.timeouts.read, remaining)),
+                    )["status"]
+                    observed = self.integration.status(snapshot, {})
+                    actual = observed.get(object_name, {}).get(field)
+                    if isinstance(actual, (int, float)) and abs(actual - expected) < 0.01:
+                        return
+                except (OSError, RuntimeError, KeyError, TypeError):
+                    pass
+                time.sleep(min(0.5, max(0, deadline - time.monotonic())))
+            raise RuntimeError("Setting was not confirmed; check current printer state") from error
 
     def action_command(self, action, **values):
         return self.integration.profile.command(action, **values)
@@ -1607,14 +1422,18 @@ class Service:
             if not limit or not limit.contains(value):
                 raise ValueError("Temperature is outside configured limits")
             kind = {"extruder": "extruder", "heater_bed": "bed", "chamber": "chamber"}[heater]
-            self.gcode(self.action_command("temperature." + kind, value=value))
+            object_name, field = (("hark_chamber", "requested") if heater == "chamber"
+                                  else (heater, "target"))
+            self.quick_gcode(self.action_command("temperature." + kind, value=value),
+                             object_name, field, value)
         elif action == "heaters_off":
             self.gcode(self.action_command("temperature.off"))
         elif action == "light":
             if "output_pin chamber_led" not in settings:
                 raise ValueError("No controllable light configured")
             on = not bool(status.get("output_pin chamber_led", {}).get("value"))
-            self.gcode(self.action_command("light.set", enabled=int(on)))
+            self.quick_gcode(self.action_command("light.set", enabled=int(on)),
+                             "output_pin chamber_led", "value", int(on))
         elif action == "fan":
             names = {
                 "part": "fan",
@@ -1625,7 +1444,7 @@ class Service:
             value = float(r["value"])
             if obj not in settings or not math.isfinite(value) or not 0 <= value <= 100:
                 raise ValueError("Fan control unavailable or invalid")
-            self.gcode(self.integration.fan(r["fan"], value))
+            self.quick_gcode(self.integration.fan(r["fan"], value), obj, "speed", value / 100)
         elif action in ("pause", "resume", "cancel"):
             state = status.get("print_stats", {}).get("state")
             if action == "cancel" and r.get("confirm") is not True:
@@ -1657,7 +1476,9 @@ class Service:
                     "minimum", 1
                 ) <= value <= model.TUNE_LIMITS.get(key, {}).get("maximum", 0):
                     raise ValueError("Invalid ratio")
-                self.gcode(self.action_command("print." + key, value=value))
+                field = "speed_factor" if key == "speed" else "extrude_factor"
+                self.quick_gcode(self.action_command("print." + key, value=value),
+                                 "gcode_move", field, value / 100)
         elif action in ("load", "unload", "rfid_refresh"):
             self.filament_action(action, r, status)
         elif action == "slot_clear":
@@ -1737,7 +1558,7 @@ class Service:
                 (status.get("toolhead", {}).get("homed_axes") or "")
             ):
                 command = self.action_command("motion.home", axes="") + "\n" + command
-            self.gcode(command)
+            first_run.run_command(self, command)
         elif action == "save_config":
             if r.get("confirm") is not True:
                 raise ValueError("Save requires confirmation")
@@ -1932,8 +1753,15 @@ class Service:
                 self.system.export_usb(disk["id"], "timelapse", r["path"])
         elif action == "timelapse":
             value = bool(r["enabled"])
-            self.action_request("timelapse.set", {"enabled": value})
-            self.platform["timelapse"]["enabled"] = value
+            try:
+                self.action_request("timelapse.set", {"enabled": value})
+            except OSError:
+                # The short POST may have applied before its response was lost.
+                pass
+            actual = self.action_request("timelapse.get")
+            if actual.get("enabled") is not value:
+                raise RuntimeError("Time-lapse setting was not confirmed")
+            self.platform["timelapse"] = actual
         else:
             raise ValueError("Unknown touchscreen action")
         with self.lock:
@@ -2378,7 +2206,7 @@ class Service:
             ws = None
             wake = None
             try:
-                ws = WebSocket(self.mr.base)
+                ws = WebSocket(self.mr.base, self.timeouts)
                 wake = WakeChannel()
                 with self.lock:
                     self.subscription_wake = wake
@@ -2658,7 +2486,7 @@ class Service:
             or not meta.get("thumbnails")
         ):
             try:
-                extra, embedded = gcode_metadata.read(self.mr.base, path)
+                extra, embedded = gcode_metadata.read(self.mr, path)
                 for key, value in extra.items():
                     if not meta.get(key):
                         meta[key] = value
@@ -2752,15 +2580,10 @@ class Service:
         selected = max(thumbnails, key=lambda t: t.get("width", 0) * t.get("height", 0))
         parent = Path(path).parent.as_posix()
         relative = selected["relative_path"]
-        url = (
-            self.mr.base
-            + "/server/files/gcodes/"
-            + urllib.parse.quote(
-                (parent + "/" if parent != "." else "") + relative, safe="/"
-            )
+        path = "/server/files/gcodes/" + urllib.parse.quote(
+            (parent + "/" if parent != "." else "") + relative, safe="/"
         )
-        with urllib.request.urlopen(url, timeout=15) as response:
-            data = response.read(8 * 1024 * 1024 + 1)
+        data, _ = self.mr.read_bytes(path, limit=8 * 1024 * 1024 + 1, media=True)
         if len(data) > 8 * 1024 * 1024:
             raise ValueError("Thumbnail is too large")
         ready = storage.prepare_image(
