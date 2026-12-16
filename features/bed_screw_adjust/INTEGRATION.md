@@ -36,7 +36,7 @@ Survey arrays and contacts are released when the session exits.
 Build inclusion is controlled by CMake `SCREEN_BED_SCREW_ADJUST` (default OFF).
 OFF omits the native view and Python feature package from installed runtimes.
 The existing package manifest records this choice for the installer. There are
-no feature settings in native-screen.cfg and no separate feature config file.
+no feature settings in touchscreen.cfg and no separate feature config file.
 
 ## Printer identity and reference profiles
 

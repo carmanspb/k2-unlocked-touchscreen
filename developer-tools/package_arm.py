@@ -137,8 +137,8 @@ def main():
         shutil.copy2(ROOT/"features/__init__.py",package/"features/__init__.py")
     for name in ("launch.py",):shutil.copy2(ROOT/"runtime"/name,package/name)
     shutil.copy2(ROOT / "runtime/start.sh", package / "start.sh")
-    shutil.copy2(ROOT / "runtime/native-screen.cfg.example",
-                 package / "native-screen.cfg.example")
+    shutil.copy2(ROOT / "runtime/touchscreen.cfg.example",
+                 package / "touchscreen.cfg.example")
     for service in OPENRC_SERVICES:
         relative = Path("openrc") / service
         destination = package / relative

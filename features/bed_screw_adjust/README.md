@@ -68,7 +68,7 @@ default 90-second soak after temperatures stabilize.
 
 The feature ships enabled. To build without its UI and service implementation,
 configure CMake with `-DSCREEN_BED_SCREW_ADJUST=OFF` and package that build.
-No native-screen.cfg settings or additional feature configuration files are needed.
+No touchscreen.cfg settings or additional feature configuration files are needed.
 
 ## For developers
 
