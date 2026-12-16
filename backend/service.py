@@ -11,6 +11,7 @@ The Unix socket is private to the current user.
 import argparse
 import configparser
 import hashlib
+import http.client
 import io
 import json
 import math
@@ -216,6 +217,12 @@ class Service:
             self.operations[-1] = {
                 "id": -1, "action": "calibration_completion_unknown",
                 "label": "Calibration completion unconfirmed", "resources": ["*"],
+                "interrupt": False,
+            }
+        if self.prefs.get("bed_retry_completion_unknown"):
+            self.operations[-2] = {
+                "id": -2, "action": "bed_retry_completion_unknown",
+                "label": "Bed inspection retry completion unconfirmed", "resources": ["*"],
                 "interrupt": False,
             }
         self.pending_temperatures = {}
@@ -683,6 +690,25 @@ class Service:
             if -1 in self.operations:
                 self.operations.pop(-1)
                 self.prefs.pop("calibration_completion_unknown", None)
+                self.save_preferences()
+                self.changed()
+
+    def mark_bed_retry_completion_unknown(self):
+        with self.lock:
+            self.prefs["bed_retry_completion_unknown"] = True
+            self.operations[-2] = {
+                "id": -2, "action": "bed_retry_completion_unknown",
+                "label": "Bed inspection retry completion unconfirmed", "resources": ["*"],
+                "interrupt": False,
+            }
+            self.changed()
+            self.save_preferences()
+
+    def clear_bed_retry_completion_unknown(self):
+        with self.lock:
+            if -2 in self.operations:
+                self.operations.pop(-2)
+                self.prefs.pop("bed_retry_completion_unknown", None)
                 self.save_preferences()
                 self.changed()
 
@@ -1304,6 +1330,10 @@ class Service:
         try:
             self.mr.run_gcode(script)
         except Exception as error:
+            if token is not None and isinstance(error, (OSError, http.client.IncompleteRead)):
+                # A lost response does not mean Klipper stopped homing. Keep a
+                # persistent interlock until a Klipper restart is confirmed.
+                self.mark_bed_retry_completion_unknown()
             with self.lock:
                 prompt = self.gcode_prompts.current
                 if prompt and prompt["id"] == prompt_id:
@@ -2073,6 +2103,7 @@ class Service:
             webhooks = self.status.get("webhooks", {})
             if webhooks.get("state") in ("shutdown", "error"):
                 self.clear_calibration_completion_unknown()
+                self.clear_bed_retry_completion_unknown()
             fault = webhooks.get("state_message", "")
             if webhooks.get("state") in ("error", "shutdown") and fault and fault != previous_fault:
                 self.event("Klipper error", fault, fault=True, history_only=True)
@@ -2206,6 +2237,7 @@ class Service:
                 self.printer_generation += 1
             if method in ("notify_klippy_shutdown", "notify_klippy_ready"):
                 self.clear_calibration_completion_unknown()
+                self.clear_bed_retry_completion_unknown()
             self.bed_screws.abort()
             self.stream_connected = False
             self.connected = False
