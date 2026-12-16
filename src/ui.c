@@ -15,7 +15,9 @@ static void number_validate(void);
 static char modal_kind[32];
 static bool rebuild;
 static lv_obj_t *current_scroll;
-void ui_track_scroll(lv_obj_t *object) { current_scroll = object; }
+void ui_track_scroll(lv_obj_t *object) {
+    current_scroll = object;
+}
 static char rendered_route[48];
 static bool tune_entry_pending, tune_loading_visible;
 static uint32_t tune_entered_at, tune_loading_at;

@@ -1904,8 +1904,8 @@ static bool software_idle(void) {
 }
 
 static int software_detection_rows(lv_obj_t *list, int y) {
-    bool debris_ready = B("software_controls.bed_debris.available") &&
-                        !B("software_controls.bed_debris.pending");
+    bool debris_ready =
+        B("software_controls.bed_debris.available") && !B("software_controls.bed_debris.pending");
     SettingsItem foreign_object = {.kind = SETTINGS_ITEM_TOGGLE,
                                    .label = "Foreign object detection",
                                    .enabled = B("software_controls.bed_debris.enabled"),
