@@ -15,6 +15,9 @@ static void number_validate(void);
 static char modal_kind[32];
 static bool rebuild;
 static lv_obj_t *current_scroll;
+void ui_track_scroll(lv_obj_t *object) {
+    current_scroll = object;
+}
 static char rendered_route[48];
 static bool tune_entry_pending, tune_loading_visible;
 static uint32_t tune_entered_at, tune_loading_at;
@@ -1117,7 +1120,6 @@ void ui_init(const char *assets, const char *socket) {
     lv_obj_remove_style_all(app.content);
     lv_obj_set_pos(app.content, LEFT, 0);
     lv_obj_set_size(app.content, 678, 480);
-    lv_obj_clear_flag(app.content, LV_OBJ_FLAG_SCROLLABLE);
     app.dirty = true;
 }
 /* Home retains value widgets between snapshots. Rebuild its static artwork
@@ -1630,6 +1632,8 @@ void ui_render(void) {
     app.extrusion_temp = NULL;
     app.status_label = app.time_label = app.layer_label = app.progress = app.percent = NULL;
     lv_obj_clean(app.content);
+    lv_obj_clear_flag(app.content, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(app.content, LV_OBJ_FLAG_SCROLLABLE);
     const PresentationPolicy *policy = presentation_policy();
     if (policy->stage == PRESENTATION_HARDWARE_WORKFLOW) {
         cartographer_screen();
