@@ -3164,18 +3164,17 @@ void views_action(const char *a) {
     }
     if (!strcmp(a, "foreign_object_help")) {
         software_message("Foreign object detection",
-                         "This is an experimental beta feature. Checks for loose debris, "
-                         "leftover prints, or other objects on the bed "
-                         "before every Z homing and print start. Detection may be less accurate "
-                         "on highly reflective build plates. Good lighting is required.");
+                         "Experimental beta. Checks the bed for debris or leftover prints "
+                         "before Z homing and print start. Use good lighting; reflective "
+                         "plates can reduce accuracy.");
         return;
     }
     if (!strcmp(a, "failed_print_help")) {
         software_message("Failed print detection",
-                         "This is an early experimental alpha feature. Checks for signs of a "
-                         "failed print while printing, such as a print "
-                         "detaching from the bed or tangled extrusion. Detection is not "
-                         "guaranteed.");
+                         "Early experimental alpha. Looks for detached prints and tangled "
+                         "filament while printing. It may miss failures.\n\n"
+                         "Help improve it: upload failed-print photos or time-lapses at "
+                         "https://k2unlocked.org/");
         return;
     }
     if (!strncmp(a, "webui_select:", 13)) {
