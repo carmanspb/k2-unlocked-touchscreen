@@ -270,6 +270,21 @@ class NativeUI(unittest.TestCase):
     self.assertFalse(next(i['enabled'] for i in items if i['action']=='home_fans'))
     self.assertEqual(commands,[])
 
+ def test_bed_block_disables_home_printer_controls_but_keeps_settings(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  data['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
+  data['availability']=action_policy.availability(data['status'],True,[])
+  items,_=self.render('home',actions=['route:home'],data=data)
+  for action in ('open_files','home_filament_strip','home_fans','{"action":"light"}',
+                 'temperature:extruder','temperature:heater_bed','temperature:chamber'):
+   self.assertFalse(next(i['enabled'] for i in items if i['action']==action),action)
+  for action in ('route:home','route:settings','route:bed_debris'):
+   self.assertTrue(next(i['enabled'] for i in items if i['action']==action),action)
+  settings,_=self.render('hardware',actions=['route:hardware'],data=data)
+  self.assertFalse(next(i['enabled'] for i in settings if i['action']=='route:refill'))
+  self.assertTrue(next(i['enabled'] for i in settings if i['action']=='route:software'))
+
  def test_cfs_shortcut_is_tappable_across_its_height(self):
   for point in ([600,300],[650,325],[700,325],[772,350],[750,360]):
    with self.subTest(point=point):
@@ -1187,6 +1202,36 @@ class NativeUI(unittest.TestCase):
    right=next(i['rect'] for i in off if i['action']=='temp_delta:5')
    self.assertEqual(left[1:],right[1:])
    self.assertEqual(left[1],middle[1]);self.assertEqual(left[3],middle[3])
+
+ def test_gcode_prompt_has_retry_without_close(self):
+  data=copy.deepcopy(self.data)
+  data['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
+  data['gcode_prompt']={'id':7,'title':'Bed debris detected',
+   'detail':'Remove the object from the bed before retrying homing.',
+   'buttons':[{'label':'Retry homing','script':'RETRY_BED_INSPECTION','style':'primary'}]}
+  items,commands=self.render('bed_debris',data=data)
+  self.assertTrue(any(item['action']=='gcode_prompt_button:0' for item in items))
+  self.assertFalse(any(item['action']=='close' for item in items))
+  _,commands=self.render('bed_debris',data=data,actions=['gcode_prompt_button:0'])
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':7,'index':0}])
+
+ def test_status_screens_share_printer_art_with_distinct_overlays(self):
+  from PIL import Image
+  debris=copy.deepcopy(self.data)
+  debris['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
+  debris['gcode_prompt']={'id':7,'title':'Bed debris detected',
+   'detail':'Remove the object from the bed before retrying homing.',
+   'buttons':[{'label':'Retry homing','script':'RETRY_BED_INSPECTION','style':'primary'}]}
+  self.render('bed_debris',data=debris)
+  bed=Image.open(self.path/'screen.ppm').copy()
+  unavailable=copy.deepcopy(self.data)
+  unavailable['status']['webhooks']={'state':'shutdown','state_message':'Printer controller stopped'}
+  self.render('printer_status',data=unavailable)
+  lost=Image.open(self.path/'screen.ppm').copy()
+  self.assertEqual(bed.crop((115,84,357,190)).tobytes(),
+                   lost.crop((115,84,357,190)).tobytes())
+  self.assertNotEqual(bed.crop((200,190,270,280)).tobytes(),
+                      lost.crop((200,190,270,280)).tobytes())
 
  def test_manual_extrusion_uses_distance_without_cfs_load(self):
   data=copy.deepcopy(self.data);data['status']['extruder'].update(temperature=210,can_extrude=True)

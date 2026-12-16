@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "screen.h"
 #include "presentation_policy.h"
+#include "status_screen.h"
 #include "bed_screw_wizard.h"
 #include "../features/first_run/screens.h"
 #include "../features/cartographer-toggle/cartographer_toggle.h"
@@ -14,6 +15,17 @@
 #include <unistd.h>
 enum { HOME_MAIN = 470, HOME_SIDE_X = 488, HOME_SIDE_W = 190 };
 static bool calibrate_before;
+static uint64_t shown_gcode_prompt_id;
+static bool gcode_prompt_open;
+static bool shown_gcode_prompt_busy;
+static char shown_gcode_prompt_error[256];
+static bool bed_debris_prompt(const cJSON *prompt) {
+    cJSON *button;
+    cJSON_ArrayForEach(button,
+                       jget(prompt, "buttons")) if (!strcmp(jstr(button, "script", ""),
+                                                            "RETRY_BED_INSPECTION")) return true;
+    return false;
+}
 /* LVGL invalidates and reallocates even when the displayed text is unchanged. */
 static void label_update(lv_obj_t *label, const char *value) {
     if (strcmp(lv_label_get_text(label), value))
@@ -65,31 +77,24 @@ static void image(lv_obj_t *parent, const char *path, int x, int y) {
     lv_obj_set_pos(o, x, y);
 }
 /* Fit cached artwork without stretching; invalid files use the caller's fallback. */
-static lv_obj_t *image_fit(lv_obj_t *parent, const char *path, int x, int y, int width,
-                           int height) {
-    if (!path || !*path)
-        return NULL;
-    char source[1400];
-    snprintf(source, sizeof(source), "A:%s", path);
-    lv_img_header_t info;
-    if (lv_img_decoder_get_info(source, &info) != LV_RES_OK || !info.w || !info.h)
-        return NULL;
-    int zoom = height * 256 / info.h;
-    if (zoom > width * 256 / info.w)
-        zoom = width * 256 / info.w;
-    if (zoom < 1)
-        return NULL;
-    lv_obj_t *preview = lv_img_create(parent);
-    lv_img_set_src(preview, source);
-    lv_img_set_pivot(preview, 0, 0);
-    lv_img_set_zoom(preview, zoom);
-    lv_obj_set_pos(preview, x + (width - info.w * zoom / 256) / 2,
-                   y + (height - info.h * zoom / 256) / 2);
-    return preview;
+static void bed_debris_view(void) {
+    bool busy = B("gcode_prompt.busy");
+    StatusScreen screen = {
+        .title = "Bed debris detected",
+        .detail = "Remove the object from the bed before retrying homing.",
+        .overlay = "status-debris-overlay",
+        .overlay_x = 113,
+        .overlay_y = 244,
+        .overlay_width = 38,
+        .overlay_height = 28,
+        .primary_label = busy ? "Retrying homing…" : "Retry homing",
+        .primary_action = busy ? NULL : "gcode_prompt_button:0",
+    };
+    status_screen_render(&screen);
 }
 static void home_unit(char *unit, size_t size);
 static void home_image(const char *path, int top, int height) {
-    lv_obj_t *base = image_fit(app.content, path, 12, top + 12, HOME_MAIN - 24, height - 24);
+    lv_obj_t *base = ui_image_fit(app.content, path, 12, top + 12, HOME_MAIN - 24, height - 24);
     if (base && B("platform.printer_spools") && B("status.k2_cfs.fitted")) {
         char unit[16];
         home_unit(unit, sizeof(unit));
@@ -314,7 +319,7 @@ void view_home(void) {
     if (printing) {
         lv_obj_t *preview = box(app.content, 0, 19, HOME_MAIN, 260, false);
         lv_obj_set_style_bg_color(preview, colour("30343c"), 0);
-        if (!image_fit(app.content, S("platform.thumbnail"), 12, 43, HOME_MAIN - 24, 196))
+        if (!ui_image_fit(app.content, S("platform.thumbnail"), 12, 43, HOME_MAIN - 24, 196))
             preview_placeholder(app.content, 12, 43, HOME_MAIN - 24, 196,
                                 B("platform.print_preview_busy"));
         app.time_label = text(app.content, "", 14, 247, 230, &font_ui_17, false);
@@ -1261,7 +1266,7 @@ static void files_view(void) {
         lv_obj_set_style_border_width(b, 0, 0);
         cJSON *thumb = cJSON_GetObjectItemCaseSensitive(J("platform.file_thumbnails"), path);
         const char *thumbnail = cJSON_IsString(thumb) ? thumb->valuestring : "";
-        if (image_fit(b, thumbnail, 12, 9, 96, 60)) {
+        if (ui_image_fit(b, thumbnail, 12, 9, 96, 60)) {
             lv_obj_t *image = lv_obj_get_child(b, -1);
             lv_obj_t *well = box(b, 12, 9, 96, 60, false);
             lv_obj_clear_flag(well, LV_OBJ_FLAG_CLICKABLE);
@@ -1306,7 +1311,7 @@ static void file_view(void) {
     lv_obj_set_style_border_width(art, 0, 0);
     const char *thumbnail = S("platform.file_thumbnail");
     bool reading = app.file_waiting || B("file_read.busy");
-    if (reading || !image_fit(app.content, thumbnail, 12, 31, 328, 337))
+    if (reading || !ui_image_fit(app.content, thumbnail, 12, 31, 328, 337))
         preview_placeholder(app.content, 12, 31, 328, 337, reading);
     lv_obj_t *details = box(app.content, 368, 19, 306, 361, false);
     lv_obj_set_style_border_width(details, 0, 0);
@@ -2621,10 +2626,12 @@ void views_render(void) {
         title = edit_title;
     }
     if (strcmp(p, "objects") && strcmp(p, "file") && strcmp(p, "mapping") &&
-        strcmp(p, "bed_screw") && strcmp(p, "first_run") && strcmp(p, "history") &&
-        strcmp(p, "errors"))
+        strcmp(p, "bed_screw") && strcmp(p, "first_run") && strcmp(p, "bed_debris") &&
+        strcmp(p, "history") && strcmp(p, "errors"))
         ui_header(title);
-    if (!strcmp(p, "first_run"))
+    if (!strcmp(p, "bed_debris"))
+        bed_debris_view();
+    else if (!strcmp(p, "first_run"))
         first_run_view();
     else if (!strcmp(p, "bed_screw"))
         bed_screw_wizard_view();
@@ -3005,6 +3012,16 @@ bool views_control_key(const char *action, char *key, size_t size) {
     return false;
 }
 void views_action(const char *a) {
+    if (!strncmp(a, "gcode_prompt_button:", 20)) {
+        cJSON *prompt = J("gcode_prompt");
+        if (prompt && !jbool(prompt, "busy", false)) {
+            cJSON *r = request("gcode_prompt_button");
+            cJSON_AddNumberToObject(r, "id", jnum(prompt, "id", 0));
+            cJSON_AddNumberToObject(r, "index", atoi(a + 20));
+            ui_send(r);
+        }
+        return;
+    }
     if (!strncmp(a, "error_event:", 12)) {
         uint64_t id = strtoull(a + 12, NULL, 10);
         cJSON *event;
@@ -3512,9 +3529,48 @@ void views_action(const char *a) {
         close_modal();
     }
 }
-/* Long fault text remains available in place, without a duplicate Details page. */
+static bool show_gcode_prompt(void) {
+    cJSON *prompt = app.connected ? J("gcode_prompt") : NULL;
+    if (bed_debris_prompt(prompt))
+        prompt = NULL;
+    if (cJSON_IsObject(prompt)) {
+        uint64_t id = (uint64_t)jnum(prompt, "id", 0);
+        bool busy = jbool(prompt, "busy", false);
+        const char *error = jstr(prompt, "error", "");
+        if (!gcode_prompt_open || !app.overlay || shown_gcode_prompt_id != id ||
+            shown_gcode_prompt_busy != busy || strcmp(shown_gcode_prompt_error, error)) {
+            char message[1300];
+            const char *detail = jstr(prompt, "detail", "");
+            snprintf(message, sizeof(message), "%s%s%s", detail, *error ? "\n\n" : "", error);
+            modal_frame(jstr(prompt, "title", "Printer action required"), 120, 60, 560, 360, true);
+            modal_message(message);
+            cJSON *buttons = cJSON_GetObjectItemCaseSensitive(prompt, "buttons");
+            int count = cJSON_GetArraySize(buttons);
+            for (int i = 0; i < count && i < 4; i++) {
+                cJSON *item = cJSON_GetArrayItem(buttons, i);
+                char action[48];
+                snprintf(action, sizeof(action), "gcode_prompt_button:%d", i);
+                button(app.body, jstr(item, "label", "Continue"), 32 + i * (496 / count), 282,
+                       496 / count - 8, 56, busy ? "" : action, !busy);
+            }
+            shown_gcode_prompt_id = id;
+            shown_gcode_prompt_busy = busy;
+            snprintf(shown_gcode_prompt_error, sizeof(shown_gcode_prompt_error), "%s", error);
+            gcode_prompt_open = true;
+        }
+        return true;
+    }
+    if (gcode_prompt_open) {
+        close_modal();
+        gcode_prompt_open = false;
+    }
+    return false;
+}
 
+/* Long fault text remains available in place, without a duplicate Details page. */
 void views_overlay(void) {
+    if (show_gcode_prompt())
+        return;
     PresentationSurface surface = presentation_policy()->surface;
     if (surface != NORMAL) {
         if (app.service_link && (surface == PROGRESS || surface == WARNING))

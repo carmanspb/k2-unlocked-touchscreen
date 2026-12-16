@@ -162,6 +162,8 @@ def motor_interlock(request, status):
 def reason(request, status, connected, operations):
     spec = describe(request)
     operations = tuple(operations)
+    if status.get("bed_inspection", {}).get("blocked") and spec.requires_ready and request.get("action") != "cancel":
+        return "Clear the bed and retry homing"
     if any(op.get("action") == "calibration_completion_unknown" for op in operations):
         if request.get("action") in ("first_run_finish", "ack", "ack_errors"):
             return ""
@@ -355,6 +357,7 @@ def availability_inputs(status, connected, operations):
         status.get("idle_timeout", {}).get("state"),
         status.get("configfile", {}).get("save_config_pending"),
         status.get("motor_control", {}).get("motor_ready"),
+        bool(status.get("bed_inspection", {}).get("blocked")),
         status.get("print_stats", {}).get("filename", ""),
         tuple(key in status.get("gcode_move", {}) for key in ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin")),
         status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected"),

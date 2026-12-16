@@ -1,0 +1,16 @@
+#ifndef STATUS_SCREEN_H
+#define STATUS_SCREEN_H
+
+typedef struct {
+    const char *title;
+    const char *detail;
+    const char *source;
+    const char *overlay;
+    int overlay_x, overlay_y, overlay_width, overlay_height;
+    const char *primary_label, *primary_action;
+    const char *secondary_label, *secondary_action;
+} StatusScreen;
+
+void status_screen_render(const StatusScreen *screen);
+
+#endif

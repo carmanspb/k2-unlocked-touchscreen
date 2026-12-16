@@ -17,6 +17,18 @@ import test_service
 class PolicyTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
+    def test_bed_inspection_refreshes_printer_control_availability(self):
+        ready = self.s.snapshot()["availability"]
+        self.s.status["bed_inspection"] = {"blocked": True, "reason": "Bed debris detected"}
+        blocked = self.s.snapshot()["availability"]
+        for key in ("home", "home_files", "temperature:heater_bed", "fan:part",
+                    "light", "preference:cfs_auto_refill", "dxc2"):
+            self.assertFalse(blocked[key]["enabled"], key)
+        self.assertTrue(blocked["preference:brightness"]["enabled"])
+        self.assertTrue(blocked["wifi_scan"]["enabled"])
+        self.s.status["bed_inspection"]["blocked"] = False
+        self.assertEqual(self.s.snapshot()["availability"], ready)
+
     # Inherit fixture setup only; do not rerun the ServiceTests methods here.
     def test_contract_covers_controls_and_has_required_fields(self):
         for request in action_policy.controls().values():
