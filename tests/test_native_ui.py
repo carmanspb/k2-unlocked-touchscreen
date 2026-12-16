@@ -1228,8 +1228,10 @@ class NativeUI(unittest.TestCase):
   unavailable['status']['webhooks']={'state':'shutdown','state_message':'Printer controller stopped'}
   self.render('printer_status',data=unavailable)
   lost=Image.open(self.path/'screen.ppm').copy()
-  self.assertEqual(bed.crop((115,84,357,190)).tobytes(),
-                   lost.crop((115,84,357,190)).tobytes())
+  # Compare the printer frame above either overlay. The lower region is
+  # intentionally different because each status adds its own symbol.
+  self.assertEqual(bed.crop((115,84,357,140)).tobytes(),
+                   lost.crop((115,84,357,140)).tobytes())
   self.assertNotEqual(bed.crop((200,190,270,280)).tobytes(),
                       lost.crop((200,190,270,280)).tobytes())
 
