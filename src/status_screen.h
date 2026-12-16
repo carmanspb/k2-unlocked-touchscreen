@@ -8,6 +8,7 @@ typedef struct {
     int overlay_x, overlay_y, overlay_width, overlay_height;
     const char *primary_label, *primary_action;
     const char *secondary_label, *secondary_action;
+    const char *tertiary_label, *tertiary_action;
 } StatusScreen;
 
 void status_screen_render(const StatusScreen *screen);

@@ -198,6 +198,7 @@ build_printer_layers()
 from PIL import Image
 for name, size in (("status-printer-base", (264, 264)),
                    ("status-debris-overlay", (36, 30)),
+                   ("status-failed-print-overlay", (125, 110)),
                    ("status-connection-overlay", (72, 40))):
     with Image.open(root / "assets" / f"{name}.png") as illustration:
         illustration = illustration.convert("RGBA")

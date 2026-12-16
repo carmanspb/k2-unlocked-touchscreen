@@ -1275,6 +1275,29 @@ class NativeUI(unittest.TestCase):
   _,commands=self.render('bed_debris',data=data,actions=['gcode_prompt_button:0'])
   self.assertEqual(commands,[{'action':'gcode_prompt_button','id':7,'index':0}])
 
+ def test_failed_print_actions_and_object_picker(self):
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats']={'state':'paused','filename':'part.gcode'}
+  data['status']['exclude_object']={'objects':[{'name':'Part_1','polygon':[[40,75],[90,75],[90,225],[40,225]]}],
+                                    'excluded_objects':[]}
+  data['gcode_prompt']={'id':8,'title':'Print needs attention',
+   'detail':'Something appears to have gone wrong with the print. Check it before continuing.',
+   'buttons':[{'label':'Continue print','script':'RESUME','style':'primary'},
+              {'label':'Cancel print','script':'CANCEL_PRINT','style':'error'}]}
+  items,_=self.render('failed_print',data=data)
+  for action in ('failed_print_continue','failed_print_cancel','route:objects'):
+   self.assertTrue(any(item['action']==action for item in items),action)
+  _,commands=self.render('failed_print',actions=['failed_print_continue'],data=data)
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':8,'index':0}])
+  _,commands=self.render('failed_print',actions=['failed_print_cancel','confirmed'],data=data)
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':8,'index':1}])
+  items,commands=self.render('failed_print',actions=['route:objects'],data=data)
+  self.assertTrue(any(item['action']=='exclude' or item['action']=='back' for item in items))
+  self.assertEqual(commands,[])
+  data['status']['exclude_object']['objects']=[]
+  items,_=self.render('failed_print',data=data)
+  self.assertFalse(any(item['action']=='route:objects' for item in items))
+
  def test_status_screens_share_printer_art_with_distinct_overlays(self):
   from PIL import Image
   debris=copy.deepcopy(self.data)

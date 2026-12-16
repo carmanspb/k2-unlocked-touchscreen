@@ -1241,6 +1241,7 @@ void ui_data(cJSON *data) {
     int old_heaters = cJSON_GetArraySize(J("heaters"));
     bool old_fitted = B("status.k2_cfs.fitted");
     bool was_bed_blocked = B("status.bed_inspection.blocked");
+    bool had_failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
     app.data = json_update(app.data, data);
     data = app.data;
     if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
@@ -1262,6 +1263,12 @@ void ui_data(cJSON *data) {
     app.connected = B("connected");
     app.service_link = true;
     bool bed_blocked = B("status.bed_inspection.blocked");
+    bool failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
+    if (failed_prompt && (!had_failed_prompt || session_changed)) {
+        ui_route("failed_print", false);
+    } else if (!failed_prompt && !strcmp(app.route, "failed_print")) {
+        ui_route("home", true);
+    }
     if (bed_blocked != was_bed_blocked || (session_changed && bed_blocked)) {
         app.nav_dirty = true;
         if (bed_blocked)
@@ -1557,7 +1564,7 @@ static void navigation(void) {
                      !strcmp(app.route, "bed_screw"))
                       ? 1
                       : 3;
-    if (!strcmp(app.route, "printer_status"))
+    if (!strcmp(app.route, "printer_status") || !strcmp(app.route, "failed_print"))
         current = -1;
     for (int i = 0; i < 4; i++) {
         char action[70];

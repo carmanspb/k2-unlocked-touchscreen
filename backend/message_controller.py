@@ -50,6 +50,11 @@ class MessageController:
         self.prompts.restore_bed_inspection(status)
         return before != self.prompts.current
 
+    def restore_failed_print(self, status):
+        before = self.prompts.current
+        self.prompts.restore_failed_print(status)
+        return before != self.prompts.current
+
     def reset_connection(self):
         self.prompts.current = None
         self.prompts.pending = None

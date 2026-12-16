@@ -26,6 +26,22 @@ static bool bed_debris_prompt(const cJSON *prompt) {
                                                             "RETRY_BED_INSPECTION")) return true;
     return false;
 }
+static int failed_print_button(const cJSON *prompt, const char *script) {
+    if (strcmp(jstr(prompt, "title", ""), "Print needs attention"))
+        return -1;
+    cJSON *button;
+    int index = 0;
+    cJSON_ArrayForEach(button, jget(prompt, "buttons")) {
+        if (!strcmp(jstr(button, "script", ""), script))
+            return index;
+        index++;
+    }
+    return -1;
+}
+static bool failed_print_prompt(const cJSON *prompt) {
+    return failed_print_button(prompt, "RESUME") >= 0 &&
+           failed_print_button(prompt, "CANCEL_PRINT") >= 0;
+}
 /* LVGL invalidates and reallocates even when the displayed text is unchanged. */
 static void label_update(lv_obj_t *label, const char *value) {
     if (strcmp(lv_label_get_text(label), value))
@@ -93,6 +109,41 @@ static void bed_debris_view(void) {
         .overlay_height = 28,
         .primary_label = busy ? "Retrying homing…" : "Retry homing",
         .primary_action = busy ? NULL : "gcode_prompt_button:0",
+    };
+    status_screen_render(&screen);
+}
+static void failed_print_view(void) {
+    cJSON *prompt = J("gcode_prompt");
+    bool busy = jbool(prompt, "busy", false);
+    const char *error = jstr(prompt, "error", "");
+    char detail[1200];
+    snprintf(detail, sizeof(detail),
+             "Something appears to have gone wrong with the print. Check it before continuing.%s%s",
+             *error ? "\n\nAction failed: " : "", error);
+    bool objects = false;
+    cJSON *part;
+    cJSON_ArrayForEach(part, J("status.exclude_object.objects")) {
+        const char *name = jstr(part, "name", "");
+        bool excluded = false;
+        cJSON *entry;
+        cJSON_ArrayForEach(entry, J("status.exclude_object.excluded_objects")) excluded |=
+            cJSON_IsString(entry) && !strcmp(entry->valuestring, name);
+        objects |= *name && !excluded;
+    }
+    StatusScreen screen = {
+        .title = "Print needs attention",
+        .detail = detail,
+        .overlay = "status-failed-print-overlay",
+        .overlay_x = 100,
+        .overlay_y = 230,
+        .overlay_width = 85,
+        .overlay_height = 75,
+        .primary_label = busy ? "Working…" : "Continue print",
+        .primary_action = busy ? NULL : "failed_print_continue",
+        .secondary_label = "Cancel print",
+        .secondary_action = busy ? NULL : "failed_print_cancel",
+        .tertiary_label = objects ? "Exclude object" : NULL,
+        .tertiary_action = busy ? NULL : "route:objects",
     };
     status_screen_render(&screen);
 }
@@ -2648,10 +2699,12 @@ void views_render(void) {
     }
     if (strcmp(p, "objects") && strcmp(p, "file") && strcmp(p, "mapping") &&
         strcmp(p, "bed_screw") && strcmp(p, "first_run") && strcmp(p, "bed_debris") &&
-        strcmp(p, "history") && strcmp(p, "errors"))
+        strcmp(p, "failed_print") && strcmp(p, "history") && strcmp(p, "errors"))
         ui_header(title);
     if (!strcmp(p, "bed_debris"))
         bed_debris_view();
+    else if (!strcmp(p, "failed_print"))
+        failed_print_view();
     else if (!strcmp(p, "first_run"))
         first_run_view();
     else if (!strcmp(p, "bed_screw"))
@@ -3033,6 +3086,23 @@ bool views_control_key(const char *action, char *key, size_t size) {
     return false;
 }
 void views_action(const char *a) {
+    if (!strcmp(a, "failed_print_continue") || !strcmp(a, "failed_print_cancel")) {
+        cJSON *prompt = J("gcode_prompt");
+        int index = failed_print_button(
+            prompt, !strcmp(a, "failed_print_continue") ? "RESUME" : "CANCEL_PRINT");
+        if (index < 0 || jbool(prompt, "busy", false))
+            return;
+        cJSON *r = request("gcode_prompt_button");
+        cJSON_AddNumberToObject(r, "id", jnum(prompt, "id", 0));
+        cJSON_AddNumberToObject(r, "index", index);
+        if (!strcmp(a, "failed_print_cancel")) {
+            char *command = encode(r);
+            ui_confirm("Cancel this print?", command);
+            free(command);
+        } else
+            ui_send(r);
+        return;
+    }
     if (!strncmp(a, "gcode_prompt_button:", 20)) {
         cJSON *prompt = J("gcode_prompt");
         if (prompt && !jbool(prompt, "busy", false)) {
@@ -3571,8 +3641,13 @@ void views_action(const char *a) {
 }
 static bool show_gcode_prompt(void) {
     cJSON *prompt = app.connected ? J("gcode_prompt") : NULL;
-    if (bed_debris_prompt(prompt))
+    if (bed_debris_prompt(prompt) || failed_print_prompt(prompt)) {
         prompt = NULL;
+        if (gcode_prompt_open) {
+            close_modal();
+            gcode_prompt_open = false;
+        }
+    }
     if (cJSON_IsObject(prompt)) {
         uint64_t id = (uint64_t)jnum(prompt, "id", 0);
         bool busy = jbool(prompt, "busy", false);
