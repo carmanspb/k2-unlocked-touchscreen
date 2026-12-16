@@ -457,7 +457,7 @@ void wifi_network_row(lv_obj_t *parent, int y, const char *ssid, const char *act
 
 bool ui_section_root(void) {
     const char *routes[] = {"move",        "heat",     "fans",     "filament", "tune",
-                            "calibration", "files",    "settings", "network",  "timelapse",
+                            "calibration", "files",    "settings", "network",  "software",
                             "storage",     "hardware", "system"};
     for (unsigned i = 0; i < sizeof(routes) / sizeof(routes[0]); i++)
         if (!strcmp(app.route, routes[i]))
@@ -572,7 +572,7 @@ void ui_tabs(bool settings, const char *selected) {
         {"tune", "Tune", "gauge"}, {"calibration", "Calibrate", "activity"}};
     const char *options[][3] = {
         {"settings", "General", "monitor"},   {"network", "Network", "wifi"},
-        {"timelapse", "Time-lapse", "video"}, {"storage", "Storage", "hard-drive"},
+        {"storage", "Storage", "hard-drive"}, {"software", "Software", "app-window"},
         {"hardware", "Hardware", "nozzle"},   {"system", "System", "settings"}};
     tab_row(settings ? options : control, 6, selected, !settings);
 }
@@ -998,7 +998,7 @@ void ui_route(const char *route, bool back) {
         ui_send(r);
     }
     const char *controls[] = {"move", "heat", "fans", "filament", "tune", "calibration"};
-    const char *settings[] = {"settings", "network", "timelapse", "storage", "hardware", "system"};
+    const char *settings[] = {"settings", "network", "storage", "software", "hardware", "system"};
     for (int i = 0; i < 6; i++)
         if (!strcmp(route, controls[i]))
             snprintf(app.control_tab, sizeof(app.control_tab), "%s", route);
