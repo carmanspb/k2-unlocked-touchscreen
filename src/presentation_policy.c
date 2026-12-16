@@ -126,19 +126,18 @@ bool presentation_blocks_page(const char *route) {
     };
     for (size_t i = 0; i < sizeof(pages) / sizeof(*pages); i++) {
         if (!strcmp(route, pages[i].route))
-            return !presentation_printer_ready() ||
+            return B("status.bed_inspection.blocked") || !presentation_printer_ready() ||
                    (pages[i].scope == MOTORS && presentation_motors_pending());
     }
     return false;
 }
 
 bool presentation_allows_command(const char *name) {
-    static const char *const local[] = {"wifi_scan",    "wifi_join",        "first_run_finish",
-                                        "preference",   "timezone",         "timelapse",
-                                        "recordings",   "delete_recording", "export",
-                                        "usb_eject",    "usb_format",       "ack",
-                                        "ack_errors",   "file_window",      "update_inventory",
-                                        "update_check", "update_details",   "update_automatic"};
+    static const char *const local[] = {
+        "wifi_scan",        "wifi_join",        "first_run_finish", "preference",
+        "timezone",         "usb_eject",        "usb_format",       "ack",
+        "ack_errors",       "update_inventory", "update_check",     "update_details",
+        "update_automatic", "bridge_set",       "webui_set",        "ssh_set"};
     static const char *const motor[] = {"home",
                                         "jog",
                                         "position",
@@ -156,11 +155,15 @@ bool presentation_allows_command(const char *name) {
                                         "resume"};
     if (!app.service_link || presentation_policy()->surface == EXCEPTION)
         return false;
+    if (!strcmp(name, "gcode_prompt_button"))
+        return presentation_printer_ready();
     if (listed(name, local, sizeof(local) / sizeof(*local)))
         return true;
     if (presentation_firmware_recovery() &&
         (!strcmp(name, "firmware_restart") || !strcmp(name, "restart")))
         return true;
+    if (B("status.bed_inspection.blocked") && strcmp(name, "cancel"))
+        return false;
     return presentation_printer_ready() &&
            (!presentation_motors_pending() || !listed(name, motor, sizeof(motor) / sizeof(*motor)));
 }

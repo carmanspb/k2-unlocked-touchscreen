@@ -1,0 +1,88 @@
+"""Klipper action prompts are distinct from ordinary errors and survive reconnects."""
+
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from gcode_prompts import GcodePrompts
+import test_service
+
+
+LINES = (
+    "// Bed debris detected; clear the bed and retry homing",
+    "// action:prompt_begin Bed debris detected",
+    "// action:prompt_text Remove the object from the bed before retrying homing.",
+    "// action:prompt_button Retry homing|RETRY_BED_INSPECTION|primary",
+    "// action:prompt_show",
+)
+
+
+class PromptParserTests(unittest.TestCase):
+    def test_builds_and_ends_prompt_without_treating_info_as_action(self):
+        prompts = GcodePrompts()
+        self.assertFalse(prompts.response(LINES[0]))
+        for line in LINES[1:]:
+            self.assertTrue(prompts.response(line))
+        self.assertEqual(prompts.current["title"], "Bed debris detected")
+        self.assertEqual(prompts.current["buttons"][0]["script"], "RETRY_BED_INSPECTION")
+        self.assertTrue(prompts.response("// action:prompt_end"))
+        self.assertIsNone(prompts.current)
+
+    def test_reconnect_restores_and_unblocks_debris_prompt(self):
+        prompts = GcodePrompts()
+        prompts.restore_bed_inspection({"blocked": True, "reason": LINES[0]})
+        self.assertEqual(prompts.current["buttons"][0]["label"], "Retry homing")
+        prompts.restore_bed_inspection({"blocked": False, "reason": None})
+        self.assertIsNone(prompts.current)
+
+
+class PromptServiceTests(unittest.TestCase):
+    setUp = test_service.ServiceTests.setUp
+
+    def test_response_status_and_retry_use_moonraker(self):
+        self.assertEqual(self.s.subscription_objects()["bed_inspection"],
+                         ["blocked", "reason"])
+        for line in LINES:
+            self.s.stream_message({"method": "notify_gcode_response", "params": [line]})
+        self.assertFalse(any(event["fault"] for event in self.s.events))
+        prompt = self.s.snapshot()["gcode_prompt"]
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": 0})
+            thread.assert_called_once()
+        self.assertTrue(self.s.snapshot()["gcode_prompt"]["busy"])
+        token = next(token for token, op in self.s.operations.items()
+                     if op["action"] == "home")
+        self.s.stream_message({"method": "notify_gcode_response",
+                               "params": ["// action:prompt_end"]})
+        self.s.merge_status({"bed_inspection": {"blocked": False}}, 11)
+        self.assertIn("Homing in progress", test_service.action_policy.reason(
+            {"action": "home"}, self.s.status, True, self.s.operations.values()))
+        self.s.run_gcode_prompt_button(prompt["id"], "RETRY_BED_INSPECTION", token)
+        self.mr.run_gcode.assert_called_once_with("RETRY_BED_INSPECTION")
+        self.assertNotIn(token, self.s.operations)
+        self.assertIsNone(self.s.snapshot()["gcode_prompt"])
+
+    def test_reconnect_restores_prompt_and_rejects_stale_button(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        self.assertEqual(prompt["title"], "Bed debris detected")
+        self.s.merge_status({"bed_inspection": {"blocked": False}}, 11)
+        self.assertIsNone(self.s.snapshot()["gcode_prompt"])
+        with self.assertRaises(ValueError):
+            self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": 0})
+
+    def test_retry_failure_remains_actionable_without_entering_error_log(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        self.mr.run_gcode.side_effect = RuntimeError("Wait for bed inspection to end")
+        self.s.run_gcode_prompt_button(prompt["id"], "RETRY_BED_INSPECTION")
+        self.assertEqual(self.s.snapshot()["gcode_prompt"]["error"],
+                         "Wait for bed inspection to end")
+        self.assertFalse(self.s.snapshot()["gcode_prompt"]["busy"])
+        self.assertFalse(any(event["fault"] for event in self.s.events))
+
+
+if __name__ == "__main__":
+    unittest.main()

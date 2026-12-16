@@ -283,6 +283,59 @@ class NativeUI(unittest.TestCase):
     self.assertFalse(next(i['enabled'] for i in items if i['action']=='home_fans'))
     self.assertEqual(commands,[])
 
+ def test_bed_block_disables_home_printer_controls_but_keeps_settings(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  data['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
+  data['availability']=action_policy.availability(data['status'],True,[])
+  items,_=self.render('home',actions=['route:home'],data=data)
+  for action in ('open_files','home_filament_strip','home_fans','{"action":"light"}',
+                 'temperature:extruder','temperature:heater_bed','temperature:chamber'):
+   self.assertFalse(next(i['enabled'] for i in items if i['action']==action),action)
+  for action in ('route:home','route:settings','route:bed_debris'):
+   self.assertTrue(next(i['enabled'] for i in items if i['action']==action),action)
+  settings,_=self.render('hardware',actions=['route:hardware'],data=data)
+  self.assertFalse(next(i['enabled'] for i in settings if i['action']=='route:refill'))
+  self.assertTrue(next(i['enabled'] for i in settings if i['action']=='route:software'))
+
+ def test_klipper_loss_disables_printer_navigation_light_and_timelapse(self):
+  lost=copy.deepcopy(self.data);lost['connected']=False
+  self.render('home',data=self.data)
+  from PIL import Image
+  with Image.open(self.path/'screen.ppm') as picture:
+   ready_light=picture.crop((590,390,682,463)).tobytes()
+   ready_cfs=picture.getpixel((665,329))
+  items,commands=self.render('home',actions=[{'snapshot':lost},'route:move',
+      {'tap':[42,165]}, {'tap':[635,325]}, 'home_filament_strip',
+      {'tap':[635,425]}, '{"action":"light"}'],data=self.data)
+  self.assertEqual(commands,[])
+  self.assertFalse(any(item['action']=='route:heat' for item in items))
+  self.assertTrue(any(item['action']=='route:printer_status' for item in items))
+  with Image.open(self.path/'screen.ppm') as picture:
+   self.assertNotEqual(picture.crop((590,390,682,463)).tobytes(),ready_light)
+   self.assertNotEqual(picture.getpixel((665,329)),ready_cfs)
+  _,commands=self.render('timelapse',actions=['toggle_timelapse','recordings'],data=lost)
+  self.assertEqual(commands,[])
+  lost['status']['print_stats']['state']='printing'
+  items,commands=self.render('home',actions=['cancel_print','{"action":"pause"}'],data=lost)
+  self.assertEqual(commands,[])
+  self.assertFalse(any(item['action']=='confirmed' for item in items))
+
+ def test_local_service_controls_work_during_klipper_loss(self):
+  lost=copy.deepcopy(self.data);lost['connected']=False
+  lost['software_controls']['webui']={'available':True,'id':'fluidd','pending':False}
+  lost['software_controls']['ssh']={'available':True,'running':False,
+                                    'enabled':False,'pending':False}
+  lost['software_controls']['bridge']={'available':True,'running':False,
+                                       'enabled':False,'pending':False}
+  _,commands=self.render('software',actions=['webui_select:mainsail','ssh_toggle'],data=lost)
+  self.assertIn({'action':'webui_set','id':'mainsail'},commands)
+  self.assertIn({'action':'ssh_set','enabled':True},commands)
+  _,commands=self.render('creality_bridge',actions=['bridge_toggle'],data=lost)
+  self.assertIn({'action':'bridge_set','enabled':True},commands)
+  _,commands=self.render('wifi',actions=['scan_wifi'],data=lost)
+  self.assertIn({'action':'wifi_scan'},commands)
+
  def test_cfs_shortcut_is_tappable_across_its_height(self):
   for point in ([600,300],[650,325],[700,325],[772,350],[750,360]):
    with self.subTest(point=point):
@@ -471,8 +524,8 @@ class NativeUI(unittest.TestCase):
   items,commands=self.render(actions=steps)
   self.assertTrue({'route:home','route:settings','restart:firmware','restart:klipper'} <= {i['action'] for i in items})
   self.assertFalse(any(i['action']=='back' for i in items))
-  self.assert_rect(items,'restart:klipper',[103,391,296,70])
-  self.assert_rect(items,'restart:firmware',[481,391,296,70])
+  self.assert_rect(items,'restart:klipper',[103,379,296,70])
+  self.assert_rect(items,'restart:firmware',[481,379,296,70])
   self.assertEqual(commands,[])
   for action,command in [('restart:firmware','firmware_restart'),('restart:klipper','restart')]:
    _,commands=self.render(actions=steps+[action,'close'])
@@ -487,15 +540,15 @@ class NativeUI(unittest.TestCase):
     generic=copy.deepcopy(self.data)
     generic['status']['webhooks']={'state':state}
     self.render('printer_status',data=generic)
-    region=(127,187,747,365)
+    region=(385,196,777,363)
     before=Image.open(self.path/'screen.ppm').crop(region).tobytes()
     fault=copy.deepcopy(generic)
     fault['status']['webhooks']['state_message']='Heater verification failed. Inspect the heater.'
     items,_=self.render('printer_status',data=fault)
     detail=Image.open(self.path/'screen.ppm').crop(region).tobytes()
     self.assertTrue(detail!=before,'Authoritative fault text should change the recovery body')
-    self.assert_rect(items,'restart:klipper',[103,391,296,70])
-    self.assert_rect(items,'restart:firmware',[481,391,296,70])
+    self.assert_rect(items,'restart:klipper',[103,379,296,70])
+    self.assert_rect(items,'restart:firmware',[481,379,296,70])
     stale=copy.deepcopy(fault);stale['connected']=False
     self.render('printer_status',[{'snapshot':stale}],fault)
     self.assertTrue(Image.open(self.path/'screen.ppm').crop(region).tobytes()==before,'Disconnected status must restore the generic body')
@@ -505,13 +558,13 @@ class NativeUI(unittest.TestCase):
   data=copy.deepcopy(self.data)
   data['status']['webhooks']={'state':'shutdown'}
   self.render('printer_status',data=data)
-  buttons=(103,391,777,461)
+  buttons=(103,379,777,449)
   before=Image.open(self.path/'screen.ppm').crop(buttons).tobytes()
   data['status']['webhooks']['state_message']='Heater verification failed. Inspect the heater. '*40
   items,commands=self.render('printer_status',data=data)
   self.assertEqual(commands,[])
-  self.assert_rect(items,'restart:klipper',[103,391,296,70])
-  self.assert_rect(items,'restart:firmware',[481,391,296,70])
+  self.assert_rect(items,'restart:klipper',[103,379,296,70])
+  self.assert_rect(items,'restart:firmware',[481,379,296,70])
   self.assertTrue(Image.open(self.path/'screen.ppm').crop(buttons).tobytes()==before,'Long detail overlaps the restart buttons')
 
  def test_long_recovery_fault_keeps_scroll_position_after_snapshot(self):
@@ -668,6 +721,10 @@ class NativeUI(unittest.TestCase):
   def publish():
    connection.sendall(json.dumps(data).encode()+b'\n')
    self.assertEqual(await_action('view')['page'],'update')
+   # The view request is emitted while applying data, before LVGL draws the
+   # response dialog. Let that frame finish before sending a touch event.
+   import time
+   time.sleep(0.2)
   data=copy.deepcopy(self.data)
   data['connected']=False
   data['software']={'connected':True,'automatic':False}
@@ -1200,6 +1257,43 @@ class NativeUI(unittest.TestCase):
    right=next(i['rect'] for i in off if i['action']=='temp_delta:5')
    self.assertEqual(left[1:],right[1:])
    self.assertEqual(left[1],middle[1]);self.assertEqual(left[3],middle[3])
+
+ def test_gcode_prompt_has_retry_without_close(self):
+  data=copy.deepcopy(self.data)
+  data['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
+  data['gcode_prompt']={'id':7,'title':'Bed debris detected',
+   'detail':'Remove the object from the bed before retrying homing.',
+   'buttons':[{'label':'Retry homing','script':'RETRY_BED_INSPECTION','style':'primary'}]}
+  items,commands=self.render('bed_debris',data=data)
+  self.assertTrue(any(item['action']=='gcode_prompt_button:0' for item in items))
+  self.assertFalse(any(item['action']=='close' for item in items))
+  clean=(self.path/'screen.ppm').read_bytes()
+  data['gcode_prompt']['error']='Wait for bed inspection to end'
+  items,_=self.render('bed_debris',data=data)
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),clean)
+  self.assertTrue(any(item['action']=='gcode_prompt_button:0' for item in items))
+  _,commands=self.render('bed_debris',data=data,actions=['gcode_prompt_button:0'])
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':7,'index':0}])
+
+ def test_status_screens_share_printer_art_with_distinct_overlays(self):
+  from PIL import Image
+  debris=copy.deepcopy(self.data)
+  debris['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
+  debris['gcode_prompt']={'id':7,'title':'Bed debris detected',
+   'detail':'Remove the object from the bed before retrying homing.',
+   'buttons':[{'label':'Retry homing','script':'RETRY_BED_INSPECTION','style':'primary'}]}
+  self.render('bed_debris',data=debris)
+  bed=Image.open(self.path/'screen.ppm').copy()
+  unavailable=copy.deepcopy(self.data)
+  unavailable['status']['webhooks']={'state':'shutdown','state_message':'Printer controller stopped'}
+  self.render('printer_status',data=unavailable)
+  lost=Image.open(self.path/'screen.ppm').copy()
+  # Compare the printer frame above either overlay. The lower region is
+  # intentionally different because each status adds its own symbol.
+  self.assertEqual(bed.crop((115,84,357,140)).tobytes(),
+                   lost.crop((115,84,357,140)).tobytes())
+  self.assertNotEqual(bed.crop((200,190,270,280)).tobytes(),
+                      lost.crop((200,190,270,280)).tobytes())
 
  def test_manual_extrusion_uses_distance_without_cfs_load(self):
   data=copy.deepcopy(self.data);data['status']['extruder'].update(temperature=210,can_extrude=True)
