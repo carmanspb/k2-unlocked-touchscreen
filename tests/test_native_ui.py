@@ -1216,6 +1216,11 @@ class NativeUI(unittest.TestCase):
   items,commands=self.render('bed_debris',data=data)
   self.assertTrue(any(item['action']=='gcode_prompt_button:0' for item in items))
   self.assertFalse(any(item['action']=='close' for item in items))
+  clean=(self.path/'screen.ppm').read_bytes()
+  data['gcode_prompt']['error']='Wait for bed inspection to end'
+  items,_=self.render('bed_debris',data=data)
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),clean)
+  self.assertTrue(any(item['action']=='gcode_prompt_button:0' for item in items))
   _,commands=self.render('bed_debris',data=data,actions=['gcode_prompt_button:0'])
   self.assertEqual(commands,[{'action':'gcode_prompt_button','id':7,'index':0}])
 

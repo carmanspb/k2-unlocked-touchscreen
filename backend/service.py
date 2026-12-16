@@ -790,11 +790,38 @@ class Service:
                 script = prompt["buttons"][index]["script"]
                 if not self.connected or self.status.get("webhooks", {}).get("state") != "ready":
                     raise ValueError("Printer is unavailable")
+                retry_homing = script == "RETRY_BED_INSPECTION"
+                token = None
+                if retry_homing:
+                    # Klipper clears the prompt before its G28 finishes. Hold
+                    # the normal homing resources until Moonraker returns.
+                    unblocked = dict(self.status, bed_inspection={"blocked": False})
+                    blocked = action_policy.reason(
+                        {"action": "home"}, unblocked, self.connected,
+                        self.operations.values())
+                    if blocked:
+                        raise action_policy.ActionBusy(blocked)
+                    spec = action_policy.ACTIONS["home"]
+                    self.operation_id += 1
+                    token = self.operation_id
+                    self.operations[token] = {
+                        "id": token, "action": "home", "label": spec.label,
+                        "resources": sorted(spec.resources), "interrupt": spec.interrupt,
+                        "started": time.time(),
+                    }
                 prompt["busy"] = True
                 prompt.pop("error", None)
                 self.changed()
-            threading.Thread(target=self.run_gcode_prompt_button,
-                             args=(prompt["id"], script), daemon=True).start()
+            try:
+                threading.Thread(target=self.run_gcode_prompt_button,
+                                 args=(prompt["id"], script, token), daemon=True).start()
+            except Exception:
+                with self.lock:
+                    if token is not None:
+                        self.operations.pop(token, None)
+                    prompt["busy"] = False
+                    self.changed()
+                raise
             return
         if action == "ack_errors":
             with self.lock:
@@ -1270,7 +1297,7 @@ class Service:
     def gcode(self, command):
         return self.integration.gcode(self.mr, command, self.settings)
 
-    def run_gcode_prompt_button(self, prompt_id, script):
+    def run_gcode_prompt_button(self, prompt_id, script, token=None):
         try:
             self.mr.run_gcode(script)
         except Exception as error:
@@ -1280,10 +1307,12 @@ class Service:
                     prompt["error"] = str(error)
         finally:
             with self.lock:
+                if token is not None:
+                    self.operations.pop(token, None)
                 prompt = self.gcode_prompts.current
                 if prompt and prompt["id"] == prompt_id:
                     prompt["busy"] = False
-                    self.changed()
+                self.changed()
 
     def quick_gcode(self, command, object_name, field, expected):
         """Recheck a setter after a lost response before reporting failure."""

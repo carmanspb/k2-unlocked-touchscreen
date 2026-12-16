@@ -52,10 +52,16 @@ class PromptServiceTests(unittest.TestCase):
             self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": 0})
             thread.assert_called_once()
         self.assertTrue(self.s.snapshot()["gcode_prompt"]["busy"])
-        self.s.run_gcode_prompt_button(prompt["id"], "RETRY_BED_INSPECTION")
-        self.mr.run_gcode.assert_called_once_with("RETRY_BED_INSPECTION")
+        token = next(token for token, op in self.s.operations.items()
+                     if op["action"] == "home")
         self.s.stream_message({"method": "notify_gcode_response",
                                "params": ["// action:prompt_end"]})
+        self.s.merge_status({"bed_inspection": {"blocked": False}}, 11)
+        self.assertIn("Homing in progress", test_service.action_policy.reason(
+            {"action": "home"}, self.s.status, True, self.s.operations.values()))
+        self.s.run_gcode_prompt_button(prompt["id"], "RETRY_BED_INSPECTION", token)
+        self.mr.run_gcode.assert_called_once_with("RETRY_BED_INSPECTION")
+        self.assertNotIn(token, self.s.operations)
         self.assertIsNone(self.s.snapshot()["gcode_prompt"])
 
     def test_reconnect_restores_prompt_and_rejects_stale_button(self):

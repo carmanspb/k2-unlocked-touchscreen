@@ -79,9 +79,13 @@ static void image(lv_obj_t *parent, const char *path, int x, int y) {
 /* Fit cached artwork without stretching; invalid files use the caller's fallback. */
 static void bed_debris_view(void) {
     bool busy = B("gcode_prompt.busy");
+    const char *error = S("gcode_prompt.error");
+    char detail[1200];
+    snprintf(detail, sizeof(detail), "Remove the object from the bed before retrying homing.%s%s",
+             *error ? "\n\nRetry failed: " : "", error);
     StatusScreen screen = {
         .title = "Bed debris detected",
-        .detail = "Remove the object from the bed before retrying homing.",
+        .detail = detail,
         .overlay = "status-debris-overlay",
         .overlay_x = 113,
         .overlay_y = 244,
