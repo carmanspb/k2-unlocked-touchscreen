@@ -28,6 +28,7 @@ static uint32_t hardware_failure_started;
 static bool chamber_notice_pending;
 static bool calibration_failure_notice_pending;
 static bool wifi_joining, hardware_waiting, calibration_started, calibration_reported;
+static bool debris_recovery_pending;
 static bool hardware_waiting_for_motors;
 static uint32_t motors_wait_started;
 static bool wifi_scan_pending, wifi_scan_seen_busy, hardware_spinner_visible;
@@ -37,6 +38,7 @@ static char hardware_error[256];
 static cJSON *cartographer_draft_before;
 static uint64_t wifi_result_after, hardware_result_after, calibration_result_after;
 static uint64_t wifi_scan_result_after;
+static uint64_t retry_result_after;
 static uint64_t finish_result_after;
 static int calibration_step;
 static lv_obj_t *printer_image;
@@ -199,6 +201,17 @@ static const cJSON *new_result(const char *action, uint64_t after) {
                : NULL;
 }
 
+static const cJSON *latest_retry_result(void) {
+    const cJSON *latest = NULL;
+    const cJSON *result;
+    cJSON_ArrayForEach(result, J("results")) {
+        if ((uint64_t)jnum(result, "id", 0) > retry_result_after &&
+            !strcmp(jstr(result, "action", ""), "bed_inspection_retry"))
+            latest = result;
+    }
+    return latest;
+}
+
 static bool printer_reconnected(void) {
     return B("connected") && !strcmp(S("status.webhooks.state"), "ready");
 }
@@ -303,12 +316,42 @@ bool first_run_hardware_spinner_visible(void) {
 }
 
 void first_run_data(bool session_changed) {
+    if (session_changed && debris_recovery_pending) {
+        debris_recovery_pending = false;
+        calibration_started = false;
+        screen = HARDWARE_SETUP;
+        app.dirty = true;
+    }
+    if (B("status.bed_inspection.blocked") && B("first_run.required") && calibration_started &&
+        !debris_recovery_pending) {
+        debris_recovery_pending = true;
+        retry_result_after = (uint64_t)N("result.id");
+    }
     if (!app.fixture && !first_launch_done && app.service_link && B("first_run.required")) {
         first_launch_done = true;
-        ui_route("first_run", true);
+        if (!B("status.bed_inspection.blocked"))
+            ui_route("first_run", true);
     }
     if (strcmp(app.route, "first_run") || simulated_fixture())
         return;
+    if (debris_recovery_pending) {
+        const cJSON *retry = latest_retry_result();
+        if (!retry || B("status.bed_inspection.blocked")) {
+            screen = CALIBRATION;
+            app.dirty = true;
+            return;
+        }
+        debris_recovery_pending = false;
+        calibration_started = false;
+        if (jbool(retry, "success", false))
+            start_calibration();
+        else {
+            screen = HARDWARE_SETUP;
+            app.dirty = true;
+            ui_notice("Homing retry failed", jstr(retry, "error", "Check printer status"));
+        }
+        return;
+    }
     if (session_changed && (wifi_joining || hardware_waiting || hardware_waiting_for_motors ||
                             calibration_started || finish_waiting)) {
         Screen retry = wifi_joining ? NETWORK : finish_waiting ? WELCOME : HARDWARE_SETUP;

@@ -79,6 +79,8 @@ class PromptServiceTests(unittest.TestCase):
         self.s.run_gcode_prompt_button(prompt["id"], "RETRY_BED_INSPECTION", token)
         self.mr.run_gcode.assert_called_once_with("RETRY_BED_INSPECTION")
         self.assertNotIn(token, self.s.operations)
+        self.assertEqual(self.s.result["action"], "bed_inspection_retry")
+        self.assertTrue(self.s.result["success"])
         self.assertIsNone(self.s.snapshot()["gcode_prompt"])
 
     def test_reconnect_restores_prompt_and_rejects_stale_button(self):
@@ -141,6 +143,8 @@ class PromptServiceTests(unittest.TestCase):
         self.s.run_gcode_prompt_button(prompt["id"], "RETRY_BED_INSPECTION", token)
         self.assertNotIn(-2, self.s.operations)
         self.assertNotIn(token, self.s.operations)
+        self.assertEqual(self.s.result["action"], "bed_inspection_retry")
+        self.assertFalse(self.s.result["success"])
         self.assertEqual(self.s.snapshot()["gcode_prompt"]["error"],
                          "Wait for bed inspection to end")
 

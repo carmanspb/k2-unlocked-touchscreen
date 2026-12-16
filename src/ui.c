@@ -1301,7 +1301,7 @@ void ui_data(cJSON *data) {
         if (bed_blocked)
             ui_route("bed_debris", false);
         else if (!strcmp(app.route, "bed_debris"))
-            ui_route("home", true);
+            ui_route(B("first_run.required") ? "first_run" : "home", true);
     }
     if (!previous_link || !patch)
         report_visible_page();

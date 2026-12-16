@@ -1912,6 +1912,59 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
   self.assertFalse(any(command['action']=='first_run_finish' for command in commands))
 
+ def test_first_run_debris_retry_returns_to_calibration(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  blocked=copy.deepcopy(data)
+  blocked['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
+  blocked['first_run'].update(stage='complete',step=1,failed=['home'])
+  blocked['result']={'id':1,'action':'first_run_calibrate','success':True}
+  blocked['results']=[blocked['result']]
+  blocked['gcode_prompt']={'id':7,'title':'Bed debris detected',
+   'detail':'Remove the object from the bed before retrying homing.',
+   'buttons':[{'label':'Retry homing','script':'RETRY_BED_INSPECTION','style':'primary'}]}
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm','close',
+           {'snapshot':blocked}]
+  items,commands=self.render('first_run',actions,data)
+  self.assertTrue(any(item['action']=='gcode_prompt_button:0' for item in items))
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
+
+  retrying=copy.deepcopy(blocked)
+  retrying['status']['bed_inspection']['blocked']=False
+  retrying['gcode_prompt']=None
+  items,commands=self.render('first_run',actions+[{'snapshot':retrying}],data)
+  self.assertFalse(any(item['action']=='gcode_prompt_button:0' for item in items))
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
+
+  retried=copy.deepcopy(retrying)
+  retried['result']={'id':2,'action':'bed_inspection_retry','success':True,'error':''}
+  retried['results'].append(retried['result'])
+  items,commands=self.render('first_run',actions+[{'snapshot':retrying},
+                                                {'snapshot':retried},
+                                                {'snapshot':retried}],data)
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),2)
+  self.assertFalse(any(item['action']=='gcode_prompt_button:0' for item in items))
+
+  failed=copy.deepcopy(retrying)
+  failed['result']={'id':2,'action':'bed_inspection_retry','success':False,
+                    'error':'Homing could not complete'}
+  failed['results'].append(failed['result'])
+  items,commands=self.render('first_run',actions+[{'snapshot':retrying},
+                                                {'snapshot':failed}],data)
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
+  self.assertTrue(any(item['action']=='close' for item in items))
+
+  restarted=copy.deepcopy(blocked)
+  restarted['session']='replacement-backend-session'
+  restarted['first_run'].update(stage='idle',step=0,failed=[])
+  cleared=copy.deepcopy(restarted)
+  cleared['status']['bed_inspection']['blocked']=False
+  cleared['gcode_prompt']=None
+  items,commands=self.render('first_run',actions+[{'snapshot':restarted},
+                                                {'snapshot':cleared}],data)
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
+  self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
  def test_first_run_z_alignment_updates_calibration_timeline(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True,stage='calibrating',step=0,
