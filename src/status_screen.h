@@ -4,7 +4,6 @@
 typedef struct {
     const char *title;
     const char *detail;
-    const char *source;
     const char *overlay;
     int overlay_x, overlay_y, overlay_width, overlay_height;
     const char *primary_label, *primary_action;

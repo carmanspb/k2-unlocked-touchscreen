@@ -1649,7 +1649,6 @@ static void printer_status_view(const PresentationPolicy *policy) {
         StatusScreen screen = {
             .title = policy->title,
             .detail = detail,
-            .source = source,
             .overlay = "status-connection-overlay",
             .overlay_x = 94,
             .overlay_y = 190,

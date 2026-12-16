@@ -473,8 +473,8 @@ class NativeUI(unittest.TestCase):
   items,commands=self.render(actions=steps)
   self.assertTrue({'route:home','route:settings','restart:firmware','restart:klipper'} <= {i['action'] for i in items})
   self.assertFalse(any(i['action']=='back' for i in items))
-  self.assert_rect(items,'restart:klipper',[103,391,296,70])
-  self.assert_rect(items,'restart:firmware',[481,391,296,70])
+  self.assert_rect(items,'restart:klipper',[103,379,296,70])
+  self.assert_rect(items,'restart:firmware',[481,379,296,70])
   self.assertEqual(commands,[])
   for action,command in [('restart:firmware','firmware_restart'),('restart:klipper','restart')]:
    _,commands=self.render(actions=steps+[action,'close'])
@@ -489,15 +489,15 @@ class NativeUI(unittest.TestCase):
     generic=copy.deepcopy(self.data)
     generic['status']['webhooks']={'state':state}
     self.render('printer_status',data=generic)
-    region=(127,187,747,365)
+    region=(385,196,777,363)
     before=Image.open(self.path/'screen.ppm').crop(region).tobytes()
     fault=copy.deepcopy(generic)
     fault['status']['webhooks']['state_message']='Heater verification failed. Inspect the heater.'
     items,_=self.render('printer_status',data=fault)
     detail=Image.open(self.path/'screen.ppm').crop(region).tobytes()
     self.assertTrue(detail!=before,'Authoritative fault text should change the recovery body')
-    self.assert_rect(items,'restart:klipper',[103,391,296,70])
-    self.assert_rect(items,'restart:firmware',[481,391,296,70])
+    self.assert_rect(items,'restart:klipper',[103,379,296,70])
+    self.assert_rect(items,'restart:firmware',[481,379,296,70])
     stale=copy.deepcopy(fault);stale['connected']=False
     self.render('printer_status',[{'snapshot':stale}],fault)
     self.assertTrue(Image.open(self.path/'screen.ppm').crop(region).tobytes()==before,'Disconnected status must restore the generic body')
@@ -507,13 +507,13 @@ class NativeUI(unittest.TestCase):
   data=copy.deepcopy(self.data)
   data['status']['webhooks']={'state':'shutdown'}
   self.render('printer_status',data=data)
-  buttons=(103,391,777,461)
+  buttons=(103,379,777,449)
   before=Image.open(self.path/'screen.ppm').crop(buttons).tobytes()
   data['status']['webhooks']['state_message']='Heater verification failed. Inspect the heater. '*40
   items,commands=self.render('printer_status',data=data)
   self.assertEqual(commands,[])
-  self.assert_rect(items,'restart:klipper',[103,391,296,70])
-  self.assert_rect(items,'restart:firmware',[481,391,296,70])
+  self.assert_rect(items,'restart:klipper',[103,379,296,70])
+  self.assert_rect(items,'restart:firmware',[481,379,296,70])
   self.assertTrue(Image.open(self.path/'screen.ppm').crop(buttons).tobytes()==before,'Long detail overlaps the restart buttons')
 
  def test_long_recovery_fault_keeps_scroll_position_after_snapshot(self):

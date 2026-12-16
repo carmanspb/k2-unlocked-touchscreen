@@ -70,7 +70,7 @@ from k2_system_adapter import K2SystemAdapter, Wifi, Network
 import firmware_updates
 import first_run
 import storage
-from gcode_prompts import GcodePrompts
+from message_controller import MessageController
 
 cartographer_toggle = action_policy.cartographer_toggle
 hardware_overrides = action_policy.hardware_overrides
@@ -131,6 +131,35 @@ TIMER_CHOICES = {"idle": (0, 900, 1800, 3600, 86400)}
 
 
 class Service:
+    # Legacy snapshot and test accessors; MessageController owns the state.
+    @property
+    def events(self):
+        return self.messages.events
+
+    @events.setter
+    def events(self, value):
+        self.messages.events = value
+
+    @property
+    def notices(self):
+        return self.messages.notices
+
+    @notices.setter
+    def notices(self, value):
+        self.messages.notices = value
+
+    @property
+    def history_id(self):
+        return self.messages.history_id
+
+    @history_id.setter
+    def history_id(self, value):
+        self.messages.history_id = value
+
+    @property
+    def gcode_prompts(self):
+        return self.messages.prompts
+
     def __init__(self, config, mr=None):
         self.config_path = Path(config)
         self.config = configparser.ConfigParser()
@@ -179,8 +208,8 @@ class Service:
         self.cartographer_device_seen = cartographer_toggle.device_connected()
         self.cartographer_device_probe_at = time.monotonic() + 1
         self.status, self.settings, self.materials = {}, {}, []
-        self.events, self.notices, self.files, self.metadata = [], [], [], {}
-        self.gcode_prompts = GcodePrompts()
+        self.messages = MessageController()
+        self.files, self.metadata = [], {}
         self.operations = {}
         if self.prefs.get("calibration_completion_unknown"):
             self.operations[-1] = {
@@ -569,30 +598,11 @@ class Service:
     def event(self, title, detail="", fault=False, modal=False, filament_slot=None,
               history_only=False, silent=False):
         with self.lock:
-            if fault and any(
-                e.get("fault")
-                and e.get("detail") == str(detail).strip().lstrip("!").strip()
-                and time.time() - e["time"] < 3
-                for e in (self.events if history_only else self.notices)
-            ):
-                return
-            if fault:
-                detail = str(detail).strip().lstrip("!").strip()
-            self.history_id += 1
-            event = {
-                "id": self.history_id,
-                "title": str(title),
-                "detail": str(detail),
-                "time": time.time(),
-                "fault": fault,
-                "silent": silent,
-                "timed": False,
-            }
-            if filament_slot is not None:
-                event["filament_slot"] = filament_slot
-            self.events = (self.events + [event])[-200:]
-            if not history_only and (fault or modal or filament_slot is not None):
-                self.notices.append(event)
+            event = self.messages.event(
+                title, detail, fault=fault, modal=modal, filament_slot=filament_slot,
+                history_only=history_only, silent=silent)
+            if event is None:
+                return None
             self.changed()
         if not history_only and (fault or filament_slot is not None):
             self.wake_screen()
@@ -765,7 +775,7 @@ class Service:
             return
         if action == "ack":
             with self.lock:
-                self.notices = [n for n in self.notices if n["id"] != request.get("id")]
+                self.messages.acknowledge(request.get("id"))
                 self.changed()
             return
         if action == "gcode_prompt_button":
@@ -788,8 +798,7 @@ class Service:
             return
         if action == "ack_errors":
             with self.lock:
-                self.notices = [n for n in self.notices
-                                if not n.get("fault")]
+                self.messages.acknowledge_errors()
                 self.changed()
             return
         if action == "screw_wizard":
@@ -1210,6 +1219,7 @@ class Service:
                 "events": self.events,
                 "notices": self.notices,
                 "gcode_prompt": self.gcode_prompts.current,
+                "messages": self.messages.model(status, self.connected),
                 "operation": dict(self.operation) if self.operation else None,
                 "operations": [dict(op) for op in self.operations.values()],
                 "filament_activity": self.cached_presentation(
@@ -1940,9 +1950,7 @@ class Service:
             if slot not in model.slots(self.status):
                 continue
             if kind in ("removed", "inserted"):
-                self.notices = [
-                    n for n in self.notices if n.get("filament_slot") != slot
-                ]
+                self.messages.clear_filament_slot(slot)
             if kind == "inserted":
                 self.event(
                     "Filament changed",
@@ -1981,8 +1989,7 @@ class Service:
             )
             changed_objects = set()
             if new_epoch or reset_clock:
-                self.gcode_prompts.current = None
-                self.gcode_prompts.pending = None
+                self.messages.reset_connection()
                 changed_objects.update(self.status)
                 self.status_epoch += 1
                 self.status_times.clear()
@@ -2026,9 +2033,8 @@ class Service:
                     state_changed = True
             self.integration.observe(self.status)
             if "bed_inspection" in delta:
-                before = self.gcode_prompts.current
-                self.gcode_prompts.restore_bed_inspection(self.status["bed_inspection"])
-                state_changed |= before != self.gcode_prompts.current
+                state_changed |= self.messages.restore_bed_inspection(
+                    self.status["bed_inspection"])
             webhooks = self.status.get("webhooks", {})
             if webhooks.get("state") in ("shutdown", "error"):
                 self.clear_calibration_completion_unknown()
@@ -2135,7 +2141,7 @@ class Service:
             params = message.get("params") or []
             line = params[0] if params else ""
             with self.lock:
-                prompt_response = self.gcode_prompts.response(line)
+                prompt_response = self.messages.response_line(line)
                 if prompt_response:
                     self.changed()
                     if self.gcode_prompts.current:
