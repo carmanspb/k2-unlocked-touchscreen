@@ -269,6 +269,7 @@ class Service:
         self.status_times = {}
         self.status_epoch = 0
         self.printer_generation = 0
+        self.bed_retry_restart_epoch = 0
         self.settings_refresh_needed = True
         self.timer_preferences_pending = True
         self.timer_restore_token = None
@@ -837,6 +838,7 @@ class Service:
                         "id": token, "action": "home", "label": spec.label,
                         "resources": sorted(spec.resources), "interrupt": spec.interrupt,
                         "started": time.time(),
+                        "restart_epoch": self.bed_retry_restart_epoch,
                     }
                 prompt["busy"] = True
                 prompt.pop("error", None)
@@ -1332,8 +1334,12 @@ class Service:
         except Exception as error:
             if token is not None and isinstance(error, (OSError, http.client.IncompleteRead)):
                 # A lost response does not mean Klipper stopped homing. Keep a
-                # persistent interlock until a Klipper restart is confirmed.
-                self.mark_bed_retry_completion_unknown()
+                # persistent interlock unless a restart already superseded it.
+                with self.lock:
+                    operation = self.operations.get(token)
+                    if (operation and operation["restart_epoch"] ==
+                            self.bed_retry_restart_epoch):
+                        self.mark_bed_retry_completion_unknown()
             with self.lock:
                 prompt = self.gcode_prompts.current
                 if prompt and prompt["id"] == prompt_id:
@@ -2103,6 +2109,8 @@ class Service:
             webhooks = self.status.get("webhooks", {})
             if webhooks.get("state") in ("shutdown", "error"):
                 self.clear_calibration_completion_unknown()
+                if previous_webhooks.get("state") != webhooks.get("state"):
+                    self.bed_retry_restart_epoch += 1
                 self.clear_bed_retry_completion_unknown()
             fault = webhooks.get("state_message", "")
             if webhooks.get("state") in ("error", "shutdown") and fault and fault != previous_fault:
@@ -2237,6 +2245,8 @@ class Service:
                 self.printer_generation += 1
             if method in ("notify_klippy_shutdown", "notify_klippy_ready"):
                 self.clear_calibration_completion_unknown()
+                with self.lock:
+                    self.bed_retry_restart_epoch += 1
                 self.clear_bed_retry_completion_unknown()
             self.bed_screws.abort()
             self.stream_connected = False

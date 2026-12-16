@@ -144,6 +144,34 @@ class PromptServiceTests(unittest.TestCase):
         self.assertEqual(self.s.snapshot()["gcode_prompt"]["error"],
                          "Wait for bed inspection to end")
 
+    def test_late_retry_error_after_klipper_restart_does_not_restore_interlock(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        with mock.patch("service.threading.Thread"):
+            self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": 0})
+        token = next(token for token, op in self.s.operations.items()
+                     if op["action"] == "home")
+        with self.assertRaises(EOFError):
+            self.s.stream_message({"method": "notify_klippy_ready"})
+        self.mr.run_gcode.side_effect = ConnectionResetError("old response lost")
+        self.s.run_gcode_prompt_button(prompt["id"], "RETRY_BED_INSPECTION", token)
+        self.assertNotIn(-2, self.s.operations)
+        self.assertNotIn(token, self.s.operations)
+        self.assertFalse(self.s.prefs.get("bed_retry_completion_unknown"))
+
+    def test_late_retry_error_after_klipper_shutdown_does_not_restore_interlock(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        with mock.patch("service.threading.Thread"):
+            self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": 0})
+        token = next(token for token, op in self.s.operations.items()
+                     if op["action"] == "home")
+        self.s.merge_status({"webhooks": {"state": "shutdown"}}, 11)
+        self.mr.run_gcode.side_effect = ConnectionResetError("old response lost")
+        self.s.run_gcode_prompt_button(prompt["id"], "RETRY_BED_INSPECTION", token)
+        self.assertNotIn(-2, self.s.operations)
+        self.assertFalse(self.s.prefs.get("bed_retry_completion_unknown"))
+
 
 if __name__ == "__main__":
     unittest.main()
