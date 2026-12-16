@@ -1972,24 +1972,21 @@ static int software_detection_rows(lv_obj_t *list, int y) {
     bool debris_ready =
         B("software_controls.bed_debris.available") && !B("software_controls.bed_debris.pending");
     SettingsItem foreign_object = {.kind = SETTINGS_ITEM_TOGGLE,
-                                   .label = "Foreign object detection",
+                                   .label = "Foreign object detection (Beta)",
                                    .enabled = B("software_controls.bed_debris.enabled"),
                                    .action = debris_ready ? "bed_debris_toggle" : NULL,
                                    .help_action = "foreign_object_help"};
     settings_item(list, y, &foreign_object);
     y += SETTINGS_ROW_PITCH;
-    /* The backend does not expose this feature yet, so the row defaults to hidden. */
-    if (B("software_controls.failed_print.visible")) {
-        bool failed_ready = B("software_controls.failed_print.available") &&
-                            !B("software_controls.failed_print.pending");
-        SettingsItem failed_print = {.kind = SETTINGS_ITEM_TOGGLE,
-                                     .label = "Failed print detection",
-                                     .enabled = B("software_controls.failed_print.enabled"),
-                                     .action = failed_ready ? "failed_print_toggle" : NULL,
-                                     .help_action = "failed_print_help"};
-        settings_item(list, y, &failed_print);
-        y += SETTINGS_ROW_PITCH;
-    }
+    bool failed_ready = B("software_controls.failed_print.available") &&
+                        !B("software_controls.failed_print.pending");
+    SettingsItem failed_print = {.kind = SETTINGS_ITEM_TOGGLE,
+                                 .label = "Failed print detection (Alpha)",
+                                 .enabled = B("software_controls.failed_print.enabled"),
+                                 .action = failed_ready ? "failed_print_toggle" : NULL,
+                                 .help_action = "failed_print_help"};
+    settings_item(list, y, &failed_print);
+    y += SETTINGS_ROW_PITCH;
     return y;
 }
 
@@ -3167,14 +3164,16 @@ void views_action(const char *a) {
     }
     if (!strcmp(a, "foreign_object_help")) {
         software_message("Foreign object detection",
-                         "Checks for loose debris, leftover prints, or other objects on the bed "
+                         "This is an experimental beta feature. Checks for loose debris, "
+                         "leftover prints, or other objects on the bed "
                          "before every Z homing and print start. Detection may be less accurate "
                          "on highly reflective build plates. Good lighting is required.");
         return;
     }
     if (!strcmp(a, "failed_print_help")) {
         software_message("Failed print detection",
-                         "Checks for signs of a failed print while printing, such as a print "
+                         "This is an early experimental alpha feature. Checks for signs of a "
+                         "failed print while printing, such as a print "
                          "detaching from the bed or tangled extrusion. Detection is not "
                          "guaranteed.");
         return;
