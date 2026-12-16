@@ -69,7 +69,7 @@ class NativeUI(unittest.TestCase):
  def test_all_pages_build_without_issuing_commands(self):
   pages=['home','move','heat','fans','filament','tune','calibration','files','file','mapping','mapping_pick',
          'mesh','cartographer','settings','display','timers','refill','refill_sequence','network','ethernet','wifi','networks',
-         'timelapse','recordings','storage','usb','system','machine','software','creality_bridge','timezone','restart','save',
+         'recordings','storage','usb','system','machine','software','creality_bridge','timezone','restart','save',
          'history','errors','help','language','objects','edit','materials','colors']
   lowercase=copy.deepcopy(self.data)
   lowercase['settings']={name.lower():{key.lower():value for key,value in options.items()}
@@ -116,7 +116,9 @@ class NativeUI(unittest.TestCase):
   _,commands=self.render('software',actions=['webui_select:mainsail'],data=data)
   self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
                       for command in commands))
-  _,commands=self.render('software',actions=[{'tap':[690,317]}],data=data)
+  target=next(item['rect'] for item in items if item['action']=='webui_select:mainsail')
+  _,commands=self.render('software',actions=[{'tap':[target[0]+target[2]//2,
+                                                  target[1]+target[3]//2]}],data=data)
   self.assertTrue(any(command.get('action')=='webui_set' and command.get('id')=='mainsail'
                       for command in commands))
   data['software_controls']['webui']['pending']=True
@@ -148,7 +150,9 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
   _,commands=self.render('software',actions=['ssh_toggle'],data=data)
   self.assertIn({'action':'ssh_set','enabled':True},commands)
-  _,commands=self.render('software',actions=[{'tap':[720,399]}],data=data)
+  target=next(item['rect'] for item in items if item['action']=='ssh_toggle')
+  _,commands=self.render('software',actions=[{'tap':[target[0]+target[2]//2,
+                                                  target[1]+target[3]//2]}],data=data)
   self.assertIn({'action':'ssh_set','enabled':True},commands)
   data['software_controls']['ssh']['running']=True
   data['software_controls']['ssh']['enabled']=True
@@ -173,6 +177,21 @@ class NativeUI(unittest.TestCase):
   data['software_controls']['bed_debris']['pending']=True
   items,_=self.render('software',data=data)
   self.assertFalse(any(item['action']=='bed_debris_toggle' for item in items))
+
+ def test_detection_help_is_available_without_enabling_unimplemented_switches(self):
+  items,commands=self.render('software')
+  self.assertEqual(commands,[])
+  self.assertTrue(any(item['action']=='foreign_object_help' for item in items))
+  self.assertFalse(any(item['action']=='failed_print_help' for item in items))
+  ssh_y=next(item['rect'][1] for item in items if item['action']=='ssh_help')
+  data=copy.deepcopy(self.data)
+  data['software_controls']['failed_print']={'visible':True}
+  visible,_=self.render('software',data=data)
+  self.assertTrue(any(item['action']=='failed_print_help' for item in visible))
+  self.assertEqual(next(item['rect'][1] for item in visible if item['action']=='ssh_help')-ssh_y,94)
+  for action in ('foreign_object_help','failed_print_help'):
+   _,commands=self.render('software',actions=[action],data=data)
+   self.assertEqual(commands,[])
 
  def test_creality_bridge_submenu_toggles_from_live_status(self):
   data=copy.deepcopy(self.data)
@@ -313,7 +332,7 @@ class NativeUI(unittest.TestCase):
      self.assertGreaterEqual(min(item['rect'][2:]),52)
 
  def test_section_roots_use_sidebar_and_taller_tabs(self):
-  for page in ('move','heat','fans','filament','tune','calibration','files','settings','network','timelapse','storage','hardware','system'):
+  for page in ('move','heat','fans','filament','tune','calibration','files','settings','network','storage','software','hardware','system'):
    items,_=self.render(page)
    with self.subTest(page=page):
     self.assertFalse(any(i['action']=='back' for i in items))
@@ -329,6 +348,66 @@ class NativeUI(unittest.TestCase):
    items,commands=self.render(root,['route:'+page,'back'])
    self.assertFalse(any(i['action']=='back' for i in items))
    self.assertTrue(all(c['action']=='files' for c in commands))
+
+ def test_settings_tabs_and_storage_timelapse_navigation(self):
+  items,_=self.render('settings')
+  tabs=[item['action'] for item in items if item['action'].startswith('route:')
+        and item['rect'][0]>=103 and item['rect'][1]==16]
+  self.assertEqual(tabs,['route:settings','route:network','route:storage',
+                         'route:software','route:hardware','route:system'])
+  storage,_=self.render('storage')
+  self.assertTrue(any(item['action']=='recordings' for item in storage))
+  self.assertFalse(any(item['action']=='toggle_timelapse' for item in storage))
+  recordings,commands=self.render('storage',['recordings'])
+  self.assertTrue(any(item['action']=='back' for item in recordings))
+  self.assertEqual(commands,[{'action':'recordings'}])
+  software,_=self.render('software')
+  general,_=self.render('settings')
+  self.assertTrue(any(item['action']=='toggle_timelapse' for item in general))
+  self.assertFalse(any(item['action']=='toggle_timelapse' for item in software))
+  self.assertTrue(any(item['action']=='ssh_help' for item in software))
+  self.assertFalse(any(item['action']=='route:update' for item in software))
+  system,_=self.render('system')
+  self.assertFalse(any(item['action']=='route:software' and item['rect'][1]>80
+                       for item in system))
+  self.assertTrue(any(item['action']=='route:update' and item['rect'][1]==100
+                      and item['rect'][2]>=674
+                      for item in system))
+
+ def test_general_timelapse_switch_refreshes_after_external_change(self):
+  data=copy.deepcopy(self.data)
+  data['platform']['timelapse']={'enabled':False}
+  self.render('settings',data=data)
+  before=(self.path/'screen.ppm').read_bytes()
+  changed=copy.deepcopy(data)
+  changed['platform']['timelapse']['enabled']=True
+  _,commands=self.render('settings',actions=[{'snapshot':changed}],data=data)
+  self.assertEqual(commands,[])
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),before)
+
+ def test_system_update_badge_refreshes_when_release_changes(self):
+  data=copy.deepcopy(self.data)
+  data['software']['release_id']=''
+  self.render('system',data=data)
+  before=(self.path/'screen.ppm').read_bytes()
+  changed=copy.deepcopy(data)
+  changed['software']['release_id']='release-1'
+  _,commands=self.render('system',actions=[{'snapshot':changed}],data=data)
+  self.assertEqual(commands,[])
+  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),before)
+
+ def test_cfs_preferences_are_first_on_hardware(self):
+  general,_=self.render('settings')
+  self.assertFalse(any(item['action']=='route:refill' for item in general))
+  hardware,_=self.render('hardware')
+  cfs=next(item for item in hardware if item['action']=='route:refill')
+  self.assertEqual(cfs['rect'][1],90)
+  detail,_=self.render('hardware',['route:refill'])
+  self.assertTrue(any(item['action']=='back' for item in detail))
+  no_cfs=copy.deepcopy(self.data)
+  no_cfs['status']['k2_cfs']['fitted']=False
+  hardware,_=self.render('hardware',data=no_cfs)
+  self.assertFalse(any(item['action']=='route:refill' for item in hardware))
 
  def test_error_popup_has_one_centered_acknowledgment_without_restart(self):
   data=copy.deepcopy(self.data);data['error']='Example printer fault'

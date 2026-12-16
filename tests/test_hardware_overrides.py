@@ -566,7 +566,8 @@ class HardwareSwitchUITests(unittest.TestCase):
         items, _ = ui.render("settings", data=data)
         tabs = [item["action"] for item in items if item["rect"][0] >= 103
                 and item["rect"][1] == 16 and item["action"].startswith("route:")]
-        self.assertEqual(tabs[-3:], ["route:storage", "route:hardware", "route:system"])
+        self.assertEqual(tabs, ["route:settings", "route:network", "route:storage",
+                                "route:software", "route:hardware", "route:system"])
         items, _ = ui.render("settings", ["route:hardware", "route:cartographer"], data)
         self.assertTrue(any(item["action"] == "hardware_preview:cartographer" for item in items))
         items, _ = ui.render("hardware", ["route:cartographer", "back"], data)

@@ -1553,9 +1553,9 @@ static void settings_view(void) {
     ui_tabs(true, "settings");
     setting_submenu(100, "Display & appearance", "route:display", NULL, NULL);
     setting_submenu(100 + SETTINGS_ROW_PITCH, "Light & idle timers", "route:timers", NULL, NULL);
-    if (fitted())
-        setting_submenu(100 + 2 * SETTINGS_ROW_PITCH, "CFS preferences", "route:refill", NULL,
-                        NULL);
+    if (has("platform.timelapse"))
+        setting_toggle(100 + 2 * SETTINGS_ROW_PITCH, "Time-lapse", B("platform.timelapse.enabled"),
+                       "toggle_timelapse");
 }
 static void choices(int y, const char *title, const char *key, const int *values,
                     const char **labels, int count, int current) {
@@ -1605,36 +1605,52 @@ static void timers_view(void) {
     choices(198, "Idle shutdown", "idle", idle, il, 4, (int)jnum(app.data, "prefs.idle", 1800));
 }
 
+static void hardware_preview_view(int top) {
+    const char *names[] = {"cartographer", "dxc2", "micro_swiss"};
+    const char *labels[] = {"Cartographer", "DXC2 extruder", "Microswiss FlowTech Hotend"};
+    lv_obj_t *list = scroll_area(top, hardware_preview_dirty() ? 391 : 470);
+    int y = 0;
+    for (size_t i = 0; i < 3; i++) {
+        bool enabled = hardware_preview_enabled(names[i]);
+        bool pending = hardware_preview_pending(names[i]);
+        char action[80];
+        snprintf(action, sizeof(action), "hardware_preview:%s", names[i]);
+        lv_obj_t *card;
+        if (i == 0) {
+            SettingsItem item = {.kind = SETTINGS_ITEM_SUBMENU,
+                                 .label = labels[i],
+                                 .value = enabled ? "On" : "Off",
+                                 .action = "route:cartographer"};
+            card = settings_item(list, y, &item);
+        } else {
+            SettingsItem item = {.kind = SETTINGS_ITEM_TOGGLE,
+                                 .label = labels[i],
+                                 .enabled = enabled,
+                                 .action = action};
+            card = settings_item(list, y, &item);
+        }
+        if (pending) {
+            lv_point_t size;
+            lv_txt_get_size(&size, labels[i], &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
+            icon(card, "pending", 16 + size.x + 12, 27, 24, colour("e5ad42"));
+        }
+        y += SETTINGS_ROW_PITCH;
+    }
+    if (hardware_preview_dirty())
+        footer("Cancel", "hardware_preview:cancel", "Apply", "hardware_preview:apply");
+}
+
 static void hardware_view(void) {
     ui_tabs(true, "hardware");
+    int top = 90;
+    if (fitted()) {
+        setting_submenu(top, "CFS preferences", "route:refill", NULL, NULL);
+        top += SETTINGS_ROW_PITCH;
+    }
     if (hardware_preview_mode()) {
-        const char *names[] = {"cartographer", "dxc2", "micro_swiss"};
-        const char *labels[] = {"Cartographer", "DXC2 extruder", "Microswiss FlowTech Hotend"};
-        int y = 90;
-        for (size_t i = 0; i < 3; i++) {
-            bool enabled = hardware_preview_enabled(names[i]);
-            bool pending = hardware_preview_pending(names[i]);
-            char action[80];
-            snprintf(action, sizeof(action), "hardware_preview:%s", names[i]);
-            lv_obj_t *card;
-            if (i == 0) {
-                card = setting_submenu(y, labels[i], "route:cartographer", NULL,
-                                       enabled ? "On" : "Off");
-            } else {
-                card = setting_toggle(y, labels[i], enabled, action);
-            }
-            if (pending) {
-                lv_point_t size;
-                lv_txt_get_size(&size, labels[i], &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
-                icon(card, "pending", 16 + size.x + 12, 27, 24, colour("e5ad42"));
-            }
-            y += SETTINGS_ROW_PITCH;
-        }
-        if (hardware_preview_dirty())
-            footer("Cancel", "hardware_preview:cancel", "Apply", "hardware_preview:apply");
+        hardware_preview_view(top);
         return;
     }
-    const int top = 90;
     int y = top;
     if (B("cartographer.available")) {
         bool enabled = B("cartographer.enabled");
@@ -1808,16 +1824,6 @@ static void wifi_networks(void) {
              620, &font_ui_20, true);
     footer(NULL, NULL, "Scan again", "scan_wifi");
 }
-static void timelapse_view(void) {
-    ui_tabs(true, "timelapse");
-    if (!has("platform.timelapse")) {
-        center_message("Time-lapse unavailable",
-                       "The Moonraker time-lapse component is not installed.", NULL, NULL);
-        return;
-    }
-    setting_toggle(100, "Time-lapse", B("platform.timelapse.enabled"), "toggle_timelapse");
-    setting_submenu(100 + SETTINGS_ROW_PITCH, "Time-lapse videos", "recordings", NULL, NULL);
-}
 static void recordings_view(void) {
     lv_obj_t *list = scroll_area(88, 462);
     cJSON *record;
@@ -1859,6 +1865,7 @@ static void storage_view(void) {
     else
         setting_value(100 + SETTINGS_ROW_PITCH, "USB drive",
                       has("platform.usb") ? "Ejected" : "Not connected");
+    setting_submenu(100 + 2 * SETTINGS_ROW_PITCH, "Time-lapse videos", "recordings", NULL, NULL);
 }
 static void usb_view(void) {
     if (ui_unavailable("USB storage changes", "ejecting or formatting USB"))
@@ -1896,23 +1903,40 @@ static bool software_idle(void) {
            !cJSON_GetArraySize(J("operations"));
 }
 
+static int software_detection_rows(lv_obj_t *list, int y) {
+    bool debris_ready = B("software_controls.bed_debris.available") &&
+                        !B("software_controls.bed_debris.pending");
+    SettingsItem foreign_object = {.kind = SETTINGS_ITEM_TOGGLE,
+                                   .label = "Foreign object detection",
+                                   .enabled = B("software_controls.bed_debris.enabled"),
+                                   .action = debris_ready ? "bed_debris_toggle" : NULL,
+                                   .help_action = "foreign_object_help"};
+    settings_item(list, y, &foreign_object);
+    y += SETTINGS_ROW_PITCH;
+    /* The backend does not expose this feature yet, so the row defaults to hidden. */
+    if (B("software_controls.failed_print.visible")) {
+        bool failed_ready = B("software_controls.failed_print.available") &&
+                            !B("software_controls.failed_print.pending");
+        SettingsItem failed_print = {.kind = SETTINGS_ITEM_TOGGLE,
+                                     .label = "Failed print detection",
+                                     .enabled = B("software_controls.failed_print.enabled"),
+                                     .action = failed_ready ? "failed_print_toggle" : NULL,
+                                     .help_action = "failed_print_help"};
+        settings_item(list, y, &failed_print);
+        y += SETTINGS_ROW_PITCH;
+    }
+    return y;
+}
+
 static void software_view(void) {
-    ui_track_scroll(app.content);
-    lv_obj_add_flag(app.content, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_scroll_dir(app.content, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(app.content, LV_SCROLLBAR_MODE_AUTO);
-    const int update_y = 78, bridge_y = update_y + SETTINGS_ROW_PITCH;
-    const int webui_y = bridge_y + SETTINGS_ROW_PITCH;
-    const int ssh_y = webui_y + SETTINGS_ROW_PITCH;
-    lv_obj_t *open = setting_submenu(update_y, "Update", "route:update", NULL, NULL);
-    if (*S("software.release_id"))
-        icon(open, "circle-arrow-up", 591, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, app.accent);
+    ui_tabs(true, "software");
+    lv_obj_t *list = scroll_area(100, 470);
+    const int webui_y = 0;
     const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
                                 : !B("software_controls.bridge.available") ? "Unavailable"
                                 : B("software_controls.bridge.running")    ? "On"
                                 : B("software_controls.bridge.enabled")    ? "Stopped"
                                                                            : "Off";
-    setting_submenu(bridge_y, "Creality Bridge", "route:creality_bridge", NULL, bridge_status);
     const char *selected = S("software_controls.webui.id");
     bool webui_ready =
         B("software_controls.webui.available") && !B("software_controls.webui.pending");
@@ -1925,7 +1949,8 @@ static void software_view(void) {
                           .choices = {"Fluidd", "Mainsail"},
                           .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
                                              webui_ready ? "webui_select:mainsail" : NULL}};
-    settings_item(app.content, webui_y, &webui);
+    settings_item(list, webui_y, &webui);
+    int ssh_y = software_detection_rows(list, webui_y + SETTINGS_ROW_PITCH);
     bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
     bool ssh_running = B("software_controls.ssh.running");
     SettingsItem ssh = {.kind = SETTINGS_ITEM_TOGGLE,
@@ -1933,23 +1958,13 @@ static void software_view(void) {
                         .enabled = ssh_running,
                         .action = ssh_ready ? "ssh_toggle" : NULL,
                         .help_action = "ssh_help"};
-    settings_item(app.content, ssh_y, &ssh);
-    const int debris_y = ssh_y + SETTINGS_ROW_PITCH;
-    const int failed_y = debris_y + SETTINGS_ROW_PITCH;
-    bool debris_ready =
-        B("software_controls.bed_debris.available") && !B("software_controls.bed_debris.pending");
-    SettingsItem debris = {.kind = SETTINGS_ITEM_TOGGLE,
-                           .label = "Bed debris detection",
-                           .enabled = B("software_controls.bed_debris.enabled"),
-                           .action = debris_ready ? "bed_debris_toggle" : NULL};
-    settings_item(app.content, debris_y, &debris);
-    bool failed_ready = B("software_controls.failed_print.available") &&
-                        !B("software_controls.failed_print.pending");
-    SettingsItem failed = {.kind = SETTINGS_ITEM_TOGGLE,
-                           .label = "Failed print detection",
-                           .enabled = B("software_controls.failed_print.enabled"),
-                           .action = failed_ready ? "failed_print_toggle" : NULL};
-    settings_item(app.content, failed_y, &failed);
+    settings_item(list, ssh_y, &ssh);
+    int bridge_y = ssh_y + SETTINGS_ROW_PITCH;
+    SettingsItem bridge = {.kind = SETTINGS_ITEM_SUBMENU,
+                           .label = "Creality Bridge",
+                           .value = bridge_status,
+                           .action = "route:creality_bridge"};
+    settings_item(list, bridge_y, &bridge);
     const char *error = S("software_controls.ssh.error");
     if (!*error)
         error = S("software_controls.bed_debris.error");
@@ -1960,7 +1975,7 @@ static void software_view(void) {
     if (!*error)
         error = S("software_controls.bridge.error");
     if (*error)
-        text(app.content, error, 16, failed_y + SETTINGS_ROW_PITCH - 2, 642, &font_ui_16, true);
+        text(list, error, 16, bridge_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
 }
 
 static void creality_bridge_view(void) {
@@ -2242,16 +2257,21 @@ static void software_overlay(void) {
 
 static void system_view(void) {
     ui_tabs(true, "system");
-    const char *labels[] = {"Machine information", software_title, "Time zone", "Help & logs",
-                            "Restart"};
-    const char *routes[] = {"machine", "software", "timezone", "help", "restart"};
+    lv_obj_t *update = button(app.content, "", 0, 100, 674, 100, "route:update", false);
+    lv_obj_set_style_border_width(update, 0, 0);
+    text(update, "Update", 16, 38, 550, &font_ui_20, false);
+    if (*S("software.release_id"))
+        icon(update, "circle-arrow-up", 591, 36, 28, app.accent);
+    icon(update, "chevron-right", 640, 36, 28, colour("a4aebb"));
+    const char *labels[] = {"Machine information", "Time zone", "Help & logs", "Restart"};
+    const char *routes[] = {"machine", "timezone", "help", "restart"};
     int width = (674 - SETTINGS_CARD_GAP) / 2;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 4; i++) {
         char action[80];
         snprintf(action, sizeof(action), "route:%s", routes[i]);
         lv_obj_t *card =
             button(app.content, "", (i % 2) * (width + SETTINGS_CARD_GAP),
-                   100 + (i / 2) * (100 + SETTINGS_CARD_GAP), width, 100, action, false);
+                   216 + (i / 2) * (100 + SETTINGS_CARD_GAP), width, 100, action, false);
         lv_obj_set_style_border_width(card, 0, 0);
         lv_obj_t *label = text(card, labels[i], 16, 38, 262, &font_ui_20, false);
         lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
@@ -2670,8 +2690,6 @@ void views_render(void) {
         ethernet_view();
     else if (!strcmp(p, "networks"))
         wifi_networks();
-    else if (!strcmp(p, "timelapse"))
-        timelapse_view();
     else if (!strcmp(p, "recordings"))
         recordings_view();
     else if (!strcmp(p, "storage"))
@@ -3049,6 +3067,20 @@ void views_action(const char *a) {
         software_message("SSH access", "Username: root\nDefault password: k2unlocked\n\n"
                                        "Change the default password the next time you "
                                        "connect to the printer over SSH.");
+        return;
+    }
+    if (!strcmp(a, "foreign_object_help")) {
+        software_message("Foreign object detection",
+                         "Checks for loose debris, leftover prints, or other objects on the bed "
+                         "before every Z homing and print start. Detection may be less accurate "
+                         "on highly reflective build plates. Good lighting is required.");
+        return;
+    }
+    if (!strcmp(a, "failed_print_help")) {
+        software_message("Failed print detection",
+                         "Checks for signs of a failed print while printing, such as a print "
+                         "detaching from the bed or tangled extrusion. Detection is not "
+                         "guaranteed.");
         return;
     }
     if (!strncmp(a, "webui_select:", 13)) {
