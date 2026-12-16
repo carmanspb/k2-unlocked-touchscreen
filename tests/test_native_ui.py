@@ -686,7 +686,7 @@ class NativeUI(unittest.TestCase):
    # The view request is emitted while applying data, before LVGL draws the
    # response dialog. Let that frame finish before sending a touch event.
    import time
-   time.sleep(0.05)
+   time.sleep(0.2)
   data=copy.deepcopy(self.data)
   data['connected']=False
   data['software']={'connected':True,'automatic':False}
