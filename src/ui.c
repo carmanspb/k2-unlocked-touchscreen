@@ -1439,6 +1439,16 @@ void ui_data(cJSON *data) {
         }
         if (jbool(result, "success", false)) {
             const char *action = result_action;
+            if (!strcmp(action, "exclude") && presentation_failed_print_active()) {
+                cJSON_Delete(app.object_selection);
+                app.object_selection = cJSON_CreateArray();
+                if (!strcmp(app.route, "objects")) {
+                    if (app.history_count &&
+                        !strcmp(app.history[app.history_count - 1], "failed_print"))
+                        app.history_count--;
+                    ui_route("failed_print", true);
+                }
+            }
             if (!strcmp(action, "slot_clear")) {
                 cJSON_Delete(app.draft);
                 app.draft = NULL;

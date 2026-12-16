@@ -1304,6 +1304,19 @@ class NativeUI(unittest.TestCase):
   _,commands=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
                                                  'exclude','confirmed'],data=data)
   self.assertIn({'action':'exclude','names':['Part_1'],'confirm':True},commands)
+  completed=copy.deepcopy(data)
+  completed['results']=[{'id':900,'action':'exclude','success':True}]
+  completed['result']=completed['results'][0]
+  items,_=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
+                                              'exclude','confirmed',{'snapshot':completed}],data=data)
+  self.assertTrue(any(item['action']=='failed_print_continue' for item in items))
+  failed=copy.deepcopy(data)
+  failed['results']=[{'id':901,'action':'exclude','success':False,'error':'Object unavailable'}]
+  failed['result']=failed['results'][0]
+  items,_=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
+                                              'exclude','confirmed',{'snapshot':failed}],data=data)
+  self.assertTrue(any(item['action']=='back' for item in items))
+  self.assertFalse(any(item['action']=='failed_print_continue' for item in items))
   items,_=self.render('failed_print',actions=['route:home'],data=data)
   self.assertTrue(any(item['action']=='route:failed_print' for item in items))
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='home_fans'))
