@@ -172,25 +172,29 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('software',data=data)
   self.assertTrue(any(item['action']=='bed_debris_toggle' for item in items))
   self.assertFalse(any(item['action']=='failed_print_toggle' for item in items))
+  self.assertTrue(any(item['action']=='failed_print_help' for item in items))
   _,commands=self.render('software',actions=['bed_debris_toggle'],data=data)
   self.assertIn({'action':'print_watch_set','feature':'bed_debris','enabled':True},commands)
   data['software_controls']['bed_debris']['pending']=True
   items,_=self.render('software',data=data)
   self.assertFalse(any(item['action']=='bed_debris_toggle' for item in items))
+  data['software_controls']['failed_print']['available']=True
+  items,_=self.render('software',data=data)
+  self.assertTrue(any(item['action']=='failed_print_toggle' for item in items))
+  _,commands=self.render('software',actions=['failed_print_toggle'],data=data)
+  self.assertIn({'action':'print_watch_set','feature':'failed_print','enabled':True},commands)
+  data['software_controls']['failed_print']['pending']=True
+  items,_=self.render('software',data=data)
+  self.assertFalse(any(item['action']=='failed_print_toggle' for item in items))
 
- def test_detection_help_is_available_without_enabling_unimplemented_switches(self):
+ def test_detection_help_is_available_when_detection_is_unavailable(self):
   items,commands=self.render('software')
   self.assertEqual(commands,[])
   self.assertTrue(any(item['action']=='foreign_object_help' for item in items))
-  self.assertFalse(any(item['action']=='failed_print_help' for item in items))
-  ssh_y=next(item['rect'][1] for item in items if item['action']=='ssh_help')
-  data=copy.deepcopy(self.data)
-  data['software_controls']['failed_print']={'visible':True}
-  visible,_=self.render('software',data=data)
-  self.assertTrue(any(item['action']=='failed_print_help' for item in visible))
-  self.assertEqual(next(item['rect'][1] for item in visible if item['action']=='ssh_help')-ssh_y,94)
+  self.assertTrue(any(item['action']=='failed_print_help' for item in items))
+  self.assertFalse(any(item['action']=='failed_print_toggle' for item in items))
   for action in ('foreign_object_help','failed_print_help'):
-   _,commands=self.render('software',actions=[action],data=data)
+   _,commands=self.render('software',actions=[action])
    self.assertEqual(commands,[])
 
  def test_creality_bridge_submenu_toggles_from_live_status(self):
