@@ -13,25 +13,29 @@ INT_KEYS = {"brightness", "sleep_after", "idle"}
 def load(path):
     path = Path(path)
     if path.exists():
-        config = configparser.ConfigParser(interpolation=None)
-        with path.open(encoding="utf-8") as stream:
-            config.read_file(stream)
-        if "preferences" not in config:
-            raise ValueError(f"Missing [preferences] section in {path}")
-        result = dict(config["preferences"])
-        for key in BOOL_KEYS & result.keys():
-            result[key] = config["preferences"].getboolean(key)
-        for key in INT_KEYS & result.keys():
-            result[key] = config["preferences"].getint(key)
-        return result
+        try:
+            config = configparser.ConfigParser(interpolation=None)
+            with path.open(encoding="utf-8") as stream:
+                config.read_file(stream)
+            if "preferences" not in config:
+                return {}
+            result = dict(config["preferences"])
+            for key in BOOL_KEYS & result.keys():
+                result[key] = config["preferences"].getboolean(key)
+            for key in INT_KEYS & result.keys():
+                result[key] = config["preferences"].getint(key)
+            return result
+        except (OSError, ValueError, configparser.Error):
+            return {}
     legacy = path.with_name("native-screen-settings.json")
-    if legacy.exists():
+    try:
         result = json.loads(legacy.read_text(encoding="utf-8"))
         if not isinstance(result, dict):
-            raise ValueError(f"Invalid preferences in {legacy}")
+            return {}
         save(path, result)
         return result
-    return {}
+    except (OSError, ValueError):
+        return {}
 
 
 def save(path, values):

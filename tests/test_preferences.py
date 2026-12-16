@@ -19,6 +19,21 @@ class PreferencesTests(unittest.TestCase):
             self.assertEqual(preferences.load(path), {
                 "brightness": 75, "first_run_complete": True, "accent": "#aabbcc"})
 
+    def test_corrupt_legacy_file_does_not_block_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "touchscreen-preferences.cfg"
+            legacy = path.with_name("native-screen-settings.json")
+            legacy.write_text("{")
+            self.assertEqual(preferences.load(path), {})
+            self.assertFalse(path.exists())
+            self.assertEqual(legacy.read_text(), "{")
+
+    def test_corrupt_config_does_not_block_startup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "touchscreen-preferences.cfg"
+            path.write_text("[preferences]\nbrightness = invalid\n")
+            self.assertEqual(preferences.load(path), {})
+
     def test_migrates_legacy_json_without_deleting_it(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "touchscreen-preferences.cfg"
