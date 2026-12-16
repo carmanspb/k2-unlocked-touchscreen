@@ -135,7 +135,7 @@ static void failed_print_view(void) {
         .detail = detail,
         .overlay = "status-failed-print-overlay",
         .overlay_x = 100,
-        .overlay_y = 230,
+        .overlay_y = 222,
         .overlay_width = 85,
         .overlay_height = 75,
         .primary_label = busy ? "Working…" : "Continue print",

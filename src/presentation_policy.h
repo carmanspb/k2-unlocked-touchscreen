@@ -28,6 +28,7 @@ ConnectionMode presentation_connection_state(void);
 const PresentationPolicy *presentation_policy(void);
 bool presentation_printer_ready(void);
 bool presentation_motors_pending(void);
+bool presentation_failed_print_active(void);
 bool presentation_blocks_page(const char *route);
 bool presentation_allows_command(const char *name);
 bool presentation_firmware_recovery(void);
