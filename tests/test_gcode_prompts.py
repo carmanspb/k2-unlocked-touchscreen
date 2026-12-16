@@ -37,9 +37,26 @@ class PromptParserTests(unittest.TestCase):
         prompts.restore_bed_inspection({"blocked": False, "reason": None})
         self.assertIsNone(prompts.current)
 
+    def test_reconnect_restores_and_ends_failed_print_prompt(self):
+        prompts = GcodePrompts()
+        prompts.restore_failed_print({"print_active": True, "failed_prompt_active": True})
+        self.assertEqual([button["script"] for button in prompts.current["buttons"]],
+                         ["RESUME", "CANCEL_PRINT"])
+        prompts.restore_failed_print({"print_active": False, "failed_prompt_active": False})
+        self.assertIsNone(prompts.current)
+
 
 class PromptServiceTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
+
+    def test_failed_print_status_restores_prompt_after_reconnect(self):
+        self.s.merge_status({"print_watch": {"print_active": True,
+                                              "failed_prompt_active": True}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        self.assertEqual(prompt["title"], "Print needs attention")
+        self.s.merge_status({"print_watch": {"print_active": False,
+                                              "failed_prompt_active": False}}, 11)
+        self.assertIsNone(self.s.snapshot()["gcode_prompt"])
 
     def test_response_status_and_retry_use_moonraker(self):
         self.assertEqual(self.s.subscription_objects()["bed_inspection"],

@@ -82,6 +82,7 @@ hardware_overrides = action_policy.hardware_overrides
 LIVE_FIELDS = {
     "webhooks": ("state", "state_message"),
     "bed_inspection": ("blocked", "reason"),
+    "print_watch": ("print_active", "pause_requested", "failed_prompt_active"),
     "toolhead": ("homed_axes", "position"),
     "gcode_move": ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin"),
     "extruder": ("temperature", "target", "can_extrude"),
@@ -2066,6 +2067,9 @@ class Service:
             if "bed_inspection" in delta:
                 state_changed |= self.messages.restore_bed_inspection(
                     self.status["bed_inspection"])
+            if "print_watch" in delta:
+                state_changed |= self.messages.restore_failed_print(
+                    self.status["print_watch"])
             webhooks = self.status.get("webhooks", {})
             if webhooks.get("state") in ("shutdown", "error"):
                 self.clear_calibration_completion_unknown()

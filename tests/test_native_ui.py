@@ -1275,6 +1275,76 @@ class NativeUI(unittest.TestCase):
   _,commands=self.render('bed_debris',data=data,actions=['gcode_prompt_button:0'])
   self.assertEqual(commands,[{'action':'gcode_prompt_button','id':7,'index':0}])
 
+ def test_failed_print_actions_and_object_picker(self):
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats']={'state':'paused','filename':'part.gcode'}
+  data['status']['exclude_object']={'objects':[{'name':'Part_1','polygon':[[40,75],[90,75],[90,225],[40,225]]}],
+                                    'excluded_objects':[]}
+  data['gcode_prompt']={'id':8,'title':'Print needs attention',
+   'detail':'Something appears to have gone wrong with the print. Check it before continuing.',
+   'buttons':[{'label':'Continue print','script':'RESUME','style':'primary'},
+              {'label':'Cancel print','script':'CANCEL_PRINT','style':'error'}]}
+  items,_=self.render('failed_print',data=data)
+  for action in ('failed_print_continue','failed_print_cancel','route:objects'):
+   self.assertTrue(any(item['action']==action for item in items),action)
+  self.assertTrue(any(item['action']=='route:failed_print' for item in items))
+  self.assertFalse(next(item['enabled'] for item in items if item['action']=='route:files'))
+  _,commands=self.render('failed_print',actions=['failed_print_continue'],data=data)
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':8,'index':0}])
+  _,commands=self.render('failed_print',actions=['failed_print_cancel','confirmed'],data=data)
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':8,'index':1}])
+  items,commands=self.render('failed_print',actions=['route:objects'],data=data)
+  self.assertTrue(any(item['action']=='back' for item in items))
+  self.assertTrue(any(item['action']=='route:failed_print' for item in items))
+  self.assertEqual(commands,[])
+  items,_=self.render('failed_print',actions=['route:objects','back'],data=data)
+  self.assertTrue(any(item['action']=='failed_print_continue' for item in items))
+  items,_=self.render('failed_print',actions=['route:move'],data=data)
+  self.assertTrue(any(item['action']=='failed_print_continue' for item in items))
+  _,commands=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
+                                                 'exclude','confirmed'],data=data)
+  self.assertIn({'action':'exclude','names':['Part_1'],'confirm':True},commands)
+  completed=copy.deepcopy(data)
+  completed['results']=[{'id':900,'action':'exclude','success':True}]
+  completed['result']=completed['results'][0]
+  items,_=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
+                                              'exclude','confirmed',{'snapshot':completed}],data=data)
+  self.assertTrue(any(item['action']=='failed_print_continue' for item in items))
+  failed=copy.deepcopy(data)
+  failed['results']=[{'id':901,'action':'exclude','success':False,'error':'Object unavailable'}]
+  failed['result']=failed['results'][0]
+  items,_=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
+                                              'exclude','confirmed',{'snapshot':failed}],data=data)
+  self.assertTrue(any(item['action']=='back' for item in items))
+  self.assertFalse(any(item['action']=='failed_print_continue' for item in items))
+  multiple=copy.deepcopy(data)
+  multiple['status']['exclude_object']['objects'].append(
+   {'name':'Part_2','polygon':[[125,75],[175,75],[175,225],[125,225]]})
+  completed_multiple=copy.deepcopy(multiple)
+  completed_multiple['results']=[{'id':902,'action':'exclude','success':True}]
+  completed_multiple['result']=completed_multiple['results'][0]
+  items,commands=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
+      {'tap':[415,190]},'exclude','confirmed',{'snapshot':completed_multiple}],data=multiple)
+  self.assertIn({'action':'exclude','names':['Part_1','Part_2'],'confirm':True},commands)
+  self.assertTrue(any(item['action']=='failed_print_continue' for item in items))
+  items,_=self.render('failed_print',actions=['route:home'],data=data)
+  self.assertTrue(any(item['action']=='route:failed_print' for item in items))
+  self.assertFalse(next(item['enabled'] for item in items if item['action']=='home_fans'))
+  self.assertFalse(next(item['enabled'] for item in items if item['action']=='{"action":"resume"}'))
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='cancel_print'))
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='route:settings'))
+  items,_=self.render('failed_print',actions=['route:home','route:failed_print'],data=data)
+  self.assertTrue(any(item['action']=='failed_print_continue' for item in items))
+  ended=copy.deepcopy(data)
+  ended['gcode_prompt']=None
+  ended['status']['print_stats']['state']='complete'
+  items,_=self.render('failed_print',actions=['route:objects',{'snapshot':ended}],data=data)
+  self.assertFalse(any(item['action']=='route:failed_print' for item in items))
+  self.assertTrue(any(item['action']=='open_files' for item in items))
+  data['status']['exclude_object']['objects']=[]
+  items,_=self.render('failed_print',data=data)
+  self.assertFalse(any(item['action']=='route:objects' for item in items))
+
  def test_status_screens_share_printer_art_with_distinct_overlays(self):
   from PIL import Image
   debris=copy.deepcopy(self.data)

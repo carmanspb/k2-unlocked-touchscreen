@@ -93,6 +93,11 @@ bool presentation_firmware_recovery(void) {
     return app.service_link && printer_stage() == PRESENTATION_PRINTER_LOST;
 }
 
+bool presentation_failed_print_active(void) {
+    return B("status.print_watch.failed_prompt_active") ||
+           !strcmp(S("gcode_prompt.title"), "Print needs attention");
+}
+
 const PresentationPolicy *presentation_policy(void) {
     if (app.service_link && !strcmp(app.route, "first_run"))
         return &policies[PRESENTATION_WIZARD];
@@ -126,7 +131,9 @@ bool presentation_blocks_page(const char *route) {
     };
     for (size_t i = 0; i < sizeof(pages) / sizeof(*pages); i++) {
         if (!strcmp(route, pages[i].route))
-            return B("status.bed_inspection.blocked") || !presentation_printer_ready() ||
+            return B("status.bed_inspection.blocked") ||
+                   (presentation_failed_print_active() && strcmp(route, "objects")) ||
+                   !presentation_printer_ready() ||
                    (pages[i].scope == MOTORS && presentation_motors_pending());
     }
     return false;
@@ -163,6 +170,9 @@ bool presentation_allows_command(const char *name) {
         (!strcmp(name, "firmware_restart") || !strcmp(name, "restart")))
         return true;
     if (B("status.bed_inspection.blocked") && strcmp(name, "cancel"))
+        return false;
+    if (presentation_failed_print_active() && strcmp(name, "exclude") && strcmp(name, "cancel") &&
+        strcmp(name, "light"))
         return false;
     return presentation_printer_ready() &&
            (!presentation_motors_pending() || !listed(name, motor, sizeof(motor) / sizeof(*motor)));

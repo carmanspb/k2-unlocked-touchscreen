@@ -50,3 +50,23 @@ class GcodePrompts:
                                   for button in self.current["buttons"]):
             self.generation += 1
             self.current = None
+
+    def restore_failed_print(self, status):
+        active = status.get("print_active") and status.get("failed_prompt_active")
+        failed = (self.current and self.current.get("title") == "Print needs attention" and
+                  {button["script"] for button in self.current["buttons"]} >=
+                  {"RESUME", "CANCEL_PRINT"})
+        if active and self.current is None:
+            self.generation += 1
+            self.current = {
+                "id": self.generation,
+                "title": "Print needs attention",
+                "detail": "Something appears to have gone wrong with the print. Check it before continuing.",
+                "buttons": [
+                    {"label": "Continue print", "script": "RESUME", "style": "primary"},
+                    {"label": "Cancel print", "script": "CANCEL_PRINT", "style": "error"},
+                ],
+            }
+        elif not active and failed:
+            self.generation += 1
+            self.current = None

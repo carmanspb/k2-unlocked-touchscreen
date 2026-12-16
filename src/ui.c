@@ -197,8 +197,9 @@ const char *ui_control_reason(const char *action) {
     if (!action)
         return "";
     if (!strncmp(action, "route:", 6) && presentation_blocks_page(action + 6))
-        return B("status.bed_inspection.blocked") ? "Clear the bed and retry homing"
-                                                  : "Printer unavailable";
+        return B("status.bed_inspection.blocked")   ? "Clear the bed and retry homing"
+               : presentation_failed_print_active() ? "Check the print before continuing"
+                                                    : "Printer unavailable";
     if (B("status.bed_inspection.blocked") &&
         (!strcmp(action, "home_filament_strip") || !strcmp(action, "home_fans") ||
          (!strncmp(action, "hardware_preview:", 17) && strcmp(action, "hardware_preview:cancel"))))
@@ -208,10 +209,22 @@ const char *ui_control_reason(const char *action) {
         return "Printer unavailable";
     if ((!strcmp(action, "open_files") || !strcmp(action, "route:files") ||
          !strcmp(action, "home_fans")) &&
-        !presentation_printer_ready())
-        return "Printer unavailable";
+        (!presentation_printer_ready() || presentation_failed_print_active()))
+        return presentation_failed_print_active() ? "Check the print before continuing"
+                                                  : "Printer unavailable";
+    if (presentation_failed_print_active() && !strcmp(action, "home_filament_strip"))
+        return "Check the print before continuing";
     if (!views_control_key(action, key, sizeof(key)))
         return "";
+    if (presentation_failed_print_active()) {
+        char command[sizeof(key)];
+        snprintf(command, sizeof(command), "%s", key);
+        char *field = strchr(command, ':');
+        if (field)
+            *field = 0;
+        if (!presentation_allows_command(command))
+            return "Check the print before continuing";
+    }
     if (!presentation_printer_ready() &&
         (!strcmp(key, "light") || !strcmp(key, "pause") || !strcmp(key, "resume") ||
          !strcmp(key, "cancel") || !strcmp(key, "timelapse") || !strcmp(key, "recordings") ||
@@ -1241,6 +1254,7 @@ void ui_data(cJSON *data) {
     int old_heaters = cJSON_GetArraySize(J("heaters"));
     bool old_fitted = B("status.k2_cfs.fitted");
     bool was_bed_blocked = B("status.bed_inspection.blocked");
+    bool had_failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
     app.data = json_update(app.data, data);
     data = app.data;
     if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
@@ -1262,6 +1276,26 @@ void ui_data(cJSON *data) {
     app.connected = B("connected");
     app.service_link = true;
     bool bed_blocked = B("status.bed_inspection.blocked");
+    bool failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
+    if (failed_prompt != had_failed_prompt || (session_changed && failed_prompt))
+        app.nav_dirty = true;
+    if (failed_prompt && (!had_failed_prompt || session_changed)) {
+        ui_route("failed_print", false);
+    } else if (!failed_prompt && had_failed_prompt) {
+        bool from_failed_print = !strcmp(app.route, "failed_print");
+        if (!strcmp(app.route, "objects"))
+            for (int i = 0; i < app.history_count; i++)
+                from_failed_print |= !strcmp(app.history[i], "failed_print");
+        if (from_failed_print)
+            ui_route("home", true);
+        for (int i = 0; i < app.history_count;)
+            if (!strcmp(app.history[i], "failed_print")) {
+                memmove(app.history[i], app.history[i + 1],
+                        (app.history_count - i - 1) * sizeof(app.history[0]));
+                app.history_count--;
+            } else
+                i++;
+    }
     if (bed_blocked != was_bed_blocked || (session_changed && bed_blocked)) {
         app.nav_dirty = true;
         if (bed_blocked)
@@ -1405,6 +1439,16 @@ void ui_data(cJSON *data) {
         }
         if (jbool(result, "success", false)) {
             const char *action = result_action;
+            if (!strcmp(action, "exclude") && presentation_failed_print_active()) {
+                cJSON_Delete(app.object_selection);
+                app.object_selection = cJSON_CreateArray();
+                if (!strcmp(app.route, "objects")) {
+                    if (app.history_count &&
+                        !strcmp(app.history[app.history_count - 1], "failed_print"))
+                        app.history_count--;
+                    ui_route("failed_print", true);
+                }
+            }
             if (!strcmp(action, "slot_clear")) {
                 cJSON_Delete(app.draft);
                 app.draft = NULL;
@@ -1557,7 +1601,7 @@ static void navigation(void) {
                      !strcmp(app.route, "bed_screw"))
                       ? 1
                       : 3;
-    if (!strcmp(app.route, "printer_status"))
+    if (!strcmp(app.route, "printer_status") || !strcmp(app.route, "failed_print"))
         current = -1;
     for (int i = 0; i < 4; i++) {
         char action[70];
@@ -1574,18 +1618,22 @@ static void navigation(void) {
     const ActivitySpec *activity = sidebar_activity();
     bool warning = policy->surface == WARNING;
     bool bed_blocked = !warning && app.connected && B("status.bed_inspection.blocked");
+    bool failed_print =
+        !warning && !bed_blocked && app.connected && presentation_failed_print_active();
     bool progress = policy->surface == PROGRESS;
-    bool error_warning = !warning && !bed_blocked && unread_printer_error();
-    if (!warning && !bed_blocked && !error_warning && !progress && !activity)
+    bool error_warning = !warning && !bed_blocked && !failed_print && unread_printer_error();
+    if (!warning && !bed_blocked && !failed_print && !error_warning && !progress && !activity)
         return;
     const char *caption = warning         ? policy->caption
                           : bed_blocked   ? "Bed\nblocked"
+                          : failed_print  ? "Print\nissue"
                           : error_warning ? "Printer\nerror"
                           : progress      ? policy->caption
                                           : activity->caption;
     lv_obj_t *control = button_fixed(app.nav, "", 4, 391, 76, 70,
                                      warning         ? "route:printer_status"
                                      : bed_blocked   ? "route:bed_debris"
+                                     : failed_print  ? "route:failed_print"
                                      : error_warning ? "route:errors"
                                      : progress      ? NULL
                                                      : "route:history",
@@ -1594,9 +1642,9 @@ static void navigation(void) {
     lv_obj_set_style_border_width(control, 0, 0);
     if (progress)
         lv_obj_set_style_opa(control, LV_OPA_COVER, 0);
-    if (warning || bed_blocked || error_warning) {
+    if (warning || bed_blocked || failed_print || error_warning) {
         icon(control, warning ? "printer-unavailable" : "warning", 22, 0, 32,
-             lv_color_hex(bed_blocked ? 0xe6a75e : 0xe44747));
+             lv_color_hex(bed_blocked || failed_print ? 0xe6a75e : 0xe44747));
     } else {
         lv_obj_t *spinner = lv_spinner_create(control, 1000, 60);
         lv_obj_set_pos(spinner, 26, 6);

@@ -106,6 +106,7 @@ def read_bytes(base, path, *, headers=None, limit, media=False, timeouts=DEFAULT
 OBJECTS = (
     "webhooks",
     "bed_inspection",
+    "print_watch",
     "print_stats",
     "virtual_sdcard",
     "display_status",
