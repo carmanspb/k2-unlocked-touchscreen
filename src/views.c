@@ -217,9 +217,10 @@ static void home_unit(char *unit, size_t size) {
     }
 }
 static void home_cfs(int top, int height) {
+    bool ready = !*ui_control_reason("home_filament_strip");
     lv_obj_t *tile = button(app.content, "", HOME_SIDE_X, top, HOME_SIDE_W, height,
                             "home_filament_strip", false);
-    icon(tile, "cfs", 13, (height - 28) / 2, 28, colour("a4aebb"));
+    icon(tile, "cfs", 13, (height - 28) / 2, 28, colour(ready ? "a4aebb" : "596371"));
     if (!B("status.k2_cfs.online")) {
         text(tile, "Offline", 62, (height - 20) / 2, 116, &font_ui_18, true);
         return;
@@ -267,13 +268,15 @@ static void home_cfs(int top, int height) {
         snprintf(app.cfs_dot_slots[index], sizeof(app.cfs_dot_slots[index]), "%s", slot);
         lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(dot, colour(jstr(record, "color", "828b98")), 0);
+        lv_obj_set_style_bg_color(dot, colour(ready ? jstr(record, "color", "828b98") : "596371"),
+                                  0);
         lv_obj_set_style_bg_opa(dot, present ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_color(dot, colour(feeding_slot(slot) ? "f0f3f7" : "596371"), 0);
-        lv_obj_set_style_border_width(dot, feeding_slot(slot) ? 3 : 1, 0);
-        if (filament_slot_busy(slot))
+        lv_obj_set_style_border_color(dot,
+                                      colour(ready && feeding_slot(slot) ? "f0f3f7" : "596371"), 0);
+        lv_obj_set_style_border_width(dot, ready && feeding_slot(slot) ? 3 : 1, 0);
+        if (ready && filament_slot_busy(slot))
             filament_spinner(tile, x - 3, y - 3, 28);
-        else if (feeding_slot(slot))
+        else if (ready && feeding_slot(slot))
             icon(tile, "nozzle", x + 3, y + 24, 16, colour("f0f3f7"));
     }
     if (!total)
@@ -282,12 +285,13 @@ static void home_cfs(int top, int height) {
 static void home_spool(int top, int height) {
     cJSON *record = slot_record("E");
     bool known = known_slot(record);
+    bool ready = !*ui_control_reason("route:filament");
     lv_obj_t *tile =
         button(app.content, "", HOME_SIDE_X, top, HOME_SIDE_W, height, "route:filament", false);
     spool_widget(tile, 13, (height - 36) / 2, 36,
-                 known ? jstr(record, "color", "828b98") : "596371");
+                 known && ready ? jstr(record, "color", "828b98") : "596371");
     text(tile, "Spool holder", 62, height / 2 - 23, 118, &font_ui_16, false);
-    if (filament_slot_busy("E"))
+    if (ready && filament_slot_busy("E"))
         filament_spinner(tile, 9, (height - 44) / 2, 44);
     lv_obj_t *details = text(tile, known ? jstr(record, "type", "") : "Set details", 62,
                              height / 2 + 3, 118, &font_ui_16, true);
@@ -402,7 +406,7 @@ void view_home(void) {
     lv_obj_t *light =
         button(app.content, "", HOME_SIDE_X, 391, 90, 70, "{\"action\":\"light\"}", false);
     icon(light, B("status.output_pin chamber_led.value") ? "lightbulb" : "lightbulb-off", 0, 0, 28,
-         colour("a4aebb"));
+         !*ui_control_reason("{\"action\":\"light\"}") ? colour("a4aebb") : colour("596371"));
     lv_obj_align(lv_obj_get_child(light, -1), LV_ALIGN_CENTER, 0, 0);
     lv_obj_t *fans = button(app.content, "", HOME_SIDE_X + 100, 391, 90, 70, "home_fans", false);
     if (*S("platform.icons.home_fan"))
@@ -417,7 +421,8 @@ void views_refresh(void) {
         if (!app.cfs_dots[i])
             continue;
         cJSON *slot = slot_record(app.cfs_dot_slots[i]);
-        lv_color_t tint = printer_spool_colour(slot);
+        lv_color_t tint = !*ui_control_reason("home_filament_strip") ? printer_spool_colour(slot)
+                                                                     : colour("596371");
         if (lv_obj_get_style_bg_color(app.cfs_dots[i], 0).full != tint.full)
             lv_obj_set_style_bg_color(app.cfs_dots[i], tint, 0);
     }

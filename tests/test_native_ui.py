@@ -298,6 +298,44 @@ class NativeUI(unittest.TestCase):
   self.assertFalse(next(i['enabled'] for i in settings if i['action']=='route:refill'))
   self.assertTrue(next(i['enabled'] for i in settings if i['action']=='route:software'))
 
+ def test_klipper_loss_disables_printer_navigation_light_and_timelapse(self):
+  lost=copy.deepcopy(self.data);lost['connected']=False
+  self.render('home',data=self.data)
+  from PIL import Image
+  with Image.open(self.path/'screen.ppm') as picture:
+   ready_light=picture.crop((590,390,682,463)).tobytes()
+   ready_cfs=picture.getpixel((665,329))
+  items,commands=self.render('home',actions=[{'snapshot':lost},'route:move',
+      {'tap':[42,165]}, {'tap':[635,325]}, 'home_filament_strip',
+      {'tap':[635,425]}, '{"action":"light"}'],data=self.data)
+  self.assertEqual(commands,[])
+  self.assertFalse(any(item['action']=='route:heat' for item in items))
+  self.assertTrue(any(item['action']=='route:printer_status' for item in items))
+  with Image.open(self.path/'screen.ppm') as picture:
+   self.assertNotEqual(picture.crop((590,390,682,463)).tobytes(),ready_light)
+   self.assertNotEqual(picture.getpixel((665,329)),ready_cfs)
+  _,commands=self.render('timelapse',actions=['toggle_timelapse','recordings'],data=lost)
+  self.assertEqual(commands,[])
+  lost['status']['print_stats']['state']='printing'
+  items,commands=self.render('home',actions=['cancel_print','{"action":"pause"}'],data=lost)
+  self.assertEqual(commands,[])
+  self.assertFalse(any(item['action']=='confirmed' for item in items))
+
+ def test_local_service_controls_work_during_klipper_loss(self):
+  lost=copy.deepcopy(self.data);lost['connected']=False
+  lost['software_controls']['webui']={'available':True,'id':'fluidd','pending':False}
+  lost['software_controls']['ssh']={'available':True,'running':False,
+                                    'enabled':False,'pending':False}
+  lost['software_controls']['bridge']={'available':True,'running':False,
+                                       'enabled':False,'pending':False}
+  _,commands=self.render('software',actions=['webui_select:mainsail','ssh_toggle'],data=lost)
+  self.assertIn({'action':'webui_set','id':'mainsail'},commands)
+  self.assertIn({'action':'ssh_set','enabled':True},commands)
+  _,commands=self.render('creality_bridge',actions=['bridge_toggle'],data=lost)
+  self.assertIn({'action':'bridge_set','enabled':True},commands)
+  _,commands=self.render('wifi',actions=['scan_wifi'],data=lost)
+  self.assertIn({'action':'wifi_scan'},commands)
+
  def test_cfs_shortcut_is_tappable_across_its_height(self):
   for point in ([600,300],[650,325],[700,325],[772,350],[750,360]):
    with self.subTest(point=point):

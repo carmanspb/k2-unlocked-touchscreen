@@ -203,12 +203,20 @@ const char *ui_control_reason(const char *action) {
         (!strcmp(action, "home_filament_strip") || !strcmp(action, "home_fans") ||
          (!strncmp(action, "hardware_preview:", 17) && strcmp(action, "hardware_preview:cancel"))))
         return "Clear the bed and retry homing";
+    if (!presentation_printer_ready() &&
+        (!strcmp(action, "home_filament_strip") || !strcmp(action, "export_logs")))
+        return "Printer unavailable";
     if ((!strcmp(action, "open_files") || !strcmp(action, "route:files") ||
          !strcmp(action, "home_fans")) &&
         !presentation_printer_ready())
         return "Printer unavailable";
     if (!views_control_key(action, key, sizeof(key)))
         return "";
+    if (!presentation_printer_ready() &&
+        (!strcmp(key, "light") || !strcmp(key, "pause") || !strcmp(key, "resume") ||
+         !strcmp(key, "cancel") || !strcmp(key, "timelapse") || !strcmp(key, "recordings") ||
+         !strcmp(key, "delete_recording") || !strcmp(key, "export") || !strcmp(key, "file_window")))
+        return "Printer unavailable";
     snprintf(path, sizeof(path), "availability.%s", key);
     cJSON *value = J(path);
     return cJSON_IsObject(value) && !jbool(value, "enabled", true)
@@ -577,6 +585,7 @@ static void tab_row(const char *items[][3], int count, const char *selected, boo
         bool active = !strcmp(item[0], selected);
         char action[100];
         snprintf(action, sizeof(action), "route:%s", item[0]);
+        bool blocked = *ui_control_reason(action);
         lv_obj_t *tab = button(app.content, "", i * width, 16, width, 64, action, active);
         lv_obj_set_style_radius(tab, 0, 0);
         lv_obj_set_style_border_width(tab, 0, 0);
@@ -584,10 +593,13 @@ static void tab_row(const char *items[][3], int count, const char *selected, boo
         icon(tab,
              control && !strcmp(item[0], "filament") && !B("status.k2_cfs.fitted") ? "disc-3"
                                                                                    : item[2],
-             (width - 24) / 2, 5, 24, active ? app.accent : fg);
+             (width - 24) / 2, 5, 24,
+             blocked  ? muted
+             : active ? app.accent
+                      : fg);
         lv_obj_t *label = text(tab, item[1], 2, 35, width - 4, &font_ui_17, false);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_text_color(label, active ? app.accent : fg, 0);
+        lv_obj_set_style_text_color(label, blocked ? muted : active ? app.accent : fg, 0);
         if (active) {
             lv_obj_t *underline = box(tab, 0, 61, width, 3, false);
             lv_obj_clear_flag(underline, LV_OBJ_FLAG_CLICKABLE);
@@ -1550,13 +1562,14 @@ static void navigation(void) {
     for (int i = 0; i < 4; i++) {
         char action[70];
         snprintf(action, sizeof(action), "route:%s", routes[i]);
+        bool blocked = *ui_control_reason(action);
         lv_obj_t *b = button(app.nav, "", 8, 48 + i * 82, 67, 70, action, i == current);
         lv_obj_set_style_border_width(b, 0, 0);
         if (i != current)
             lv_obj_set_style_bg_opa(b, 0, 0);
         char nav_icon[80];
         snprintf(nav_icon, sizeof(nav_icon), "nav-%s", names[i]);
-        icon(b, nav_icon, 5, 6, 56, i == current ? app.accent : fg);
+        icon(b, nav_icon, 5, 6, 56, blocked ? muted : i == current ? app.accent : fg);
     }
     const ActivitySpec *activity = sidebar_activity();
     bool warning = policy->surface == WARNING;
