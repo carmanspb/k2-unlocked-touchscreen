@@ -670,6 +670,10 @@ class NativeUI(unittest.TestCase):
   def publish():
    connection.sendall(json.dumps(data).encode()+b'\n')
    self.assertEqual(await_action('view')['page'],'update')
+   # The view request is emitted while applying data, before LVGL draws the
+   # response dialog. Let that frame finish before sending a touch event.
+   import time
+   time.sleep(0.05)
   data=copy.deepcopy(self.data)
   data['connected']=False
   data['software']={'connected':True,'automatic':False}
