@@ -102,7 +102,7 @@ cache root. If the setting is absent or blank, the backend keeps all generated
 files in `native-screen-cache/` beside the configuration file.
 
 Moonraker HTTP requests and status streaming go through `backend/moonraker_client.py`.
-The optional `[moonraker_timeouts]` section in `native-screen.cfg` sets response
+The optional `[moonraker_timeouts]` section in `touchscreen.cfg` sets response
 limits in seconds. `read` covers status and file queries, `quick_setting` covers
 short POST/DELETE requests, `media` covers thumbnail downloads, and `upload`
 covers streaming USB imports. `restart`
@@ -518,8 +518,14 @@ Record the model and package revision alongside the test result.
 | Private socket | `/run/k2-unlocked/touchscreen/screen.sock` |
 | Backend log | `/var/log/k2-unlocked/touchscreen/touchscreen-backend.log` |
 | UI log | `/var/log/k2-unlocked/touchscreen/touchscreen.log` |
-| Display configuration | `/mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/native-screen.cfg` |
-| Preferences | `native-screen-settings.json` beside the display configuration |
+| Display configuration | `/mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/touchscreen.cfg` |
+| Preferences | `touchscreen-preferences.cfg` beside the display configuration |
+
+The backend writes preferences in an editable `[preferences]` section, for example
+`brightness = 75` and `first_run_complete = true`. On first start after an
+upgrade, it imports the old `native-screen-settings.json` into this file and
+leaves the JSON file in place as a backup.
+
 
 ### Slow responses and connection recovery
 

@@ -79,7 +79,7 @@ def validate(source, package):
         identity=json.loads((package/"integration.json").read_text())
         if identity.get("profile") != target or identity.get("api_version") != 1:
             raise ValueError("Package integration identity does not match its manifest")
-        if target=="unlocked" and not {"backend/service.py","start.sh","native-screen.cfg.example","integration.json"} <= files.keys():
+        if target=="unlocked" and not {"backend/service.py","start.sh","touchscreen.cfg.example","integration.json"} <= files.keys():
             raise ValueError("Incomplete Unlocked runtime")
         if target == "unlocked" and (
             identity.get("action_api_version") != 1

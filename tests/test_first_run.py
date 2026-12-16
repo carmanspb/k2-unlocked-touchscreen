@@ -57,7 +57,7 @@ class FirstRunTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.config = Path(self.directory.name) / "native-screen.cfg"
+        self.config = Path(self.directory.name) / "touchscreen.cfg"
         self.config.write_text("[screen]\n")
         self.mr = mock.Mock()
         self.state = status()

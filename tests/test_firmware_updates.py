@@ -15,7 +15,7 @@ class FirmwareUpdatesTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        config = self.root / "native-screen.cfg"
+        config = self.root / "touchscreen.cfg"
         config.write_text("[integration]\nprofile = unlocked\n")
         self.service = Service(config)
         self.service.connected = True

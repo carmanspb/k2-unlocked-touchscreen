@@ -65,7 +65,7 @@ class PackageChecks(unittest.TestCase):
             "k2-unlocked-screen",
             "integration.json",
             "backend/service.py",
-            "native-screen.cfg.example",
+            "touchscreen.cfg.example",
             "start.sh",
             "VERSION",
             "assets/nav-house-56.png",
@@ -196,7 +196,7 @@ class PackageChecks(unittest.TestCase):
             }),
             "backend/service.py": "# native backend",
             "start.sh": "# native launcher",
-            "native-screen.cfg.example": "[integration]\nprofile: unlocked\n",
+            "touchscreen.cfg.example": "[integration]\nprofile: unlocked\n",
         }.items():
             path = self.package / name
             path.parent.mkdir(parents=True, exist_ok=True)

@@ -69,6 +69,7 @@ import platform_services as platform
 from k2_system_adapter import K2SystemAdapter, Wifi, Network
 import firmware_updates
 import first_run
+import preferences
 import storage
 from message_controller import MessageController
 
@@ -172,11 +173,8 @@ class Service:
         )
         if isinstance(self.mr, Moonraker):
             self.mr.timeouts = self.timeouts
-        self.prefs_path = self.config_path.with_name("native-screen-settings.json")
-        try:
-            self.prefs = json.loads(self.prefs_path.read_text())
-        except (OSError, ValueError):
-            self.prefs = {}
+        self.prefs_path = self.config_path.with_name("touchscreen-preferences.cfg")
+        self.prefs = preferences.load(self.prefs_path)
         self.first_run_required = not self.prefs.get("first_run_complete", False)
         self.first_run_state = {"required": self.first_run_required, "stage": "idle",
                                 "step": 0, "failed": []}
@@ -666,10 +664,7 @@ class Service:
                 self.notify_state()
 
     def save_preferences(self):
-        temp = self.prefs_path.with_suffix(".json.new")
-        temp.write_text(json.dumps(self.prefs, indent=2))
-        os.chmod(temp, 0o600)
-        temp.replace(self.prefs_path)
+        preferences.save(self.prefs_path, self.prefs)
 
     def mark_calibration_completion_unknown(self):
         with self.lock:
