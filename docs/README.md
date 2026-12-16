@@ -522,9 +522,7 @@ Record the model and package revision alongside the test result.
 | Preferences | `touchscreen-preferences.cfg` beside the display configuration |
 
 The backend writes preferences in an editable `[preferences]` section, for example
-`brightness = 75` and `first_run_complete = true`. On first start after an
-upgrade, it imports the old `native-screen-settings.json` into this file and
-leaves the JSON file in place as a backup.
+`brightness = 75` and `first_run_complete = true`.
 
 
 ### Slow responses and connection recovery

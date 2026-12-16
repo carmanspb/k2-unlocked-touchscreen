@@ -1,7 +1,6 @@
-"""Editable touchscreen preferences with one-time legacy JSON import."""
+"""Editable touchscreen preferences."""
 
 import configparser
-import json
 import os
 from pathlib import Path
 
@@ -27,15 +26,7 @@ def load(path):
             return result
         except (OSError, ValueError, configparser.Error):
             return {}
-    legacy = path.with_name("native-screen-settings.json")
-    try:
-        result = json.loads(legacy.read_text(encoding="utf-8"))
-        if not isinstance(result, dict):
-            return {}
-        save(path, result)
-        return result
-    except (OSError, ValueError):
-        return {}
+    return {}
 
 
 def save(path, values):
