@@ -196,8 +196,10 @@ class Service:
             "bridge": {"available": False, "enabled": False, "running": False, "pending": False},
             "webui": {"available": False, "id": "", "pending": False},
             "ssh": {"available": False, "enabled": False, "running": False, "pending": False},
+            "bed_debris": {"available": False, "enabled": False, "pending": False},
+            "failed_print": {"available": False, "enabled": False, "pending": False},
         }
-        self.software_control_generation = {"bridge": 0, "webui": 0, "ssh": 0}
+        self.software_control_generation = {name: 0 for name in self.software_controls}
         self.state_revision = 0
         self.local_revision = 0
         self.object_revisions = {}
@@ -705,16 +707,21 @@ class Service:
                 self.notify_state()
             threading.Thread(target=self.run_software_action, args=(request,), daemon=True).start()
             return
-        if action in {"bridge_set", "webui_set", "ssh_set"}:
-            kind = {"bridge_set": "bridge", "webui_set": "webui", "ssh_set": "ssh"}[action]
+        if action in {"bridge_set", "webui_set", "ssh_set", "print_watch_set"}:
+            kind = (request.get("feature") if action == "print_watch_set" else
+                    {"bridge_set": "bridge", "webui_set": "webui", "ssh_set": "ssh"}[action])
+            if action == "print_watch_set" and kind not in ("bed_debris", "failed_print"):
+                raise ValueError("Unsupported Print Watch feature")
             value = request.get("id") if kind == "webui" else request.get("enabled")
-            if kind in {"bridge", "ssh"} and type(value) is not bool:
+            if kind in {"bridge", "ssh", "bed_debris", "failed_print"} and type(value) is not bool:
                 raise ValueError("Invalid SSH setting" if kind == "ssh"
                                  else "Invalid Creality Bridge setting")
             if kind == "webui" and value not in ("fluidd", "mainsail"):
                 raise ValueError("Choose Fluidd or Mainsail.")
             with self.lock:
                 if self.software_controls[kind]["pending"]:
+                    return
+                if kind in ("bed_debris", "failed_print") and not self.software_controls[kind]["available"]:
                     return
                 self.software_control_generation[kind] += 1
                 previous_id = self.software_controls[kind].get("id", "")
@@ -740,7 +747,7 @@ class Service:
             if page in NETWORK_PAGES:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
             if page in {"software", "creality_bridge"}:
-                names = ("bridge", "webui", "ssh") if page == "software" else ("bridge",)
+                names = ("bridge", "webui", "ssh", "bed_debris", "failed_print") if page == "software" else ("bridge",)
                 threading.Thread(target=self.refresh_software_controls,
                                  args=(names,), daemon=True).start()
             if page == "files":
@@ -2956,6 +2963,8 @@ class Service:
             time.sleep(3 if self.stream_connected else 1)
 
     def read_software_control(self, kind):
+        if kind in ("bed_debris", "failed_print"):
+            return self.system.print_watch_state(kind)
         if kind == "bridge":
             return dict(self.system.bridge_status(), available=True)
         if kind == "ssh":
@@ -2989,6 +2998,8 @@ class Service:
                 self.system.set_bridge_enabled(value)
             elif kind == "ssh":
                 self.system.set_ssh_enabled(value)
+            elif kind in ("bed_debris", "failed_print"):
+                self.system.set_print_watch(kind, value)
             else:
                 self.system.set_web_selection(value)
         except (RuntimeError, ValueError) as failure:

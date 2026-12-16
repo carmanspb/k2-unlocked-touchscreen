@@ -31,8 +31,12 @@ links to historical compatibility builds.
 
 ## Platform controls
 
-The backend uses K2 System for USB, network, time-zone, backlight, and optional
-hardware controls. K2 System supplies the user-facing failure messages; the
+The backend uses K2 System for USB, network, time-zone, backlight, optional
+hardware controls, and Print Watch feature switches. Software settings read
+`print_watch.get` when opened and send `print_watch.set` for bed debris. A
+failed-print switch remains unavailable until Print Watch reports that feature
+as available through K2 System. These switches leave the Print Watch OpenRC service running.
+K2 System supplies the user-facing failure messages; the
 adapter preserves them, including messages for error codes it does not know.
 If the local service cannot return a valid response, the adapter shows a
 connection message.

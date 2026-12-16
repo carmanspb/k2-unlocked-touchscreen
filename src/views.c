@@ -1913,15 +1913,23 @@ static bool software_idle(void) {
 }
 
 static int software_detection_rows(lv_obj_t *list, int y) {
+    bool debris_ready =
+        B("software_controls.bed_debris.available") && !B("software_controls.bed_debris.pending");
     SettingsItem foreign_object = {.kind = SETTINGS_ITEM_TOGGLE,
                                    .label = "Foreign object detection",
+                                   .enabled = B("software_controls.bed_debris.enabled"),
+                                   .action = debris_ready ? "bed_debris_toggle" : NULL,
                                    .help_action = "foreign_object_help"};
     settings_item(list, y, &foreign_object);
     y += SETTINGS_ROW_PITCH;
     /* The backend does not expose this feature yet, so the row defaults to hidden. */
     if (B("software_controls.failed_print.visible")) {
+        bool failed_ready = B("software_controls.failed_print.available") &&
+                            !B("software_controls.failed_print.pending");
         SettingsItem failed_print = {.kind = SETTINGS_ITEM_TOGGLE,
                                      .label = "Failed print detection",
+                                     .enabled = B("software_controls.failed_print.enabled"),
+                                     .action = failed_ready ? "failed_print_toggle" : NULL,
                                      .help_action = "failed_print_help"};
         settings_item(list, y, &failed_print);
         y += SETTINGS_ROW_PITCH;
@@ -1967,6 +1975,10 @@ static void software_view(void) {
                            .action = "route:creality_bridge"};
     settings_item(list, bridge_y, &bridge);
     const char *error = S("software_controls.ssh.error");
+    if (!*error)
+        error = S("software_controls.bed_debris.error");
+    if (!*error)
+        error = S("software_controls.failed_print.error");
     if (!*error)
         error = S("software_controls.webui.error");
     if (!*error)
@@ -3049,6 +3061,25 @@ void views_action(const char *a) {
         if (B("software_controls.ssh.available") && !B("software_controls.ssh.pending")) {
             cJSON *r = request("ssh_set");
             cJSON_AddBoolToObject(r, "enabled", !B("software_controls.ssh.running"));
+            ui_send(r);
+        }
+        return;
+    }
+    if (!strcmp(a, "bed_debris_toggle") || !strcmp(a, "failed_print_toggle")) {
+        const char *feature = !strcmp(a, "bed_debris_toggle") ? "bed_debris" : "failed_print";
+        const char *available = !strcmp(a, "bed_debris_toggle")
+                                    ? "software_controls.bed_debris.available"
+                                    : "software_controls.failed_print.available";
+        const char *pending = !strcmp(a, "bed_debris_toggle")
+                                  ? "software_controls.bed_debris.pending"
+                                  : "software_controls.failed_print.pending";
+        const char *enabled = !strcmp(a, "bed_debris_toggle")
+                                  ? "software_controls.bed_debris.enabled"
+                                  : "software_controls.failed_print.enabled";
+        if (B(available) && !B(pending)) {
+            cJSON *r = request("print_watch_set");
+            cJSON_AddStringToObject(r, "feature", feature);
+            cJSON_AddBoolToObject(r, "enabled", !B(enabled));
             ui_send(r);
         }
         return;
