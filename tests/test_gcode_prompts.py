@@ -100,6 +100,78 @@ class PromptServiceTests(unittest.TestCase):
         self.assertFalse(self.s.snapshot()["gcode_prompt"]["busy"])
         self.assertFalse(any(event["fault"] for event in self.s.events))
 
+    def test_lost_retry_response_keeps_homing_interlock_until_klipper_restart(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        with mock.patch("service.threading.Thread"):
+            self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": 0})
+        token = next(token for token, op in self.s.operations.items()
+                     if op["action"] == "home")
+        self.s.stream_message({"method": "notify_gcode_response",
+                               "params": ["// action:prompt_end"]})
+        self.s.merge_status({"bed_inspection": {"blocked": False}}, 11)
+        self.mr.run_gcode.side_effect = ConnectionResetError("response lost")
+        self.s.run_gcode_prompt_button(prompt["id"], "RETRY_BED_INSPECTION", token)
+
+        self.assertNotIn(token, self.s.operations)
+        self.assertIn(-2, self.s.operations)
+        self.assertTrue(self.s.prefs["bed_retry_completion_unknown"])
+        self.assertIn("Homing completion is unconfirmed", test_service.action_policy.reason(
+            {"action": "home"}, self.s.status, True, self.s.operations.values()))
+        with self.assertRaises(test_service.action_policy.ActionBusy):
+            self.s.submit({"action": "home"})
+        self.assertEqual("", test_service.action_policy.reason(
+            {"action": "restart"}, self.s.status, True, self.s.operations.values()))
+        restored = test_service.Service(self.s.config_path, self.mr)
+        self.assertIn(-2, restored.operations)
+
+        with self.assertRaises(EOFError):
+            self.s.stream_message({"method": "notify_klippy_ready"})
+        self.assertNotIn(-2, self.s.operations)
+        self.assertFalse(self.s.prefs.get("bed_retry_completion_unknown"))
+
+    def test_rejected_retry_does_not_leave_unknown_completion(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        with mock.patch("service.threading.Thread"):
+            self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": 0})
+        token = next(token for token, op in self.s.operations.items()
+                     if op["action"] == "home")
+        self.mr.run_gcode.side_effect = RuntimeError("Wait for bed inspection to end")
+        self.s.run_gcode_prompt_button(prompt["id"], "RETRY_BED_INSPECTION", token)
+        self.assertNotIn(-2, self.s.operations)
+        self.assertNotIn(token, self.s.operations)
+        self.assertEqual(self.s.snapshot()["gcode_prompt"]["error"],
+                         "Wait for bed inspection to end")
+
+    def test_late_retry_error_after_klipper_restart_does_not_restore_interlock(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        with mock.patch("service.threading.Thread"):
+            self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": 0})
+        token = next(token for token, op in self.s.operations.items()
+                     if op["action"] == "home")
+        with self.assertRaises(EOFError):
+            self.s.stream_message({"method": "notify_klippy_ready"})
+        self.mr.run_gcode.side_effect = ConnectionResetError("old response lost")
+        self.s.run_gcode_prompt_button(prompt["id"], "RETRY_BED_INSPECTION", token)
+        self.assertNotIn(-2, self.s.operations)
+        self.assertNotIn(token, self.s.operations)
+        self.assertFalse(self.s.prefs.get("bed_retry_completion_unknown"))
+
+    def test_late_retry_error_after_klipper_shutdown_does_not_restore_interlock(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        with mock.patch("service.threading.Thread"):
+            self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": 0})
+        token = next(token for token, op in self.s.operations.items()
+                     if op["action"] == "home")
+        self.s.merge_status({"webhooks": {"state": "shutdown"}}, 11)
+        self.mr.run_gcode.side_effect = ConnectionResetError("old response lost")
+        self.s.run_gcode_prompt_button(prompt["id"], "RETRY_BED_INSPECTION", token)
+        self.assertNotIn(-2, self.s.operations)
+        self.assertFalse(self.s.prefs.get("bed_retry_completion_unknown"))
+
 
 if __name__ == "__main__":
     unittest.main()

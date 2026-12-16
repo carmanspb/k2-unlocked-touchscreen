@@ -169,6 +169,9 @@ def reason(request, status, connected, operations):
             return ""
         if request.get("action") not in ("restart", "firmware_restart"):
             return "Calibration completion is unconfirmed. Restart Klipper before another action"
+    if any(op.get("action") == "bed_retry_completion_unknown" for op in operations):
+        if request.get("action") not in ("restart", "firmware_restart"):
+            return "Homing completion is unconfirmed. Restart Klipper before another action"
     if any(op.get("action") in HARDWARE_ACTIONS for op in operations):
         return "Hardware change in progress"
     if request.get("action") in HARDWARE_ACTIONS:
