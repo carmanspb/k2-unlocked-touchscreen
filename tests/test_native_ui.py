@@ -1317,6 +1317,16 @@ class NativeUI(unittest.TestCase):
                                               'exclude','confirmed',{'snapshot':failed}],data=data)
   self.assertTrue(any(item['action']=='back' for item in items))
   self.assertFalse(any(item['action']=='failed_print_continue' for item in items))
+  multiple=copy.deepcopy(data)
+  multiple['status']['exclude_object']['objects'].append(
+   {'name':'Part_2','polygon':[[125,75],[175,75],[175,225],[125,225]]})
+  completed_multiple=copy.deepcopy(multiple)
+  completed_multiple['results']=[{'id':902,'action':'exclude','success':True}]
+  completed_multiple['result']=completed_multiple['results'][0]
+  items,commands=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
+      {'tap':[415,190]},'exclude','confirmed',{'snapshot':completed_multiple}],data=multiple)
+  self.assertIn({'action':'exclude','names':['Part_1','Part_2'],'confirm':True},commands)
+  self.assertTrue(any(item['action']=='failed_print_continue' for item in items))
   items,_=self.render('failed_print',actions=['route:home'],data=data)
   self.assertTrue(any(item['action']=='route:failed_print' for item in items))
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='home_fans'))
