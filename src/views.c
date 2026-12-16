@@ -14,6 +14,10 @@
 #include <unistd.h>
 enum { HOME_MAIN = 470, HOME_SIDE_X = 488, HOME_SIDE_W = 190 };
 static bool calibrate_before;
+static uint64_t shown_gcode_prompt_id;
+static bool gcode_prompt_open;
+static bool shown_gcode_prompt_busy;
+static char shown_gcode_prompt_error[256];
 /* LVGL invalidates and reallocates even when the displayed text is unchanged. */
 static void label_update(lv_obj_t *label, const char *value) {
     if (strcmp(lv_label_get_text(label), value))
@@ -3005,6 +3009,16 @@ bool views_control_key(const char *action, char *key, size_t size) {
     return false;
 }
 void views_action(const char *a) {
+    if (!strncmp(a, "gcode_prompt_button:", 20)) {
+        cJSON *prompt = J("gcode_prompt");
+        if (prompt && !jbool(prompt, "busy", false)) {
+            cJSON *r = request("gcode_prompt_button");
+            cJSON_AddNumberToObject(r, "id", jnum(prompt, "id", 0));
+            cJSON_AddNumberToObject(r, "index", atoi(a + 20));
+            ui_send(r);
+        }
+        return;
+    }
     if (!strncmp(a, "error_event:", 12)) {
         uint64_t id = strtoull(a + 12, NULL, 10);
         cJSON *event;
@@ -3512,9 +3526,46 @@ void views_action(const char *a) {
         close_modal();
     }
 }
-/* Long fault text remains available in place, without a duplicate Details page. */
+static bool show_gcode_prompt(void) {
+    cJSON *prompt = app.connected ? J("gcode_prompt") : NULL;
+    if (cJSON_IsObject(prompt)) {
+        uint64_t id = (uint64_t)jnum(prompt, "id", 0);
+        bool busy = jbool(prompt, "busy", false);
+        const char *error = jstr(prompt, "error", "");
+        if (!gcode_prompt_open || !app.overlay || shown_gcode_prompt_id != id ||
+            shown_gcode_prompt_busy != busy || strcmp(shown_gcode_prompt_error, error)) {
+            char message[1300];
+            const char *detail = jstr(prompt, "detail", "");
+            snprintf(message, sizeof(message), "%s%s%s", detail, *error ? "\n\n" : "", error);
+            modal_frame(jstr(prompt, "title", "Printer action required"), 120, 60, 560, 360, true);
+            modal_message(message);
+            cJSON *buttons = cJSON_GetObjectItemCaseSensitive(prompt, "buttons");
+            int count = cJSON_GetArraySize(buttons);
+            for (int i = 0; i < count && i < 4; i++) {
+                cJSON *item = cJSON_GetArrayItem(buttons, i);
+                char action[48];
+                snprintf(action, sizeof(action), "gcode_prompt_button:%d", i);
+                button(app.body, jstr(item, "label", "Continue"), 32 + i * (496 / count), 282,
+                       496 / count - 8, 56, busy ? "" : action, !busy);
+            }
+            shown_gcode_prompt_id = id;
+            shown_gcode_prompt_busy = busy;
+            snprintf(shown_gcode_prompt_error, sizeof(shown_gcode_prompt_error), "%s", error);
+            gcode_prompt_open = true;
+        }
+        return true;
+    }
+    if (gcode_prompt_open) {
+        close_modal();
+        gcode_prompt_open = false;
+    }
+    return false;
+}
 
+/* Long fault text remains available in place, without a duplicate Details page. */
 void views_overlay(void) {
+    if (show_gcode_prompt())
+        return;
     PresentationSurface surface = presentation_policy()->surface;
     if (surface != NORMAL) {
         if (app.service_link && (surface == PROGRESS || surface == WARNING))

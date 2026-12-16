@@ -70,6 +70,7 @@ from k2_system_adapter import K2SystemAdapter, Wifi, Network
 import firmware_updates
 import first_run
 import storage
+from gcode_prompts import GcodePrompts
 
 cartographer_toggle = action_policy.cartographer_toggle
 hardware_overrides = action_policy.hardware_overrides
@@ -79,6 +80,7 @@ hardware_overrides = action_policy.hardware_overrides
 # objects retain discovery of fields introduced by their initialization.
 LIVE_FIELDS = {
     "webhooks": ("state", "state_message"),
+    "bed_inspection": ("blocked", "reason"),
     "toolhead": ("homed_axes", "position"),
     "gcode_move": ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin"),
     "extruder": ("temperature", "target", "can_extrude"),
@@ -178,6 +180,7 @@ class Service:
         self.cartographer_device_probe_at = time.monotonic() + 1
         self.status, self.settings, self.materials = {}, {}, []
         self.events, self.notices, self.files, self.metadata = [], [], [], {}
+        self.gcode_prompts = GcodePrompts()
         self.operations = {}
         if self.prefs.get("calibration_completion_unknown"):
             self.operations[-1] = {
@@ -765,6 +768,24 @@ class Service:
                 self.notices = [n for n in self.notices if n["id"] != request.get("id")]
                 self.changed()
             return
+        if action == "gcode_prompt_button":
+            with self.lock:
+                prompt = self.gcode_prompts.current
+                index = request.get("index")
+                if (not prompt or request.get("id") != prompt["id"] or
+                        type(index) is not int or not 0 <= index < len(prompt["buttons"])):
+                    raise ValueError("G-code prompt is no longer available")
+                if prompt.get("busy"):
+                    return
+                script = prompt["buttons"][index]["script"]
+                if not self.connected or self.status.get("webhooks", {}).get("state") != "ready":
+                    raise ValueError("Printer is unavailable")
+                prompt["busy"] = True
+                prompt.pop("error", None)
+                self.changed()
+            threading.Thread(target=self.run_gcode_prompt_button,
+                             args=(prompt["id"], script), daemon=True).start()
+            return
         if action == "ack_errors":
             with self.lock:
                 self.notices = [n for n in self.notices
@@ -1188,6 +1209,7 @@ class Service:
                               self.config.get("screen", "sleep_after", fallback="600")), self.current_preferences),
                 "events": self.events,
                 "notices": self.notices,
+                "gcode_prompt": self.gcode_prompts.current,
                 "operation": dict(self.operation) if self.operation else None,
                 "operations": [dict(op) for op in self.operations.values()],
                 "filament_activity": self.cached_presentation(
@@ -1237,6 +1259,21 @@ class Service:
 
     def gcode(self, command):
         return self.integration.gcode(self.mr, command, self.settings)
+
+    def run_gcode_prompt_button(self, prompt_id, script):
+        try:
+            self.mr.run_gcode(script)
+        except Exception as error:
+            with self.lock:
+                prompt = self.gcode_prompts.current
+                if prompt and prompt["id"] == prompt_id:
+                    prompt["error"] = str(error)
+        finally:
+            with self.lock:
+                prompt = self.gcode_prompts.current
+                if prompt and prompt["id"] == prompt_id:
+                    prompt["busy"] = False
+                    self.changed()
 
     def quick_gcode(self, command, object_name, field, expected):
         """Recheck a setter after a lost response before reporting failure."""
@@ -1944,6 +1981,8 @@ class Service:
             )
             changed_objects = set()
             if new_epoch or reset_clock:
+                self.gcode_prompts.current = None
+                self.gcode_prompts.pending = None
                 changed_objects.update(self.status)
                 self.status_epoch += 1
                 self.status_times.clear()
@@ -1986,6 +2025,10 @@ class Service:
                     changed_objects.add(name)
                     state_changed = True
             self.integration.observe(self.status)
+            if "bed_inspection" in delta:
+                before = self.gcode_prompts.current
+                self.gcode_prompts.restore_bed_inspection(self.status["bed_inspection"])
+                state_changed |= before != self.gcode_prompts.current
             webhooks = self.status.get("webhooks", {})
             if webhooks.get("state") in ("shutdown", "error"):
                 self.clear_calibration_completion_unknown()
@@ -2089,8 +2132,17 @@ class Service:
             self.merge_display_status(params[0], params[1] if len(params) > 1 else None)
             self.set_stream_connected(True)
         elif method == "notify_gcode_response":
-            line = message.get("params", [""])[0]
-            if line.startswith("!!"):
+            params = message.get("params") or []
+            line = params[0] if params else ""
+            with self.lock:
+                prompt_response = self.gcode_prompts.response(line)
+                if prompt_response:
+                    self.changed()
+                    if self.gcode_prompts.current:
+                        self.wake_screen()
+            if prompt_response:
+                return
+            if isinstance(line, str) and line.startswith("!!"):
                 self.event("Printer error", line[2:].strip(), fault=True)
         elif "result" in message and "status" in message["result"]:
             result = message["result"]

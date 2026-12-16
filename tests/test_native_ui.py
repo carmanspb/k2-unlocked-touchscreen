@@ -1188,6 +1188,17 @@ class NativeUI(unittest.TestCase):
    self.assertEqual(left[1:],right[1:])
    self.assertEqual(left[1],middle[1]);self.assertEqual(left[3],middle[3])
 
+ def test_gcode_prompt_has_retry_without_close(self):
+  data=copy.deepcopy(self.data)
+  data['gcode_prompt']={'id':7,'title':'Bed debris detected',
+   'detail':'Remove the object from the bed before retrying homing.',
+   'buttons':[{'label':'Retry homing','script':'RETRY_BED_INSPECTION','style':'primary'}]}
+  items,commands=self.render(data=data)
+  self.assertTrue(any(item['action']=='gcode_prompt_button:0' for item in items))
+  self.assertFalse(any(item['action']=='close' for item in items))
+  _,commands=self.render(data=data,actions=['gcode_prompt_button:0'])
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':7,'index':0}])
+
  def test_manual_extrusion_uses_distance_without_cfs_load(self):
   data=copy.deepcopy(self.data);data['status']['extruder'].update(temperature=210,can_extrude=True)
   _,commands=self.render('move',['step:1',{'tap':[483,314]}],data=data)
