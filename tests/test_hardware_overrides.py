@@ -85,6 +85,58 @@ class HardwareOverridesTests(unittest.TestCase):
         self.assertTrue(service.dxc2_state["available"])
         service.system.hardware.assert_called_with("dxc2")
 
+    def test_cartographer_disable_saves_pending_calibration_before_patch(self):
+        service = Service(self.root / "screen.cfg", self.mr)
+        pending = dict(status(), configfile={"save_config_pending": True})
+        saved = dict(status(), configfile={"save_config_pending": False})
+        service.fresh = mock.Mock(side_effect=[(pending, settings())] * 2 + [(saved, settings())])
+        service.system = mock.Mock()
+        service.system.hardware.return_value = {"enabled": False}
+        service.system.patch_hardware.return_value = {"transaction": "draft"}
+        service.wait_hardware_ready = mock.Mock(return_value=saved)
+        calls = mock.Mock()
+        calls.attach_mock(self.mr.run_gcode, "save")
+        calls.attach_mock(service.system.patch_hardware, "patch")
+        calls.attach_mock(service.system.restart_klipper_service, "restart")
+        service.apply_hardware({"confirm": True, "changes": {"cartographer": False},
+                                "cartographer_offsets": {}})
+        self.assertEqual(calls.mock_calls, [
+            mock.call.save("SAVE_CONFIG RESTART=0"),
+            mock.call.patch("cartographer", "enabled", False, ""),
+            mock.call.restart("draft"),
+        ])
+
+    def test_unverified_save_stops_before_hardware_changes(self):
+        pending = dict(status(), configfile={"save_config_pending": True})
+        for result in (pending, status(), RuntimeError("save failed")):
+            with self.subTest(result=result):
+                service = Service(self.root / "screen.cfg", self.mr)
+                service.fresh = mock.Mock(side_effect=[(pending, settings())] * 2 + [(result, settings())])
+                service.system = mock.Mock()
+                service.system.hardware.return_value = {"enabled": True}
+                service.wait_hardware_ready = mock.Mock(return_value=status())
+                service.gcode = mock.Mock(side_effect=result if isinstance(result, Exception) else None)
+                with self.assertRaises(RuntimeError):
+                    service.apply_hardware({"confirm": True, "changes": {"cartographer": False},
+                                            "cartographer_offsets": {}})
+                service.system.patch_hardware.assert_not_called()
+                service.system.restart_klipper_service.assert_not_called()
+                self.assertEqual(service.hardware_stage, "")
+
+    def test_motion_starting_during_preflight_prevents_calibration_save(self):
+        service = Service(self.root / "screen.cfg", self.mr)
+        pending = dict(status(), configfile={"save_config_pending": True})
+        moving = dict(pending, idle_timeout={"state": "Printing"})
+        service.fresh = mock.Mock(side_effect=[(pending, settings()), (moving, settings())])
+        service.system = mock.Mock()
+        service.system.hardware.return_value = {"enabled": True}
+        with self.assertRaisesRegex(action_policy.ActionBusy, "movement"):
+            service.apply_hardware({"confirm": True, "changes": {"cartographer": False},
+                                    "cartographer_offsets": {}})
+        self.mr.run_gcode.assert_not_called()
+        service.system.patch_hardware.assert_not_called()
+        service.system.restart_klipper_service.assert_not_called()
+
     def test_batch_patches_each_setting_then_restarts_once(self):
         profile = self.root / "screen.cfg"
         profile.write_text("[brand]\nmodel: K2 Plus\n[integration]\nprofile: unlocked\n")
@@ -111,6 +163,7 @@ class HardwareOverridesTests(unittest.TestCase):
             mock.call("cartographer", "mesh_min", [15.0, 29.0], "draft-token"),
             mock.call("cartographer", "mesh_max", [335.0, 334.0], "draft-token"),
         ])
+        self.mr.run_gcode.assert_not_called()
         service.system.restart_klipper_service.assert_called_once_with("draft-token")
 
     def test_hardware_wait_separates_klipper_and_motor_readiness(self):

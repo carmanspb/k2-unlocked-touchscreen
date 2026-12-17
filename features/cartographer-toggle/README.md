@@ -11,6 +11,12 @@ confirm that the selected hardware is installed and explains that Klipper will
 restart. A FlowTech change also requires the filament sensor to report unloaded;
 the prompt can take you to the Filament screen to unload it.
 
+When you confirm **Apply settings**, the touchscreen saves any pending Klipper
+calibration with `SAVE_CONFIG RESTART=0` and verifies that the pending flag
+cleared before staging hardware changes. A failed save stops the operation.
+The hardware change still uses one restart. If it fails later, the saved
+calibration remains on disk.
+
 ## K2 System contract
 
 The touchscreen reads each setting with `hardware.get`. It sends one

@@ -85,6 +85,9 @@
     "mesh.clear": {
       "gcode": "BED_MESH_CLEAR"
     },
+    "config.save_before_hardware": {
+      "gcode": "SAVE_CONFIG RESTART=0"
+    },
     "config.save": {
       "gcode": "SAVE_CONFIG"
     },

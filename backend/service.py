@@ -341,6 +341,19 @@ class Service:
             if motors else f"Klipper did not become ready within {seconds:g} seconds"
         )
 
+    def save_before_hardware_apply(self):
+        # K2 System requires a clean configuration before the first patch.
+        # Leave the restart to the hardware transaction.
+        status, _ = self.fresh(idle=True)
+        blocked = action_policy.reason({"action": "hardware_apply"}, status, True, ())
+        if blocked:
+            raise action_policy.ActionBusy(blocked)
+        if status.get("configfile", {}).get("save_config_pending") is True:
+            self.gcode(self.action_command("config.save_before_hardware"))
+            status, _ = self.fresh(idle=True)
+        if status.get("configfile", {}).get("save_config_pending") is not False:
+            raise RuntimeError("Could not verify the calibration save. Hardware settings were not applied.")
+
     def apply_hardware(self, request):
         if request.get("confirm") is not True:
             raise ValueError("Hardware changes require confirmation")
@@ -367,7 +380,6 @@ class Service:
             sensor = status.get("filament_switch_sensor filament_sensor", {})
             if sensor.get("filament_detected") is not False:
                 raise ValueError("Unload filament in the Filament screen before applying the hotend setting")
-            hardware_overrides.check_hotend_tune(self.mr, settings)
         edits = [("micro-swiss-flowtech" if key == "micro_swiss" else key,
                   "enabled", value) for key, value in changes.items()]
         edits.extend(("cartographer", key, value) for key, value in offsets.items())
@@ -411,6 +423,10 @@ class Service:
                 state = self.system.hardware(hardware_id)
                 if not isinstance(state, dict) or key not in state:
                     raise RuntimeError(f"K2 System did not provide the current {key} value for {hardware_id}")
+            if status.get("configfile", {}).get("save_config_pending"):
+                self.save_before_hardware_apply()
+            if "micro_swiss" in changes:
+                hardware_overrides.check_hotend_tune(self.mr, settings)
             transaction = ""
             try:
                 for hardware_id, key, value in edits:
