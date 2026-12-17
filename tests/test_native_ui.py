@@ -58,6 +58,32 @@ class NativeUI(unittest.TestCase):
   actual=next(item['rect'] for item in items if item['action']==action)
   for got,want in zip(actual,expected):self.assertLessEqual(abs(got-want),1,(action,actual,expected))
 
+ def test_firmware_notice_is_independent_of_package_automation(self):
+  self.data['software']={'connected':True,'automatic':False,'release_id':'fw','version':'2.0'}
+  items,commands=self.render('home')
+  self.assertIn('update_details',[item['action'] for item in items])
+  self.assertNotIn('update_install',[item['action'] for item in items])
+  self.assertFalse(commands)
+  self.data['prefs']['firmware_notice']='fw'
+  items,_=self.render('home')
+  self.assertNotIn('update_details',[item['action'] for item in items])
+  self.data['software']['release_id']='next'
+  self.data['status']['print_stats']['state']='printing'
+  items,_=self.render('home')
+  self.assertNotIn('update_details',[item['action'] for item in items])
+
+ def test_update_navigation_and_optional_package_review(self):
+  self.data['software']={'connected':True,'automatic':True,'packages':[
+      {'name':'Optional','version':'2.0-r1','installed':'','id':'optional-2'}]}
+  items,_=self.render('update')
+  self.assertTrue({'update_check','update_help','route:installed','route:packages'} <=
+                  {item['action'] for item in items})
+  items,commands=self.render('update',['route:packages','update_offer:0'])
+  self.assertIn('update_install',[item['action'] for item in items])
+  self.assertFalse(commands)
+  items,_=self.render('update',['route:installed'])
+  self.assertIn('back',[item['action'] for item in items])
+
  def test_boot_confirmation_does_not_replace_home(self):
   for state in ('pending','confirmed','failed'):
    with self.subTest(state=state):
@@ -845,14 +871,14 @@ class NativeUI(unittest.TestCase):
   data['software']={'connected':True,'automatic':False}
   data['software_pending']=False
   publish()
-  tap(400,317)
+  tap(650,42)
   first=await_action('update_check')
   data['software_response']={'request_id':first['request_id'],'action':'update_check'}
   publish()
   tap(400,372)
   await_action('activity')  # Touch press.
   await_action('activity')  # The response dialog's OK action.
-  tap(400,317)
+  tap(650,42)
   second=await_action('update_check')
   self.assertNotEqual(first['request_id'],second['request_id'])
   data['connected']=True
@@ -862,7 +888,7 @@ class NativeUI(unittest.TestCase):
   tap(400,372)
   await_action('activity')
   await_action('activity')
-  tap(400,317)
+  tap(650,42)
   third=await_action('update_check')
   self.assertNotEqual(second['request_id'],third['request_id'])
 
@@ -878,9 +904,11 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
   ready=copy.deepcopy(data)
   ready['status']['motor_control']['motor_ready']=True
-  items,_=self.render('update',data=ready)
+  items,_=self.render('home',data=ready)
+  self.assertTrue(any(item['action']=='update_details' for item in items))
+  items,_=self.render('home',['update_details'],ready)
   self.assertTrue(next(item['enabled'] for item in items if item['action']=='update_install'))
-  items,commands=self.render('update',[{'snapshot':data},'update_install'],ready)
+  items,commands=self.render('home',['update_details',{'snapshot':data},'update_install'],ready)
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='update_install'))
   self.assertEqual(commands,[])
 

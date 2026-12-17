@@ -601,6 +601,7 @@ def preview_case(name):
         )
     if "software" in recipe:
         data["software"] = recipe["software"]
+        data["first_run"]["required"] = False
     if "software_controls" in recipe:
         data["software_controls"] = recipe["software_controls"]
     if "cartographer" in recipe:

@@ -7,19 +7,14 @@ import socket
 from pathlib import Path
 
 FIRMWARE = Path("/etc/k2-unlocked/firmware-version")
-COMPONENTS = FIRMWARE.with_name("firmware-components.json")
+APK_DB = Path("/lib/apk/db/installed")
 RUNTIME = Path("/run/k2-unlocked/update")
 MAX_MESSAGE = 65536
-COMPONENT_NAMES = {
-    "touchscreen": "Touchscreen",
-    "klipper": "Klipper",
-    "moonraker": "Moonraker",
-    "mainsail": "Mainsail",
-    "fluidd": "Fluidd",
-    "camera": "Camera",
-    "creality-bridge": "Creality Bridge",
-    "cartographer": "Cartographer",
-}
+
+
+def package_name(package):
+    name = package.removeprefix("k2-").removeprefix("unlocked-")
+    return name.replace("-", " ").title()
 
 
 def read_version(path):
@@ -40,34 +35,52 @@ def read_object(path):
     return value
 
 
-def installed_components(version, screen_root):
-    items = [{"name": "K2 Unlocked", "version": version}] if version else []
-    try:
-        versions = read_object(COMPONENTS)
-    except (OSError, ValueError):
-        versions = {}
-    if "touchscreen" not in versions:
-        screen_version = read_version(screen_root / "VERSION")
-        if screen_version:
-            versions["touchscreen"] = screen_version
-    for component, value in versions.items():
-        if component not in {"platform", "config"} and isinstance(value, str) and value:
-            items.append(
-                {
-                    "name": COMPONENT_NAMES.get(component, component[:80]),
-                    "version": value[:128],
-                }
-            )
+def installed_components():
+    """Read the running root's APK inventory, including packages added after assembly."""
     try:
         release = platform.freedesktop_os_release()
-        linux = release.get("PRETTY_NAME") or release.get("VERSION_ID") or "Unavailable"
     except (AttributeError, OSError):
-        linux = "Unavailable"
-    items.extend((
-        {"name": "Linux version", "version": linux[:128]},
-        {"name": "Kernel version", "version": os.uname().release[:128]},
-    ))
-    return items
+        release = {}
+    system = [
+        ("K2 Unlocked", read_version(FIRMWARE)),
+        ("Platform", release.get("K2_PLATFORM_VERSION")),
+        ("Kernel", os.uname().release),
+        ("Alpine Linux", release.get("VERSION_ID")),
+    ]
+    items = [{"name": name, "version": value or "Unavailable", "system": True}
+             for name, value in system]
+    packages = []
+    try:
+        with APK_DB.open(encoding="utf-8", errors="replace") as stream:
+            package = ""
+            for line in stream:
+                if line.startswith("P:"):
+                    package = line[2:].strip()
+                elif line.startswith("V:") and package.startswith("k2-"):
+                    packages.append({"name": package_name(package), "version": line[2:].strip()})
+                    package = ""
+    except OSError:
+        return items + [{"name": "Package list unavailable", "version": ""}]
+    return items + sorted(packages, key=lambda item: item["name"].casefold())
+
+
+def package_offers(state):
+    """Only the updater decides which package versions this printer can install."""
+    offers = state.get("packages", [])
+    if not isinstance(offers, list):
+        return []
+    result = []
+    seen = set()
+    for item in offers:
+        if not isinstance(item, dict):
+            continue
+        fields = {key: item.get(key) for key in ("id", "name", "version", "installed")}
+        if not all(isinstance(v, str) and len(v) <= 128 and (v or k == "installed")
+                   for k, v in fields.items()) or fields["id"] in seen:
+            continue
+        seen.add(fields["id"])
+        result.append(fields)
+    return result
 
 
 def exchange(request, *, subscribe=False, timeout=5):

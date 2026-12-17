@@ -1,43 +1,45 @@
-# Touchscreen firmware-updater interface
+# Touchscreen software updates
 
-This interface is enabled only in the K2 Unlocked integration.
+Open **Settings → System → Software updates**. The touchscreen displays offers from the local updater. The updater owns discovery, compatibility checks, package operations and firmware installation.
 
-The native backend reads `/etc/k2-unlocked/firmware-version` and
-`/etc/k2-unlocked/firmware-components.json` once at startup. Assembly writes
-the first file as plain text and the second as a JSON object mapping installed
-component IDs to versions. Older images can omit the component inventory.
-The screen provides the available local version information in that case.
+## Installed software
 
-The updater owns `/run/k2-unlocked/update/updater.sock`. It must grant access
-only to authorized local clients, including the touchscreen service account.
-Messages are UTF-8 JSON objects delimited by newlines, up to 64 KiB. Each
-connection starts with a request:
+Opening the submenu refreshes the running system's inventory. Read the K2 Unlocked image version from `/etc/k2-unlocked/firmware-version` when present, Platform and Alpine versions from OS release data, and the kernel from `uname`. List installed `k2-*` packages and their full versions from `/lib/apk/db/installed`. A missing image label appears as unavailable. Browsing the inventory works offline.
 
-| Action | Request fields | Reply |
-| --- | --- | --- |
-| `subscribe` | — | A complete `{"type":"state", ...}` object immediately and when state changes. The connection stays open. |
-| `set_automatic` | Boolean `enabled` | `{"ok":true}`; publish the new state after persisting the preference. |
-| `check` | — | `{"ok":true,"release":null}` when current, or `release` with `id` and `version`. |
-| `install` | String `release_id` | `{"ok":true}` on acceptance after checking the candidate and printer state. Report progress in subscription state. |
+## Discovery and notifications
 
-A rejected command returns `{"ok":false,"error":"..."}`. Command connections
-close after one reply. Subscription state supports `automatic`, optional
-`bridge_enabled`, `release` (null or `{id, version}`), and optional progress
-fields `stage`, `message` and `percent` (integer 0–100). Release IDs are
-stable strings of up to 128 characters.
+The updater checks after networking comes up at startup, every 24 hours and on manual request. Check the installed Platform's compatible feed and the latest published K2 Unlocked firmware for the selected channel independently.
 
-Before reporting a release through a check or subscription, publish
-`/run/k2-unlocked/update/available.json` atomically with
-`{"release":{"id":"...","version":"...","notes":"..."}}`. The notes contain
-plain-text, user-facing release details. The touchscreen reads the file on
-request and verifies the release ID. A successful check opens the requested
-result when there is a release. For an automatically discovered release, the
-screen requests the same details when it is ready to show the release dialog
-on an idle printer. The touchscreen handles its own idle gate;
-the updater must independently recheck printer state and reject a stale
-release ID before accepting installation.
+- **Auto-update packages** allows the updater to upgrade compatible installed packages while idle. Newly available optional packages require manual selection. Only offer user-installable packages that support the installed system. Exclude dependencies and internal packages from optional offers.
+- Offer full firmware only when a newer image changes Platform or kernel. Use its published versions for this decision. Supply the K2 Unlocked release notes as plain text for **View update**.
+- The idle Home screen shows the firmware notice once per release, even with the toggle off. The touchscreen saves the displayed release ID in its preferences. **Later** leaves the update available in Settings. Installation requires explicit confirmation.
 
-The screen's subscription has no periodic status-file reads. If the socket
-disconnects, the backend retries later and discards the stale availability.
-The updater decides when to perform scheduled checks; the touchscreen's
-automatic switch never authorizes installation.
+## Local socket
+
+The updater serves authorized clients on `/run/k2-unlocked/update/updater.sock`. Exchange newline-delimited UTF-8 JSON objects up to 64 KiB. Commands return `{"ok":true}` on acceptance or `{"ok":false,"error":"..."}` on rejection.
+
+| Action | Contract |
+| --- | --- |
+| `subscribe` | Send complete state immediately and on each change. Reconnect after a disconnect. |
+| `check` | Refresh both sources, publish state and return `release` and `packages` with the reply. |
+| `set_automatic` | Persist boolean `enabled` for installed package upgrades only. |
+| `install_package` | Apply the reviewed package offer identified by `offer_id`. |
+| `install` | Install the confirmed firmware identified by `release_id`. |
+
+Example subscription message, formatted for readability.
+
+```json
+{
+  "type": "state",
+  "automatic": false,
+  "release": {"id": "fw-1.5.0", "version": "1.5.0"},
+  "packages": [
+    {"id": "camera-1.4.0-r0", "name": "Camera", "installed": "1.3.0-r2", "version": "1.4.0-r0"},
+    {"id": "watch-1.0.0-r0", "name": "Print Watch", "installed": "", "version": "1.0.0-r0"}
+  ]
+}
+```
+
+Use `release: null` and `packages: []` when current. An empty `installed` string marks an optional new install. IDs must be stable, unique strings up to 128 characters and change when the offer changes. Before advertising firmware, atomically publish `/run/k2-unlocked/update/available.json` containing `{"release":{"id":"...","version":"...","notes":"..."}}`. The screen checks the ID before showing the notes.
+
+The updater must recheck the selected ID, compatibility and printer idle state before installing. While busy, publish a nonempty `stage` with optional `message` and `percent` (0–100). Clear the stage and refresh offers when finished. The screen clears offers if the socket disconnects.

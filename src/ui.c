@@ -1293,11 +1293,13 @@ void ui_data(cJSON *data) {
     snprintf(previous_file, sizeof(previous_file), "%s", S("status.print_stats.filename"));
     int old_heaters = cJSON_GetArraySize(J("heaters"));
     bool old_fitted = B("status.k2_cfs.fitted");
+    bool had_update = *S("software.release_id") || cJSON_GetArraySize(J("software.packages"));
     bool was_bed_blocked = B("status.bed_inspection.blocked");
     bool had_failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
     app.data = json_update(app.data, data);
     data = app.data;
-    if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
+    if (had_update != (*S("software.release_id") || cJSON_GetArraySize(J("software.packages"))) ||
+        activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
         webui_pending != B("software_controls.webui.pending") ||
         previous_error_warning != unread_printer_error())
         app.nav_dirty = true;
@@ -1656,6 +1658,13 @@ static void navigation(void) {
         char nav_icon[80];
         snprintf(nav_icon, sizeof(nav_icon), "nav-%s", names[i]);
         icon(b, nav_icon, 5, 6, 56, blocked ? muted : i == current ? app.accent : fg);
+        if (i == 3 && (*S("software.release_id") || cJSON_GetArraySize(J("software.packages")))) {
+            lv_obj_t *badge = box(b, 49, 3, 14, 14, false);
+            lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_radius(badge, 7, 0);
+            lv_obj_set_style_bg_color(badge, app.accent, 0);
+            lv_obj_set_style_border_width(badge, 0, 0);
+        }
     }
     const ActivitySpec *activity = sidebar_activity();
     bool warning = policy->surface == WARNING;

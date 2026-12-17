@@ -622,12 +622,13 @@ reviewed native wizard using typed service requests.
 
 ### Preview firmware updates
 
-With a K2 Unlocked host build, open **System → Software → Update** or launch a
+With a K2 Unlocked host build, open **Settings → System → Software updates** or launch a
 fixture at the relevant state:
 
 ```sh
 sh developer-tools/preview.sh --case software-settings
 sh developer-tools/preview.sh --case software-manual
+sh developer-tools/preview.sh --case software-available
 sh developer-tools/preview.sh --case software-installed
 sh developer-tools/preview.sh --case software-current
 sh developer-tools/preview.sh --case software-check

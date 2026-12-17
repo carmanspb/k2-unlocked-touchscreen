@@ -87,3 +87,38 @@ class FirmwareUpdatesTests(unittest.TestCase):
                 "action": "update_automatic", "request_id": 1, "enabled": False,
             })
         command.assert_called_once_with("set_automatic", enabled=False)
+
+    def test_running_apk_inventory_includes_new_packages_and_revisions(self):
+        database = self.root / "installed"
+        database.write_text("P:busybox\nV:1.0\n\nP:k2-new-tool\nV:2.0-r3\n\n"
+                            "P:k2-unlocked-camera\nV:1.3-r1\n")
+        with patch.object(firmware_updates, "APK_DB", database):
+            self.service.refresh_inventory()
+            items = self.service.software_summary["components"]
+            self.assertEqual([(i["name"], i["version"]) for i in items if not i.get("system")],
+                             [("Camera", "1.3-r1"), ("New Tool", "2.0-r3")])
+            database.write_text("P:k2-new-tool\nV:2.0-r4\n")
+            self.service.refresh_inventory()
+            self.assertEqual(self.service.software_summary["components"][-1]["version"], "2.0-r4")
+
+    def test_optional_install_requires_current_offer_confirmation_and_idle(self):
+        offer = {"id": "tool-1", "name": "Tool", "version": "1-r0", "installed": ""}
+        self.service.publish_software({"automatic": True, "packages": [offer]})
+        request = {"action": "update_package", "request_id": 10, "release_id": "tool-1"}
+        self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
+        with patch("firmware_updates.command") as command:
+            self.service.run_software_action(request)
+            request["confirmed"] = True
+            self.service.run_software_action(dict(request, release_id="old"))
+            self.service.status["print_stats"]["state"] = "printing"
+            self.service.run_software_action(request)
+            command.assert_not_called()
+            self.service.status["print_stats"]["state"] = "standby"
+            self.service.run_software_action(request)
+            command.assert_called_once_with("install_package", offer_id="tool-1")
+
+    def test_seen_notice_survives_restart_and_ignores_stale_ids(self):
+        self.service.submit({"action": "update_seen", "release_id": "release-1"})
+        self.service.submit({"action": "update_seen", "release_id": "old"})
+        restarted = Service(self.root / "touchscreen.cfg")
+        self.assertEqual(restarted.prefs["firmware_notice"], "release-1")

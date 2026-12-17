@@ -146,7 +146,7 @@ bool presentation_allows_command(const char *name) {
         "wifi_scan",          "wifi_join",        "first_run_finish",
         "first_run_features", "preference",       "timezone",
         "usb_eject",          "usb_format",       "ack",
-        "ack_errors",         "update_inventory", "update_check",
+        "ack_errors",         "update_seen",      "update_check",
         "update_details",     "update_automatic", "bridge_set",
         "bridge_register",    "bridge_delete",    "bridge_print_set",
         "bridge_cloud_set",   "webui_set",        "ssh_set"};

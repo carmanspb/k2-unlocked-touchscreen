@@ -181,14 +181,11 @@ class Service:
         self.first_run_state = {"required": self.first_run_required, "stage": "idle",
                                 "step": 0, "failed": []}
         self.lock = threading.RLock()
-        self.software_summary = {}
-        version = firmware_updates.read_version(firmware_updates.FIRMWARE)
         self.software_summary = {
-            "supported": bool(version),
+            "supported": firmware_updates.FIRMWARE.exists() or
+                         Path("/etc/apk/k2-unlocked.repositories").exists(),
             "connected": False,
-            "components": firmware_updates.installed_components(
-                version, Path(__file__).resolve().parents[1]
-            ),
+            "components": [],
         }
         self.software_response = {}
         self.software_pending = False
@@ -744,7 +741,15 @@ class Service:
         if action == "screw_wizard" and request.get("verb") != "start":
             self.bed_screws.command(request)
             return
-        if action in {"update_automatic", "update_check", "update_details", "update_install"}:
+        if action == "update_seen":
+            with self.lock:
+                release = self.software_summary.get("release_id")
+                if release and request.get("release_id") == release and self.prefs.get("firmware_notice") != release:
+                    self.prefs["firmware_notice"] = release
+                    self.save_preferences()
+                    self.notify_state()
+            return
+        if action in {"update_automatic", "update_check", "update_details", "update_install", "update_package"}:
             request_id = request.get("request_id")
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
@@ -810,6 +815,8 @@ class Service:
                 if page != previous_page:
                     self.notify_state()
                 self.refresh_display_subscription(previous_subscription)
+            if page == "installed":
+                threading.Thread(target=self.refresh_inventory, daemon=True).start()
             if page in {"hardware", "cartographer", "first_run"}:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
@@ -3253,15 +3260,23 @@ class Service:
                 self.notify_state()
             return updated
 
+    def refresh_inventory(self):
+        components = firmware_updates.installed_components()
+        with self.lock:
+            if components != self.software_summary["components"]:
+                self.software_summary = dict(self.software_summary, components=components)
+                self.notify_state()
+
     def publish_software(self, state):
-        summary = {"connected": True}
+        summary = {"connected": True, "packages": firmware_updates.package_offers(state)}
         for field in ("automatic",):
             if type(state.get(field)) is bool:
                 summary[field] = state[field]
         release = state.get("release")
         if isinstance(release, dict):
             release_id, version = release.get("id"), release.get("version")
-            if isinstance(release_id, str) and isinstance(version, str) and release_id and version:
+            if (isinstance(release_id, str) and 0 < len(release_id) <= 128
+                    and isinstance(version, str) and version):
                 summary["release_id"], summary["version"] = release_id[:128], version[:80]
         for field in ("stage", "message"):
             if isinstance(state.get(field), str):
@@ -3273,6 +3288,9 @@ class Service:
             summary.update(
                 supported=True, components=self.software_summary["components"]
             )
+            if (self.visible_page == "installed" and
+                    self.software_summary.get("packages") != summary["packages"]):
+                threading.Thread(target=self.refresh_inventory, daemon=True).start()
             if summary != self.software_summary:
                 self.software_summary = summary
                 self.notify_state()
@@ -3293,6 +3311,34 @@ class Service:
                         self.notify_state()
                 time.sleep(10)
 
+    def install_software(self, request, release_id):
+        if request.get("confirmed") is not True:
+            raise ValueError("Installation requires confirmation")
+        with self.lock:
+            package = request["action"] == "update_package"
+            if self.software_summary.get("stage"):
+                raise ValueError("An update is in progress")
+            if package:
+                if not any(item["id"] == release_id for item in self.software_summary.get("packages", [])):
+                    raise ValueError("Package changed. Review it again.")
+            elif release_id != self.software_summary.get("release_id"):
+                raise ValueError("The available release changed. Review it again.")
+            if (
+                not self.connected
+                or self.status.get("webhooks", {}).get("state") != "ready"
+                or self.status.get("print_stats", {}).get("state")
+                not in {"standby", "complete", "cancelled"}
+                or self.status.get("idle_timeout", {}).get("state") == "Printing"
+                or self.operations
+                or self.busy(self.status)
+                or self.bed_screws.claimed
+            ):
+                raise ValueError("Wait until the printer is idle to install")
+        if package:
+            firmware_updates.command("install_package", offer_id=release_id)
+        else:
+            firmware_updates.command("install", release_id=release_id)
+
     def run_software_action(self, request):
         action = request["action"]
         response = {"request_id": request["request_id"], "action": action}
@@ -3306,6 +3352,7 @@ class Service:
                 firmware_updates.command("set_automatic", enabled=enabled)
             elif action == "update_check":
                 result = firmware_updates.command("check")
+                response["has_packages"] = bool(firmware_updates.package_offers(result))
                 release = result.get("release")
                 if release is not None:
                     if not isinstance(release, dict) or not isinstance(release.get("id"), str):
@@ -3318,23 +3365,7 @@ class Service:
                 if action == "update_details":
                     response.update(self.software_details(release_id))
                 else:
-                    if request.get("confirmed") is not True:
-                        raise ValueError("Firmware installation requires confirmation")
-                    with self.lock:
-                        if release_id != self.software_summary.get("release_id"):
-                            raise ValueError("The available release changed. Review it again.")
-                        if (
-                            not self.connected
-                            or self.status.get("webhooks", {}).get("state") != "ready"
-                            or self.status.get("print_stats", {}).get("state")
-                            not in {"standby", "complete", "cancelled"}
-                            or self.status.get("idle_timeout", {}).get("state") == "Printing"
-                            or self.operations
-                            or self.busy(self.status)
-                            or self.bed_screws.claimed
-                        ):
-                            raise ValueError("Wait until the printer is idle to install")
-                    firmware_updates.command("install", release_id=release_id)
+                    self.install_software(request, release_id)
         except (OSError, ValueError) as error:
             response["error"] = str(error)[:512]
         finally:
