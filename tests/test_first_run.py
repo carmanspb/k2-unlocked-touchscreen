@@ -158,6 +158,81 @@ class FirstRunTests(unittest.TestCase):
         system.set_print_watch.assert_called_once_with("bed_debris", True)
         self.assertTrue(self.service.software_controls["bed_debris"]["enabled"])
 
+    def test_combined_setup_applies_software_then_restarts_once_for_all_hardware(self):
+        service = self.service
+        system = service.system = mock.Mock()
+        service.wait_hardware_ready = mock.Mock(return_value=self.state)
+        current = {"dxc2": False, "cartographer": True, "micro-swiss-flowtech": False}
+        system.hardware.side_effect = lambda name: {"enabled": current[name]}
+
+        def stage(name, key, value, transaction):
+            current[name] = value
+            return {"transaction": "setup-draft"}
+
+        system.patch_hardware.side_effect = stage
+        system.ssh_status.return_value = {"running": True, "enabled": True}
+        system.print_watch_state.return_value = {"available": True, "enabled": True}
+        software = {"ssh": True, "failed_print": True}
+        for name in software:
+            service.software_controls[name]["available"] = True
+        request = {"action": "hardware_apply", "confirm": True, "wizard_calibration": True,
+                   "changes": {"dxc2": True, "cartographer": False}, "cartographer_offsets": {},
+                   "software_changes": software}
+
+        with mock.patch("service.threading.Thread") as thread:
+            service.submit(request)
+        thread.assert_called_once()
+        _, token = thread.call_args.kwargs["args"]
+        self.assertEqual(service.operations[token]["resources"], ["*"])
+        self.assertFalse(system.mock_calls)
+        service.run_operation(request, token)
+        writes = [call for call in system.mock_calls if call[0] in {
+            "set_ssh_enabled", "set_print_watch", "patch_hardware", "restart_klipper_service",
+        }]
+        self.assertEqual(writes, [
+            mock.call.set_ssh_enabled(True),
+            mock.call.set_print_watch("failed_print", True),
+            mock.call.patch_hardware("dxc2", "enabled", True, ""),
+            mock.call.patch_hardware("cartographer", "enabled", False, "setup-draft"),
+            mock.call.restart_klipper_service("setup-draft"),
+        ])
+        self.assertTrue(service.result["success"], service.result["error"])
+        self.assertNotIn(token, service.operations)
+
+    def test_combined_setup_does_not_restart_when_software_fails_or_printer_becomes_busy(self):
+        service = self.service
+        system = service.system = mock.Mock()
+        system.hardware.return_value = {"enabled": False}
+        service.software_controls["ssh"]["available"] = True
+        request = {"action": "hardware_apply", "confirm": True, "wizard_calibration": True,
+                   "changes": {"dxc2": True}, "cartographer_offsets": {},
+                   "software_changes": {"ssh": True}}
+        system.ssh_status.return_value = {"running": False, "enabled": False}
+        with self.assertRaisesRegex(RuntimeError, "Could not confirm: SSH"):
+            service.apply_hardware(request)
+        self.assertFalse(service.software_controls["ssh"]["pending"])
+
+        system.ssh_status.return_value = {"running": True, "enabled": True}
+
+        def start_moving(_enabled):
+            self.state["idle_timeout"]["state"] = "Printing"
+
+        system.set_ssh_enabled.side_effect = start_moving
+        with self.assertRaisesRegex(action_policy.ActionBusy, "printer movement"):
+            service.apply_hardware(request)
+        system.patch_hardware.assert_not_called()
+        system.restart_klipper_service.assert_not_called()
+
+    def test_combined_setup_requires_an_active_wizard(self):
+        service = self.service
+        system = service.system = mock.Mock()
+        service.first_run_required = False
+        with self.assertRaisesRegex(ValueError, "only during initial setup"):
+            service.apply_hardware({"confirm": True, "wizard_calibration": True,
+                                    "changes": {"dxc2": True}, "cartographer_offsets": {},
+                                    "software_changes": {"ssh": True}})
+        self.assertFalse(system.mock_calls)
+
     def test_missing_completion_flag_starts_wizard_and_completion_persists(self):
         self.assertTrue(self.service.screen_snapshot()["first_run"]["required"])
         self.service.execute({"action": "first_run_finish"})
