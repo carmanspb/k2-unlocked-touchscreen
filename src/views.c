@@ -1817,11 +1817,13 @@ static void refill_sequence(void) {
     cJSON_ArrayForEach(group, J("refill")) {
         y += refill_group(list, y, group);
     }
-    if (!y)
-        text(list,
-             "No matching loaded filaments. Refill becomes available when two or more loaded slots "
-             "have the same material and colour.",
-             20, 60, 620, &font_ui_20, true);
+    if (!y) {
+        centered(text(list, "No matching spools", 35, 108, 604, &font_ui_30, false));
+        centered(text(list,
+                      "For automatic refill, load at least two spools\n"
+                      "with the same material and colour.",
+                      35, 165, 604, &font_ui_24, true));
+    }
 }
 static const char *ethernet_summary(void) {
     const cJSON *link = J("platform.interfaces.ethernet.link");
