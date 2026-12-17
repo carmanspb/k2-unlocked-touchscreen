@@ -8,10 +8,15 @@ static void status_image(const char *name, int x, int y, int width, int height) 
     ui_image_fit(app.content, path, x, y, width, height);
 }
 
-void status_screen_reconnecting(const char *title, const char *detail) {
+void status_screen_wait(const char *title, const char *detail, bool packages) {
     const int center_x = 564, center_y = HEIGHT / 2;
-    status_image("status-touchscreen-base", 44, center_y - 83, 282, 166);
-    status_image("status-connection-overlay", 185 - 58, center_y - 33, 116, 66);
+    if (packages) {
+        status_image("status-printer-base", 32, center_y - 142, 284, 284);
+        icon(app.content, "package", 142, center_y - 32, 64, app.accent);
+    } else {
+        status_image("status-touchscreen-base", 44, center_y - 83, 282, 166);
+        status_image("status-connection-overlay", 185 - 58, center_y - 33, 116, 66);
+    }
 
     /* Center the two lines and the spinner together beside the display. */
     lv_obj_t *heading =
@@ -22,7 +27,7 @@ void status_screen_reconnecting(const char *title, const char *detail) {
     lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
 
     lv_obj_t *spinner = lv_spinner_create(app.content, 1200, 150);
-    lv_obj_set_pos(spinner, center_x - 21, center_y + 31);
+    lv_obj_set_pos(spinner, center_x - 21, center_y + (packages ? 66 : 31));
     lv_obj_set_size(spinner, 42, 42);
     lv_obj_set_style_arc_width(spinner, 4, LV_PART_MAIN);
     lv_obj_set_style_arc_width(spinner, 4, LV_PART_INDICATOR);

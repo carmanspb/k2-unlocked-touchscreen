@@ -189,6 +189,7 @@ class Service:
         }
         self.software_response = {}
         self.software_pending = False
+        self.package_request_pending = False
         self.software_controls = {
             "bridge": {"available": False, "enabled": False, "running": False, "pending": False},
             "webui": {"available": False, "id": "", "pending": False},
@@ -757,6 +758,7 @@ class Service:
                 if self.software_pending:
                     return
                 self.software_pending = True
+                self.package_request_pending = action == "update_packages"
                 self.software_response = {}
                 self.notify_state()
             threading.Thread(target=self.run_software_action, args=(request,), daemon=True).start()
@@ -1356,6 +1358,8 @@ class Service:
                     "software": self.software_summary,
                     "software_response": self.software_response,
                     "software_pending": self.software_pending,
+                    "package_updating": (self.package_request_pending or
+                                         self.software_summary.get("package_updating", False)),
                     "software_controls": {name: dict(state, checking=True) if name in self.features_loading else dict(state)
                                           for name, state in self.software_controls.items()},
                 }),
@@ -3269,7 +3273,7 @@ class Service:
 
     def publish_software(self, state):
         summary = {"connected": True, **firmware_updates.package_update(state)}
-        for field in ("automatic",):
+        for field in ("automatic", "package_updating"):
             if type(state.get(field)) is bool:
                 summary[field] = state[field]
         release = state.get("release")
@@ -3307,6 +3311,7 @@ class Service:
                         self.software_summary = {
                             "connected": False, "supported": True,
                             "components": self.software_summary["components"],
+                            "package_updating": self.software_summary.get("package_updating", False),
                         }
                         self.notify_state()
                 time.sleep(10)
@@ -3370,6 +3375,7 @@ class Service:
             response["error"] = str(error)[:512]
         finally:
             with self.lock:
+                self.package_request_pending = False
                 self.software_response = response
                 self.software_pending = False
                 self.notify_state()
@@ -3383,7 +3389,7 @@ class Service:
         version, notes = release.get("version"), release.get("notes")
         if not isinstance(version, str) or not isinstance(notes, str) or not version:
             raise ValueError("Release details are unavailable")
-        return {"release_id": release_id, "version": version[:80], "notes": notes[:8192]}
+        return {"release_id": release_id, "version": version[:80], **firmware_updates.release_notes(notes)}
 
     def serve(self, path):
         target = Path(path)

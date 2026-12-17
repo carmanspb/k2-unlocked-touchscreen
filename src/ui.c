@@ -642,6 +642,7 @@ void ui_log_tabs(bool errors) {
     tab_row(logs, 2, errors ? "errors" : "history", false);
 }
 void close_modal(void) {
+    app.release_list = app.release_pages = app.release_back = NULL;
     app.update_install = NULL;
     app.update_install_status = NULL;
     app.filament_notice_id = 0;
@@ -1084,7 +1085,7 @@ void ui_action(const char *action) {
     if (app.fixture && !*ui_control_reason(action) && bed_screw_wizard_action(action))
         return;
     PresentationStage stage = presentation_policy()->stage;
-    if (stage == PRESENTATION_BACKEND_LOST)
+    if (stage == PRESENTATION_BACKEND_LOST || stage == PRESENTATION_PACKAGE_UPDATE)
         return;
     if (stage == PRESENTATION_HARDWARE_WORKFLOW && strcmp(action, "cartographer_dismiss"))
         return;
@@ -1814,7 +1815,8 @@ void ui_render(void) {
         navigation();
         lv_obj_set_pos(app.content, 0, 0);
         lv_obj_set_size(app.content, WIDTH, HEIGHT);
-        status_screen_reconnecting(policy->title, policy->detail);
+        status_screen_wait(policy->title, policy->detail,
+                           policy->stage == PRESENTATION_PACKAGE_UPDATE);
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;

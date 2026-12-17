@@ -13,6 +13,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 CASES = FIXTURES / "cases"
 sys.path.insert(0, str(ROOT / "backend"))
 import action_policy
+import firmware_updates
 import model
 from service import Service
 
@@ -601,6 +602,8 @@ def preview_case(name):
         )
     if "software" in recipe:
         data["software"] = recipe["software"]
+        data["software"].update(firmware_updates.release_notes(
+            data["software"].get("fixture_notes", "")))
         data["first_run"]["required"] = False
     if "software_controls" in recipe:
         data["software_controls"] = recipe["software_controls"]

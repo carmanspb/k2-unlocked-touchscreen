@@ -32,6 +32,29 @@ class FirmwareUpdatesTests(unittest.TestCase):
         self.assertEqual(self.service.software_summary["release_id"], "release-2")
         self.assertNotIn("notes", self.service.software_summary)
 
+    def test_component_notes_reach_the_last_section(self):
+        notes = ("## K2 Unlocked\n\n### ✨ New Features\n\n- Printer’s camera\n" +
+                 "Example\n" * 1200 + "## Camera — v2\n\n### 🐛 Bug Fixes\n\n- Fixed focus")
+        (self.root / "available.json").write_text(json.dumps({
+            "release": {"id": "release-1", "version": "2", "notes": notes},
+        }))
+        with patch.object(firmware_updates, "RUNTIME", self.root):
+            sections = self.service.software_details("release-1")["sections"]
+        self.assertEqual([s["name"] for s in sections], ["Overview", "Camera"])
+        self.assertIn("Printer's camera", sections[0]["text"])
+        self.assertIn("Fixed focus", sections[1]["text"])
+
+    def test_package_update_state_survives_command_acknowledgement(self):
+        with patch("service.threading.Thread"):
+            self.service.submit({"action": "update_packages", "request_id": 1})
+        self.assertTrue(self.service.snapshot()["package_updating"])
+        self.service.publish_software({"package_updating": True})
+        with patch.object(self.service, "install_software"):
+            self.service.run_software_action({"action": "update_packages", "release_id": "set", "request_id": 1})
+        self.assertTrue(self.service.snapshot()["package_updating"])
+        self.service.publish_software({"package_updating": False})
+        self.assertFalse(self.service.snapshot()["package_updating"])
+
     def test_details_require_matching_release(self):
         (self.root / "available.json").write_text(json.dumps({
             "release": {"id": "release-1", "version": "1.5.0", "notes": "Example notes"},

@@ -637,6 +637,13 @@ sh developer-tools/preview.sh --case software-printing
 sh developer-tools/preview.sh --case software-notification
 ```
 
+In **software-available**, open **Package updates** and tap **Update** to preview the
+blocking screen. Close the simulator window to end this static preview.
+The updater should publish `package_updating: true` before acknowledging a package
+update, keep it set through service restarts, and clear it on completion or failure.
+Automatic updates use the same state. The firmware dialog groups release notes by
+Markdown component headings such as `## Camera — v1.4.0`.
+
 Each fixture uses example versions and keeps its interactions local. On the
 printer, opening **Settings → Features** reads the Creality Bridge service status
 and selected WebUI from K2 System. Opening **Creality Bridge** reads its status

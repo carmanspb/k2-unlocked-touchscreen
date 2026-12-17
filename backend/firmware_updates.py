@@ -3,6 +3,7 @@
 import json
 import os
 import platform
+import re
 import socket
 from pathlib import Path
 
@@ -10,6 +11,27 @@ FIRMWARE = Path("/etc/k2-unlocked/firmware-version")
 APK_DB = Path("/lib/apk/db/installed")
 RUNTIME = Path("/run/k2-unlocked/update")
 MAX_MESSAGE = 65536
+
+
+def release_notes(notes):
+    """Split the release's Markdown component headings into touchscreen sections."""
+    notes = notes.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'}))
+    notes = notes.replace("\r\n", "\n")
+    parts = re.split(r"(?m)^##[ \t]+(.+)$", notes)
+    if len(parts) == 1 or len(parts) > 1 + 2 * 64:  # Bound the number of native rows.
+        return {"notes": notes}
+    sections = []
+    if parts[0].strip():
+        sections.append({"name": "Overview", "text": parts[0].strip()})
+    for title, body in zip(parts[1::2], parts[2::2]):
+        name, _, version = title.strip().partition(" — ")
+        body = re.sub(r"(?m)^###[ \t]+[^\w\n]*(.+)\n\n", r"\1\n", body)
+        body = re.sub(r"(?m)^- ", "• ", body)
+        body = re.sub(r"\[([^\]\n]+)\]\(https?://[^)\n]+\)", r"\1", body)
+        body = body.replace("**", "").replace(chr(96), "").strip()
+        sections.append({"name": "Overview" if name == "K2 Unlocked" else name,
+                         "version": version, "text": body})
+    return {"sections": sections}
 
 
 def package_name(package):

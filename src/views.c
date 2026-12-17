@@ -2222,28 +2222,90 @@ static void mark_firmware_seen(const char *release) {
     }
 }
 
-static void software_details(const char *id, const char *version, const char *notes) {
+static lv_obj_t *release_area(void) {
+    lv_obj_t *area = lv_obj_create(app.body);
+    lv_obj_remove_style_all(area);
+    lv_obj_set_pos(area, 16, 72);
+    lv_obj_set_size(area, 680, 252);
+    lv_obj_set_scroll_dir(area, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(area, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_width(area, 3, LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_color(area, colour("6a7685"), LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(area, 180, LV_PART_SCROLLBAR);
+    return area;
+}
+
+static void release_select(int index) {
+    if (!app.release_list || index >= (int)lv_obj_get_child_cnt(app.release_pages))
+        return;
+    if (index < 0) {
+        lv_obj_clear_flag(app.release_list, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(app.release_pages, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(app.release_back, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_add_flag(app.release_list, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(app.release_pages, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(app.release_back, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < (int)lv_obj_get_child_cnt(app.release_pages); i++) {
+        lv_obj_t *page = lv_obj_get_child(app.release_pages, i);
+        if (i == index)
+            lv_obj_clear_flag(page, LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(page, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_scroll_to_y(app.release_pages, 0, LV_ANIM_OFF);
+}
+
+static void software_details(const char *id, const char *version, const char *notes,
+                             cJSON *sections) {
     char caption[120];
     snprintf(software_release, sizeof(software_release), "%s", id);
     snprintf(caption, sizeof(caption), "K2 Unlocked %.80s", version);
     reviewing_package = false;
-    modal_frame("Firmware update", 100, 39, 600, 402, false);
-    text(app.body, caption, 25, 70, 550, &font_ui_24, false);
-    text(app.body, "Release notes", 25, 109, 550, &font_ui_16, true);
-    lv_obj_t *list = lv_obj_create(app.body);
-    lv_obj_remove_style_all(list);
-    lv_obj_set_pos(list, 24, 137);
-    lv_obj_set_size(list, 552, 166);
-    lv_obj_set_scroll_dir(list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_set_style_width(list, 3, LV_PART_SCROLLBAR);
-    lv_obj_set_style_bg_color(list, colour("6a7685"), LV_PART_SCROLLBAR);
-    lv_obj_set_style_bg_opa(list, 140, LV_PART_SCROLLBAR);
-    text(list, notes, 1, 0, 532, &font_ui_18, false);
-    app.update_install_status = text(app.body, "", 25, 309, 550, &font_ui_16, true);
-    button(app.body, "Cancel", 24, 334, 250, 60, "close", false);
+    modal_frame(caption, 44, 20, 712, 440, false);
+    app.release_pages = release_area();
+    if (cJSON_GetArraySize(sections) > 1) {
+        app.release_list = release_area();
+        app.release_back =
+            button(app.body, "icon:arrow-left", 16, 6, 60, 60, "update_sections", false);
+        int index = 0, y = 0;
+        cJSON *section;
+        cJSON_ArrayForEach(section, sections) {
+            const char *name = jstr(section, "name", "");
+            const char *body = jstr(section, "text", "");
+            const char *component_version = jstr(section, "version", "");
+            char action[40];
+            snprintf(action, sizeof(action), "update_section:%d", index);
+            if (!index && !strcmp(name, "Overview")) {
+                text(app.release_list, body, 14, 0, 646, &font_ui_20, false);
+                lv_point_t size;
+                lv_txt_get_size(&size, body, &font_ui_20, 0, 0, 646, LV_TEXT_FLAG_NONE);
+                y = size.y + 16;
+            } else {
+                row(app.release_list, y, name, "›", component_version, action);
+                y += SETTINGS_ROW_HEIGHT + 8;
+            }
+            char title[256];
+            snprintf(title, sizeof(title), "%.110s  %.110s", name, component_version);
+            lv_obj_t *page = lv_obj_create(app.release_pages);
+            lv_obj_remove_style_all(page);
+            lv_obj_set_size(page, 668, LV_SIZE_CONTENT);
+            lv_obj_clear_flag(page, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+            text(page, title, 14, 0, 646, &font_ui_20, true);
+            text(page, body, 14, 40, 646, &font_ui_20, false);
+            index++;
+        }
+        release_select(-1);
+    } else {
+        const char *body = jstr(cJSON_GetArrayItem(sections, 0), "text", notes);
+        text(app.release_pages, *body ? body : "No release notes available.", 14, 0, 646,
+             &font_ui_20, false);
+    }
+    app.update_install_status = text(app.body, "", 24, 328, 664, &font_ui_16, true);
+    button(app.body, "Cancel", 24, 358, 300, 60, "close", false);
     app.update_install =
-        button(app.body, "Install & restart", 326, 334, 250, 60, "update_install", true);
+        button(app.body, "Update firmware", 388, 358, 300, 60, "update_install", true);
     lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
     software_overlay();
 }
@@ -2287,7 +2349,7 @@ static void review_packages(void) {
     }
     app.update_install_status = text(app.body, "", 24, 320, 650, &font_ui_16, true);
     button(app.body, "Cancel", 24, 353, 300, 60, "close", false);
-    app.update_install = button(app.body, "Update all", 380, 353, 300, 60, "update_install", true);
+    app.update_install = button(app.body, "Update", 380, 353, 300, 60, "update_install", true);
     lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
     software_overlay();
 }
@@ -2300,12 +2362,20 @@ static bool current_offer(void) {
 static bool software_action(const char *action) {
     if (strncmp(action, "update_", 7))
         return false;
+    if (!strcmp(action, "update_sections")) {
+        release_select(-1);
+        return true;
+    }
+    if (!strncmp(action, "update_section:", 15)) {
+        release_select(strtoul(action + 15, NULL, 10));
+        return true;
+    }
     if (!strcmp(action, "update_help")) {
-        software_message("Update packages automatically",
-                         "When your printer is idle, it updates packages that work with your "
-                         "current firmware.\n\n"
-                         "You still get firmware notifications if you turn this off. "
-                         "You choose when to install firmware updates.");
+        software_message(
+            "Update packages automatically",
+            "When this is on, your printer updates compatible packages while it's idle.\n\n"
+            "You'll get a separate notification when new firmware is available. "
+            "You choose when to install it.");
         return true;
     }
     if (!B("software.connected") || B("software_pending") || software_waiting ||
@@ -2326,18 +2396,34 @@ static bool software_action(const char *action) {
         if (!app.fixture)
             software_send(action, *release ? release : NULL);
         else if (*release || B("software.fixture_has_update"))
-            software_details(*release ? release : "fixture-1.5.0", "1.5.0",
-                             S("software.fixture_notes"));
+            software_details(*release ? release : "fixture-1.5.0",
+                             *S("software.version") ? S("software.version") : "1.5.0",
+                             S("software.fixture_notes"), J("software.sections"));
         else if (!cJSON_GetArraySize(J("software.packages")))
             software_message("No updates available", "Your printer is up to date.");
-    } else if (!strcmp(action, "update_install") && app.update_install && software_idle() &&
-               current_offer()) {
+    } else if (!strcmp(action, "update_install") && !reviewing_package && app.release_pages &&
+               software_idle() && current_offer()) {
+        modal_frame("Update firmware?", 120, 60, 560, 360, false);
+        modal_message("Your printer will restart to finish the update.\n\nKeep it on until the "
+                      "update is complete.");
+        app.update_install_status = text(app.body, "", 24, 252, 512, &font_ui_16, true);
+        button(app.body, "Cancel", 24, 282, 230, 60, "close", false);
+        app.update_install = button(app.body, "Update", 306, 282, 230, 60, "update_confirm", true);
+        lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
+        software_overlay();
+    } else if (app.update_install && software_idle() && current_offer() &&
+               (reviewing_package ? !strcmp(action, "update_install")
+                                  : (!app.release_pages && !strcmp(action, "update_confirm")))) {
         close_modal();
-        if (app.fixture)
-            software_message("Installing update", reviewing_package ? "Preparing package updates"
-                                                                    : "Preparing firmware");
+        if (app.fixture && reviewing_package) {
+            cJSON_DeleteItemFromObjectCaseSensitive(app.data, "package_updating");
+            cJSON_AddTrueToObject(app.data, "package_updating");
+            app.dirty = true;
+        } else if (app.fixture)
+            software_message("Installing update", "Preparing firmware");
         else
-            software_send(reviewing_package ? "update_packages" : action, software_release);
+            software_send(reviewing_package ? "update_packages" : "update_install",
+                          software_release);
     }
     return true;
 }
@@ -2365,7 +2451,7 @@ static void software_overlay(void) {
         else if (*S("software_response.release_id")) {
             mark_firmware_seen(S("software_response.release_id"));
             software_details(S("software_response.release_id"), S("software_response.version"),
-                             S("software_response.notes"));
+                             S("software_response.notes"), J("software_response.sections"));
         } else if (!strcmp(S("software_response.action"), "update_check") &&
                    !B("software_response.has_packages"))
             software_message("No updates available", "Your printer is up to date.");

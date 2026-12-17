@@ -1,5 +1,6 @@
 #ifndef STATUS_SCREEN_H
 #define STATUS_SCREEN_H
+#include <stdbool.h>
 
 typedef struct {
     const char *title;
@@ -11,7 +12,7 @@ typedef struct {
     const char *tertiary_label, *tertiary_action;
 } StatusScreen;
 
-void status_screen_reconnecting(const char *title, const char *detail);
+void status_screen_wait(const char *title, const char *detail, bool packages);
 void status_screen_render(const StatusScreen *screen);
 
 #endif

@@ -89,6 +89,36 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('update',['route:installed'])
   self.assertIn('back',[item['action'] for item in items])
 
+ def test_package_update_blocks_navigation_until_finished(self):
+  self.data['software']={'connected':True,'package_id':'set-1','packages':[
+      {'name':'Camera','version':'2.0','installed':'1.0'}]}
+  items,commands=self.render('update',['update_review','update_install','route:home'])
+  self.assertEqual((items,commands),([],[]))
+  busy=copy.deepcopy(self.data)
+  busy.update(package_updating=True,connected=False)
+  busy['status']['webhooks']['state']='shutdown'
+  items,commands=self.render('update',['route:home'],busy)
+  self.assertEqual((items,commands),([],[]))
+  items,_=self.render('update',[{'snapshot':self.data}],busy)
+  self.assertIn('update_review',[i['action'] for i in items])
+
+ def test_firmware_component_notes_and_restart_confirmation(self):
+  self.data['software']={'connected':True,'release_id':'fw','version':'2.0',
+                         'sections':[{'name':'Overview','text':'Highlights'},
+                                     {'name':'Camera','text':'Camera fixes'}]}
+  actions=['update_details','update_section:1','update_sections']
+  items,commands=self.render('update',actions)
+  self.assertIn('update_section:1',[i['action'] for i in items])
+  self.assertFalse(commands)
+  items,commands=self.render('update',actions+['update_install'])
+  self.assertIn('update_confirm',[i['action'] for i in items])
+  self.assertFalse(commands)
+  changed=copy.deepcopy(self.data)
+  changed['status']['motor_control']={'motor_ready':False}
+  items,commands=self.render('update',actions+['update_install',{'snapshot':changed},'update_confirm'])
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_confirm'))
+  self.assertFalse(commands)
+
  def test_boot_confirmation_does_not_replace_home(self):
   for state in ('pending','confirmed','failed'):
    with self.subTest(state=state):
