@@ -41,12 +41,13 @@ class NativeUI(unittest.TestCase):
   self.data=service.snapshot()
   self.data['first_run']['required']=False  # Existing installed printer for non-onboarding UI tests.
 
- def render(self,page='home',actions=None,data=None,timeout=20):
+ def render(self,page='home',actions=None,data=None,timeout=20,boot_splash=False):
   fixture=self.path/'fixture.json';fixture.write_text(json.dumps(data or self.data))
   action_file=self.path/'actions.json';action_file.write_text(json.dumps(actions or []))
   output=self.path/'screen.ppm';geometry=self.path/'geometry.json';record=self.path/'commands.jsonl'
   if record.exists():record.unlink()
   result=subprocess.run([str(BINARY),'--assets',str(ASSETS),'--fixture',str(fixture),'--page',page,
+                         *(['--boot-splash'] if boot_splash else []),
                          '--actions',str(action_file),'--record-commands',str(record),
                          '--snapshot',str(output),'--geometry',str(geometry)],capture_output=True,timeout=timeout)
   self.assertEqual(result.returncode,0,result.stderr.decode()+result.stdout.decode())
@@ -1272,6 +1273,21 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
   items,_=self.render('move',[{'transport_lost':True},{'snapshot':self.data}])
   self.assertTrue(any(i['action'].startswith('jog:') for i in items))
+
+ def test_backend_disconnect_releases_boot_splash_before_klipper_is_ready(self):
+  data=copy.deepcopy(self.data)
+  data['status']['webhooks']['state']='startup'
+  output=self.path/'screen.ppm'
+  subprocess.run([str(BINARY),'--assets',str(ASSETS),'--snapshot',str(output)],check=True,timeout=20)
+  splash=output.read_bytes()
+  self.render(actions=[{'advance_ms':20}],data=data,boot_splash=True)
+  self.assertTrue(output.read_bytes()==splash,'Startup replaced the boot splash too early')
+  loss=[{'advance_ms':20},{'transport_lost':True}]
+  self.render(actions=loss,data=data)
+  unavailable=output.read_bytes()
+  self.assertTrue(unavailable!=splash)
+  self.render(actions=loss,data=data,boot_splash=True)
+  self.assertTrue(output.read_bytes()==unavailable,'Expected the service unavailable screen')
 
  def test_service_loss_during_startup_is_distinct_from_waiting_for_klipper(self):
   from PIL import Image

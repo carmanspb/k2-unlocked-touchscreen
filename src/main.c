@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
     const char *assets = "touchscreen/assets/generated", *socket = "/tmp/k2-unlocked-screen.sock",
                *snapshot = NULL, *geometry = NULL, *actions = NULL, *record = NULL, *fixture = NULL,
                *route = "home", *input = NULL;
-    bool fb = false, window = true;
+    bool fb = false, window = true, boot_splash = false;
     int rotate = 90, mx = 480, my = 800;
     bool swap = false, invert_x = false, invert_y = false;
     for (int i = 1; i < argc; i++) {
@@ -40,6 +40,8 @@ int main(int argc, char **argv) {
             window = false;
         } else if (!strcmp(argv[i], "--fixture") && i + 1 < argc)
             fixture = argv[++i];
+        else if (!strcmp(argv[i], "--boot-splash"))
+            boot_splash = true;
         else if (!strcmp(argv[i], "--geometry") && i + 1 < argc)
             geometry = argv[++i];
         else if (!strcmp(argv[i], "--record-commands") && i + 1 < argc)
@@ -69,8 +71,9 @@ int main(int argc, char **argv) {
             window = false;
         else {
             fprintf(stderr,
-                    "Usage: %s [--framebuffer --input /dev/input/event0 --rotate 90] [--assets "
-                    "DIR] [--socket PATH] [--fixture JSON --page NAME --snapshot output.ppm]\n",
+                    "Usage: %s [--framebuffer --input /dev/input/event0 --rotate 90] "
+                    "[--assets DIR] [--socket PATH] [--fixture JSON [--boot-splash] "
+                    "--page NAME --snapshot output.ppm]\n",
                     argv[0]);
             return 2;
         }
@@ -88,6 +91,7 @@ int main(int argc, char **argv) {
     platform_init(fb, input, rotate, window);
     ui_init(assets, socket);
     app.fixture = fixture != NULL;
+    app.initial_screen_pending = !app.fixture || boot_splash;
     if (record)
         snprintf(app.command_record, sizeof(app.command_record), "%s", record);
     if (fixture) {
@@ -101,8 +105,8 @@ int main(int argc, char **argv) {
         ui_data(data);
     }
     ui_route(route, true);
-    /* Keep the boot splash until the first backend snapshot chooses wizard or Home. */
-    if (fixture)
+    /* Normal fixtures render immediately. Startup tests use the live display gate. */
+    if (!app.initial_screen_pending)
         ui_render();
     if (actions) {
         char *raw = read_file(actions);

@@ -61,7 +61,7 @@ typedef struct {
     cJSON *object_selection;
     lv_color_t accent;
     unsigned long revision;
-    bool printing, paused, fixture;
+    bool printing, paused, fixture, initial_screen_pending;
     char command_record[1024];
 } NativeScreen;
 extern NativeScreen app;
