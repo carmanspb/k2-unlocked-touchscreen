@@ -99,7 +99,8 @@ bool presentation_failed_print_active(void) {
 }
 
 const PresentationPolicy *presentation_policy(void) {
-    if (app.service_link && !strcmp(app.route, "first_run"))
+    if (app.service_link && (!strcmp(app.route, "first_run") ||
+                             (B("first_run.required") && !strcmp(app.route, "bed_debris"))))
         return &policies[PRESENTATION_WIZARD];
     if (!app.service_link && (app.ever_service || (uint32_t)(lv_tick_get() - app.backend_started) >=
                                                       BACKEND_STARTUP_GRACE_MS))

@@ -1329,9 +1329,12 @@ class Service:
         return self.integration.gcode(self.mr, command, self.settings)
 
     def run_gcode_prompt_button(self, prompt_id, script, token=None):
+        success, failure = False, ""
         try:
             self.mr.run_gcode(script)
+            success = True
         except Exception as error:
+            failure = str(error)
             if token is not None and isinstance(error, (OSError, http.client.IncompleteRead)):
                 # A lost response does not mean Klipper stopped homing. Keep a
                 # persistent interlock unless a restart already superseded it.
@@ -1348,6 +1351,10 @@ class Service:
             with self.lock:
                 if token is not None:
                     self.operations.pop(token, None)
+                    result = {"id": token, "action": "bed_inspection_retry",
+                              "success": success, "error": failure}
+                    self.result = result
+                    self.results.append(result)
                 prompt = self.gcode_prompts.current
                 if prompt and prompt["id"] == prompt_id:
                     prompt["busy"] = False

@@ -1067,6 +1067,9 @@ void ui_route(const char *route, bool back) {
 void ui_action(const char *action) {
     if (first_run_action(action))
         return;
+    if (B("first_run.required") && !strcmp(app.route, "bed_debris") &&
+        (!strncmp(action, "route:", 6) || !strcmp(action, "back")))
+        return;
     if (bed_screw_navigation_locked() && !strncmp(action, "route:", 6))
         return;
     if (app.fixture && !*ui_control_reason(action) && bed_screw_wizard_action(action))
@@ -1301,7 +1304,7 @@ void ui_data(cJSON *data) {
         if (bed_blocked)
             ui_route("bed_debris", false);
         else if (!strcmp(app.route, "bed_debris"))
-            ui_route("home", true);
+            ui_route(B("first_run.required") ? "first_run" : "home", true);
     }
     if (!previous_link || !patch)
         report_visible_page();
