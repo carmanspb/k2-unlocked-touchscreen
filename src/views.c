@@ -3638,8 +3638,8 @@ void views_action(const char *a) {
         close_modal();
     }
 }
-static bool show_gcode_prompt(void) {
-    cJSON *prompt = app.connected ? J("gcode_prompt") : NULL;
+static bool show_gcode_prompt(PresentationSurface surface) {
+    cJSON *prompt = app.connected && surface != WARNING ? J("gcode_prompt") : NULL;
     if (bed_debris_prompt(prompt) || failed_print_prompt(prompt)) {
         prompt = NULL;
         if (gcode_prompt_open) {
@@ -3683,9 +3683,9 @@ static bool show_gcode_prompt(void) {
 
 /* Long fault text remains available in place, without a duplicate Details page. */
 void views_overlay(void) {
-    if (show_gcode_prompt())
-        return;
     PresentationSurface surface = presentation_policy()->surface;
+    if (show_gcode_prompt(surface))
+        return;
     if (surface != NORMAL) {
         if (app.service_link && (surface == PROGRESS || surface == WARNING))
             software_overlay();
@@ -3709,6 +3709,8 @@ void views_overlay(void) {
             (!strcmp(jstr(notice, "title", ""), "Printer error") && jbool(notice, "fault", false)))
             continue;
         uint64_t id = (uint64_t)jnum(notice, "id", 0);
+        if (jbool(notice, "fault", false) && id <= app.recovery_fault_id)
+            continue;
         if (id > app.last_notice) {
             app.last_notice = id;
             const char *title = jstr(notice, "title", "Notice"),

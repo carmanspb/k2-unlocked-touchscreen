@@ -522,6 +522,42 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('filament',[{'snapshot':lost},{'snapshot':self.data}])
   self.assertTrue(any(i['action']=='edit_slot' for i in items))
 
+ def test_klipper_fault_opens_recovery_once_above_pending_prompts(self):
+  prompt=copy.deepcopy(self.data)
+  prompt['gcode_prompt']={'id':7,'title':'Action required','detail':'Check filament',
+                          'buttons':[{'label':'Continue','script':'RESUME'}]}
+  for state in ('error','shutdown'):
+   with self.subTest(state=state):
+    fault=copy.deepcopy(prompt)
+    fault['status']['webhooks']={'state':state,'state_message':'Controller fault'}
+    fault['error']='Controller fault'
+    steps=[{'snapshot':prompt},{'snapshot':fault}]
+    items,commands=self.render('software',steps)
+    actions={i['action'] for i in items}
+    self.assertTrue({'restart:klipper','restart:firmware'} <= actions)
+    self.assertFalse({'gcode_prompt_button:0','error_ack'} & actions)
+    self.assertEqual(commands,[])
+    items,_=self.render('software',steps+['route:settings',{'snapshot':fault}])
+    self.assertIn('route:display',{i['action'] for i in items})
+    items,_=self.render('software',steps+['restart:klipper',{'snapshot':fault}])
+    self.assertIn('confirmed',{i['action'] for i in items})
+
+ def test_unavailable_keeps_failed_operation_in_log_without_replaying_dialog(self):
+  failed=copy.deepcopy(self.data)
+  failed['notices']=[{'id':41,'title':'Homing failed','detail':'Controller fault','fault':True}]
+  failed['events']=failed['notices'][:]
+  fault=copy.deepcopy(failed)
+  fault['status']['webhooks']={'state':'shutdown','state_message':'Controller fault'}
+  steps=[{'snapshot':failed},{'snapshot':fault},{'snapshot':failed}]
+  items,_=self.render('home',steps)
+  self.assertNotIn('notice_ack:41',{i['action'] for i in items})
+  items,_=self.render('home',steps+['route:errors'])
+  self.assertIn('error_event:41',{i['action'] for i in items})
+  fresh=copy.deepcopy(failed)
+  fresh['notices'].append({'id':42,'title':'Homing failed','detail':'Endstop timeout','fault':True})
+  items,_=self.render('home',steps+[{'snapshot':fresh}])
+  self.assertIn('notice_ack:42',{i['action'] for i in items})
+
  def test_klipper_fault_recovery_requires_confirmation(self):
   fault=copy.deepcopy(self.data)
   fault['status']['webhooks']={'state':'shutdown','state_message':'Example controller error'}
