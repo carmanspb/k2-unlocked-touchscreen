@@ -641,7 +641,15 @@ In **software-available**, open **Package updates** and tap **Update** to previe
 blocking screen. Close the simulator window to end this static preview.
 The updater should publish `package_updating: true` before acknowledging a package
 update, keep it set through service restarts, and clear it on completion or failure.
-Automatic updates use the same state. The firmware dialog groups release notes by
+Automatic updates use the same state. Keep the updater outside the touchscreen
+services. When replacing the touchscreen, stop the renderer before the backend,
+then start the backend first. The updater must send its current state on subscription
+and wait for the new touchscreen and affected services to recover before reporting
+success. The renderer keeps the update view for up to 15 seconds during backend
+reconnection. While the renderer itself is stopped, the spinner cannot animate.
+The first snapshot with an active update can display before Klipper is ready.
+
+The firmware dialog groups release notes by
 Markdown component headings such as `## Camera — v1.4.0`.
 
 Each fixture uses example versions and keeps its interactions local. On the

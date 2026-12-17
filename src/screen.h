@@ -56,6 +56,8 @@ typedef struct {
     uint64_t last_notice, recovery_fault_id, filament_notice_id;
     uint64_t restart_generation, restart_result_after;
     uint32_t restart_started;
+    bool update_reconnecting;
+    uint32_t update_disconnect_at;
     uint32_t backend_started;
     bool restart_waiting, restart_seen_disconnect, restart_expired;
     char restart_action[24];

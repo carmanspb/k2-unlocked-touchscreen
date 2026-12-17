@@ -174,6 +174,9 @@ void ui_transport_lost(void) {
         return;
     platform_cancel_touch();
     app.connected = false;
+    /* Keep the last update view while OpenRC restarts the backend. */
+    app.update_reconnecting = B("package_updating");
+    app.update_disconnect_at = lv_tick_get();
     app.service_link = false;
     app.initial_screen_pending = false;
     app.rendered = false;
@@ -1317,6 +1320,7 @@ void ui_data(cJSON *data) {
         }
     }
     app.connected = B("connected");
+    app.update_reconnecting = false;
     app.service_link = true;
     bool bed_blocked = B("status.bed_inspection.blocked");
     bool failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
@@ -1844,6 +1848,10 @@ void ui_update(void) {
         views_refresh();
 }
 void ui_tick(void) {
+    if (app.update_reconnecting && lv_tick_elaps(app.update_disconnect_at) >= 15000) {
+        app.update_reconnecting = false;
+        app.dirty = true;
+    }
     cartographer_tick();
     first_run_tick();
     if (!app.restart_expired &&
@@ -1867,7 +1875,8 @@ void ui_tick(void) {
         app.dirty = false;
     /* Keep the splash while the printer starts. A disconnect releases it in ui_transport_lost. */
     if (app.initial_screen_pending && app.service_link &&
-        (B("first_run.required") || presentation_connection_state() == CONNECTION_READY ||
+        (B("first_run.required") || B("package_updating") ||
+         presentation_connection_state() == CONNECTION_READY ||
          presentation_policy()->stage == PRESENTATION_PRINTER_LOST))
         app.initial_screen_pending = false;
     if ((app.dirty || rebuild) && !app.initial_screen_pending && !pressing && !app.overlay &&

@@ -104,10 +104,10 @@ const PresentationPolicy *presentation_policy(void) {
         return &policies[PRESENTATION_WIZARD];
     /* On first boot the splash owns the framebuffer until a backend snapshot
      * selects the wizard or normal screen. Reconnects use our own error view. */
+    if (app.update_reconnecting || (app.service_link && B("package_updating")))
+        return &policies[PRESENTATION_PACKAGE_UPDATE];
     if (!app.service_link && app.ever_service)
         return &policies[PRESENTATION_BACKEND_LOST];
-    if (app.service_link && B("package_updating"))
-        return &policies[PRESENTATION_PACKAGE_UPDATE];
     if (app.service_link && cartographer_screen_active())
         return &policies[PRESENTATION_HARDWARE_WORKFLOW];
     if (bed_screw_navigation_locked())

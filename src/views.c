@@ -3903,6 +3903,8 @@ static bool show_gcode_prompt(PresentationSurface surface) {
 /* Long fault text remains available in place, without a duplicate Details page. */
 void views_overlay(void) {
     PresentationSurface surface = presentation_policy()->surface;
+    if (surface == EXCEPTION)
+        return;
     if (show_gcode_prompt(surface))
         return;
     if (surface != NORMAL) {

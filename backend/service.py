@@ -628,9 +628,16 @@ class Service:
                 self.presentation_deadline = self.next_snapshot_deadline()
             return self.presentation
 
+    @property
+    def package_updating(self):
+        return self.package_request_pending or self.software_summary.get("package_updating", False)
+
     def event(self, title, detail="", fault=False, modal=False, filament_slot=None,
               history_only=False, silent=False):
         with self.lock:
+            # Do not replay transient service dialogs after an update.
+            if modal and not fault and filament_slot is None and self.package_updating:
+                history_only = True
             event = self.messages.event(
                 title, detail, fault=fault, modal=modal, filament_slot=filament_slot,
                 history_only=history_only, silent=silent)
@@ -1358,8 +1365,7 @@ class Service:
                     "software": self.software_summary,
                     "software_response": self.software_response,
                     "software_pending": self.software_pending,
-                    "package_updating": (self.package_request_pending or
-                                         self.software_summary.get("package_updating", False)),
+                    "package_updating": self.package_updating,
                     "software_controls": {name: dict(state, checking=True) if name in self.features_loading else dict(state)
                                           for name, state in self.software_controls.items()},
                 }),
@@ -2600,7 +2606,7 @@ class Service:
             "error",
             "shutdown",
         )
-        if active or urgent or self.operation:
+        if active or urgent or self.operation or self.package_updating:
             self.wake_screen()
             return
         timeout = self.current_preferences()["sleep_after"]
@@ -3298,6 +3304,8 @@ class Service:
             if summary != self.software_summary:
                 self.software_summary = summary
                 self.notify_state()
+        if summary.get("package_updating"):
+            self.wake_screen()
 
     def follow_software(self):
         while True:

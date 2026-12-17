@@ -102,6 +102,23 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('update',[{'snapshot':self.data}],busy)
   self.assertIn('update_review',[i['action'] for i in items])
 
+ def test_package_update_resumes_before_klipper_and_tolerates_backend_restart(self):
+  busy=copy.deepcopy(self.data)
+  busy['package_updating']=True
+  busy['status']['webhooks']['state']='startup'
+  busy['gcode_prompt']={'id':1,'title':'Transient prompt','buttons':[]}
+  def artwork(actions):
+   items,commands=self.render('home',actions,busy,boot_splash=True)
+   self.assertEqual((items,commands),([],[]))
+   from PIL import Image
+   return Image.open(self.path/'screen.ppm').crop((32,98,316,382)).tobytes()
+  initial=artwork([{'advance_ms':20}])
+  self.assertGreater(len(set(initial)),20)
+  loss=[{'advance_ms':20},{'transport_lost':True}]
+  self.assertEqual(artwork(loss),initial)
+  self.assertNotEqual(artwork(loss+[{'advance_ms':16000}]),initial)
+  self.assertEqual(artwork(loss+[{'snapshot':busy}]),initial)
+
  def test_firmware_component_notes_and_restart_confirmation(self):
   self.data['software']={'connected':True,'release_id':'fw','version':'2.0',
                          'sections':[{'name':'Overview','text':'Highlights'},

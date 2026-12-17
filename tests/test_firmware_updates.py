@@ -55,6 +55,17 @@ class FirmwareUpdatesTests(unittest.TestCase):
         self.service.publish_software({"package_updating": False})
         self.assertFalse(self.service.snapshot()["package_updating"])
 
+    def test_package_restart_dialogs_stay_in_history(self):
+        self.service.publish_software({"package_updating": True})
+        self.service.event("Request failed", "Restarting", modal=True)
+        self.assertEqual(self.service.messages.events[-1]["detail"], "Restarting")
+        self.assertFalse(self.service.notices)
+        self.service.event("Printer fault", "Check heater", fault=True)
+        self.assertEqual(self.service.notices[-1]["detail"], "Check heater")
+        self.service.publish_software({"package_updating": False})
+        self.service.event("Request failed", "After update", modal=True)
+        self.assertEqual(self.service.notices[-1]["detail"], "After update")
+
     def test_details_require_matching_release(self):
         (self.root / "available.json").write_text(json.dumps({
             "release": {"id": "release-1", "version": "1.5.0", "notes": "Example notes"},
