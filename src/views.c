@@ -2344,8 +2344,10 @@ static void review_packages(void) {
     cJSON_ArrayForEach(item, J("software.packages")) {
         const char *old = jstr(item, "installed", "");
         char version[280];
-        snprintf(version, sizeof(version), "%s%s%s", old,
-                 *old ? "  →  " : "Required for this update  ·  ", jstr(item, "version", ""));
+        const char *label = *old                        ? "  →  "
+                            : jbool(item, "new", false) ? "New package  ·  "
+                                                        : "Required for this update  ·  ";
+        snprintf(version, sizeof(version), "%s%s%s", old, label, jstr(item, "version", ""));
         row(list, y, jstr(item, "name", ""), "", version, NULL);
         y += SETTINGS_ROW_HEIGHT + 3;
     }
@@ -2375,7 +2377,7 @@ static bool software_action(const char *action) {
     if (!strcmp(action, "update_help")) {
         software_message(
             "Update packages automatically",
-            "When this is on, your printer updates compatible packages while it's idle.\n\n"
+            "When your printer is idle, it installs new K2 packages and updates existing ones.\n\n"
             "You'll get a separate notification when new firmware is available. "
             "You choose when to install it.");
         return true;

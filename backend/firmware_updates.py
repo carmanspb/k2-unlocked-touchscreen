@@ -103,7 +103,8 @@ def package_update(state):
         ):
             raise ValueError("Incomplete package update")
     return {"package_id": plan, "packages": [
-        dict(item, name=package_name(item["name"])) if item["name"].startswith("k2-") else item
+        dict(item, name=package_name(item["name"]), new=not item["installed"])
+        if item["name"].startswith("k2-") else item
         for item in items
     ]}
 

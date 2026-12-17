@@ -644,6 +644,8 @@ The touchscreen uses `packages.check` for the complete transaction and
 `packages.start` for the reviewed package ID. It reads `packages.status`
 every five seconds when idle and every second while updating. If the start
 reply is lost, it resumes watching status without repeating the request.
+The review lists version changes, new K2 packages from the configured feed
+and required dependencies together. Automatic updates include new K2 packages too.
 The automatic toggle calls `packages.automatic`. The firmware updater socket
 continues to handle full firmware releases separately.
 

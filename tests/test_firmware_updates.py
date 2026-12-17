@@ -171,6 +171,19 @@ class FirmwareUpdatesTests(unittest.TestCase):
             self.service.refresh_inventory()
             self.assertEqual(self.service.software_summary["components"][-1]["version"], "2.0-r4")
 
+    def test_review_distinguishes_new_k2_packages_and_dependencies(self):
+        plan = firmware_updates.package_update({"package_id": "set", "packages": [
+            {"name": "k2-system", "installed": "1", "version": "2"},
+            {"name": "k2-unlocked-new-feature", "installed": "", "version": "1"},
+            {"name": "libdemo", "installed": "", "version": "1"},
+        ]})
+        system, feature, library = plan["packages"]
+        self.assertFalse(system["new"])
+        self.assertEqual(feature["name"], "New Feature")
+        self.assertTrue(feature["new"])
+        self.assertFalse(library.get("new"))
+        self.assertEqual(library["name"], "libdemo")
+
     def test_grouped_install_requires_current_plan_confirmation_and_idle(self):
         packages = [{"name": "Camera", "version": "2-r0", "installed": "1-r0"},
                     {"name": "Library", "version": "1-r0", "installed": ""}]
