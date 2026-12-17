@@ -1856,10 +1856,10 @@ class NativeUI(unittest.TestCase):
    self.assertIn(help_action,[i['action'] for i in items])
    modal,commands=self.render('first_run',actions+[help_action],data)
    self.assertIn('close',[i['action'] for i in modal])
-   self.assertFalse(commands)
+   self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
   items,commands=self.render('first_run',actions+['first_run:ssh','first_run:ssh',
        'first_run:mainsail','first_run:hardware'],data)
-  self.assertFalse(commands)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
   self.assertIn('first_run:features',[i['action'] for i in items])
 
  def test_first_run_feature_batch_and_result(self):
@@ -1867,10 +1867,11 @@ class NativeUI(unittest.TestCase):
   actions=['first_run:features','first_run:fluidd','first_run:ssh','ssh_help','close',
            'first_run:bridge','first_run:debris','first_run:failed_print']
   _,commands=self.render('first_run',actions,data)
-  self.assertFalse(commands)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
   actions+=['first_run:hardware','first_run:hardware']
   items,commands=self.render('first_run',actions,data)
-  self.assertEqual(commands,[{'action':'first_run_features','changes':{
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},
+                            {'action':'first_run_features','changes':{
    'webui':'fluidd','ssh':False,'bridge':False,'bed_debris':False,'failed_print':True}}])
   self.assertFalse(any(i['action'].startswith('first_run:') for i in items))
   updated=copy.deepcopy(data)
@@ -1881,7 +1882,8 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('first_run',actions+[{'snapshot':updated}],data)
   self.assertIn('close',[i['action'] for i in items])
   items,commands=self.render('first_run',actions+[{'snapshot':updated},'close','first_run:hardware'],data)
-  self.assertEqual(len(commands),1)
+  self.assertEqual([cmd['action'] for cmd in commands],[
+   'first_run_features_refresh','first_run_features','first_run_features_refresh'])
   self.assertIn('first_run:hardware_confirm',[i['action'] for i in items])
 
  def test_first_run_loading_and_unavailable_controls(self):
@@ -1895,7 +1897,8 @@ class NativeUI(unittest.TestCase):
   self.assertIn('first_run:ssh',[i['action'] for i in items])
   self.assertNotIn('first_run:bridge',[i['action'] for i in items])
   _,commands=self.render('first_run',actions+['first_run:bridge','first_run:ssh','first_run:hardware'],data)
-  self.assertEqual(commands,[{'action':'first_run_features','changes':{'ssh':False}}])
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},
+                            {'action':'first_run_features','changes':{'ssh':False}}])
   ready=copy.deepcopy(data)
   ready['software_controls']['bridge'].pop('checking')
   ready['first_run']['features_loading']=False

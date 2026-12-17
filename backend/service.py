@@ -67,6 +67,7 @@ from static_resources import ResourceFile
 from state_updates import WakeChannel
 import platform_services as platform
 from bridge_client import BridgeClient
+from print_watch_client import PrintWatchClient
 from k2_system_adapter import K2SystemAdapter, Wifi, Network
 import firmware_updates
 import first_run
@@ -244,6 +245,7 @@ class Service:
         self.operation_id = 0
         self.history_id = 0
         self.system = K2SystemAdapter()
+        self.print_watch = PrintWatchClient()
         self.bridge = BridgeClient()
         self.wifi = Wifi(on_change=self.notify_state, api=self.system.api)
         self.network = Network(api=self.system.api)
@@ -801,6 +803,14 @@ class Service:
             threading.Thread(target=self.change_software_control,
                              args=(kind, value, previous_id), daemon=True).start()
             return
+        if action == "first_run_features_refresh":
+            with self.lock:
+                if not self.first_run_required or self.features_loading:
+                    return
+                self.features_loading = set(self.software_controls)
+                self.notify_state()
+            threading.Thread(target=self.load_first_run_features, daemon=True).start()
+            return
         if action == "view":
             page = str(request.get("page", ""))[:48]
             with self.lock:
@@ -814,12 +824,6 @@ class Service:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
-            if page == "first_run":
-                with self.lock:
-                    if self.first_run_required and not self.features_loading:
-                        self.features_loading = set(self.software_controls)
-                        self.notify_state()
-                        threading.Thread(target=self.load_first_run_features, daemon=True).start()
             if page in {"software", "creality_bridge"}:
                 names = ("bridge", "webui", "ssh", "bed_debris", "failed_print") if page == "software" else ("bridge",)
                 threading.Thread(target=self.refresh_software_controls,
@@ -3131,7 +3135,7 @@ class Service:
 
     def read_software_control(self, kind):
         if kind in ("bed_debris", "failed_print"):
-            return self.system.print_watch_state(kind)
+            return self.print_watch.state(kind)
         if kind == "bridge":
             state = dict(self.system.bridge_status(), available=True, print_enabled=None,
                          cloud_enabled=None, registration={})
@@ -3229,7 +3233,7 @@ class Service:
             elif kind == "ssh":
                 self.system.set_ssh_enabled(value)
             elif kind in ("bed_debris", "failed_print"):
-                self.system.set_print_watch(kind, value)
+                self.print_watch.set_enabled(kind, value)
             else:
                 self.system.set_web_selection(value)
         except (RuntimeError, ValueError) as failure:

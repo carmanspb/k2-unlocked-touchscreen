@@ -12,24 +12,6 @@ class K2SystemAdapter:
     BRIDGE_SERVICE = "k2-creality-bridge"
     SSH_SERVICE = "dropbear"
 
-    def print_watch_state(self, feature):
-        if feature not in ("bed_debris", "failed_print"):
-            raise ValueError("Unsupported Print Watch feature")
-        state = self._call("print_watch.get", {"feature": feature}, timeout=4)
-        if (state.get("feature") != feature or type(state.get("available")) is not bool
-                or type(state.get("enabled")) is not bool):
-            raise RuntimeError("K2 System returned an invalid Print Watch state.")
-        return state
-
-    def set_print_watch(self, feature, enabled):
-        if feature not in ("bed_debris", "failed_print") or type(enabled) is not bool:
-            raise ValueError("Invalid Print Watch setting")
-        state = self._call("print_watch.set", {"feature": feature, "enabled": enabled}, timeout=5)
-        if (state.get("feature") != feature or state.get("available") is not True
-                or state.get("enabled") is not enabled):
-            raise RuntimeError("Print Watch did not apply the requested setting.")
-        return state
-
     def __init__(self, api=None):
         self.api = api or SystemAPI()
 

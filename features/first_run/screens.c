@@ -380,6 +380,12 @@ static void send_setup_request(const char *action, bool confirm) {
     ui_send(request);
 }
 
+static void open_features(void) {
+    screen = FEATURES;
+    if (!simulated_fixture())
+        send_setup_request("first_run_features_refresh", false);
+}
+
 static void start_calibration(void) {
     if (!simulated_fixture()) {
         if (!B("status.motor_control.motor_ready")) {
@@ -476,20 +482,26 @@ void first_run_data(bool session_changed) {
         if (!B("status.bed_inspection.blocked"))
             ui_route("first_run", true);
     }
-    if (session_changed)
+    if (session_changed) {
         reset_features();
+        if (!strcmp(app.route, "first_run") && screen == FEATURES)
+            open_features();
+    }
     if (!strcmp(app.route, "first_run") && screen == FEATURES_APPLYING) {
         const cJSON *result = new_result("first_run_features", feature_result_after);
         if (!session_changed && !result)
             return;
         reset_features();
         bool success = !session_changed && jbool(result, "success", false);
-        screen = success ? HARDWARE_SETUP : FEATURES;
         app.dirty = true;
-        if (!success)
+        if (success) {
+            screen = HARDWARE_SETUP;
+        } else {
+            open_features();
             ui_notice("Check software settings",
                       session_changed ? "Setup interrupted. Review your settings."
                                       : jstr(result, "error", "Could not apply settings"));
+        }
     }
     if (strcmp(app.route, "first_run") || simulated_fixture())
         return;
@@ -699,7 +711,10 @@ bool first_run_action(const char *action) {
     if (!strcmp(app.route, "first_run") && connection_notice_pending && !strcmp(action, "close")) {
         connection_notice_pending = false;
         ui_action("close");
-        screen = connection_succeeded ? FEATURES : NETWORK;
+        if (connection_succeeded)
+            open_features();
+        else
+            screen = NETWORK;
         app.dirty = true;
         return true;
     }
@@ -789,7 +804,7 @@ bool first_run_action(const char *action) {
     } else if (!strcmp(a, "network_back"))
         screen = WELCOME;
     else if (!strcmp(a, "features"))
-        screen = FEATURES;
+        open_features();
     else if (screen == FEATURES && feature_action(action)) {
         app.dirty = true;
         return true;
