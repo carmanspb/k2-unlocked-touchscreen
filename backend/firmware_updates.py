@@ -7,6 +7,8 @@ import re
 import socket
 from pathlib import Path
 
+from system_api import SystemAPI, SystemAPIError
+
 FIRMWARE = Path("/etc/k2-unlocked/firmware-version")
 APK_DB = Path("/lib/apk/db/installed")
 RUNTIME = Path("/run/k2-unlocked/update")
@@ -100,7 +102,10 @@ def package_update(state):
             and (item[key] or key == "installed") for key in ("name", "version", "installed")
         ):
             raise ValueError("Incomplete package update")
-    return {"package_id": plan, "packages": items}
+    return {"package_id": plan, "packages": [
+        dict(item, name=package_name(item["name"])) if item["name"].startswith("k2-") else item
+        for item in items
+    ]}
 
 
 def exchange(request, *, subscribe=False, timeout=5):
@@ -126,6 +131,23 @@ def exchange(request, *, subscribe=False, timeout=5):
 
 
 def command(action, **fields):
+    methods = {"update_packages": "packages.start", "check": "packages.check",
+               "status": "packages.status", "set_automatic": "packages.automatic"}
+    if action in methods:
+        try:
+            return SystemAPI().call(methods[action], fields or None,
+                                    timeout=48 if action == "check" else 6)
+        except SystemAPIError as error:
+            raise ValueError(str(error)) from error
+        except (OSError, RuntimeError, ValueError) as error:
+            # A dropped start reply is ambiguous. Never send a second start.
+            if action == "update_packages":
+                raise OSError("Checking update status after losing contact with K2 System.") from error
+            raise OSError("K2 System is unavailable.") from error
+    return firmware_command(action, **fields)
+
+
+def firmware_command(action, **fields):
     messages = exchange(dict(action=action, **fields), timeout=30 if action == "check" else 5)
     try:
         response = next(messages)

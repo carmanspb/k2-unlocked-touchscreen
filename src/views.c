@@ -2172,6 +2172,8 @@ static void update_view(void) {
     }
     if (*S("software.package_id"))
         row(list, y, "Package updates", "›", "Review changes", ready ? "update_review" : NULL);
+    else if (*S("software.package_result"))
+        text(list, S("software.package_result"), 16, y + 16, 642, &font_ui_20, false);
 }
 
 static void software_inventory(void) {

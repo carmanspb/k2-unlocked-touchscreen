@@ -639,15 +639,20 @@ sh developer-tools/preview.sh --case software-notification
 
 In **software-available**, open **Package updates** and tap **Update** to preview the
 blocking screen. Close the simulator window to end this static preview.
-The updater should publish `package_updating: true` before acknowledging a package
-update, keep it set through service restarts, and clear it on completion or failure.
-Automatic updates use the same state. Keep the updater outside the touchscreen
-services. When replacing the touchscreen, stop the renderer before the backend,
-then start the backend first. The updater must send its current state on subscription
-and wait for the new touchscreen and affected services to recover before reporting
-success. The renderer keeps the update view for up to 15 seconds during backend
-reconnection. While the renderer itself is stopped, the spinner cannot animate.
-The first snapshot with an active update can display before Klipper is ready.
+On a printer, K2 System handles package updates through its general socket.
+The touchscreen uses `packages.check` for the complete transaction and
+`packages.start` for the reviewed package ID. It reads `packages.status`
+every five seconds when idle and every second while updating. If the start
+reply is lost, it resumes watching status without repeating the request.
+The automatic toggle calls `packages.automatic`. The firmware updater socket
+continues to handle full firmware releases separately.
+
+Deploy the matching K2 System package before this touchscreen build. On older
+K2 System versions the update controls show the updater as unavailable.
+The renderer retains the update screen for up to 15 seconds during a backend
+restart. While the renderer itself is stopped, the spinner cannot animate.
+The first active update snapshot can display before Klipper is ready.
+Open **Settings → System → Software updates** to read the last package result.
 
 The firmware dialog groups release notes by
 Markdown component headings such as `## Camera — v1.4.0`.

@@ -25,6 +25,27 @@ class FirmwareUpdatesTests(unittest.TestCase):
         })
 
 
+    def test_system_accepts_a_reviewed_package_set_and_recovers_lost_reply(self):
+        plan = {"package_id": "set", "packages": [
+            {"name": "k2-system", "installed": "1", "version": "2"}]}
+        self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
+        with patch("firmware_updates.SystemAPI") as api:
+            call = api.return_value.call
+            call.return_value = plan
+            self.service.run_software_action({"action": "update_check", "request_id": 1})
+            call.assert_called_once_with("packages.check", None, timeout=48)
+            self.assertEqual(self.service.software_summary["packages"][0]["name"], "System")
+            call.reset_mock()
+            call.side_effect = ConnectionResetError()
+            self.service.run_software_action({"action": "update_packages", "confirmed": True,
+                                              "release_id": "set", "request_id": 2})
+            call.assert_called_once_with("packages.start", {"package_id": "set"}, timeout=6)
+            self.assertTrue(self.service.package_updating)
+            self.service.publish_packages({"package_result": "Packages updated."})
+            self.assertFalse(self.service.package_updating)
+            self.assertEqual(self.service.software_summary["package_result"], "Packages updated.")
+            self.assertNotIn("package_id", self.service.software_summary)
+
     def test_subscription_does_not_read_details(self):
         with patch("firmware_updates.read_object") as read:
             self.service.publish_software({"release": {"id": "release-2", "version": "1.6.0"}})
@@ -131,7 +152,7 @@ class FirmwareUpdatesTests(unittest.TestCase):
 
     def test_automatic_toggle_is_available_during_printing(self):
         self.service.status = {"print_stats": {"state": "printing"}}
-        with patch("firmware_updates.command") as command:
+        with patch("firmware_updates.command", return_value={"automatic": False}) as command:
             self.service.run_software_action({
                 "action": "update_automatic", "request_id": 1, "enabled": False,
             })
@@ -158,7 +179,7 @@ class FirmwareUpdatesTests(unittest.TestCase):
         self.service.publish_software({"automatic": True, "package_id": "set-1", "packages": packages})
         request = {"action": "update_packages", "request_id": 10, "release_id": "set-1"}
         self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
-        with patch("firmware_updates.command") as command:
+        with patch("firmware_updates.command", return_value={"package_updating": True}) as command:
             self.service.run_software_action(request)
             request["confirmed"] = True
             self.service.run_software_action(dict(request, release_id="old"))

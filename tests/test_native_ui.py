@@ -102,7 +102,7 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('update',[{'snapshot':self.data}],busy)
   self.assertIn('update_review',[i['action'] for i in items])
 
- def test_new_touchscreen_process_resumes_active_update_from_updater_socket(self):
+ def test_new_touchscreen_process_resumes_active_update_from_system_socket(self):
   import socket
   import sys
   # Keep one updater alive while replacing both touchscreen processes.
@@ -114,17 +114,17 @@ sys.path.insert(0,'backend')
 import firmware_updates
 from service import Service
 root = Path(sys.argv[1])
-firmware_updates.RUNTIME = root
+from system_api import SystemAPI
+firmware_updates.SystemAPI = lambda: SystemAPI(str(root/'system.sock'))
 service = Service(root/'native.cfg', Mock())
-stream = firmware_updates.exchange({'action':'subscribe'}, subscribe=True)
-for state in stream:
-    service.publish_software(state)
+while True:
+    service.publish_packages(firmware_updates.command("status"))
     print(json.dumps(service.snapshot()['package_updating']), flush=True)
     if not service.package_updating:
         break
 """
   with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as updater:
-   updater.bind(str(self.path/'updater.sock'))
+   updater.bind(str(self.path/'system.sock'))
    updater.listen()
    updater.settimeout(5)
    for generation in range(2):
@@ -135,8 +135,10 @@ for state in stream:
       with conn:
        conn.settimeout(5)
        with conn.makefile('rb') as reader:
-        self.assertEqual(json.loads(reader.readline()),{'action':'subscribe'})
-       conn.sendall(b'{"type":"state","package_updating":true}\n')
+        self.assertEqual(json.loads(reader.readline()),{'version':1,'method':'packages.status'})
+       conn.sendall(b'{"result":{"package_updating":true}}\n')
+       pending,_=updater.accept()
+       self.addCleanup(pending.close)
        import select
        self.assertTrue(select.select([backend.stdout],[],[],5)[0])
        busy=copy.deepcopy(self.data)
@@ -148,9 +150,13 @@ for state in stream:
        frame=(self.path/'screen.ppm').read_bytes()
        if generation==0:
         first_frame=frame
+        pending.close()
        else:
         self.assertEqual(frame,first_frame)
-        conn.sendall(b'{"type":"state","package_updating":false}\n')
+        pending.settimeout(5)
+        with pending.makefile('rb') as reader:
+         self.assertEqual(json.loads(reader.readline())['method'],'packages.status')
+        pending.sendall(b'{"result":{"package_updating":false}}\n')
         output,errors=backend.communicate(timeout=5)
         self.assertEqual(backend.returncode,0,errors)
         self.assertFalse(json.loads(output))
