@@ -3156,6 +3156,12 @@ void views_action(const char *a) {
         }
         return;
     }
+    if (!strcmp(a, "bridge_help")) {
+        software_message("Creality Bridge",
+                         "Enables the Creality Bridge service. "
+                         "You'll need to register it later in Software settings.");
+        return;
+    }
     if (!strcmp(a, "ssh_help")) {
         software_message("SSH access", "Username: root\nDefault password: k2unlocked\n\n"
                                        "Change the default password the next time you "

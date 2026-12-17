@@ -12,6 +12,8 @@ typedef enum {
     WELCOME,
     SKIP_WARNING,
     NETWORK,
+    FEATURES,
+    FEATURES_APPLYING,
     HARDWARE_SETUP,
     HARDWARE_APPLYING,
     CALIBRATION,
@@ -78,10 +80,12 @@ static void printer_art(void) {
     lv_obj_set_pos(printer_image, -60, 72);
 }
 static void wizard_progress(int active) {
-    const int x[] = {0, 194, 388, 582};
-    const int widths[] = {190, 190, 190, 186};
-    for (int i = 0; i < 4; i++) {
-        lv_obj_t *segment = box(app.content, x[i], 0, widths[i], 4, false);
+    const int count = 5;
+    const int gap = 4;
+    for (int i = 0; i < count; i++) {
+        int x = i * (768 + gap) / count;
+        int end = (i + 1) * (768 + gap) / count - gap;
+        lv_obj_t *segment = box(app.content, x, 0, end - x, 4, false);
         lv_obj_set_style_border_width(segment, 0, 0);
         lv_obj_set_style_radius(segment, 0, 0);
         lv_obj_set_style_bg_color(segment,
@@ -91,6 +95,137 @@ static void wizard_progress(int active) {
                                   0);
     }
 }
+typedef struct {
+    const char *key, *label, *action, *help;
+    bool edited, value;
+} Feature;
+
+static Feature features[] = {
+    {"webui", "WebUI", NULL, "webui_help", false, false},
+    {"bed_debris", "Foreign object detection (Beta)", "first_run:debris", "foreign_object_help",
+     false, false},
+    {"failed_print", "Failed print detection (Alpha)", "first_run:failed_print",
+     "failed_print_help", false, false},
+    {"ssh", "SSH", "first_run:ssh", "ssh_help", false, false},
+    {"bridge", "Creality Bridge", "first_run:bridge", "bridge_help", false, false},
+};
+static const size_t feature_count = sizeof(features) / sizeof(features[0]);
+static uint64_t feature_result_after;
+
+static const cJSON *feature_state(const Feature *feature) {
+    return cJSON_GetObjectItemCaseSensitive(J("software_controls"), feature->key);
+}
+
+static bool feature_current(const Feature *feature) {
+    const cJSON *state = feature_state(feature);
+    if (!strcmp(feature->key, "webui"))
+        return !strcmp(jstr(state, "id", ""), "mainsail");
+    return jbool(state, !strcmp(feature->key, "ssh") ? "running" : "enabled", false);
+}
+
+static const char *feature_status(const Feature *feature) {
+    const cJSON *state = feature_state(feature);
+    if (jbool(state, "pending", false))
+        return "Applying…";
+    if (!jbool(state, "available", false))
+        return "Unavailable";
+    return NULL;
+}
+
+static void reset_features(void) {
+    for (size_t i = 0; i < feature_count; i++)
+        features[i].edited = false;
+}
+
+static bool feature_action(const char *action) {
+    for (size_t i = 0; i < feature_count; i++) {
+        Feature *feature = &features[i];
+        if (feature->action
+                ? strcmp(action, feature->action)
+                : strcmp(action, "first_run:fluidd") && strcmp(action, "first_run:mainsail"))
+            continue;
+        if (feature_status(feature) || B("first_run.features_loading"))
+            return true;
+        bool current = feature_current(feature);
+        feature->value = feature->action ? !(feature->edited ? feature->value : current)
+                                         : !strcmp(action, "first_run:mainsail");
+        feature->edited = feature->value != current;
+        return true;
+    }
+    return false;
+}
+
+static void apply_features(void) {
+    if (B("first_run.features_loading"))
+        return;
+    cJSON *request = cJSON_CreateObject();
+    cJSON_AddStringToObject(request, "action", "first_run_features");
+    cJSON *changes = cJSON_AddObjectToObject(request, "changes");
+    for (size_t i = 0; i < feature_count; i++) {
+        Feature *feature = &features[i];
+        if (!feature->edited)
+            continue;
+        if (feature_status(feature)) {
+            cJSON_Delete(request);
+            feature->edited = false;
+            ui_notice("Setting unavailable", feature->label);
+            return;
+        }
+        if (feature->value == feature_current(feature))
+            continue;
+        if (feature->action)
+            cJSON_AddBoolToObject(changes, feature->key, feature->value);
+        else
+            cJSON_AddStringToObject(changes, feature->key, feature->value ? "mainsail" : "fluidd");
+    }
+    if (!cJSON_GetArraySize(changes)) {
+        cJSON_Delete(request);
+        reset_features();
+        screen = HARDWARE_SETUP;
+        return;
+    }
+    char *raw = cJSON_PrintUnformatted(request);
+    cJSON_Delete(request);
+    const char *reason = ui_control_reason(raw);
+    if (*reason || !presentation_allows_command("first_run_features"))
+        ui_notice("Cannot apply settings", *reason ? reason : "Check printer status");
+    else {
+        feature_result_after = (uint64_t)N("result.id");
+        screen = FEATURES_APPLYING;
+        ui_command(raw);
+    }
+    free(raw);
+}
+
+static void feature_view(void) {
+    centered_label("Choose your features", 0, 14, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
+    for (size_t i = 0; i < feature_count; i++) {
+        const Feature *feature = &features[i];
+        const char *status = feature_status(feature);
+        bool enabled = feature->edited ? feature->value : feature_current(feature);
+        SettingsItem item = {.kind = status            ? SETTINGS_ITEM_VALUE
+                                     : feature->action ? SETTINGS_ITEM_TOGGLE
+                                                       : SETTINGS_ITEM_SELECTOR,
+                             .label = feature->label,
+                             .action = status ? NULL : feature->action,
+                             .help_action = feature->help,
+                             .enabled = enabled,
+                             .value = status    ? status
+                                      : enabled ? "Mainsail"
+                                                : "Fluidd",
+                             .choices = {"Fluidd", "Mainsail"},
+                             .choice_actions = {"first_run:fluidd", "first_run:mainsail"}};
+        lv_obj_t *card = settings_item(app.content, 72 + i * 65, &item);
+        lv_obj_set_x(card, 47);
+        lv_obj_set_height(card, 58);
+        if (!status && !feature->edited && !strcmp(feature->key, "bridge") && enabled &&
+            !jbool(feature_state(feature), "running", false))
+            text(card, "Stopped", 480, 16, 100, &font_ui_18, true);
+    }
+    button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:start", false);
+    button_fixed(app.content, "Continue", 517, 402, 251, 64, "first_run:hardware", true);
+}
+
 static void guides(void) {
     const char *caption = "Guides: k2unlocked.org";
     lv_point_t metrics;
@@ -148,7 +283,7 @@ static void calibration_timeline(void) {
         label(calibration_names[i], 413, y - 3, 330, &font_ui_24, color);
     }
 }
-static void calibration_wait(const char *title, const char *detail) {
+static void setup_wait(const char *title, const char *detail) {
     printer_art();
     lv_obj_t *spinner = lv_spinner_create(app.content, 1000, 70);
     lv_obj_set_pos(spinner, 505, 132);
@@ -340,6 +475,21 @@ void first_run_data(bool session_changed) {
         first_launch_done = true;
         if (!B("status.bed_inspection.blocked"))
             ui_route("first_run", true);
+    }
+    if (session_changed)
+        reset_features();
+    if (!strcmp(app.route, "first_run") && screen == FEATURES_APPLYING) {
+        const cJSON *result = new_result("first_run_features", feature_result_after);
+        if (!session_changed && !result)
+            return;
+        reset_features();
+        bool success = !session_changed && jbool(result, "success", false);
+        screen = success ? HARDWARE_SETUP : FEATURES;
+        app.dirty = true;
+        if (!success)
+            ui_notice("Check software settings",
+                      session_changed ? "Setup interrupted. Review your settings."
+                                      : jstr(result, "error", "Could not apply settings"));
     }
     if (strcmp(app.route, "first_run") || simulated_fixture())
         return;
@@ -549,7 +699,7 @@ bool first_run_action(const char *action) {
     if (!strcmp(app.route, "first_run") && connection_notice_pending && !strcmp(action, "close")) {
         connection_notice_pending = false;
         ui_action("close");
-        screen = connection_succeeded ? HARDWARE_SETUP : NETWORK;
+        screen = connection_succeeded ? FEATURES : NETWORK;
         app.dirty = true;
         return true;
     }
@@ -618,6 +768,8 @@ bool first_run_action(const char *action) {
     if (strcmp(app.route, "first_run") || strncmp(action, "first_run:", 10))
         return false;
     const char *a = action + 10;
+    if (screen == FEATURES_APPLYING)
+        return true;
     if (!strcmp(a, "start")) {
         screen = NETWORK;
         if (!simulated_fixture()) {
@@ -636,7 +788,14 @@ bool first_run_action(const char *action) {
         return true;
     } else if (!strcmp(a, "network_back"))
         screen = WELCOME;
-    else if (!strcmp(a, "hardware"))
+    else if (!strcmp(a, "features"))
+        screen = FEATURES;
+    else if (screen == FEATURES && feature_action(action)) {
+        app.dirty = true;
+        return true;
+    } else if (!strcmp(a, "hardware") && screen == FEATURES)
+        apply_features();
+    else if (app.fixture && !strcmp(a, "hardware"))
         screen = HARDWARE_SETUP;
     else if (!strcmp(a, "cartographer")) {
         cJSON_Delete(cartographer_draft_before);
@@ -771,8 +930,15 @@ void first_run_view(void) {
                                0, 201, 768, &font_ui_24, lv_color_hex(0xb5bfcb));
             button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:network_back", false);
             button_fixed(app.content, wifi_connected ? "Continue" : "Skip", 517, 402, 251, 64,
-                         "first_run:hardware", true);
+                         "first_run:features", true);
         }
+    } else if (screen == FEATURES) {
+        if (B("first_run.features_loading"))
+            setup_wait("Loading settings", "Checking your software features");
+        else
+            feature_view();
+    } else if (screen == FEATURES_APPLYING) {
+        setup_wait("Applying settings", "Updating your software features");
     } else if (screen == HARDWARE_SETUP) {
         centered_label("Tell me what mods you have installed", 0, 36, 768, &font_ui_36,
                        lv_color_hex(0xf2f4f7));
@@ -795,7 +961,7 @@ void first_run_view(void) {
                 icon(card, "pending", 16 + size.x + 12, 27, 24, lv_color_hex(0xe5ad42));
             }
         }
-        button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:start", false);
+        button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:features", false);
         button_fixed(app.content, "Confirm", 517, 402, 251, 64, "first_run:hardware_confirm", true);
     } else if (screen == HARDWARE_APPLYING) {
         hardware_spinner_visible = true;
@@ -813,19 +979,18 @@ void first_run_view(void) {
     } else if (screen == CALIBRATION) {
         calibration_timeline();
     } else if (screen == CALIBRATION_SAVING) {
-        calibration_wait("Saving calibration", "Saving measured settings to Klipper");
+        setup_wait("Saving calibration", "Saving measured settings to Klipper");
     } else if (screen == CALIBRATION_RECONNECTING) {
-        calibration_wait("Restarting Klipper", "Waiting for the printer to reconnect");
+        setup_wait("Restarting Klipper", "Waiting for the printer to reconnect");
     }
     /* Match the full-width layout used by the bed screw wizard. */
     lv_obj_update_layout(app.content);
-    if (screen == NETWORK || screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING ||
-        screen == CALIBRATION || screen == CALIBRATION_SAVING ||
-        screen == CALIBRATION_RECONNECTING) {
-        wizard_progress(screen == CALIBRATION_SAVING || screen == CALIBRATION_RECONNECTING ? 4
-                        : screen == CALIBRATION                                            ? 3
-                        : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING          ? 2
-                                                                                           : 1);
+    if (screen != WELCOME && screen != SKIP_WARNING) {
+        wizard_progress(screen == NETWORK                                         ? 1
+                        : screen == FEATURES || screen == FEATURES_APPLYING       ? 2
+                        : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING ? 3
+                        : screen == CALIBRATION                                   ? 4
+                                                                                  : 5);
         if (screen == NETWORK && !wifi_joining)
             guides();
         return;

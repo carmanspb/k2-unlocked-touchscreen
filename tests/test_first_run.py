@@ -76,6 +76,57 @@ class FirstRunTests(unittest.TestCase):
         self.service.status = copy.deepcopy(self.state)
         self.service.settings = copy.deepcopy(self.configured)
 
+    def test_preload_features_when_wizard_opens(self):
+        with mock.patch("service.threading.Thread") as thread:
+            self.service.submit({"action": "view", "page": "first_run"})
+            self.assertTrue(self.service.snapshot()["first_run"]["features_loading"])
+            self.assertIn(self.service.load_first_run_features,
+                          [call.kwargs["target"] for call in thread.call_args_list])
+        with mock.patch.object(self.service, "refresh_software_controls") as refresh:
+            self.service.load_first_run_features()
+            refresh.assert_called_once_with(tuple(self.service.software_controls))
+        self.assertFalse(self.service.snapshot()["first_run"]["features_loading"])
+
+    def test_feature_batch_validates_before_any_write(self):
+        self.service.system = mock.Mock()
+        self.service.software_controls["ssh"]["available"] = True
+        for changes in ({"ssh": True, "webui": "fluidd"}, {"ssh": 1}, {"other": True}, {}):
+            with self.assertRaises(ValueError):
+                self.service.apply_first_run_features(changes)
+        self.service.first_run_required = False
+        with self.assertRaises(ValueError):
+            self.service.apply_first_run_features({"ssh": True})
+        self.assertFalse(self.service.system.mock_calls)
+        self.assertFalse(self.service.software_controls["ssh"]["pending"])
+
+    def test_feature_batch_verifies_partial_failure_and_releases_controls(self):
+        system = self.service.system = mock.Mock()
+        system.ssh_status.return_value = {"enabled": True, "running": True}
+        system.web_selection.return_value = "fluidd"
+        system.set_bridge_enabled.side_effect = RuntimeError("Bridge failed")
+        system.bridge_status.return_value = {"enabled": False, "running": False}
+        changes = {"ssh": True, "bridge": True, "webui": "mainsail"}
+        for key in changes:
+            self.service.software_controls[key]["available"] = True
+        self.service.run_operation({"action": "first_run_features", "changes": changes}, 10)
+        self.assertFalse(self.service.result["success"])
+        self.assertIn("Creality Bridge", self.service.result["error"])
+        self.assertIn("WebUI", self.service.result["error"])
+        self.assertTrue(self.service.software_controls["ssh"]["running"])
+        self.assertFalse(any(state["pending"] for state in self.service.software_controls.values()))
+        system.set_web_selection.assert_called_once_with("mainsail")
+        system.set_print_watch.assert_not_called()
+
+    def test_feature_batch_success(self):
+        system = self.service.system = mock.Mock()
+        system.print_watch_state.return_value = {"available": True, "enabled": True}
+        self.service.software_controls["bed_debris"]["available"] = True
+        self.service.run_operation({"action": "first_run_features",
+                                    "changes": {"bed_debris": True}}, 11)
+        self.assertTrue(self.service.result["success"])
+        system.set_print_watch.assert_called_once_with("bed_debris", True)
+        self.assertTrue(self.service.software_controls["bed_debris"]["enabled"])
+
     def test_missing_completion_flag_starts_wizard_and_completion_persists(self):
         self.assertTrue(self.service.screen_snapshot()["first_run"]["required"])
         self.service.execute({"action": "first_run_finish"})

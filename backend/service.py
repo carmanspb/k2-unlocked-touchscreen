@@ -199,6 +199,7 @@ class Service:
             "bed_debris": {"available": False, "enabled": False, "pending": False},
             "failed_print": {"available": False, "enabled": False, "pending": False},
         }
+        self.features_loading = False
         self.software_control_generation = {name: 0 for name in self.software_controls}
         self.state_revision = 0
         self.local_revision = 0
@@ -769,6 +770,12 @@ class Service:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
+            if page == "first_run":
+                with self.lock:
+                    if self.first_run_required and not self.features_loading:
+                        self.features_loading = True
+                        self.notify_state()
+                        threading.Thread(target=self.load_first_run_features, daemon=True).start()
             if page in {"software", "creality_bridge"}:
                 names = ("bridge", "webui", "ssh", "bed_debris", "failed_print") if page == "software" else ("bridge",)
                 threading.Thread(target=self.refresh_software_controls,
@@ -877,7 +884,7 @@ class Service:
             if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply" and not getattr(self, action + "_state").get("available"):
                 blocked = "Compatible hardware override is unavailable"
             if blocked:
-                if action in action_policy.HARDWARE_ACTIONS or action == "first_run_calibrate":
+                if action in action_policy.HARDWARE_ACTIONS or action in ("first_run_calibrate", "first_run_features"):
                     # The renderer already shows pending progress after send.
                     # A rejected request never gets a worker/completion, so
                     # acknowledge it here instead of leaving that screen waiting.
@@ -1070,7 +1077,7 @@ class Service:
                 failure,
                 fault=printer_fault,
                 modal=not printer_fault and action != "screw_wizard",
-                history_only=action == "hardware_apply",
+                history_only=action in ("hardware_apply", "first_run_features"),
                 silent=action in ("load", "unload", "extrude"),
             )
         finally:
@@ -1252,7 +1259,7 @@ class Service:
                 "dxc2": self.dxc2_state,
                 "micro_swiss": self.micro_swiss_state,
                 "hardware_stage": self.hardware_stage,
-                "first_run": dict(self.first_run_state),
+                "first_run": dict(self.first_run_state, features_loading=self.features_loading),
                 "session": self.session,
                 "printer_generation": self.printer_generation,
                 "printer_startup_timeout_ms": int(self.timeouts.startup * 1000),
@@ -1392,6 +1399,9 @@ class Service:
 
     def execute(self, r):
         action = r.get("action")
+        if action == "first_run_features":
+            self.apply_first_run_features(r.get("changes"))
+            return
         if action == "first_run_finish":
             with self.lock:
                 self.prefs["first_run_complete"] = True
@@ -3039,7 +3049,58 @@ class Service:
                     self.software_controls[kind] = updated
                     self.notify_state()
 
-    def change_software_control(self, kind, value, previous_id=""):
+    def load_first_run_features(self):
+        try:
+            self.refresh_software_controls(tuple(self.software_controls))
+        finally:
+            with self.lock:
+                self.features_loading = False
+                self.notify_state()
+
+    def reserve_first_run_features(self, changes):
+        if not self.first_run_required or self.features_loading:
+            raise ValueError("Initial software setup is unavailable")
+        if not isinstance(changes, dict) or not changes:
+            raise ValueError("Missing software settings")
+        for kind, value in changes.items():
+            state = self.software_controls.get(kind)
+            if not state or not state["available"] or state["pending"]:
+                raise ValueError("Software setting unavailable. Check current settings.")
+            if kind == "webui":
+                if value not in ("fluidd", "mainsail"):
+                    raise ValueError("Choose Fluidd or Mainsail.")
+            elif type(value) is not bool:
+                raise ValueError("Invalid software setting")
+        for kind in changes:
+            self.software_control_generation[kind] += 1
+            self.software_controls[kind] = dict(self.software_controls[kind], pending=True)
+        self.notify_state()
+
+    def apply_first_run_features(self, changes):
+        # Reserve the whole selection before any writes. The system provides
+        # individual setters, so report partial success using verified states.
+        with self.lock:
+            self.reserve_first_run_features(changes)
+        labels = {"bridge": "Creality Bridge", "ssh": "SSH", "webui": "WebUI",
+                  "bed_debris": "Foreign object detection", "failed_print": "Failed print detection"}
+        failed = []
+        try:
+            for kind, value in changes.items():
+                state = self.change_software_control(kind, value, batch=True)
+                field = {"webui": "id", "ssh": "running"}.get(kind, "enabled")
+                if (state.get("error") or not state["available"] or state.get(field) != value
+                        or (kind in ("bridge", "ssh") and
+                            (state.get("enabled") != value or state.get("running") != value))):
+                    failed.append(labels[kind])
+        finally:
+            with self.lock:
+                for kind in changes:
+                    self.software_controls[kind]["pending"] = False
+                self.notify_state()
+        if failed:
+            raise RuntimeError("Could not confirm: " + ", ".join(failed) + ". Check settings and retry.")
+
+    def change_software_control(self, kind, value, previous_id="", *, batch=False):
         error = ""
         try:
             if kind == "bridge":
@@ -3061,13 +3122,15 @@ class Service:
             if not error:
                 error = str(failure)
         with self.lock:
-            updated = dict(self.software_controls[kind], **state, pending=False)
+            updated = dict(self.software_controls[kind], **state, pending=batch)
             if error:
                 updated["error"] = error
             else:
                 updated.pop("error", None)
             self.software_controls[kind] = updated
-            self.notify_state()
+            if not batch:
+                self.notify_state()
+            return updated
 
     def publish_software(self, state):
         summary = {"connected": True}
