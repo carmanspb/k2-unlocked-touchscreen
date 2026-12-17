@@ -248,24 +248,24 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(weak,items)
   self.assertEqual(commands,[])
 
- def test_machine_information_renders_both_ethernet_and_wifi_addresses(self):
+ def test_machine_information_uses_factory_identity_and_ignores_diagnostics(self):
   data=copy.deepcopy(self.data)
+  data['platform'].update(model='K2 Plus',serial='ABCDEF12345678')
+  def screen():
+   _,commands=self.render('machine',[],data)
+   self.assertEqual(commands,[])
+   return (self.path/'screen.ppm').read_bytes()
+  original=screen()
+  data['model']='Configured nickname'
+  data['status']['webhooks']={'state':'ready'}
+  data['status']['motor_control']={'motor_ready':True}
   data['platform']['interfaces']={'ethernet':{'link':True,'address':'192.0.2.20'}}
   data['wifi']['ip_address']='192.0.2.21'
-  # Scroll below the identity and firmware rows to the two network addresses.
-  drag=[{'queue_touch':[650,y,True]} for y in range(430,90,-20)]
-  drag.append({'queue_touch':[650,110,False]})
-  _,commands=self.render('machine',drag+drag,data)
-  self.assertEqual(commands,[])
-  both=(self.path/'screen.ppm').read_bytes()
-  cable=copy.deepcopy(data)
-  cable['platform']['interfaces']['ethernet']['address']='192.0.2.22'
-  self.render('machine',drag+drag,cable)
-  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),both)
-  wifi=copy.deepcopy(data)
-  wifi['wifi']['ip_address']='192.0.2.23'
-  self.render('machine',drag+drag,wifi)
-  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),both)
+  self.assertEqual(screen(),original)
+  for key in ('model','serial'):
+   value=data['platform'].pop(key)
+   self.assertNotEqual(screen(),original)
+   data['platform'][key]=value
 
  def test_idle_home_has_no_history_button_and_right_column_cfs(self):
   items,_=self.render()

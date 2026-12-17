@@ -14,6 +14,15 @@ class K2SystemAdapterTests(unittest.TestCase):
         self.api = mock.Mock()
         self.system = K2SystemAdapter(self.api)
 
+    def test_factory_model_names(self):
+        for model, label in (("K2Plus", "K2 Plus"), ("K2Pro", "K2 Pro"), ("K2", "K2")):
+            self.api.call.return_value = {"model": model}
+            self.assertEqual(self.system.factory_model(), label)
+        for invalid in (None, " ", 12):
+            self.api.call.return_value = {"model": invalid}
+            with self.assertRaises(RuntimeError):
+                self.system.factory_model()
+
     def test_print_watch_uses_feature_api(self):
         self.api.call.side_effect = [
             {"feature": "bed_debris", "available": True, "enabled": False},

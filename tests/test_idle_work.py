@@ -136,19 +136,23 @@ class IdleWorkTests(unittest.TestCase):
         self.assertTrue(self.s.files_need_refresh)
 
     def test_static_platform_commands_are_not_run_every_refresh(self):
-        with mock.patch.object(self.s.network, 'status', return_value={'interfaces': {}}), \
-             mock.patch('storage.system_serial', return_value=''), \
-             mock.patch.object(self.s.system, 'usb_drive', return_value=None), \
-             mock.patch.object(self.s.wifi, 'status', return_value={}), \
+        with mock.patch.object(self.s.system, 'usb_drive', return_value=None), \
              mock.patch.object(self.s.system, 'timezone', return_value='UTC') as zone, \
-             mock.patch('service.subprocess.check_output', return_value=b'version=1\n') as command, \
-             mock.patch.object(self.s, 'prepare_artwork'), \
+             mock.patch.object(self.s.system.api, 'call', side_effect=[
+                 {'model':'K2Plus'}, {'serial':'invalid'}, {'serial':'ABCDEF12345678'}
+             ]) as api, mock.patch.object(self.s, 'prepare_artwork'), \
              mock.patch.object(self.s, 'prepare_icons'):
+            self.s.visible_page = 'machine'
+            self.s.refresh_platform()
+            self.assertEqual(self.s.platform['model'], 'K2 Plus')
+            self.assertNotIn('serial', self.s.platform)
             self.s.refresh_platform()
             self.s.refresh_platform()
             zone.assert_called_once()
-            command.assert_called_once()
-            self.assertEqual(self.s.platform['stock_firmware'], '1')
+            self.assertEqual(self.s.snapshot()['platform']['serial'], 'ABCDEF12345678')
+            self.assertEqual(api.call_args_list, [
+                mock.call('factory.model', timeout=2), mock.call('factory.serial', timeout=2),
+                mock.call('factory.serial', timeout=2)])
 
     def test_preview_failures_back_off_and_new_file_retries_immediately(self):
         self.s.status['print_stats']['filename'] = 'bad.gcode'
@@ -219,14 +223,11 @@ class IdleWorkTests(unittest.TestCase):
     def test_network_is_read_at_startup_and_only_refreshed_on_network_pages(self):
         self.assertTrue(self.s.network_refresh_due(100))
         with mock.patch.object(self.s.network, 'status', return_value={'interfaces':{'ethernet':{'link':True,'address':'192.0.2.20'}}}) as network, \
-             mock.patch('storage.system_serial', return_value='device') as serial, \
              mock.patch.object(self.s.wifi,'status',return_value={'ssid':'test'}) as wifi, \
              mock.patch('service.time.monotonic',return_value=100):
             self.s.refresh_network()
             network.assert_called_once()
-            serial.assert_called_once()
             wifi.assert_called_once()
-        self.assertEqual(self.s.platform['serial'], 'device')
         self.assertEqual(self.s.platform['interfaces']['ethernet'], {'link':True,'address':'192.0.2.20'})
         self.s.visible_page = 'home'
         self.assertFalse(self.s.network_refresh_due(1000))
@@ -238,18 +239,12 @@ class IdleWorkTests(unittest.TestCase):
             self.s.submit({'action':'view','page':'wifi'})
             self.assertEqual(thread.call_args.kwargs['target'], refresh)
         self.s.visible_page = 'machine'
-        self.assertFalse(self.s.network_refresh_due(104))
-        self.assertTrue(self.s.network_refresh_due(105))
-        with mock.patch.object(self.s,'refresh_network') as refresh, \
-             mock.patch('service.threading.Thread') as thread:
-            self.s.submit({'action':'view','page':'machine'})
-            self.assertEqual(thread.call_args.kwargs['target'], refresh)
+        self.assertFalse(self.s.network_refresh_due(105))
         self.s.visible_page = ''
         self.assertFalse(self.s.network_refresh_due(1000))
 
     def test_network_link_loss_and_recovery_replace_the_old_address(self):
-        with mock.patch('storage.system_serial', return_value=''), \
-             mock.patch.object(self.s.wifi, 'status', return_value={}), \
+        with mock.patch.object(self.s.wifi, 'status', return_value={}), \
              mock.patch.object(self.s.network, 'status') as network:
             for interfaces in (
                 {'ethernet':{'link':True,'address':'192.0.2.20'}},
@@ -264,16 +259,14 @@ class IdleWorkTests(unittest.TestCase):
                     self.assertEqual(self.s.platform['interfaces'], interfaces)
 
     def test_platform_refresh_preserves_cached_network_without_reading_it(self):
-        self.s.platform = {'interfaces':{'ethernet':{'address':'10.0.0.2'}},'wifi':{'ssid':'test'},'serial':'device'}
+        self.s.platform = {'interfaces':{'ethernet':{'address':'10.0.0.2'}},'wifi':{'ssid':'test'}}
         with mock.patch.object(self.s.network,'status') as network, \
-             mock.patch('storage.system_serial') as serial, \
              mock.patch.object(self.s.wifi,'status') as wifi, \
              mock.patch.object(self.s.system, 'usb_drive', return_value=None), \
              mock.patch.object(self.s,'refresh_static_platform'), \
              mock.patch.object(self.s,'prepare_artwork'),mock.patch.object(self.s,'prepare_icons'):
             self.s.refresh_platform()
         network.assert_not_called()
-        serial.assert_not_called()
         wifi.assert_not_called()
         self.assertEqual(self.s.platform['wifi']['ssid'],'test')
         self.assertEqual(self.s.platform['interfaces']['ethernet']['address'],'10.0.0.2')

@@ -2343,47 +2343,11 @@ static void system_view(void) {
 }
 static void machine_view(void) {
     lv_obj_t *list = scroll_area(77, 462);
-    int y = 0;
-    char value[240];
-#define INFO(label, value)                                                                         \
-    do {                                                                                           \
-        row(list, y, label, value, "", NULL);                                                      \
-        y += SETTINGS_ROW_PITCH;                                                                   \
-    } while (0)
-    INFO("Model", S("model"));
-    INFO("Language", "English");
-    INFO("Serial number", *S("platform.serial") ? S("platform.serial") : "Unavailable");
-    INFO("Klipper", S("status.webhooks.state"));
-    if (has("status.motor_control"))
-        INFO("Closed-loop motors", B("status.motor_control.motor_ready") ? "Ready" : "Not ready");
-    INFO("Homed axes", *S("status.toolhead.homed_axes") ? S("status.toolhead.homed_axes") : "None");
-    if (fitted()) {
-        int slots = cJSON_GetArraySize(J("status.hark_cfs_slots.map_targets"));
-        snprintf(value, sizeof(value), "%d configured slots", slots > 0 ? slots - 1 : 0);
-        INFO("CFS driver", value);
-    }
-    INFO("Ethernet address", ethernet_summary());
-    INFO("Wi-Fi address", *S("wifi.ip_address") ? S("wifi.ip_address") : "Not assigned");
-    if (has("settings.input_shaper")) {
-        snprintf(value, sizeof(value), "%s %.1f Hz / %s %.1f Hz",
-                 S("settings.input_shaper.shaper_type_x"), N("settings.input_shaper.shaper_freq_x"),
-                 S("settings.input_shaper.shaper_type_y"),
-                 N("settings.input_shaper.shaper_freq_y"));
-        INFO("Input shaper X / Y", value);
-    }
-    if (has("settings.extruder.pid_kp")) {
-        snprintf(value, sizeof(value), "%.2f / %.2f / %.2f", N("settings.extruder.pid_kp"),
-                 N("settings.extruder.pid_ki"), N("settings.extruder.pid_kd"));
-        INFO("Nozzle PID", value);
-    }
-    if (has("settings.printer.max_z_velocity")) {
-        snprintf(value, sizeof(value), "%.1f mm/s · %.0f mm/s²",
-                 N("settings.printer.max_z_velocity"), N("settings.printer.max_z_accel"));
-        INFO("Z limits", value);
-    }
-    if (*S("platform.stock_firmware"))
-        INFO("Stock base firmware", S("platform.stock_firmware"));
-#undef INFO
+    const char *model = S("platform.model");
+    const char *serial = S("platform.serial");
+    row(list, 0, "Model", *model ? model : "Unavailable", "", NULL);
+    row(list, SETTINGS_ROW_PITCH, "Language", "English", "", NULL);
+    row(list, 2 * SETTINGS_ROW_PITCH, "Serial number", *serial ? serial : "Unavailable", "", NULL);
 }
 static void timezone_view(void) {
     const char *current = *S("prefs.timezone") ? S("prefs.timezone") : S("platform.timezone");

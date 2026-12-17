@@ -55,7 +55,7 @@ class ScreenIdleTests(unittest.TestCase):
     def test_never_screen_sleep_and_stale_sleep_request(self):
         self.s.prefs["sleep_after"] = 0
         self.s.last_activity = 0
-        with mock.patch("service.subprocess.run") as run:
+        with mock.patch.object(self.s.system, "set_backlight") as run:
             self.s.update_screen_idle()
             self.s.screen_power(False)
             run.assert_not_called()
