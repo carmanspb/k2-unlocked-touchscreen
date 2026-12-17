@@ -1798,9 +1798,6 @@ void ui_update(void) {
 void ui_tick(void) {
     cartographer_tick();
     first_run_tick();
-    if (!app.service_link && !app.ever_service && !app.rendered &&
-        presentation_policy()->surface == EXCEPTION)
-        app.dirty = true;
     if (!app.restart_expired &&
         (app.restart_waiting || presentation_motors_pending() ||
          presentation_connection_state() == CONNECTION_STARTING) &&
@@ -1820,9 +1817,16 @@ void ui_tick(void) {
     if (app.dirty && !rebuild && !app.overlay && first_run_hardware_spinner_visible() &&
         presentation_policy()->surface != EXCEPTION)
         app.dirty = false;
-    bool first_snapshot_pending = !app.fixture && !app.service_link && !app.ever_service &&
-                                  presentation_policy()->surface != EXCEPTION;
-    if ((app.dirty || rebuild) && !first_snapshot_pending && !pressing && !app.overlay &&
+    /* The first service snapshot may still describe a printer that is starting.
+     * Let the splash retain the framebuffer until the wizard, a usable printer,
+     * or a real printer fault has a destination screen ready. */
+    static bool initial_screen_pending = true;
+    if (app.service_link &&
+        (B("first_run.required") || presentation_connection_state() == CONNECTION_READY ||
+         presentation_policy()->stage == PRESENTATION_PRINTER_LOST))
+        initial_screen_pending = false;
+    bool first_screen_pending = !app.fixture && initial_screen_pending;
+    if ((app.dirty || rebuild) && !first_screen_pending && !pressing && !app.overlay &&
         !defer_tune_render())
         ui_render();
 }

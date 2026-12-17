@@ -730,6 +730,7 @@ class NativeUI(unittest.TestCase):
    import time
    time.sleep(0.2)
   data=copy.deepcopy(self.data)
+  publish()  # Establish the first usable frame before testing later startup states.
   data['connected']=False
   data['software']={'connected':True,'automatic':False}
   data['software_pending']=False
