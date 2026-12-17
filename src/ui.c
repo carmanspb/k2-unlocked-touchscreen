@@ -1239,7 +1239,10 @@ static void show_printer_recovery(bool was_faulted) {
         if (jbool(notice, "fault", false) && id > app.recovery_fault_id)
             app.recovery_fault_id = id;
     }
-    if (!was_faulted && !app.edit_dirty && strcmp(app.route, "printer_status")) {
+    /* Preserve user input and update responses that work independently of Klipper. */
+    if (was_faulted || app.edit_dirty || app.keyboard_visible || !strcmp(app.route, "update"))
+        return;
+    if (strcmp(app.route, "printer_status")) {
         ui_route("printer_status", true);
         automatic_recovery = true;
     }
