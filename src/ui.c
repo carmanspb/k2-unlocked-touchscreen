@@ -1011,6 +1011,8 @@ static bool unread_printer_error(void) {
     return unread_printer_error_in(app.data);
 }
 
+static bool automatic_recovery;
+
 void ui_route(const char *route, bool back) {
     bool editing = !strcmp(app.route, "edit") || !strcmp(app.route, "materials") ||
                    !strcmp(app.route, "colors");
@@ -1040,6 +1042,7 @@ void ui_route(const char *route, bool back) {
     tune_entry_pending = app.rendered && !strcmp(route, "tune") && strcmp(app.route, "tune") &&
                          (app.printing || app.paused) && !tune_values_ready();
     tune_entered_at = lv_tick_get();
+    automatic_recovery = false;
     snprintf(app.route, sizeof(app.route), "%s", route);
     report_visible_page();
     if (!strcmp(route, "errors") && unread_printer_error()) {
@@ -1218,6 +1221,30 @@ static void move_state(char *buffer, size_t size) {
              jnum(app.data, "settings.extruder.max_extrude_only_distance", 50),
              cJSON_IsObject(J("settings.extruder")));
 }
+static bool klipper_fault(void) {
+    const char *state = S("status.webhooks.state");
+    return app.connected && (!strcmp(state, "error") || !strcmp(state, "shutdown"));
+}
+
+static void show_printer_recovery(bool was_faulted) {
+    PresentationSurface surface = presentation_policy()->surface;
+    if (automatic_recovery && surface == NORMAL)
+        ui_route("home", true);
+    if (!klipper_fault() || surface != WARNING)
+        return;
+    /* Keep faults in the log without replaying their dialogs after recovery. */
+    cJSON *notice;
+    cJSON_ArrayForEach(notice, J("notices")) {
+        uint64_t id = (uint64_t)jnum(notice, "id", 0);
+        if (jbool(notice, "fault", false) && id > app.recovery_fault_id)
+            app.recovery_fault_id = id;
+    }
+    if (!was_faulted && !app.edit_dirty && strcmp(app.route, "printer_status")) {
+        ui_route("printer_status", true);
+        automatic_recovery = true;
+    }
+}
+
 void ui_data(cJSON *data) {
     if (!cJSON_IsObject(data)) {
         cJSON_Delete(data);
@@ -1234,6 +1261,7 @@ void ui_data(cJSON *data) {
     PresentationStage previous_stage = presentation_policy()->stage;
     bool previous_motors = presentation_motors_pending();
     bool previous_link = app.service_link;
+    bool was_faulted = klipper_fault();
     bool previous_error_warning = unread_printer_error();
     bool view_changed = ui_view_changed(app.data, data);
     bool policy_changed =
@@ -1399,6 +1427,7 @@ void ui_data(cJSON *data) {
         memset(result_ids, 0, sizeof(result_ids));
         result_cursor = 0;
         app.last_notice = 0;
+        app.recovery_fault_id = 0;
         app.last_fault[0] = 0;
         memset(app.temperature_shown, 0, sizeof(app.temperature_shown));
         app.wifi_joining = false;
@@ -1474,6 +1503,7 @@ void ui_data(cJSON *data) {
         }
     }
     first_run_data(session_changed);
+    show_printer_recovery(was_faulted);
     if (!app.overlay)
         ui_update();
     if (app.rendered || app.overlay)
