@@ -108,7 +108,7 @@ class FileDeleteServiceTests(unittest.TestCase):
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = b'{"result": {}}'
         with mock.patch(
-            "service.urllib.request.urlopen", return_value=response
+            "moonraker_client.urllib.request.urlopen", return_value=response
         ) as urlopen:
             Moonraker("http://localhost").request(
                 "/server/files/gcodes/part.gcode", method="DELETE"
@@ -226,11 +226,11 @@ class FileDeleteUITests(unittest.TestCase):
     def test_timelapse_switch_changes_preview_state(self):
         data = copy.deepcopy(self.data)
         data["platform"]["timelapse"] = {"enabled": True}
-        items, commands = self.render("timelapse", ["toggle_timelapse"], data=data)
+        items, commands = self.render("settings", ["toggle_timelapse"], data=data)
         self.assertTrue(any(i["action"] == "toggle_timelapse" for i in items))
         self.assertEqual(commands, [{"action": "timelapse", "enabled": False}])
         _, commands = self.render(
-            "timelapse", ["toggle_timelapse", "toggle_timelapse"], data=data
+            "settings", ["toggle_timelapse", "toggle_timelapse"], data=data
         )
         self.assertEqual(
             commands,

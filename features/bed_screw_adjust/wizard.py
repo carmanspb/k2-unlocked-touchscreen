@@ -17,6 +17,8 @@ import threading
 import time
 import uuid
 
+from moonraker_client import DEFAULT_TIMEOUTS
+
 from .solver import Profile, Screw, Session, Surface, span
 
 
@@ -237,8 +239,10 @@ class BedScrewWizard:
             raise RuntimeError('Bed adjustment requires zero XYZ G-code offsets')
         return result
 
-    def _gcode(self, script, *, timeout=900):
+    def _gcode(self, script, *, timeout=None):
         self._query()
+        if timeout is None:
+            timeout = getattr(self.mr, 'timeouts', DEFAULT_TIMEOUTS).bed_adjustment
         try:
             self.mr.run_gcode(script, timeout=timeout)
         except (TimeoutError, OSError):
@@ -374,7 +378,8 @@ class BedScrewWizard:
         # METHOD selects the probe path while retaining regular bounds/density.
         self._console('Scanning full bed with Cartographer' if self.use_cart else 'Probing full bed with PR Touch')
         method='scan' if self.use_cart else 'automatic'
-        self._gcode('BED_MESH_CALIBRATE METHOD=%s ADAPTIVE=0' % method,timeout=3600)
+        mesh_timeout = getattr(self.mr, 'timeouts', DEFAULT_TIMEOUTS).bed_mesh
+        self._gcode('BED_MESH_CALIBRATE METHOD=%s ADAPTIVE=0' % method,timeout=mesh_timeout)
         raw=self._query('bed_mesh')['bed_mesh']
         surface=mesh_surface(raw,self.noise)
         profile=raw.get('profile_name','default')
@@ -782,7 +787,8 @@ class BedScrewWizard:
                         if cleanup:
                             if self.cancelled.is_set():
                                 self.publish(17,progress_steps=self._steps(('Waiting for the current printer command','Turning off heaters and parking bed'),1))
-                            self.mr.run_gcode('\n'.join(cleanup),timeout=30)
+                            cleanup_timeout = getattr(self.mr, 'timeouts', DEFAULT_TIMEOUTS).cleanup
+                            self.mr.run_gcode('\n'.join(cleanup),timeout=cleanup_timeout)
                 except Exception as error:
                     self.publish(15,message='Cleanup needs attention: '+str(error))
             with self.lock:

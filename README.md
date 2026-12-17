@@ -344,7 +344,7 @@ are not used to guess material.
 
 ## Settings
 
-When our standalone Cartographer add-on is installed, **Settings → General →
+When our standalone Cartographer add-on is installed, **Settings → Hardware →
 Cartographer** provides an On/Off toggle. A confirmed change restarts Klipper
 under a dedicated progress screen and returns to the setting when complete.
 The toggle is disabled during printing or another operation. Installation is
@@ -357,13 +357,15 @@ checked at screen startup, without periodic polling. See the
 
 ### General
 
-- Change brightness and the highlight colour; open CFS refill preferences when connected.
+- Change brightness and the highlight colour; toggle time-lapse recording when available.
 - Set screen sleep and idle timers. Printing, operations and urgent
   messages keep the screen awake. The first touch wakes it without activating a control.
 
 | Display and appearance | Screen sleep and idle timers |
 | --- | --- |
 | ![Display and appearance](screenshots/display.png) | ![Screen sleep and idle timers](screenshots/timers.png) |
+
+The Hardware tab opens CFS preferences when a CFS is connected.
 
 ### Network
 
@@ -388,20 +390,27 @@ checked at screen startup, without periodic polling. See the
 | --- | --- |
 | ![Connected](screenshots/wifi-connected.png) | ![Connection failed](screenshots/wifi-failed.png) |
 
-### Time-lapse and storage
+### Storage
 
-- Enable/disable recording when the time-lapse component is available, including during printing.
 - Save recordings to USB or confirm deletion using the icons beside each recording.
 - View printer/USB storage, eject or format when allowed. Ejected drives stay
   unavailable until remounted. Restricted operations explain why they cannot run during printing.
 
-| Time-lapse settings | Recordings |
-| --- | --- |
-| ![Time-lapse settings](screenshots/timelapse.png) | ![Recordings](screenshots/recordings.png) |
+![Recordings](screenshots/recordings.png)
 
 | Storage | USB actions |
 | --- | --- |
 | ![Storage](screenshots/storage.png) | ![USB actions](screenshots/usb.png) |
+
+### Software
+
+- Choose Fluidd or Mainsail for the printer's WebUI and manage SSH access.
+- View Foreign object detection with guidance about bed checks and lighting.
+  The switch is disabled until detection is available. Failed print detection
+  stays hidden until it is available.
+- Open Creality Bridge settings.
+
+![Software settings](screenshots/software.png)
 
 ### System
 

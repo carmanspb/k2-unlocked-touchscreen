@@ -10,7 +10,7 @@ from .action_profile import ActionProfile
 
 class Unlocked:
     name = 'unlocked'
-    _standard = frozenset('G0 G1 G4 G28 G90 G91 G92 M18 M82 M83 M84 M104 M106 M107 M109 M112 M140 M190 M204 M220 M221 M400 SET_IDLE_TIMEOUT SET_STEPPER_ENABLE BOX_PRINT_START SAVE_CONFIG SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE Z_TILT_ADJUST SHAPER_CALIBRATE PID_CALIBRATE BELT_TENSION CALIBRATE_CUT_POS SET_GCODE_OFFSET SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_TEMPERATURE_FAN_MANUAL_SPEED SET_PIN SET_VELOCITY_LIMIT TURN_OFF_HEATERS EXCLUDE_OBJECT PAUSE RESUME CANCEL_PRINT SDCARD_PRINT_FILE'.split())
+    _standard = frozenset('G0 G1 G4 G28 G90 G91 G92 M18 M82 M83 M84 M104 M106 M107 M109 M140 M190 M204 M220 M221 M400 SET_IDLE_TIMEOUT SET_STEPPER_ENABLE BOX_PRINT_START SAVE_CONFIG SAVE_GCODE_STATE RESTORE_GCODE_STATE BED_MESH_CLEAR BED_MESH_CALIBRATE BED_MESH_PROFILE Z_TILT_ADJUST SHAPER_CALIBRATE PID_CALIBRATE BELT_TENSION CALIBRATE_CUT_POS SET_GCODE_OFFSET SET_HEATER_TEMPERATURE TEMPERATURE_WAIT SET_FAN_SPEED SET_TEMPERATURE_FAN_MANUAL_SPEED SET_PIN SET_VELOCITY_LIMIT TURN_OFF_HEATERS EXCLUDE_OBJECT PAUSE RESUME CANCEL_PRINT SDCARD_PRINT_FILE'.split())
 
     _cfs_preferences = {
         "cfs_auto_refill": ("runout_swap_enabled", "cfs.auto_refill"),
@@ -43,14 +43,14 @@ class Unlocked:
         self.condition=threading.Condition()
         self.api_status={}
 
-    def gcode(self, mr, command, settings):
+    def gcode(self, mr, command, settings, timeout=None):
         for line in command.splitlines():
             name = line.strip().split(' ', 1)[0].upper()
             if name=='M106' and re.search(r'\bP[0-9]',line,re.I):
                 raise ValueError('Vendor fan channels are not part of mainstream Klipper')
             if name and name not in self._standard:
                 raise ValueError('Operation is not implemented by the Unlocked integration: ' + name)
-        return mr.run_gcode(command)
+        return mr.run_gcode(command, timeout=timeout) if timeout is not None else mr.run_gcode(command)
 
     def settings(self, settings):
         # Preserve the renderer's existing chamber and exhaust fields.

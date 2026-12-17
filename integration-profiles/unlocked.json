@@ -133,16 +133,12 @@
       "requires": "motor_control"
     },
     "calibration.nozzle_pid": {
-      "gcode": "PID_CALIBRATE HEATER=extruder TARGET=230",
+      "gcode": "PID_CALIBRATE HEATER=extruder TARGET=200",
       "requires": "extruder"
     },
-    "calibration.bed_pid": {
-      "gcode": "PID_CALIBRATE HEATER=heater_bed TARGET=100",
+    "calibration.bed_heat": {
+      "gcode": "M140 S40\nTEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=39\nM140 S0",
       "requires": "heater_bed"
-    },
-    "printer.emergency_stop": {
-      "path": "/printer/emergency_stop",
-      "method": "POST"
     },
     "printer.restart": {
       "path": "/printer/restart",

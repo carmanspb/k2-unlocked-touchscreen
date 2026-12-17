@@ -117,11 +117,13 @@ class BackendReview(unittest.TestCase):
         self.run_action("calibrate", kind="tilt", confirm=True)
         self.mr.run_gcode.assert_called_with("Z_TILT_ADJUST")
         self.config.pop("z_tilt")
+        self.s.settings_refresh_needed = True
         with self.assertRaises(ValueError):
             self.run_action("calibrate", kind="tilt", confirm=True)
 
     def test_input_shaper_homes_missing_axes_before_calibration(self):
         self.config["resonance_tester"] = {}
+        self.s.settings_refresh_needed = True
         for axes in ("", "xy", "z", "xyz"):
             with self.subTest(homed_axes=axes):
                 self.state["toolhead"]["homed_axes"] = axes
@@ -129,6 +131,7 @@ class BackendReview(unittest.TestCase):
                 prefix = "" if axes == "xyz" else "G28\n"
                 self.mr.run_gcode.assert_called_with(prefix + "SHAPER_CALIBRATE")
         self.config.pop("resonance_tester")
+        self.s.settings_refresh_needed = True
         with self.assertRaises(ValueError):
             self.run_action("calibrate", kind="shaper", confirm=True)
 
@@ -140,6 +143,7 @@ class BackendReview(unittest.TestCase):
         }
         for kind, (capability, command) in cases.items():
             self.config[capability] = {}
+            self.s.settings_refresh_needed = True
             for axes in ("", "x", "y", "z", "xy", "xz", "yz", "xyz"):
                 with self.subTest(kind=kind, homed_axes=axes):
                     self.state["toolhead"]["homed_axes"] = axes
@@ -182,7 +186,7 @@ class BackendReview(unittest.TestCase):
     def test_tune_speed_and_absolute_z_entry_keep_bounds(self):
         self.state["print_stats"]["state"] = "printing"
         self.run_action("tune", key="speed", value=200)
-        self.mr.run_gcode.assert_called_with("M220 S200")
+        self.mr.run_gcode.assert_called_with("M220 S200", timeout=10)
         with self.assertRaises(ValueError):
             self.run_action("tune", key="speed", value=201)
         self.run_action("tune", key="z_offset", value=0.05)

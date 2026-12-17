@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "screen.h"
 #include "presentation_policy.h"
+#include "status_screen.h"
 #include "bed_screw_wizard.h"
 #include "../features/first_run/screens.h"
 #include "../features/cartographer-toggle/cartographer_toggle.h"
@@ -14,6 +15,33 @@
 #include <unistd.h>
 enum { HOME_MAIN = 470, HOME_SIDE_X = 488, HOME_SIDE_W = 190 };
 static bool calibrate_before;
+static uint64_t shown_gcode_prompt_id;
+static bool gcode_prompt_open;
+static bool shown_gcode_prompt_busy;
+static char shown_gcode_prompt_error[256];
+static bool bed_debris_prompt(const cJSON *prompt) {
+    cJSON *button;
+    cJSON_ArrayForEach(button,
+                       jget(prompt, "buttons")) if (!strcmp(jstr(button, "script", ""),
+                                                            "RETRY_BED_INSPECTION")) return true;
+    return false;
+}
+static int failed_print_button(const cJSON *prompt, const char *script) {
+    if (strcmp(jstr(prompt, "title", ""), "Print needs attention"))
+        return -1;
+    cJSON *button;
+    int index = 0;
+    cJSON_ArrayForEach(button, jget(prompt, "buttons")) {
+        if (!strcmp(jstr(button, "script", ""), script))
+            return index;
+        index++;
+    }
+    return -1;
+}
+static bool failed_print_prompt(const cJSON *prompt) {
+    return failed_print_button(prompt, "RESUME") >= 0 &&
+           failed_print_button(prompt, "CANCEL_PRINT") >= 0;
+}
 /* LVGL invalidates and reallocates even when the displayed text is unchanged. */
 static void label_update(lv_obj_t *label, const char *value) {
     if (strcmp(lv_label_get_text(label), value))
@@ -65,31 +93,63 @@ static void image(lv_obj_t *parent, const char *path, int x, int y) {
     lv_obj_set_pos(o, x, y);
 }
 /* Fit cached artwork without stretching; invalid files use the caller's fallback. */
-static lv_obj_t *image_fit(lv_obj_t *parent, const char *path, int x, int y, int width,
-                           int height) {
-    if (!path || !*path)
-        return NULL;
-    char source[1400];
-    snprintf(source, sizeof(source), "A:%s", path);
-    lv_img_header_t info;
-    if (lv_img_decoder_get_info(source, &info) != LV_RES_OK || !info.w || !info.h)
-        return NULL;
-    int zoom = height * 256 / info.h;
-    if (zoom > width * 256 / info.w)
-        zoom = width * 256 / info.w;
-    if (zoom < 1)
-        return NULL;
-    lv_obj_t *preview = lv_img_create(parent);
-    lv_img_set_src(preview, source);
-    lv_img_set_pivot(preview, 0, 0);
-    lv_img_set_zoom(preview, zoom);
-    lv_obj_set_pos(preview, x + (width - info.w * zoom / 256) / 2,
-                   y + (height - info.h * zoom / 256) / 2);
-    return preview;
+static void bed_debris_view(void) {
+    bool busy = B("gcode_prompt.busy");
+    const char *error = S("gcode_prompt.error");
+    char detail[1200];
+    snprintf(detail, sizeof(detail), "Remove the object from the bed before retrying homing.%s%s",
+             *error ? "\n\nRetry failed: " : "", error);
+    StatusScreen screen = {
+        .title = "Bed debris detected",
+        .detail = detail,
+        .overlay = "status-debris-overlay",
+        .overlay_x = 113,
+        .overlay_y = 244,
+        .overlay_width = 38,
+        .overlay_height = 28,
+        .primary_label = busy ? "Retrying homing…" : "Retry homing",
+        .primary_action = busy ? NULL : "gcode_prompt_button:0",
+    };
+    status_screen_render(&screen);
+}
+static void failed_print_view(void) {
+    cJSON *prompt = J("gcode_prompt");
+    bool busy = jbool(prompt, "busy", false);
+    const char *error = jstr(prompt, "error", "");
+    char detail[1200];
+    snprintf(detail, sizeof(detail),
+             "Something appears to have gone wrong with the print. Check it before continuing.%s%s",
+             *error ? "\n\nAction failed: " : "", error);
+    bool objects = false;
+    cJSON *part;
+    cJSON_ArrayForEach(part, J("status.exclude_object.objects")) {
+        const char *name = jstr(part, "name", "");
+        bool excluded = false;
+        cJSON *entry;
+        cJSON_ArrayForEach(entry, J("status.exclude_object.excluded_objects")) excluded |=
+            cJSON_IsString(entry) && !strcmp(entry->valuestring, name);
+        objects |= *name && !excluded;
+    }
+    StatusScreen screen = {
+        .title = "Print needs attention",
+        .detail = detail,
+        .overlay = "status-failed-print-overlay",
+        .overlay_x = 100,
+        .overlay_y = 222,
+        .overlay_width = 85,
+        .overlay_height = 75,
+        .primary_label = busy ? "Working…" : "Continue print",
+        .primary_action = busy ? NULL : "failed_print_continue",
+        .secondary_label = "Cancel print",
+        .secondary_action = busy ? NULL : "failed_print_cancel",
+        .tertiary_label = objects ? "Exclude object" : NULL,
+        .tertiary_action = busy ? NULL : "route:objects",
+    };
+    status_screen_render(&screen);
 }
 static void home_unit(char *unit, size_t size);
 static void home_image(const char *path, int top, int height) {
-    lv_obj_t *base = image_fit(app.content, path, 12, top + 12, HOME_MAIN - 24, height - 24);
+    lv_obj_t *base = ui_image_fit(app.content, path, 12, top + 12, HOME_MAIN - 24, height - 24);
     if (base && B("platform.printer_spools") && B("status.k2_cfs.fitted")) {
         char unit[16];
         home_unit(unit, sizeof(unit));
@@ -208,9 +268,10 @@ static void home_unit(char *unit, size_t size) {
     }
 }
 static void home_cfs(int top, int height) {
+    bool ready = !*ui_control_reason("home_filament_strip");
     lv_obj_t *tile = button(app.content, "", HOME_SIDE_X, top, HOME_SIDE_W, height,
                             "home_filament_strip", false);
-    icon(tile, "cfs", 13, (height - 28) / 2, 28, colour("a4aebb"));
+    icon(tile, "cfs", 13, (height - 28) / 2, 28, colour(ready ? "a4aebb" : "596371"));
     if (!B("status.k2_cfs.online")) {
         text(tile, "Offline", 62, (height - 20) / 2, 116, &font_ui_18, true);
         return;
@@ -258,13 +319,15 @@ static void home_cfs(int top, int height) {
         snprintf(app.cfs_dot_slots[index], sizeof(app.cfs_dot_slots[index]), "%s", slot);
         lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(dot, colour(jstr(record, "color", "828b98")), 0);
+        lv_obj_set_style_bg_color(dot, colour(ready ? jstr(record, "color", "828b98") : "596371"),
+                                  0);
         lv_obj_set_style_bg_opa(dot, present ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_color(dot, colour(feeding_slot(slot) ? "f0f3f7" : "596371"), 0);
-        lv_obj_set_style_border_width(dot, feeding_slot(slot) ? 3 : 1, 0);
-        if (filament_slot_busy(slot))
+        lv_obj_set_style_border_color(dot,
+                                      colour(ready && feeding_slot(slot) ? "f0f3f7" : "596371"), 0);
+        lv_obj_set_style_border_width(dot, ready && feeding_slot(slot) ? 3 : 1, 0);
+        if (ready && filament_slot_busy(slot))
             filament_spinner(tile, x - 3, y - 3, 28);
-        else if (feeding_slot(slot))
+        else if (ready && feeding_slot(slot))
             icon(tile, "nozzle", x + 3, y + 24, 16, colour("f0f3f7"));
     }
     if (!total)
@@ -273,12 +336,13 @@ static void home_cfs(int top, int height) {
 static void home_spool(int top, int height) {
     cJSON *record = slot_record("E");
     bool known = known_slot(record);
+    bool ready = !*ui_control_reason("route:filament");
     lv_obj_t *tile =
         button(app.content, "", HOME_SIDE_X, top, HOME_SIDE_W, height, "route:filament", false);
     spool_widget(tile, 13, (height - 36) / 2, 36,
-                 known ? jstr(record, "color", "828b98") : "596371");
+                 known && ready ? jstr(record, "color", "828b98") : "596371");
     text(tile, "Spool holder", 62, height / 2 - 23, 118, &font_ui_16, false);
-    if (filament_slot_busy("E"))
+    if (ready && filament_slot_busy("E"))
         filament_spinner(tile, 9, (height - 44) / 2, 44);
     lv_obj_t *details = text(tile, known ? jstr(record, "type", "") : "Set details", 62,
                              height / 2 + 3, 118, &font_ui_16, true);
@@ -314,7 +378,7 @@ void view_home(void) {
     if (printing) {
         lv_obj_t *preview = box(app.content, 0, 19, HOME_MAIN, 260, false);
         lv_obj_set_style_bg_color(preview, colour("30343c"), 0);
-        if (!image_fit(app.content, S("platform.thumbnail"), 12, 43, HOME_MAIN - 24, 196))
+        if (!ui_image_fit(app.content, S("platform.thumbnail"), 12, 43, HOME_MAIN - 24, 196))
             preview_placeholder(app.content, 12, 43, HOME_MAIN - 24, 196,
                                 B("platform.print_preview_busy"));
         app.time_label = text(app.content, "", 14, 247, 230, &font_ui_17, false);
@@ -393,7 +457,7 @@ void view_home(void) {
     lv_obj_t *light =
         button(app.content, "", HOME_SIDE_X, 391, 90, 70, "{\"action\":\"light\"}", false);
     icon(light, B("status.output_pin chamber_led.value") ? "lightbulb" : "lightbulb-off", 0, 0, 28,
-         colour("a4aebb"));
+         !*ui_control_reason("{\"action\":\"light\"}") ? colour("a4aebb") : colour("596371"));
     lv_obj_align(lv_obj_get_child(light, -1), LV_ALIGN_CENTER, 0, 0);
     lv_obj_t *fans = button(app.content, "", HOME_SIDE_X + 100, 391, 90, 70, "home_fans", false);
     if (*S("platform.icons.home_fan"))
@@ -408,7 +472,8 @@ void views_refresh(void) {
         if (!app.cfs_dots[i])
             continue;
         cJSON *slot = slot_record(app.cfs_dot_slots[i]);
-        lv_color_t tint = printer_spool_colour(slot);
+        lv_color_t tint = !*ui_control_reason("home_filament_strip") ? printer_spool_colour(slot)
+                                                                     : colour("596371");
         if (lv_obj_get_style_bg_color(app.cfs_dots[i], 0).full != tint.full)
             lv_obj_set_style_bg_color(app.cfs_dots[i], tint, 0);
     }
@@ -836,8 +901,8 @@ static void filament_view(void) {
         int tab_width = (524 - 8 * (boxes - 1)) / boxes;
         for (int i = 0; i < boxes; i++) {
             char label[32], action[32];
-            snprintf(label, sizeof(label), "CFS %s", groups[i]);
-            snprintf(action, sizeof(action), "unit:%s", groups[i]);
+            snprintf(label, sizeof(label), "CFS %.15s", groups[i]);
+            snprintf(action, sizeof(action), "unit:%.15s", groups[i]);
             lv_obj_t *tab = button(app.content, "", i * (tab_width + 8), 88, tab_width, 56, action,
                                    !strcmp(app.cfs_unit, groups[i]));
             centered(text(tab, label, 2, 5, tab_width - 4, &font_ui_16, false));
@@ -905,7 +970,7 @@ static void filament_view(void) {
         int content_y = (tile_height - 166) / 2;
         char display_slot[64];
         bool rfid_supported = !external && B("status.k2_cfs.rfid_supported");
-        snprintf(display_slot, sizeof(display_slot), "%s",
+        snprintf(display_slot, sizeof(display_slot), "%.63s",
                  strlen(slot) > 1 ? slot : slot_label(slot));
         bool identified = !external && jbool(r, "rfid_identified", false);
         bool present = external ? feeding_slot("E") : jbool(r, "loaded", false);
@@ -1261,7 +1326,7 @@ static void files_view(void) {
         lv_obj_set_style_border_width(b, 0, 0);
         cJSON *thumb = cJSON_GetObjectItemCaseSensitive(J("platform.file_thumbnails"), path);
         const char *thumbnail = cJSON_IsString(thumb) ? thumb->valuestring : "";
-        if (image_fit(b, thumbnail, 12, 9, 96, 60)) {
+        if (ui_image_fit(b, thumbnail, 12, 9, 96, 60)) {
             lv_obj_t *image = lv_obj_get_child(b, -1);
             lv_obj_t *well = box(b, 12, 9, 96, 60, false);
             lv_obj_clear_flag(well, LV_OBJ_FLAG_CLICKABLE);
@@ -1306,7 +1371,7 @@ static void file_view(void) {
     lv_obj_set_style_border_width(art, 0, 0);
     const char *thumbnail = S("platform.file_thumbnail");
     bool reading = app.file_waiting || B("file_read.busy");
-    if (reading || !image_fit(app.content, thumbnail, 12, 31, 328, 337))
+    if (reading || !ui_image_fit(app.content, thumbnail, 12, 31, 328, 337))
         preview_placeholder(app.content, 12, 31, 328, 337, reading);
     lv_obj_t *details = box(app.content, 368, 19, 306, 361, false);
     lv_obj_set_style_border_width(details, 0, 0);
@@ -1553,9 +1618,9 @@ static void settings_view(void) {
     ui_tabs(true, "settings");
     setting_submenu(100, "Display & appearance", "route:display", NULL, NULL);
     setting_submenu(100 + SETTINGS_ROW_PITCH, "Light & idle timers", "route:timers", NULL, NULL);
-    if (fitted())
-        setting_submenu(100 + 2 * SETTINGS_ROW_PITCH, "CFS preferences", "route:refill", NULL,
-                        NULL);
+    if (has("platform.timelapse"))
+        setting_toggle(100 + 2 * SETTINGS_ROW_PITCH, "Time-lapse", B("platform.timelapse.enabled"),
+                       "toggle_timelapse");
 }
 static void choices(int y, const char *title, const char *key, const int *values,
                     const char **labels, int count, int current) {
@@ -1605,36 +1670,52 @@ static void timers_view(void) {
     choices(198, "Idle shutdown", "idle", idle, il, 4, (int)jnum(app.data, "prefs.idle", 1800));
 }
 
+static void hardware_preview_view(int top) {
+    const char *names[] = {"cartographer", "dxc2", "micro_swiss"};
+    const char *labels[] = {"Cartographer", "DXC2 extruder", "Microswiss FlowTech Hotend"};
+    lv_obj_t *list = scroll_area(top, hardware_preview_dirty() ? 391 : 470);
+    int y = 0;
+    for (size_t i = 0; i < 3; i++) {
+        bool enabled = hardware_preview_enabled(names[i]);
+        bool pending = hardware_preview_pending(names[i]);
+        char action[80];
+        snprintf(action, sizeof(action), "hardware_preview:%s", names[i]);
+        lv_obj_t *card;
+        if (i == 0) {
+            SettingsItem item = {.kind = SETTINGS_ITEM_SUBMENU,
+                                 .label = labels[i],
+                                 .value = enabled ? "On" : "Off",
+                                 .action = "route:cartographer"};
+            card = settings_item(list, y, &item);
+        } else {
+            SettingsItem item = {.kind = SETTINGS_ITEM_TOGGLE,
+                                 .label = labels[i],
+                                 .enabled = enabled,
+                                 .action = action};
+            card = settings_item(list, y, &item);
+        }
+        if (pending) {
+            lv_point_t size;
+            lv_txt_get_size(&size, labels[i], &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
+            icon(card, "pending", 16 + size.x + 12, 27, 24, colour("e5ad42"));
+        }
+        y += SETTINGS_ROW_PITCH;
+    }
+    if (hardware_preview_dirty())
+        footer("Cancel", "hardware_preview:cancel", "Apply", "hardware_preview:apply");
+}
+
 static void hardware_view(void) {
     ui_tabs(true, "hardware");
+    int top = 90;
+    if (fitted()) {
+        setting_submenu(top, "CFS preferences", "route:refill", NULL, NULL);
+        top += SETTINGS_ROW_PITCH;
+    }
     if (hardware_preview_mode()) {
-        const char *names[] = {"cartographer", "dxc2", "micro_swiss"};
-        const char *labels[] = {"Cartographer", "DXC2 extruder", "Microswiss FlowTech Hotend"};
-        int y = 90;
-        for (size_t i = 0; i < 3; i++) {
-            bool enabled = hardware_preview_enabled(names[i]);
-            bool pending = hardware_preview_pending(names[i]);
-            char action[80];
-            snprintf(action, sizeof(action), "hardware_preview:%s", names[i]);
-            lv_obj_t *card;
-            if (i == 0) {
-                card = setting_submenu(y, labels[i], "route:cartographer", NULL,
-                                       enabled ? "On" : "Off");
-            } else {
-                card = setting_toggle(y, labels[i], enabled, action);
-            }
-            if (pending) {
-                lv_point_t size;
-                lv_txt_get_size(&size, labels[i], &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
-                icon(card, "pending", 16 + size.x + 12, 27, 24, colour("e5ad42"));
-            }
-            y += SETTINGS_ROW_PITCH;
-        }
-        if (hardware_preview_dirty())
-            footer("Cancel", "hardware_preview:cancel", "Apply", "hardware_preview:apply");
+        hardware_preview_view(top);
         return;
     }
-    const int top = 90;
     int y = top;
     if (B("cartographer.available")) {
         bool enabled = B("cartographer.enabled");
@@ -1808,16 +1889,6 @@ static void wifi_networks(void) {
              620, &font_ui_20, true);
     footer(NULL, NULL, "Scan again", "scan_wifi");
 }
-static void timelapse_view(void) {
-    ui_tabs(true, "timelapse");
-    if (!has("platform.timelapse")) {
-        center_message("Time-lapse unavailable",
-                       "The Moonraker time-lapse component is not installed.", NULL, NULL);
-        return;
-    }
-    setting_toggle(100, "Time-lapse", B("platform.timelapse.enabled"), "toggle_timelapse");
-    setting_submenu(100 + SETTINGS_ROW_PITCH, "Time-lapse videos", "recordings", NULL, NULL);
-}
 static void recordings_view(void) {
     lv_obj_t *list = scroll_area(88, 462);
     cJSON *record;
@@ -1859,6 +1930,7 @@ static void storage_view(void) {
     else
         setting_value(100 + SETTINGS_ROW_PITCH, "USB drive",
                       has("platform.usb") ? "Ejected" : "Not connected");
+    setting_submenu(100 + 2 * SETTINGS_ROW_PITCH, "Time-lapse videos", "recordings", NULL, NULL);
 }
 static void usb_view(void) {
     if (ui_unavailable("USB storage changes", "ejecting or formatting USB"))
@@ -1896,18 +1968,37 @@ static bool software_idle(void) {
            !cJSON_GetArraySize(J("operations"));
 }
 
+static int software_detection_rows(lv_obj_t *list, int y) {
+    bool debris_ready =
+        B("software_controls.bed_debris.available") && !B("software_controls.bed_debris.pending");
+    SettingsItem foreign_object = {.kind = SETTINGS_ITEM_TOGGLE,
+                                   .label = "Foreign object detection (Beta)",
+                                   .enabled = B("software_controls.bed_debris.enabled"),
+                                   .action = debris_ready ? "bed_debris_toggle" : NULL,
+                                   .help_action = "foreign_object_help"};
+    settings_item(list, y, &foreign_object);
+    y += SETTINGS_ROW_PITCH;
+    bool failed_ready = B("software_controls.failed_print.available") &&
+                        !B("software_controls.failed_print.pending");
+    SettingsItem failed_print = {.kind = SETTINGS_ITEM_TOGGLE,
+                                 .label = "Failed print detection (Alpha)",
+                                 .enabled = B("software_controls.failed_print.enabled"),
+                                 .action = failed_ready ? "failed_print_toggle" : NULL,
+                                 .help_action = "failed_print_help"};
+    settings_item(list, y, &failed_print);
+    y += SETTINGS_ROW_PITCH;
+    return y;
+}
+
 static void software_view(void) {
-    const int update_y = 90, bridge_y = update_y + SETTINGS_ROW_PITCH;
-    const int webui_y = bridge_y + SETTINGS_ROW_PITCH;
-    lv_obj_t *open = setting_submenu(update_y, "Update", "route:update", NULL, NULL);
-    if (*S("software.release_id"))
-        icon(open, "circle-arrow-up", 591, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, app.accent);
+    ui_tabs(true, "software");
+    lv_obj_t *list = scroll_area(100, 470);
+    const int webui_y = 0;
     const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
                                 : !B("software_controls.bridge.available") ? "Unavailable"
                                 : B("software_controls.bridge.running")    ? "On"
                                 : B("software_controls.bridge.enabled")    ? "Stopped"
                                                                            : "Off";
-    setting_submenu(bridge_y, "Creality Bridge", "route:creality_bridge", NULL, bridge_status);
     const char *selected = S("software_controls.webui.id");
     bool webui_ready =
         B("software_controls.webui.available") && !B("software_controls.webui.pending");
@@ -1920,12 +2011,33 @@ static void software_view(void) {
                           .choices = {"Fluidd", "Mainsail"},
                           .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
                                              webui_ready ? "webui_select:mainsail" : NULL}};
-    settings_item(app.content, webui_y, &webui);
-    const char *error = S("software_controls.webui.error");
+    settings_item(list, webui_y, &webui);
+    int ssh_y = software_detection_rows(list, webui_y + SETTINGS_ROW_PITCH);
+    bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
+    bool ssh_running = B("software_controls.ssh.running");
+    SettingsItem ssh = {.kind = SETTINGS_ITEM_TOGGLE,
+                        .label = "SSH",
+                        .enabled = ssh_running,
+                        .action = ssh_ready ? "ssh_toggle" : NULL,
+                        .help_action = "ssh_help"};
+    settings_item(list, ssh_y, &ssh);
+    int bridge_y = ssh_y + SETTINGS_ROW_PITCH;
+    SettingsItem bridge = {.kind = SETTINGS_ITEM_SUBMENU,
+                           .label = "Creality Bridge",
+                           .value = bridge_status,
+                           .action = "route:creality_bridge"};
+    settings_item(list, bridge_y, &bridge);
+    const char *error = S("software_controls.ssh.error");
+    if (!*error)
+        error = S("software_controls.bed_debris.error");
+    if (!*error)
+        error = S("software_controls.failed_print.error");
+    if (!*error)
+        error = S("software_controls.webui.error");
     if (!*error)
         error = S("software_controls.bridge.error");
     if (*error)
-        text(app.content, error, 16, webui_y + SETTINGS_ROW_PITCH, 642, &font_ui_16, true);
+        text(list, error, 16, bridge_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
 }
 
 static void creality_bridge_view(void) {
@@ -2207,16 +2319,21 @@ static void software_overlay(void) {
 
 static void system_view(void) {
     ui_tabs(true, "system");
-    const char *labels[] = {"Machine information", software_title, "Time zone", "Help & logs",
-                            "Restart"};
-    const char *routes[] = {"machine", "software", "timezone", "help", "restart"};
+    lv_obj_t *update = button(app.content, "", 0, 100, 674, 100, "route:update", false);
+    lv_obj_set_style_border_width(update, 0, 0);
+    text(update, "Update", 16, 38, 550, &font_ui_20, false);
+    if (*S("software.release_id"))
+        icon(update, "circle-arrow-up", 591, 36, 28, app.accent);
+    icon(update, "chevron-right", 640, 36, 28, colour("a4aebb"));
+    const char *labels[] = {"Machine information", "Time zone", "Help & logs", "Restart"};
+    const char *routes[] = {"machine", "timezone", "help", "restart"};
     int width = (674 - SETTINGS_CARD_GAP) / 2;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 4; i++) {
         char action[80];
         snprintf(action, sizeof(action), "route:%s", routes[i]);
         lv_obj_t *card =
             button(app.content, "", (i % 2) * (width + SETTINGS_CARD_GAP),
-                   100 + (i / 2) * (100 + SETTINGS_CARD_GAP), width, 100, action, false);
+                   216 + (i / 2) * (100 + SETTINGS_CARD_GAP), width, 100, action, false);
         lv_obj_set_style_border_width(card, 0, 0);
         lv_obj_t *label = text(card, labels[i], 16, 38, 262, &font_ui_20, false);
         lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
@@ -2578,10 +2695,14 @@ void views_render(void) {
         title = edit_title;
     }
     if (strcmp(p, "objects") && strcmp(p, "file") && strcmp(p, "mapping") &&
-        strcmp(p, "bed_screw") && strcmp(p, "first_run") && strcmp(p, "history") &&
-        strcmp(p, "errors"))
+        strcmp(p, "bed_screw") && strcmp(p, "first_run") && strcmp(p, "bed_debris") &&
+        strcmp(p, "failed_print") && strcmp(p, "history") && strcmp(p, "errors"))
         ui_header(title);
-    if (!strcmp(p, "first_run"))
+    if (!strcmp(p, "bed_debris"))
+        bed_debris_view();
+    else if (!strcmp(p, "failed_print"))
+        failed_print_view();
+    else if (!strcmp(p, "first_run"))
         first_run_view();
     else if (!strcmp(p, "bed_screw"))
         bed_screw_wizard_view();
@@ -2635,8 +2756,6 @@ void views_render(void) {
         ethernet_view();
     else if (!strcmp(p, "networks"))
         wifi_networks();
-    else if (!strcmp(p, "timelapse"))
-        timelapse_view();
     else if (!strcmp(p, "recordings"))
         recordings_view();
     else if (!strcmp(p, "storage"))
@@ -2964,6 +3083,33 @@ bool views_control_key(const char *action, char *key, size_t size) {
     return false;
 }
 void views_action(const char *a) {
+    if (!strcmp(a, "failed_print_continue") || !strcmp(a, "failed_print_cancel")) {
+        cJSON *prompt = J("gcode_prompt");
+        int index = failed_print_button(
+            prompt, !strcmp(a, "failed_print_continue") ? "RESUME" : "CANCEL_PRINT");
+        if (index < 0 || jbool(prompt, "busy", false))
+            return;
+        cJSON *r = request("gcode_prompt_button");
+        cJSON_AddNumberToObject(r, "id", jnum(prompt, "id", 0));
+        cJSON_AddNumberToObject(r, "index", index);
+        if (!strcmp(a, "failed_print_cancel")) {
+            char *command = encode(r);
+            ui_confirm("Cancel this print?", command);
+            free(command);
+        } else
+            ui_send(r);
+        return;
+    }
+    if (!strncmp(a, "gcode_prompt_button:", 20)) {
+        cJSON *prompt = J("gcode_prompt");
+        if (prompt && !jbool(prompt, "busy", false)) {
+            cJSON *r = request("gcode_prompt_button");
+            cJSON_AddNumberToObject(r, "id", jnum(prompt, "id", 0));
+            cJSON_AddNumberToObject(r, "index", atoi(a + 20));
+            ui_send(r);
+        }
+        return;
+    }
     if (!strncmp(a, "error_event:", 12)) {
         uint64_t id = strtoull(a + 12, NULL, 10);
         cJSON *event;
@@ -2981,6 +3127,54 @@ void views_action(const char *a) {
             cJSON_AddBoolToObject(r, "enabled", !B("software_controls.bridge.enabled"));
             ui_send(r);
         }
+        return;
+    }
+    if (!strcmp(a, "ssh_toggle")) {
+        if (B("software_controls.ssh.available") && !B("software_controls.ssh.pending")) {
+            cJSON *r = request("ssh_set");
+            cJSON_AddBoolToObject(r, "enabled", !B("software_controls.ssh.running"));
+            ui_send(r);
+        }
+        return;
+    }
+    if (!strcmp(a, "bed_debris_toggle") || !strcmp(a, "failed_print_toggle")) {
+        const char *feature = !strcmp(a, "bed_debris_toggle") ? "bed_debris" : "failed_print";
+        const char *available = !strcmp(a, "bed_debris_toggle")
+                                    ? "software_controls.bed_debris.available"
+                                    : "software_controls.failed_print.available";
+        const char *pending = !strcmp(a, "bed_debris_toggle")
+                                  ? "software_controls.bed_debris.pending"
+                                  : "software_controls.failed_print.pending";
+        const char *enabled = !strcmp(a, "bed_debris_toggle")
+                                  ? "software_controls.bed_debris.enabled"
+                                  : "software_controls.failed_print.enabled";
+        if (B(available) && !B(pending)) {
+            cJSON *r = request("print_watch_set");
+            cJSON_AddStringToObject(r, "feature", feature);
+            cJSON_AddBoolToObject(r, "enabled", !B(enabled));
+            ui_send(r);
+        }
+        return;
+    }
+    if (!strcmp(a, "ssh_help")) {
+        software_message("SSH access", "Username: root\nDefault password: k2unlocked\n\n"
+                                       "Change the default password the next time you "
+                                       "connect to the printer over SSH.");
+        return;
+    }
+    if (!strcmp(a, "foreign_object_help")) {
+        software_message("Foreign object detection",
+                         "Experimental beta. Checks the bed for debris or leftover prints "
+                         "before Z homing and print start. Use good lighting; reflective "
+                         "plates can reduce accuracy.");
+        return;
+    }
+    if (!strcmp(a, "failed_print_help")) {
+        software_message("Failed print detection",
+                         "Early experimental alpha. Looks for detached prints and tangled "
+                         "filament while printing. It may miss failures.\n\n"
+                         "Help improve it: upload failed-print photos or time-lapses at "
+                         "https://k2unlocked.org/");
         return;
     }
     if (!strncmp(a, "webui_select:", 13)) {
@@ -3443,9 +3637,53 @@ void views_action(const char *a) {
         close_modal();
     }
 }
-/* Long fault text remains available in place, without a duplicate Details page. */
+static bool show_gcode_prompt(void) {
+    cJSON *prompt = app.connected ? J("gcode_prompt") : NULL;
+    if (bed_debris_prompt(prompt) || failed_print_prompt(prompt)) {
+        prompt = NULL;
+        if (gcode_prompt_open) {
+            close_modal();
+            gcode_prompt_open = false;
+        }
+    }
+    if (cJSON_IsObject(prompt)) {
+        uint64_t id = (uint64_t)jnum(prompt, "id", 0);
+        bool busy = jbool(prompt, "busy", false);
+        const char *error = jstr(prompt, "error", "");
+        if (!gcode_prompt_open || !app.overlay || shown_gcode_prompt_id != id ||
+            shown_gcode_prompt_busy != busy || strcmp(shown_gcode_prompt_error, error)) {
+            char message[1300];
+            const char *detail = jstr(prompt, "detail", "");
+            snprintf(message, sizeof(message), "%s%s%s", detail, *error ? "\n\n" : "", error);
+            modal_frame(jstr(prompt, "title", "Printer action required"), 120, 60, 560, 360, true);
+            modal_message(message);
+            cJSON *buttons = cJSON_GetObjectItemCaseSensitive(prompt, "buttons");
+            int count = cJSON_GetArraySize(buttons);
+            for (int i = 0; i < count && i < 4; i++) {
+                cJSON *item = cJSON_GetArrayItem(buttons, i);
+                char action[48];
+                snprintf(action, sizeof(action), "gcode_prompt_button:%d", i);
+                button(app.body, jstr(item, "label", "Continue"), 32 + i * (496 / count), 282,
+                       496 / count - 8, 56, busy ? "" : action, !busy);
+            }
+            shown_gcode_prompt_id = id;
+            shown_gcode_prompt_busy = busy;
+            snprintf(shown_gcode_prompt_error, sizeof(shown_gcode_prompt_error), "%s", error);
+            gcode_prompt_open = true;
+        }
+        return true;
+    }
+    if (gcode_prompt_open) {
+        close_modal();
+        gcode_prompt_open = false;
+    }
+    return false;
+}
 
+/* Long fault text remains available in place, without a duplicate Details page. */
 void views_overlay(void) {
+    if (show_gcode_prompt())
+        return;
     PresentationSurface surface = presentation_policy()->surface;
     if (surface != NORMAL) {
         if (app.service_link && (surface == PROGRESS || surface == WARNING))

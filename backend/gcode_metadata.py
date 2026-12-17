@@ -4,7 +4,7 @@ import base64
 import math
 import re
 import urllib.parse
-import urllib.request
+
 
 WINDOW = 512 * 1024
 
@@ -67,17 +67,15 @@ def parse(text):
     return result, max(images, default=(0, None), key=lambda x: x[0])[1]
 
 
-def read(base, path):
+def read(moonraker, path):
     if path.startswith("/") or any(p in ("", ".", "..") for p in path.split("/")):
         raise ValueError("Invalid G-code path")
-    url = base + "/server/files/gcodes/" + urllib.parse.quote(path, safe="/")
+    url = "/server/files/gcodes/" + urllib.parse.quote(path, safe="/")
     chunks = []
     for byte_range in (f"bytes=0-{WINDOW - 1}", f"bytes=-{WINDOW}"):
-        request = urllib.request.Request(url, headers={"Range": byte_range})
-        with urllib.request.urlopen(request, timeout=10) as response:
-            # A server ignoring Range must not cause a whole-file download.
-            data = response.read(WINDOW)
-            if chunks and response.status != 206:
-                break
-            chunks.append(data.decode("utf-8", errors="replace"))
+        data, status = moonraker.read_bytes(url, headers={"Range": byte_range}, limit=WINDOW)
+        # A server ignoring Range must not cause a whole-file download.
+        if chunks and status != 206:
+            break
+        chunks.append(data.decode("utf-8", errors="replace"))
     return parse("\n".join(chunks))

@@ -29,7 +29,7 @@ static const ViewSpec views[] = {
      {"files", "files_refresh", "metadata", "file", "file_read", "platform.file_thumbnail",
       "platform.file_thumbnails", "slots", "settings"}},
     {"settings|display|timers|refill|refill_sequence",
-     {"prefs", "refill", "settings", "cfs_units", "status.k2_cfs.fitted"}},
+     {"prefs", "refill", "settings", "cfs_units", "status.k2_cfs.fitted", "platform.timelapse"}},
     {"cartographer",
      {"cartographer", "availability.cartographer", "hardware_stage", "micro_swiss.tuning"}},
     {"hardware",
@@ -39,14 +39,14 @@ static const ViewSpec views[] = {
      {"wifi.networks", "wifi.wpa_state", "platform.printer_image", "hardware_draft", "cartographer",
       "dxc2", "micro_swiss", "first_run.z_align"}},
     {"network|ethernet|wifi|networks", {"wifi", "platform.interfaces"}},
-    {"timelapse|recordings|storage|usb",
+    {"recordings|storage|usb",
      {"platform.timelapse", "platform.recordings", "platform.usb", "platform.usb_free",
       "platform.free"}},
     {"system|machine|language|help|restart|save",
-     {"platform", "settings", "model", "status.toolhead.homed_axes",
+     {"platform", "settings", "model", "software.release_id", "status.toolhead.homed_axes",
       "status.motor_control.motor_ready"}},
     {"software|update",
-     {"software", "software_pending", "operations", "status.print_stats.state",
+     {"software", "software_controls", "software_pending", "operations", "status.print_stats.state",
       "status.k2_cfs.change_pending", "status.idle_timeout.state", "bed_screws.active"}},
     {"timezone", {"prefs.timezone", "platform.timezone", "timezone_presets"}},
     {"calibration", {"settings", "bed_screws.enabled"}},
@@ -54,7 +54,8 @@ static const ViewSpec views[] = {
     {"tune",
      {"status.gcode_move.speed_factor", "status.gcode_move.extrude_factor",
       "status.gcode_move.homing_origin"}},
-    {"objects", {"status.exclude_object", "metadata"}}};
+    {"objects", {"status.exclude_object", "metadata"}},
+    {"failed_print", {"gcode_prompt", "status.exclude_object"}}};
 static bool contains(const char *list, const char *route) {
     size_t length = strlen(route);
     for (const char *p = list; *p;) {

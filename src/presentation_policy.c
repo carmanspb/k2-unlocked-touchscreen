@@ -2,7 +2,15 @@
 #include "../features/cartographer-toggle/cartographer_toggle.h"
 #include "../features/first_run/screens.h"
 #include "presentation_policy.h"
+#include <math.h>
 #include <string.h>
+
+uint32_t printer_startup_timeout_ms(void) {
+    double configured = N("printer_startup_timeout_ms");
+    return isfinite(configured) && configured >= 1000 && configured <= 7200000
+               ? (uint32_t)configured
+               : PRINTER_STARTUP_TIMEOUT_MS;
+}
 
 static const PresentationPolicy policies[] = {
 #define POLICY(name, surface, caption, title, detail)                                              \
@@ -85,8 +93,14 @@ bool presentation_firmware_recovery(void) {
     return app.service_link && printer_stage() == PRESENTATION_PRINTER_LOST;
 }
 
+bool presentation_failed_print_active(void) {
+    return B("status.print_watch.failed_prompt_active") ||
+           !strcmp(S("gcode_prompt.title"), "Print needs attention");
+}
+
 const PresentationPolicy *presentation_policy(void) {
-    if (app.service_link && !strcmp(app.route, "first_run"))
+    if (app.service_link && (!strcmp(app.route, "first_run") ||
+                             (B("first_run.required") && !strcmp(app.route, "bed_debris"))))
         return &policies[PRESENTATION_WIZARD];
     if (!app.service_link && (app.ever_service || (uint32_t)(lv_tick_get() - app.backend_started) >=
                                                       BACKEND_STARTUP_GRACE_MS))
@@ -118,7 +132,9 @@ bool presentation_blocks_page(const char *route) {
     };
     for (size_t i = 0; i < sizeof(pages) / sizeof(*pages); i++) {
         if (!strcmp(route, pages[i].route))
-            return !presentation_printer_ready() ||
+            return B("status.bed_inspection.blocked") ||
+                   (presentation_failed_print_active() && strcmp(route, "objects")) ||
+                   !presentation_printer_ready() ||
                    (pages[i].scope == MOTORS && presentation_motors_pending());
     }
     return false;
@@ -126,11 +142,10 @@ bool presentation_blocks_page(const char *route) {
 
 bool presentation_allows_command(const char *name) {
     static const char *const local[] = {
-        "wifi_scan",    "wifi_join",      "first_run_finish",   "preference",
-        "timezone",     "timelapse",      "recordings",         "delete_recording",
-        "export",       "usb_eject",      "usb_format",         "ack",
-        "ack_errors",   "file_window",    "stop_hotend_tuning", "update_inventory",
-        "update_check", "update_details", "update_automatic"};
+        "wifi_scan",        "wifi_join",        "first_run_finish", "preference",
+        "timezone",         "usb_eject",        "usb_format",       "ack",
+        "ack_errors",       "update_inventory", "update_check",     "update_details",
+        "update_automatic", "bridge_set",       "webui_set",        "ssh_set"};
     static const char *const motor[] = {"home",
                                         "jog",
                                         "position",
@@ -148,11 +163,18 @@ bool presentation_allows_command(const char *name) {
                                         "resume"};
     if (!app.service_link || presentation_policy()->surface == EXCEPTION)
         return false;
+    if (!strcmp(name, "gcode_prompt_button"))
+        return presentation_printer_ready();
     if (listed(name, local, sizeof(local) / sizeof(*local)))
         return true;
     if (presentation_firmware_recovery() &&
         (!strcmp(name, "firmware_restart") || !strcmp(name, "restart")))
         return true;
+    if (B("status.bed_inspection.blocked") && strcmp(name, "cancel"))
+        return false;
+    if (presentation_failed_print_active() && strcmp(name, "exclude") && strcmp(name, "cancel") &&
+        strcmp(name, "light"))
+        return false;
     return presentation_printer_ready() &&
            (!presentation_motors_pending() || !listed(name, motor, sizeof(motor) / sizeof(*motor)));
 }

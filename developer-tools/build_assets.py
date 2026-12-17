@@ -104,6 +104,7 @@ icons = {
     "wifi-signal-3": (24,),
     "wifi-signal-4": (24,),
     "monitor": (24,),
+    "app-window": (24,),
     "video": (24,),
     "hard-drive": (24,),
     "refresh-cw": (28,),
@@ -192,3 +193,18 @@ for name in ("house", "printer-3d", "folder-open", "settings"):
 # Small tint masks share the production illustration coordinate system.
 from build_printer_layers import build as build_printer_layers
 build_printer_layers()
+
+# The status screens share one printer illustration with small, separate overlays.
+from PIL import Image
+for name, size in (("status-printer-base", (264, 264)),
+                   ("status-debris-overlay", (36, 30)),
+                   ("status-failed-print-overlay", (125, 110)),
+                   ("status-connection-overlay", (72, 40))):
+    with Image.open(root / "assets" / f"{name}.png") as illustration:
+        illustration = illustration.convert("RGBA")
+        alpha = illustration.getchannel("A")
+        bounds = alpha.point(lambda value: 255 if value > 128 else 0).getbbox()
+        if bounds:
+            illustration = illustration.crop(bounds)
+        illustration.thumbnail(size, Image.Resampling.LANCZOS)
+        illustration.save(out / f"{name}.png")

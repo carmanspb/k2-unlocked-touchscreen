@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from test_service import Service, settings, status
+from service import cartographer_scan_travel
 import action_policy
 import hardware_overrides
 import test_native_ui
@@ -86,7 +87,7 @@ class HardwareOverridesTests(unittest.TestCase):
 
     def test_batch_patches_each_setting_then_restarts_once(self):
         profile = self.root / "screen.cfg"
-        profile.write_text("[integration]\nprofile: unlocked\n")
+        profile.write_text("[brand]\nmodel: K2 Plus\n[integration]\nprofile: unlocked\n")
         service = Service(profile, self.mr)
         service.fresh = mock.Mock(return_value=(status(), settings()))
         current = {"dxc2": {"enabled": False},
@@ -107,6 +108,8 @@ class HardwareOverridesTests(unittest.TestCase):
         self.assertEqual(service.system.patch_hardware.call_args_list, [
             mock.call("dxc2", "enabled", True, ""),
             mock.call("cartographer", "x_offset", -5.0, "draft-token"),
+            mock.call("cartographer", "mesh_min", [15.0, 29.0], "draft-token"),
+            mock.call("cartographer", "mesh_max", [335.0, 334.0], "draft-token"),
         ])
         service.system.restart_klipper_service.assert_called_once_with("draft-token")
 
@@ -132,7 +135,7 @@ class HardwareOverridesTests(unittest.TestCase):
 
     def test_offset_rejects_unsafe_travel_before_staging(self):
         profile = self.root / "screen.cfg"
-        profile.write_text("[integration]\nprofile: unlocked\n")
+        profile.write_text("[brand]\nmodel: K2 Plus\n[integration]\nprofile: unlocked\n")
         service = Service(profile, self.mr)
         service.fresh = mock.Mock(return_value=(status(), settings()))
         service.system.hardware = mock.Mock(return_value={
@@ -146,9 +149,9 @@ class HardwareOverridesTests(unittest.TestCase):
                                     "cartographer_offsets": {"x_offset": 400.0}})
         service.system.patch_hardware.assert_not_called()
 
-    def test_offset_round_trip_preserves_installed_mesh(self):
+    def test_offset_round_trip_preserves_reliable_coil_area(self):
         profile = self.root / "screen.cfg"
-        profile.write_text("[integration]\nprofile: unlocked\n")
+        profile.write_text("[brand]\nmodel: K2 Plus\n[integration]\nprofile: unlocked\n")
         service = Service(profile, self.mr)
         service.fresh = mock.Mock(return_value=(status(), settings()))
         scanner = {"enabled": False, "x_offset": 0.0, "y_offset": -21.0,
@@ -162,10 +165,121 @@ class HardwareOverridesTests(unittest.TestCase):
         for offset in (-5.0, 0.0):
             service.apply_hardware({"confirm": True, "changes": {},
                                     "cartographer_offsets": {"x_offset": offset}})
+            self.assertEqual(scanner["mesh_min"][0], 15.0)
+            self.assertEqual(scanner["mesh_max"][0], 335.0)
         self.assertEqual(scanner["mesh_min"], [15.0, 29.0])
         self.assertEqual(scanner["mesh_max"], [335.0, 334.0])
         self.assertEqual([call.args[1] for call in service.system.patch_hardware.call_args_list],
-                         ["x_offset", "x_offset"])
+                         ["x_offset", "mesh_min", "mesh_max"] * 2)
+
+    def test_y_offset_keeps_coil_on_reliable_bed_area(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[brand]\nmodel: K2 Plus\n[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        limits = settings()
+        limits["stepper_y"]["position_max"] = 400
+        service.fresh = mock.Mock(return_value=(status(), limits))
+        scanner = {"enabled": False, "x_offset": 0.0, "y_offset": -21.0,
+                   "mesh_min": [15.0, 29.0], "mesh_max": [335.0, 334.0],
+                   "mesh_direction": "x", "mesh_max_corner_radius": 5.0}
+        service.system.hardware = mock.Mock(side_effect=lambda _: scanner)
+        service.system.patch_hardware = mock.Mock(side_effect=lambda name, key, value, token: (
+            scanner.__setitem__(key, value) or {"transaction": "draft-token"}))
+        service.system.restart_klipper_service = mock.Mock()
+        service.wait_hardware_ready = mock.Mock(return_value=status())
+        service.apply_hardware({"confirm": True, "changes": {},
+                                "cartographer_offsets": {"y_offset": -30.0}})
+        self.assertEqual(scanner["mesh_min"], [15.0, 29.0])
+        self.assertEqual(scanner["mesh_max"], [335.0, 325.0])
+        self.assertEqual(scanner["mesh_min"][1] - scanner["y_offset"], 59.0)
+        self.assertEqual(scanner["mesh_max"][1] - scanner["y_offset"], 355.0)
+
+    def test_offset_clips_mesh_to_travel_and_turn_clearance(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[brand]\nmodel: K2 Plus\n[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        service.fresh = mock.Mock(return_value=(status(), settings()))
+        scanner = {"enabled": False, "x_offset": 0.0, "y_offset": -21.0,
+                   "mesh_min": [15.0, 29.0], "mesh_max": [335.0, 334.0],
+                   "mesh_direction": "x", "mesh_max_corner_radius": 5.0}
+        service.system.hardware = mock.Mock(side_effect=lambda _: scanner)
+        service.system.patch_hardware = mock.Mock(side_effect=lambda name, key, value, token: (
+            scanner.__setitem__(key, value) or {"transaction": "draft-token"}))
+        service.system.restart_klipper_service = mock.Mock()
+        service.wait_hardware_ready = mock.Mock(return_value=status())
+        service.apply_hardware({"confirm": True, "changes": {},
+                                "cartographer_offsets": {"x_offset": 20.0}})
+        self.assertEqual(scanner["mesh_min"], [16.0, 29.0])
+        self.assertEqual(scanner["mesh_max"], [335.0, 334.0])
+
+    def test_k2_plus_mount_positions_keep_coil_over_reliable_mesh(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[brand]\nmodel: Creality K2 Plus\n[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        limits = settings()
+        limits["stepper_x"].update(position_min=-4, position_max=352.5)
+        limits["stepper_y"].update(position_min=-6.2, position_max=400)
+        service.fresh = mock.Mock(return_value=(status(), limits))
+        scanner = {"enabled": False, "x_offset": 0.0, "y_offset": -21.0,
+                   "mesh_min": [15.0, 29.0], "mesh_max": [335.0, 334.0],
+                   "mesh_direction": "x", "mesh_max_corner_radius": 5.0}
+        service.system.hardware = mock.Mock(side_effect=lambda _: scanner)
+        service.system.patch_hardware = mock.Mock(side_effect=lambda name, key, value, token: (
+            scanner.__setitem__(key, value) or {"transaction": "draft-token"}))
+        service.system.restart_klipper_service = mock.Mock()
+        service.wait_hardware_ready = mock.Mock(return_value=status())
+        for key, value, expected in (("y_offset", -21, ([15, 29], [335, 334])),
+                                     ("y_offset", 21, ([15, 29], [335, 334])),
+                                     ("x_offset", 16, ([17, 29], [335, 334])),
+                                     ("x_offset", -16, ([15, 29], [331.4, 334]))):
+            scanner.update(x_offset=0.0, y_offset=-21.0,
+                           mesh_min=[15.0, 29.0], mesh_max=[335.0, 334.0])
+            service.apply_hardware({"confirm": True, "changes": {},
+                                    "cartographer_offsets": {key: value}})
+            self.assertEqual(scanner["mesh_min"], expected[0])
+            self.assertEqual(scanner["mesh_max"], expected[1])
+            self.assertGreaterEqual(scanner["mesh_min"][1], 29)
+            self.assertLessEqual(scanner["mesh_max"][1], 334)
+            self.assertGreaterEqual(scanner["mesh_min"][0], 15)
+            self.assertLessEqual(scanner["mesh_max"][0], 335)
+        scanner.update(x_offset=0.0, y_offset=-21.0,
+                       mesh_min=[15.0, 29.0], mesh_max=[335.0, 334.0])
+        service.apply_hardware({"confirm": True, "changes": {},
+                                "cartographer_offsets": {"y_offset": -30}})
+        self.assertEqual(scanner["mesh_max"][1], 325.0)
+
+    def test_scan_limits_select_pro_from_configured_travel(self):
+        limits = settings()
+        limits["stepper_y"]["position_max"] = 302
+        self.assertEqual(cartographer_scan_travel(limits, ""),
+                         ((-10.0, 309.0), (-10.0, 332.0)))
+        limits["stepper_y"]["position_max"] = 400
+        self.assertEqual(cartographer_scan_travel(limits, ""),
+                         ((-10.0, 352.4), (-4.8, 355.0)))
+        limits["stepper_y"]["position_max"] = 360
+        with self.assertRaisesRegex(ValueError, "No unambiguous Cartographer"):
+            cartographer_scan_travel(limits, "")
+
+    def test_k2_pro_default_offsets_keep_current_mesh(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[brand]\nmodel: K2 Pro\n[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        limits = settings()
+        limits["stepper_x"].update(position_min=-4, position_max=302)
+        limits["stepper_y"].update(position_min=-6.5, position_max=302)
+        service.fresh = mock.Mock(return_value=(status(), limits))
+        scanner = {"enabled": False, "x_offset": 0.0, "y_offset": -21.0,
+                   "mesh_min": [15.0, 29.0], "mesh_max": [285.0, 274.0],
+                   "mesh_direction": "x", "mesh_max_corner_radius": 5.0}
+        service.system.hardware = mock.Mock(side_effect=lambda _: scanner)
+        service.system.patch_hardware = mock.Mock(side_effect=lambda name, key, value, token: (
+            scanner.__setitem__(key, value) or {"transaction": "draft-token"}))
+        service.system.restart_klipper_service = mock.Mock()
+        service.wait_hardware_ready = mock.Mock(return_value=status())
+        service.apply_hardware({"confirm": True, "changes": {},
+                                "cartographer_offsets": {"x_offset": 0, "y_offset": -21}})
+        self.assertEqual(scanner["mesh_min"], [15.0, 29.0])
+        self.assertEqual(scanner["mesh_max"], [285.0, 274.0])
 
     def test_flowtech_batch_requires_unloaded_sensor_before_patching(self):
         profile = self.root / "screen.cfg"
@@ -180,6 +294,44 @@ class HardwareOverridesTests(unittest.TestCase):
                                     "cartographer_offsets": {}})
         service.system.patch_hardware.assert_not_called()
 
+    def test_wizard_defers_nozzle_pid_but_hardware_settings_runs_it(self):
+        for wizard in (True, False):
+            with self.subTest(wizard=wizard):
+                profile = self.root / "screen.cfg"
+                profile.write_text("[integration]\nprofile: unlocked\n")
+                service = Service(profile, self.mr)
+                service.first_run_required = True
+                ready = status()
+                ready["filament_switch_sensor filament_sensor"] = {"filament_detected": False}
+                service.fresh = mock.Mock(return_value=(ready, settings()))
+                current = {"enabled": False}
+                service.system.hardware = mock.Mock(return_value=current)
+                service.system.patch_hardware = mock.Mock(
+                    side_effect=lambda name, key, value, token: (
+                        current.__setitem__(key, value) or {"transaction": "draft-token"}))
+                service.system.restart_klipper_service = mock.Mock()
+                service.wait_hardware_ready = mock.Mock(return_value=ready)
+                with mock.patch.object(hardware_overrides, "check_hotend_tune"), \
+                     mock.patch.object(hardware_overrides, "prepare_hotend_tune") as prepare, \
+                     mock.patch.object(hardware_overrides, "tune_hotend") as tune:
+                    service.apply_hardware({"confirm": True,
+                                            "changes": {"micro_swiss": True},
+                                            "cartographer_offsets": {},
+                                            "wizard_calibration": wizard})
+                self.assertEqual(prepare.call_count, 0 if wizard else 1)
+                self.assertEqual(tune.call_count, 0 if wizard else 1)
+                service.system.restart_klipper_service.assert_called_once_with("draft-token")
+
+    def test_hardware_apply_failure_uses_workflow_popup_without_generic_notice(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        service.execute = mock.Mock(side_effect=RuntimeError("Klipper did not become ready"))
+        service.run_operation({"action": "hardware_apply"}, 1)
+        self.assertFalse(service.result["success"])
+        self.assertEqual(service.notices, [])
+        self.assertEqual(service.events[-1]["detail"], "Klipper did not become ready")
+
     def test_batch_discards_draft_when_later_patch_fails(self):
         profile = self.root / "screen.cfg"
         profile.write_text("[integration]\nprofile: unlocked\n")
@@ -189,10 +341,11 @@ class HardwareOverridesTests(unittest.TestCase):
         service.system.patch_hardware = mock.Mock(side_effect=[{"transaction": "draft-token"}, RuntimeError("patch failed")])
         service.system.discard_hardware = mock.Mock()
         service.system.restart_klipper_service = mock.Mock()
-        with self.assertRaisesRegex(RuntimeError, "patch failed"):
-            service.apply_hardware({"confirm": True,
-                                    "changes": {"cartographer": True, "dxc2": True},
-                                    "cartographer_offsets": {}})
+        with mock.patch("service.cartographer_toggle.device_connected", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "patch failed"):
+                service.apply_hardware({"confirm": True,
+                                        "changes": {"cartographer": True, "dxc2": True},
+                                        "cartographer_offsets": {}})
         self.assertEqual(service.system.patch_hardware.call_args_list, [
             mock.call("cartographer", "enabled", True, ""),
             mock.call("dxc2", "enabled", True, "draft-token"),
@@ -200,18 +353,26 @@ class HardwareOverridesTests(unittest.TestCase):
         service.system.discard_hardware.assert_called_once_with("draft-token")
         service.system.restart_klipper_service.assert_not_called()
 
-    def test_emergency_stop_bypasses_the_active_tuning_operation(self):
+    def test_cartographer_batch_requires_connected_device_before_patching(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        service.system.patch_hardware = mock.Mock()
+        with mock.patch("service.cartographer_toggle.device_connected", return_value=False):
+            with self.assertRaisesRegex(ValueError, "Cartographer 3D is connected properly"):
+                service.apply_hardware({"confirm": True,
+                                        "changes": {"cartographer": True},
+                                        "cartographer_offsets": {}})
+        service.system.patch_hardware.assert_not_called()
+
+    def test_emergency_stop_action_is_not_exposed(self):
         profile = self.root / "screen.cfg"
         profile.write_text("[integration]\nprofile: unlocked\n")
         service = Service(profile, self.mr)
         request = {"action": "stop_hotend_tuning"}
-        with self.assertRaises(action_policy.ActionBusy):
+        with self.assertRaisesRegex(ValueError, "Unknown touchscreen action"):
             service.submit(request)
         self.mr.request.assert_not_called()
-        service.micro_swiss_state["tuning"] = True
-        service.operations[1] = {"action": "micro_swiss"}
-        service.submit(request)
-        self.mr.request.assert_called_once_with("/printer/emergency_stop", {})
 
     def test_hotend_tunes_and_saves_only_its_pid_settings(self):
         expected = {"control": "pid", "pid_kp": "12", "pid_ki": "1", "pid_kd": "40"}
@@ -227,20 +388,39 @@ class HardwareOverridesTests(unittest.TestCase):
             mock.call("PID_CALIBRATE HEATER=extruder TARGET=200"), mock.call("SAVE_CONFIG")
         ])
 
-    def test_lost_pid_response_stops_klipper_before_releasing_the_operation(self):
+    def test_pid_timeout_does_not_send_emergency_stop(self):
         self.mr.run_gcode.side_effect = TimeoutError("test timeout")
-        self.mr.request.side_effect = [OSError("Moonraker unavailable"), {}]
         self.mr.query.return_value = {"filament_switch_sensor filament_sensor": {"filament_detected": False}}
         with (
             mock.patch.object(hardware_overrides, "check_hotend_tune"),
-            mock.patch.object(hardware_overrides.time, "sleep"),
-            self.assertRaisesRegex(RuntimeError, "Klipper was stopped"),
+            self.assertRaisesRegex(RuntimeError, "did not confirm completion"),
         ):
             hardware_overrides.tune_hotend(self.mr, settings())
-        self.assertEqual(self.mr.request.call_args_list, [
-            mock.call("/printer/emergency_stop", {}), mock.call("/printer/emergency_stop", {})
-        ])
+        self.mr.request.assert_not_called()
         self.mr.run_gcode.assert_called_once_with("PID_CALIBRATE HEATER=extruder TARGET=200")
+
+    def test_hotend_timeout_reserves_printer_until_shutdown(self):
+        profile = self.root / "screen.cfg"
+        profile.write_text("[integration]\nprofile: unlocked\n")
+        service = Service(profile, self.mr)
+        service.status, service.settings, service.connected = status(), settings(), True
+        service.fresh = mock.Mock(return_value=(status(), settings()))
+        applied = {"enabled": False}
+        service.system.hardware = mock.Mock(side_effect=lambda _: dict(applied))
+        service.system.set_hardware = mock.Mock(
+            side_effect=lambda _, enabled: applied.update(enabled=enabled)
+        )
+        with (mock.patch.object(hardware_overrides, "check_hotend_tune"),
+              mock.patch.object(hardware_overrides, "tune_hotend",
+                                side_effect=hardware_overrides.TuningCompletionUnknown("unconfirmed")),
+              self.assertRaisesRegex(RuntimeError, "unconfirmed")):
+            service.set_hardware("micro_swiss", {"enabled": True, "confirm": True})
+        self.assertIn(-1, service.operations)
+        self.assertEqual(action_policy.reason({"action": "hardware_apply"},
+                                              service.status, True, service.operations.values()),
+                         "Calibration completion is unconfirmed. Restart Klipper before another action")
+        service.merge_status({"webhooks": {"state": "shutdown"}})
+        self.assertNotIn(-1, service.operations)
 
     def test_pending_or_unsafe_temperature_blocks_heating(self):
         with mock.patch.object(hardware_overrides, "pending_config",
@@ -269,7 +449,7 @@ class HardwareSwitchUITests(unittest.TestCase):
         items, commands = ui.render("hardware", [
             request, {"snapshot": tuning},
         ], data)
-        self.assertTrue(any(item["action"] == "stop_hotend_tuning" for item in items))
+        self.assertFalse(any(item["action"] == "stop_hotend_tuning" for item in items))
         self.assertTrue(any(command["action"] == "hardware_apply" for command in commands))
 
     def test_late_batch_error_after_restart_timeout_is_shown(self):
@@ -287,8 +467,10 @@ class HardwareSwitchUITests(unittest.TestCase):
                               "changes": {"dxc2": True}, "cartographer_offsets": {}})
         items, _ = ui.render("hardware", [
             request, {"snapshot": waiting}, {"advance_ms": 61000}, {"snapshot": failed},
+            {"advance_ms": 16},
         ], data)
-        self.assertTrue(any(item["action"] == "cartographer_dismiss" for item in items))
+        self.assertTrue(any(item["action"] == "close" for item in items))
+        self.assertFalse(any(item["action"] == "cartographer_dismiss" for item in items))
 
     def test_late_batch_success_after_restart_timeout_returns_to_hardware(self):
         ui = test_native_ui.NativeUI()
@@ -384,13 +566,14 @@ class HardwareSwitchUITests(unittest.TestCase):
         items, _ = ui.render("settings", data=data)
         tabs = [item["action"] for item in items if item["rect"][0] >= 103
                 and item["rect"][1] == 16 and item["action"].startswith("route:")]
-        self.assertEqual(tabs[-3:], ["route:storage", "route:hardware", "route:system"])
+        self.assertEqual(tabs, ["route:settings", "route:network", "route:storage",
+                                "route:software", "route:hardware", "route:system"])
         items, _ = ui.render("settings", ["route:hardware", "route:cartographer"], data)
         self.assertTrue(any(item["action"] == "hardware_preview:cartographer" for item in items))
         items, _ = ui.render("hardware", ["route:cartographer", "back"], data)
         self.assertTrue(any(item["action"] == "route:cartographer" for item in items))
 
-    def test_emergency_stop_is_available_during_tuning(self):
+    def test_emergency_stop_is_not_available_during_tuning(self):
         ui = test_native_ui.NativeUI()
         ui.setUp()
         self.addCleanup(ui.doCleanups)
@@ -400,10 +583,10 @@ class HardwareSwitchUITests(unittest.TestCase):
         tuning = copy.deepcopy(data)
         tuning["micro_swiss"].update(busy=True, tuning=True, desired=True)
         items, commands = ui.render("hardware", [
-            "micro_swiss_toggle", "confirmed", {"snapshot": tuning}, "stop_hotend_tuning"
+            "micro_swiss_toggle", "confirmed", {"snapshot": tuning}
         ], data)
-        self.assertTrue(any(item["action"] == "stop_hotend_tuning" for item in items))
-        self.assertEqual(commands[-1], {"action": "stop_hotend_tuning"})
+        self.assertFalse(any(item["action"] == "stop_hotend_tuning" for item in items))
+        self.assertFalse(any(command.get("action") == "stop_hotend_tuning" for command in commands))
 
     def test_switching_back_requires_stock_hotend_confirmation(self):
         ui = test_native_ui.NativeUI()

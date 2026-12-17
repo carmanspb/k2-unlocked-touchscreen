@@ -27,7 +27,7 @@ any patch. The installed mesh bounds stay intact across repeated edits.
 
 If a patch fails, the touchscreen calls `hardware.discard` with the token and
 does not request a restart. After a restart, it checks the reported values and
-waits up to 60 seconds for Klipper and the motor bus to become ready. K2 System
+waits up to 120 seconds for Klipper and the motor bus to become ready. K2 System
 provides the configuration edits; the touchscreen does not write Klipper config
 files.
 
@@ -38,11 +38,11 @@ unloaded before editing any settings and again before calibration. After the
 first restart and motor readiness check, it runs `G28 X Y Z`, `G90`, and
 `G1 Z100 F300`. It verifies homing and Z position before running
 `PID_CALIBRATE HEATER=extruder TARGET=200`. It then checks the pending PID values,
-runs `SAVE_CONFIG`, and waits for Klipper and the motors again. **Emergency stop**
-remains available during PID heating.
+runs `SAVE_CONFIG`, and waits for Klipper and the motors again. If PID tuning
+does not confirm completion, check printer status before retrying.
 
 The full-screen progress view covers the expected Klipper disconnect. If Klipper
-or the motors are still unavailable after 60 seconds, the regular Klipper
+or the motors are still unavailable after 120 seconds, the regular Klipper
 unavailable screen takes over. This workflow needs live printer verification
 before release.
 

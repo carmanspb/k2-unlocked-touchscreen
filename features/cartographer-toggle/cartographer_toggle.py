@@ -1,8 +1,22 @@
 """Adapter for the K2 Cartographer readiness and runtime verification."""
 
 import time
+from pathlib import Path
 
 IDLE = {"standby", "complete", "cancelled", "error"}
+DEVICE = Path("/dev/k2-cartographer")
+
+
+def device_connected():
+    return DEVICE.exists()
+
+
+def require_device():
+    if not device_connected():
+        raise ValueError(
+            "Please make sure Cartographer 3D is connected properly.\n"
+            "Guides: k2unlocked.org"
+        )
 
 
 

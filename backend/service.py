@@ -9,9 +9,9 @@ The Unix socket is private to the current user.
 """
 
 import argparse
-import base64
 import configparser
 import hashlib
+import http.client
 import io
 import json
 import math
@@ -19,14 +19,11 @@ import os
 import re
 import select
 import socket
-import struct
 import sys
 import subprocess
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 from collections import deque
 from copy import deepcopy
@@ -35,6 +32,7 @@ from pathlib import Path
 import action_policy
 from integrations import select as select_integration
 import gcode_metadata
+from moonraker_client import Moonraker, MoonrakerTimeouts, WebSocket, OBJECTS, SLOT_FIELDS
 import model
 # Features live beside backend/ in source checkouts and installed runtimes.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -72,53 +70,20 @@ import platform_services as platform
 from k2_system_adapter import K2SystemAdapter, Wifi, Network
 import firmware_updates
 import first_run
+import preferences
 import storage
+from message_controller import MessageController
 
 cartographer_toggle = action_policy.cartographer_toggle
 hardware_overrides = action_policy.hardware_overrides
-
-OBJECTS = (
-    "webhooks",
-    "print_stats",
-    "virtual_sdcard",
-    "display_status",
-    "extruder",
-    "heater_bed",
-    "heater_generic chamber_heater",
-    "hark_chamber",
-    "temperature_sensor chamber_temperature",
-    "fan",
-    "fan_generic auxiliary_fan",
-    "fan_generic exhaust_fan",
-    "heater_fan hotend_fan",
-    "output_pin chamber_led",
-    "stepper_enable",
-    "toolhead",
-    "gcode_move",
-    "exclude_object",
-    "bed_mesh",
-    "k2_cfs",
-    "hark_cfs_slots",
-    "gcode_macro START_PRINT",
-    "pa_pressure_log",
-    "gcode_macro _PA_STATIC_SAVE",
-    "filament_switch_sensor filament_sensor",
-    "idle_timeout",
-    "configfile",
-    "motor_control",
-)
-
-# The filament catalog is queried separately from live slot telemetry.
-SLOT_FIELDS = (
-    "slots", "revision", "tool_map", "tool_map_set", "tool_map_file",
-    "tool_map_external", "map_tools", "map_targets",
-)
 
 
 # Only standard fields consumed by the UI/model are subscribed. Dynamic CFS
 # objects retain discovery of fields introduced by their initialization.
 LIVE_FIELDS = {
     "webhooks": ("state", "state_message"),
+    "bed_inspection": ("blocked", "reason"),
+    "print_watch": ("print_active", "pause_requested", "failed_prompt_active"),
     "toolhead": ("homed_axes", "position"),
     "gcode_move": ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin"),
     "extruder": ("temperature", "target", "can_extrude"),
@@ -137,6 +102,22 @@ TUNING_FIELDS = ("speed_factor", "extrude_factor", "homing_origin")
 NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine", "first_run"))
 
 
+def cartographer_scan_travel(settings, name):
+    profiles = configparser.ConfigParser()
+    if not profiles.read(Path(__file__).with_name("cartographer-scan-limits.ini")):
+        raise RuntimeError("Cartographer scan-safe travel settings are unavailable")
+    model = name.strip().lower()
+    y_max = float(settings["stepper_y"]["position_max"])
+    matches = [section for section in profiles.sections()
+               if model.endswith(profiles.get(section, "model")) or
+               math.isclose(y_max, profiles.getfloat(section, "match_y_position_max"), abs_tol=1.0)]
+    if len(matches) != 1:
+        raise ValueError("No unambiguous Cartographer scan-safe travel for this printer")
+    section = matches[0]
+    return tuple((profiles.getfloat(section, axis + "_min"),
+                  profiles.getfloat(section, axis + "_max")) for axis in ("x", "y"))
+
+
 PRESENTATION_OBJECTS = {
     "slots": ("hark_cfs_slots",),
     "refill": ("hark_cfs_slots",),
@@ -149,202 +130,53 @@ PRESENTATION_OBJECTS = {
     "wifi": (),
 }
 
-
-class Moonraker:
-    def __init__(self, base):
-        self.base = base.rstrip("/")
-
-    def request(self, path, body=None, timeout=10, method=None):
-        data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(
-            self.base + path, data, {"Content-Type": "application/json"}, method=method
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return json.load(response)["result"]
-        except urllib.error.HTTPError as error:
-            try:
-                message = json.load(error).get("error", {}).get("message", str(error))
-            finally:
-                error.close()
-            raise RuntimeError(message) from None
-
-    def status_snapshot(self, objects=None):
-        objects = objects if objects is not None else {
-            name: list(SLOT_FIELDS) if name == "hark_cfs_slots" else
-                  ["save_config_pending"] if name == "configfile" else None for name in OBJECTS
-        }
-        if hasattr(self,"integration"):
-            objects=self.integration.subscription(objects)
-        return self.request(
-            "/printer/objects/query?"
-            + "&".join(
-                urllib.parse.quote(name)
-                + ("=" + ",".join(fields) if fields is not None else "")
-                for name, fields in objects.items()
-            )
-        )
-
-    def query(self):
-        return self.status_snapshot()["status"]
-
-    def settings(self):
-        settings = self.request("/printer/objects/query?configfile=settings")["status"][
-            "configfile"
-        ]["settings"]
-        if getattr(self, "integration", None):
-            return self.integration.settings(settings)
-        return settings
-
-    def run_gcode(self, script, timeout=600):
-        return self.request("/printer/gcode/script", {"script": script}, timeout)
-
-    def files(self, root="gcodes"):
-        if hasattr(self, "integration") and root in {"gcodes", "timelapse"}:
-            action = "files.list" if root == "gcodes" else "recordings.list"
-            return self.integration.profile.request(self, action)
-        return self.request("/server/files/list?root=" + root)
-
-    def metadata(self, path):
-        return self.request(
-            "/server/files/metadata?filename=" + urllib.parse.quote(path, safe="")
-        )
-
-
-class WebSocket:
-    """Small RFC6455 client for Moonraker's local JSON-RPC status stream.
-
-    HTTP queries are retained for startup, reconnect and command validation.
-    Fragmented messages and ping/close frames are handled; frame sizes bounded.
-    """
-
-    def __init__(self, base):
-        self.wake = None
-        self.on_wake = None
-        parsed = urllib.parse.urlsplit(base)
-        if parsed.scheme != "http":
-            raise ValueError(
-                "WebSocket stream requires local HTTP; use bounded polling for HTTPS"
-            )
-        host, port = parsed.hostname, parsed.port or 80
-        self.sock = socket.create_connection((host, port), timeout=5)
-        try:
-            self.sock.settimeout(3)
-            key = base64.b64encode(os.urandom(16)).decode()
-            path = parsed.path.rstrip("/") + "/websocket"
-            self.sock.sendall(
-                (
-                    "GET %s HTTP/1.1\r\nHost: %s:%d\r\nUpgrade: websocket\r\n"
-                    "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
-                    "Sec-WebSocket-Version: 13\r\n\r\n" % (path, host, port, key)
-                ).encode()
-            )
-            self.buffer = b""
-            while b"\r\n\r\n" not in self.buffer:
-                chunk = self.sock.recv(4096)
-                if not chunk:
-                    raise EOFError("Moonraker closed the WebSocket handshake")
-                self.buffer += chunk
-                if len(self.buffer) > 16384:
-                    raise RuntimeError("Invalid WebSocket handshake")
-            header, self.buffer = self.buffer.split(b"\r\n\r\n", 1)
-            accept = base64.b64encode(
-                hashlib.sha1(
-                    (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
-                ).digest()
-            )
-            if not header.startswith(b"HTTP/1.1 101") or accept not in header:
-                raise RuntimeError("Moonraker rejected WebSocket upgrade")
-        except Exception:
-            self.sock.close()
-            raise
-
-    def send(self, value, opcode=1):
-        payload = json.dumps(value).encode() if opcode == 1 else value
-        mask = os.urandom(4)
-        length = len(payload)
-        head = bytes([0x80 | opcode, 0x80 | (length if length < 126 else 126)])
-        if length >= 126:
-            head += struct.pack("!H", length)
-        self.sock.sendall(
-            head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-        )
-
-    def read(self, count):
-        idle_since = time.monotonic()
-        while len(self.buffer) < count:
-            try:
-                if self.wake is not None:
-                    readable, _, _ = select.select([self.sock, self.wake.reader], [], [], 3)
-                    if self.wake.reader in readable:
-                        self.wake.drain()
-                        self.on_wake()
-                    if self.sock not in readable:
-                        if readable:
-                            continue
-                        raise socket.timeout()
-                chunk = self.sock.recv(65536)
-            except socket.timeout:
-                if time.monotonic() - idle_since > 15:
-                    raise TimeoutError("Moonraker status stream timed out")
-                self.send(b"", 9)
-                continue
-            idle_since = time.monotonic()
-            if not chunk:
-                raise EOFError("Moonraker disconnected")
-            self.buffer += chunk
-        result, self.buffer = self.buffer[:count], self.buffer[count:]
-        return result
-
-    def receive(self):
-        fragments = []
-        while True:
-            first, second = self.read(2)
-            length = second & 127
-            if length == 126:
-                length = struct.unpack("!H", self.read(2))[0]
-            elif length == 127:
-                length = struct.unpack("!Q", self.read(8))[0]
-            if length > 2 * 1024 * 1024:
-                raise RuntimeError("Oversize status frame")
-            if second & 128:
-                raise RuntimeError("Masked server frame")
-            payload = self.read(length)
-            opcode = first & 15
-            if opcode == 8:
-                raise EOFError("Moonraker closed stream")
-            if opcode == 9:
-                self.send(payload, 10)
-                continue
-            if opcode == 10:
-                continue
-            fragments.append(payload)
-            if sum(map(len, fragments)) > 2 * 1024 * 1024:
-                raise RuntimeError("Oversize status message")
-            if first & 128:
-                return json.loads(b"".join(fragments))
-
-    def close(self):
-        self.sock.close()
-
-
 TIMER_CHOICES = {"idle": (0, 900, 1800, 3600, 86400)}
 
 
 class Service:
+    # Legacy snapshot and test accessors; MessageController owns the state.
+    @property
+    def events(self):
+        return self.messages.events
+
+    @events.setter
+    def events(self, value):
+        self.messages.events = value
+
+    @property
+    def notices(self):
+        return self.messages.notices
+
+    @notices.setter
+    def notices(self, value):
+        self.messages.notices = value
+
+    @property
+    def history_id(self):
+        return self.messages.history_id
+
+    @history_id.setter
+    def history_id(self, value):
+        self.messages.history_id = value
+
+    @property
+    def gcode_prompts(self):
+        return self.messages.prompts
+
     def __init__(self, config, mr=None):
         self.config_path = Path(config)
         self.config = configparser.ConfigParser()
         self.config.read(config)
+        self.timeouts = MoonrakerTimeouts.from_config(self.config)
         self.integration = select_integration(self.config)
         self.mr = mr or Moonraker(
-            self.config.get("screen", "moonraker", fallback="http://127.0.0.1:7125")
+            self.config.get("screen", "moonraker", fallback="http://127.0.0.1:7125"),
+            timeouts=self.timeouts,
         )
-        self.prefs_path = self.config_path.with_name("native-screen-settings.json")
-        try:
-            self.prefs = json.loads(self.prefs_path.read_text())
-        except (OSError, ValueError):
-            self.prefs = {}
+        if isinstance(self.mr, Moonraker):
+            self.mr.timeouts = self.timeouts
+        self.prefs_path = self.config_path.with_name("touchscreen-preferences.cfg")
+        self.prefs = preferences.load(self.prefs_path)
         self.first_run_required = not self.prefs.get("first_run_complete", False)
         self.first_run_state = {"required": self.first_run_required, "stage": "idle",
                                 "step": 0, "failed": []}
@@ -363,8 +195,11 @@ class Service:
         self.software_controls = {
             "bridge": {"available": False, "enabled": False, "running": False, "pending": False},
             "webui": {"available": False, "id": "", "pending": False},
+            "ssh": {"available": False, "enabled": False, "running": False, "pending": False},
+            "bed_debris": {"available": False, "enabled": False, "pending": False},
+            "failed_print": {"available": False, "enabled": False, "pending": False},
         }
-        self.software_control_generation = {"bridge": 0, "webui": 0}
+        self.software_control_generation = {name: 0 for name in self.software_controls}
         self.state_revision = 0
         self.local_revision = 0
         self.object_revisions = {}
@@ -372,9 +207,24 @@ class Service:
         self.listeners = set()
         self.presentation = None
         self.presentation_deadline = None
+        self.cartographer_device_seen = cartographer_toggle.device_connected()
+        self.cartographer_device_probe_at = time.monotonic() + 1
         self.status, self.settings, self.materials = {}, {}, []
-        self.events, self.notices, self.files, self.metadata = [], [], [], {}
+        self.messages = MessageController()
+        self.files, self.metadata = [], {}
         self.operations = {}
+        if self.prefs.get("calibration_completion_unknown"):
+            self.operations[-1] = {
+                "id": -1, "action": "calibration_completion_unknown",
+                "label": "Calibration completion unconfirmed", "resources": ["*"],
+                "interrupt": False,
+            }
+        if self.prefs.get("bed_retry_completion_unknown"):
+            self.operations[-2] = {
+                "id": -2, "action": "bed_retry_completion_unknown",
+                "label": "Bed inspection retry completion unconfirmed", "resources": ["*"],
+                "interrupt": False,
+            }
         self.pending_temperatures = {}
         self.pending_fans = {}
         self.requested_values = {}
@@ -419,6 +269,7 @@ class Service:
         self.status_times = {}
         self.status_epoch = 0
         self.printer_generation = 0
+        self.bed_retry_restart_epoch = 0
         self.settings_refresh_needed = True
         self.timer_preferences_pending = True
         self.timer_restore_token = None
@@ -475,7 +326,7 @@ class Service:
             self.changed()
 
     def wait_hardware_ready(self, *, motors=False):
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + self.timeouts.startup
         while time.monotonic() < deadline:
             try:
                 status = self.mr.query()
@@ -485,8 +336,11 @@ class Service:
             except (OSError, RuntimeError, KeyError, ValueError):
                 pass
             time.sleep(0.5)
-        raise RuntimeError("Klipper or the motors did not become ready within 60 seconds"
-                           if motors else "Klipper did not become ready within 60 seconds")
+        seconds = self.timeouts.startup
+        raise RuntimeError(
+            f"Klipper or the motors did not become ready within {seconds:g} seconds"
+            if motors else f"Klipper did not become ready within {seconds:g} seconds"
+        )
 
     def apply_hardware(self, request):
         if request.get("confirm") is not True:
@@ -506,6 +360,9 @@ class Service:
             raise ValueError("Invalid Cartographer offset")
         if not changes and not offsets:
             raise ValueError("No hardware settings were changed")
+        wizard_calibration = request.get("wizard_calibration") is True and self.first_run_required
+        if changes.get("cartographer") is True:
+            cartographer_toggle.require_device()
         status, settings = self.fresh(idle=True)
         if "micro_swiss" in changes:
             sensor = status.get("filament_switch_sensor filament_sensor", {})
@@ -515,6 +372,7 @@ class Service:
         edits = [("micro-swiss-flowtech" if key == "micro_swiss" else key,
                   "enabled", value) for key, value in changes.items()]
         edits.extend(("cartographer", key, value) for key, value in offsets.items())
+        mesh_bounds = {}
         try:
             self.hardware_progress("Applying hardware settings and restarting Klipper…")
             if offsets:
@@ -525,20 +383,31 @@ class Service:
                 radius = float(scanner["mesh_max_corner_radius"])
                 if direction not in ("x", "y") or not math.isfinite(radius) or radius < 0:
                     raise ValueError("Cartographer scan clearance is invalid")
+                mesh_bounds = {key: [float(value) for value in scanner[key]]
+                               for key in ("mesh_min", "mesh_max")}
+                safe_travel = cartographer_scan_travel(
+                    settings, self.config.get("brand", "model", fallback=""))
                 for axis, key in enumerate(("x_offset", "y_offset")):
                     if key not in offsets:
                         continue
                     stepper = settings["stepper_" + ("x", "y")[axis]]
                     lower = float(stepper["position_min"])
                     upper = float(stepper["position_max"])
-                    mesh_min = float(scanner["mesh_min"][axis])
-                    mesh_max = float(scanner["mesh_max"][axis])
+                    # Mesh coordinates are the coil's position over the plate.
+                    # Moving the mount must not move the reliable sensing area.
                     turn = radius if direction == ("x", "y")[axis] else 0
+                    safe_lower, safe_upper = safe_travel[axis]
+                    lower, upper = max(lower, safe_lower), min(upper, safe_upper)
+                    mesh_min = max(mesh_bounds["mesh_min"][axis], lower + turn,
+                                   lower + turn + offsets[key])
+                    mesh_max = min(mesh_bounds["mesh_max"][axis], upper - turn,
+                                   upper - turn + offsets[key])
                     if not all(math.isfinite(value) for value in
                                (lower, upper, mesh_min, mesh_max)) or mesh_min >= mesh_max:
-                        raise ValueError("Cartographer travel settings are invalid")
-                    if mesh_min - offsets[key] - turn < lower or mesh_max - offsets[key] + turn > upper:
                         raise ValueError("Cartographer offset exceeds safe travel for the installed mesh")
+                    mesh_bounds["mesh_min"][axis] = mesh_min
+                    mesh_bounds["mesh_max"][axis] = mesh_max
+                edits.extend(("cartographer", key, value) for key, value in mesh_bounds.items())
             for hardware_id, key, _ in edits:
                 state = self.system.hardware(hardware_id)
                 if not isinstance(state, dict) or key not in state:
@@ -559,7 +428,7 @@ class Service:
             self.hardware_progress("Waiting for Klipper and motors…" if "micro_swiss" in changes
                                    else "Waiting for Klipper…")
             status = self.wait_hardware_ready(motors="micro_swiss" in changes)
-            if "micro_swiss" in changes:
+            if "micro_swiss" in changes and not wizard_calibration:
                 self.hardware_progress("Checking filament before hotend calibration…")
                 if status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected") is not False:
                     raise RuntimeError("Filament is loaded. Unload it in the Filament screen before PID calibration")
@@ -571,6 +440,9 @@ class Service:
                     self.changed()
                 try:
                     hardware_overrides.tune_hotend(self.mr, self.mr.settings())
+                except hardware_overrides.TuningCompletionUnknown:
+                    self.mark_calibration_completion_unknown()
+                    raise
                 finally:
                     with self.lock:
                         self.micro_swiss_state = dict(self.micro_swiss_state, tuning=False)
@@ -583,6 +455,9 @@ class Service:
                 if getattr(self, name + "_state").get("enabled") is not desired:
                     raise RuntimeError(f"K2 System could not verify the {name} setting")
             for key, desired in offsets.items():
+                if self.cartographer_state.get(key) != desired:
+                    raise RuntimeError(f"K2 System could not verify the Cartographer {key}")
+            for key, desired in mesh_bounds.items():
                 if self.cartographer_state.get(key) != desired:
                     raise RuntimeError(f"K2 System could not verify the Cartographer {key}")
         finally:
@@ -620,6 +495,8 @@ class Service:
         if request.get("confirm") is not True or type(request.get("enabled")) is not bool:
             raise ValueError(f"{label} changes require confirmation and an on/off value")
         desired = request["enabled"]
+        if name == "cartographer" and desired:
+            cartographer_toggle.require_device()
         hardware_id = {"micro_swiss": "micro-swiss-flowtech"}.get(name, name)
         state_name = name + "_state"
         self.refresh_hardware(name)
@@ -647,6 +524,11 @@ class Service:
                     self.changed()
                 try:
                     hardware_overrides.tune_hotend(self.mr, settings)
+                except hardware_overrides.TuningCompletionUnknown as error:
+                    self.mark_calibration_completion_unknown()
+                    raise RuntimeError(
+                        f"Hotend settings applied. PID tuning could not be completed. {error}"
+                    ) from error
                 except (OSError, RuntimeError, ValueError, KeyError) as error:
                     raise RuntimeError(
                         f"Hotend settings applied. PID tuning could not be completed. {error}"
@@ -692,11 +574,21 @@ class Service:
             self.notify_state(objects=objects)
 
     def next_snapshot_deadline(self):
-        return min((entry[1] for entry in self.requested_values.values()), default=None)
+        deadlines = [entry[1] for entry in self.requested_values.values()]
+        if self.visible_page in {"hardware", "cartographer", "first_run"}:
+            deadlines.append(self.cartographer_device_probe_at)
+        return min(deadlines, default=None)
 
     def screen_snapshot(self):
         """Build once per state revision, shared by all local connections."""
         with self.lock:
+            if (self.visible_page in {"hardware", "cartographer", "first_run"}
+                    and time.monotonic() >= self.cartographer_device_probe_at):
+                connected = cartographer_toggle.device_connected()
+                self.cartographer_device_probe_at = time.monotonic() + 1
+                if connected != self.cartographer_device_seen:
+                    self.cartographer_device_seen = connected
+                    self.notify_state()
             if self.presentation_deadline is not None and time.monotonic() >= self.presentation_deadline:
                 self.notify_state()
                 self.presentation_deadline = None
@@ -715,30 +607,11 @@ class Service:
     def event(self, title, detail="", fault=False, modal=False, filament_slot=None,
               history_only=False, silent=False):
         with self.lock:
-            if fault and any(
-                e.get("fault")
-                and e.get("detail") == str(detail).strip().lstrip("!").strip()
-                and time.time() - e["time"] < 3
-                for e in (self.events if history_only else self.notices)
-            ):
-                return
-            if fault:
-                detail = str(detail).strip().lstrip("!").strip()
-            self.history_id += 1
-            event = {
-                "id": self.history_id,
-                "title": str(title),
-                "detail": str(detail),
-                "time": time.time(),
-                "fault": fault,
-                "silent": silent,
-                "timed": False,
-            }
-            if filament_slot is not None:
-                event["filament_slot"] = filament_slot
-            self.events = (self.events + [event])[-200:]
-            if not history_only and (fault or modal or filament_slot is not None):
-                self.notices.append(event)
+            event = self.messages.event(
+                title, detail, fault=fault, modal=modal, filament_slot=filament_slot,
+                history_only=history_only, silent=silent)
+            if event is None:
+                return None
             self.changed()
         if not history_only and (fault or filament_slot is not None):
             self.wake_screen()
@@ -754,9 +627,8 @@ class Service:
             epoch = self.status_epoch
             baseline = max(self.status_times.values(), default=float("-inf"))
         snapshot = self.mr.status_snapshot()
-        settings = self.mr.settings()
-        # A slower HTTP response must not overwrite newer subscription state.
         with self.lock:
+            # A slower HTTP response must not overwrite newer subscription state.
             if not self.merge_status(
                 snapshot["status"],
                 snapshot.get("eventtime"),
@@ -768,10 +640,17 @@ class Service:
             # Status objects are replaced by merge_status, never edited in
             # place. Retain unchanged references through the presentation layer.
             status = dict(self.status)
-            if not same_value(self.settings, settings):
+            refresh_settings = self.settings_refresh_needed or not self.settings
+            settings = self.settings
+        if refresh_settings:
+            settings = self.mr.settings()
+            with self.lock:
+                if epoch != self.status_epoch:
+                    raise RuntimeError("Printer connection changed; retry the action.")
+                settings_changed = not same_value(self.settings, settings)
                 self.settings = settings
-                self.notify_state()
-            self.settings_refresh_needed = False
+                self.settings_refresh_needed = False
+                self.publish_settings(settings_changed)
         if model.stopped(status):
             raise RuntimeError("Printer stopped. Resolve its error first.")
         if idle and model.active(status):
@@ -780,23 +659,62 @@ class Service:
             )
         return status, settings
 
+    def publish_settings(self, settings_changed=False):
+        """Keep the native resource file in step with the current Klipper settings."""
+        with self.lock:
+            previous_resource = self.resources.descriptor
+            self.resources.publish({
+                "settings": self.settings,
+                "zones": storage.timezones(),
+                "timezone_presets": storage.timezone_presets(),
+                "tune_limits": model.TUNE_LIMITS,
+            })
+            if settings_changed or previous_resource != self.resources.descriptor:
+                self.notify_state()
+
     def save_preferences(self):
-        temp = self.prefs_path.with_suffix(".json.new")
-        temp.write_text(json.dumps(self.prefs, indent=2))
-        os.chmod(temp, 0o600)
-        temp.replace(self.prefs_path)
+        preferences.save(self.prefs_path, self.prefs)
+
+    def mark_calibration_completion_unknown(self):
+        with self.lock:
+            self.prefs["calibration_completion_unknown"] = True
+            self.operations[-1] = {
+                "id": -1, "action": "calibration_completion_unknown",
+                "label": "Calibration completion unconfirmed", "resources": ["*"],
+                "interrupt": False,
+            }
+            self.changed()
+            self.save_preferences()
+
+    def clear_calibration_completion_unknown(self):
+        with self.lock:
+            if -1 in self.operations:
+                self.operations.pop(-1)
+                self.prefs.pop("calibration_completion_unknown", None)
+                self.save_preferences()
+                self.changed()
+
+    def mark_bed_retry_completion_unknown(self):
+        with self.lock:
+            self.prefs["bed_retry_completion_unknown"] = True
+            self.operations[-2] = {
+                "id": -2, "action": "bed_retry_completion_unknown",
+                "label": "Bed inspection retry completion unconfirmed", "resources": ["*"],
+                "interrupt": False,
+            }
+            self.changed()
+            self.save_preferences()
+
+    def clear_bed_retry_completion_unknown(self):
+        with self.lock:
+            if -2 in self.operations:
+                self.operations.pop(-2)
+                self.prefs.pop("bed_retry_completion_unknown", None)
+                self.save_preferences()
+                self.changed()
 
     def submit(self, request):
         action = request.get("action")
-        if action == "stop_hotend_tuning":
-            with self.lock:
-                tuning = self.micro_swiss_state.get("tuning")
-            if not tuning:
-                raise action_policy.ActionBusy("Hotend tuning is not active")
-            # Moonraker forwards this directly to Klipper's emergency endpoint.
-            # A G-code command would wait behind the active PID_CALIBRATE.
-            self.action_request("printer.emergency_stop")
-            return
         if action == "screw_wizard" and request.get("verb") != "start":
             self.bed_screws.command(request)
             return
@@ -812,22 +730,31 @@ class Service:
                 self.notify_state()
             threading.Thread(target=self.run_software_action, args=(request,), daemon=True).start()
             return
-        if action in {"bridge_set", "webui_set"}:
-            kind = "bridge" if action == "bridge_set" else "webui"
-            value = request.get("enabled") if kind == "bridge" else request.get("id")
-            if kind == "bridge" and type(value) is not bool:
-                raise ValueError("Invalid Creality Bridge setting")
+        if action in {"bridge_set", "webui_set", "ssh_set", "print_watch_set"}:
+            kind = (request.get("feature") if action == "print_watch_set" else
+                    {"bridge_set": "bridge", "webui_set": "webui", "ssh_set": "ssh"}[action])
+            if action == "print_watch_set" and kind not in ("bed_debris", "failed_print"):
+                raise ValueError("Unsupported Print Watch feature")
+            value = request.get("id") if kind == "webui" else request.get("enabled")
+            if kind in {"bridge", "ssh", "bed_debris", "failed_print"} and type(value) is not bool:
+                raise ValueError("Invalid SSH setting" if kind == "ssh"
+                                 else "Invalid Creality Bridge setting")
             if kind == "webui" and value not in ("fluidd", "mainsail"):
                 raise ValueError("Choose Fluidd or Mainsail.")
             with self.lock:
                 if self.software_controls[kind]["pending"]:
                     return
+                if kind in ("bed_debris", "failed_print") and not self.software_controls[kind]["available"]:
+                    return
                 self.software_control_generation[kind] += 1
-                self.software_controls[kind] = dict(self.software_controls[kind], pending=True,
-                                                    error="")
+                previous_id = self.software_controls[kind].get("id", "")
+                pending_state = dict(self.software_controls[kind], pending=True, error="")
+                if kind == "webui":
+                    pending_state["id"] = value
+                self.software_controls[kind] = pending_state
                 self.notify_state()
             threading.Thread(target=self.change_software_control,
-                             args=(kind, value), daemon=True).start()
+                             args=(kind, value, previous_id), daemon=True).start()
             return
         if action == "view":
             page = str(request.get("page", ""))[:48]
@@ -843,7 +770,7 @@ class Service:
             if page in NETWORK_PAGES:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
             if page in {"software", "creality_bridge"}:
-                names = ("bridge", "webui") if page == "software" else ("bridge",)
+                names = ("bridge", "webui", "ssh", "bed_debris", "failed_print") if page == "software" else ("bridge",)
                 threading.Thread(target=self.refresh_software_controls,
                                  args=(names,), daemon=True).start()
             if page == "files":
@@ -878,13 +805,58 @@ class Service:
             return
         if action == "ack":
             with self.lock:
-                self.notices = [n for n in self.notices if n["id"] != request.get("id")]
+                self.messages.acknowledge(request.get("id"))
                 self.changed()
+            return
+        if action == "gcode_prompt_button":
+            with self.lock:
+                prompt = self.gcode_prompts.current
+                index = request.get("index")
+                if (not prompt or request.get("id") != prompt["id"] or
+                        type(index) is not int or not 0 <= index < len(prompt["buttons"])):
+                    raise ValueError("G-code prompt is no longer available")
+                if prompt.get("busy"):
+                    return
+                script = prompt["buttons"][index]["script"]
+                if not self.connected or self.status.get("webhooks", {}).get("state") != "ready":
+                    raise ValueError("Printer is unavailable")
+                retry_homing = script == "RETRY_BED_INSPECTION"
+                token = None
+                if retry_homing:
+                    # Klipper clears the prompt before its G28 finishes. Hold
+                    # the normal homing resources until Moonraker returns.
+                    unblocked = dict(self.status, bed_inspection={"blocked": False})
+                    blocked = action_policy.reason(
+                        {"action": "home"}, unblocked, self.connected,
+                        self.operations.values())
+                    if blocked:
+                        raise action_policy.ActionBusy(blocked)
+                    spec = action_policy.ACTIONS["home"]
+                    self.operation_id += 1
+                    token = self.operation_id
+                    self.operations[token] = {
+                        "id": token, "action": "home", "label": spec.label,
+                        "resources": sorted(spec.resources), "interrupt": spec.interrupt,
+                        "started": time.time(),
+                        "restart_epoch": self.bed_retry_restart_epoch,
+                    }
+                prompt["busy"] = True
+                prompt.pop("error", None)
+                self.changed()
+            try:
+                threading.Thread(target=self.run_gcode_prompt_button,
+                                 args=(prompt["id"], script, token), daemon=True).start()
+            except Exception:
+                with self.lock:
+                    if token is not None:
+                        self.operations.pop(token, None)
+                    prompt["busy"] = False
+                    self.changed()
+                raise
             return
         if action == "ack_errors":
             with self.lock:
-                self.notices = [n for n in self.notices
-                                if not n.get("fault")]
+                self.messages.acknowledge_errors()
                 self.changed()
             return
         if action == "screw_wizard":
@@ -1092,10 +1064,13 @@ class Service:
             self.event(
                 "Wi-Fi connection failed"
                 if action == "wifi_join"
+                else "Calibration completion unconfirmed"
+                if isinstance(error, first_run.CalibrationCompletionUnknown)
                 else spec.label + " failed",
                 failure,
                 fault=printer_fault,
                 modal=not printer_fault and action != "screw_wizard",
+                history_only=action == "hardware_apply",
                 silent=action in ("load", "unload", "extrude"),
             )
         finally:
@@ -1273,12 +1248,14 @@ class Service:
                 )
             return {
                 "cartographer": self.cartographer_state,
+                "cartographer_device_connected": cartographer_toggle.device_connected(),
                 "dxc2": self.dxc2_state,
                 "micro_swiss": self.micro_swiss_state,
                 "hardware_stage": self.hardware_stage,
                 "first_run": dict(self.first_run_state),
                 "session": self.session,
                 "printer_generation": self.printer_generation,
+                "printer_startup_timeout_ms": int(self.timeouts.startup * 1000),
                 "sequence": self.sequence,
                 "connected": self.connected,
                 "print_stage": self.print_stage,
@@ -1299,6 +1276,8 @@ class Service:
                               self.config.get("screen", "sleep_after", fallback="600")), self.current_preferences),
                 "events": self.events,
                 "notices": self.notices,
+                "gcode_prompt": self.gcode_prompts.current,
+                "messages": self.messages.model(status, self.connected),
                 "operation": dict(self.operation) if self.operation else None,
                 "operations": [dict(op) for op in self.operations.values()],
                 "filament_activity": self.cached_presentation(
@@ -1348,6 +1327,62 @@ class Service:
 
     def gcode(self, command):
         return self.integration.gcode(self.mr, command, self.settings)
+
+    def run_gcode_prompt_button(self, prompt_id, script, token=None):
+        success, failure = False, ""
+        try:
+            self.mr.run_gcode(script)
+            success = True
+        except Exception as error:
+            failure = str(error)
+            if token is not None and isinstance(error, (OSError, http.client.IncompleteRead)):
+                # A lost response does not mean Klipper stopped homing. Keep a
+                # persistent interlock unless a restart already superseded it.
+                with self.lock:
+                    operation = self.operations.get(token)
+                    if (operation and operation["restart_epoch"] ==
+                            self.bed_retry_restart_epoch):
+                        self.mark_bed_retry_completion_unknown()
+            with self.lock:
+                prompt = self.gcode_prompts.current
+                if prompt and prompt["id"] == prompt_id:
+                    prompt["error"] = str(error)
+        finally:
+            with self.lock:
+                if token is not None:
+                    self.operations.pop(token, None)
+                    result = {"id": token, "action": "bed_inspection_retry",
+                              "success": success, "error": failure}
+                    self.result = result
+                    self.results.append(result)
+                prompt = self.gcode_prompts.current
+                if prompt and prompt["id"] == prompt_id:
+                    prompt["busy"] = False
+                self.changed()
+
+    def quick_gcode(self, command, object_name, field, expected):
+        """Recheck a setter after a lost response before reporting failure."""
+        try:
+            return self.integration.gcode(
+                self.mr, command, self.settings, timeout=self.timeouts.quick_setting
+            )
+        except OSError as error:
+            deadline = time.monotonic() + self.timeouts.quick_setting
+            while time.monotonic() < deadline:
+                try:
+                    remaining = deadline - time.monotonic()
+                    snapshot = self.mr.status_snapshot(
+                        objects={object_name: [field]},
+                        timeout=max(0.001, min(self.timeouts.read, remaining)),
+                    )["status"]
+                    observed = self.integration.status(snapshot, {})
+                    actual = observed.get(object_name, {}).get(field)
+                    if isinstance(actual, (int, float)) and abs(actual - expected) < 0.01:
+                        return
+                except (OSError, RuntimeError, KeyError, TypeError):
+                    pass
+                time.sleep(min(0.5, max(0, deadline - time.monotonic())))
+            raise RuntimeError("Setting was not confirmed; check current printer state") from error
 
     def action_command(self, action, **values):
         return self.integration.profile.command(action, **values)
@@ -1509,14 +1544,18 @@ class Service:
             if not limit or not limit.contains(value):
                 raise ValueError("Temperature is outside configured limits")
             kind = {"extruder": "extruder", "heater_bed": "bed", "chamber": "chamber"}[heater]
-            self.gcode(self.action_command("temperature." + kind, value=value))
+            object_name, field = (("hark_chamber", "requested") if heater == "chamber"
+                                  else (heater, "target"))
+            self.quick_gcode(self.action_command("temperature." + kind, value=value),
+                             object_name, field, value)
         elif action == "heaters_off":
             self.gcode(self.action_command("temperature.off"))
         elif action == "light":
             if "output_pin chamber_led" not in settings:
                 raise ValueError("No controllable light configured")
             on = not bool(status.get("output_pin chamber_led", {}).get("value"))
-            self.gcode(self.action_command("light.set", enabled=int(on)))
+            self.quick_gcode(self.action_command("light.set", enabled=int(on)),
+                             "output_pin chamber_led", "value", int(on))
         elif action == "fan":
             names = {
                 "part": "fan",
@@ -1527,7 +1566,7 @@ class Service:
             value = float(r["value"])
             if obj not in settings or not math.isfinite(value) or not 0 <= value <= 100:
                 raise ValueError("Fan control unavailable or invalid")
-            self.gcode(self.integration.fan(r["fan"], value))
+            self.quick_gcode(self.integration.fan(r["fan"], value), obj, "speed", value / 100)
         elif action in ("pause", "resume", "cancel"):
             state = status.get("print_stats", {}).get("state")
             if action == "cancel" and r.get("confirm") is not True:
@@ -1559,7 +1598,9 @@ class Service:
                     "minimum", 1
                 ) <= value <= model.TUNE_LIMITS.get(key, {}).get("maximum", 0):
                     raise ValueError("Invalid ratio")
-                self.gcode(self.action_command("print." + key, value=value))
+                field = "speed_factor" if key == "speed" else "extrude_factor"
+                self.quick_gcode(self.action_command("print." + key, value=value),
+                                 "gcode_move", field, value / 100)
         elif action in ("load", "unload", "rfid_refresh"):
             self.filament_action(action, r, status)
         elif action == "slot_clear":
@@ -1639,7 +1680,7 @@ class Service:
                 (status.get("toolhead", {}).get("homed_axes") or "")
             ):
                 command = self.action_command("motion.home", axes="") + "\n" + command
-            self.gcode(command)
+            first_run.run_command(self, command)
         elif action == "save_config":
             if r.get("confirm") is not True:
                 raise ValueError("Save requires confirmation")
@@ -1834,8 +1875,15 @@ class Service:
                 self.system.export_usb(disk["id"], "timelapse", r["path"])
         elif action == "timelapse":
             value = bool(r["enabled"])
-            self.action_request("timelapse.set", {"enabled": value})
-            self.platform["timelapse"]["enabled"] = value
+            try:
+                self.action_request("timelapse.set", {"enabled": value})
+            except OSError:
+                # The short POST may have applied before its response was lost.
+                pass
+            actual = self.action_request("timelapse.get")
+            if actual.get("enabled") is not value:
+                raise RuntimeError("Time-lapse setting was not confirmed")
+            self.platform["timelapse"] = actual
         else:
             raise ValueError("Unknown touchscreen action")
         with self.lock:
@@ -1977,9 +2025,7 @@ class Service:
             if slot not in model.slots(self.status):
                 continue
             if kind in ("removed", "inserted"):
-                self.notices = [
-                    n for n in self.notices if n.get("filament_slot") != slot
-                ]
+                self.messages.clear_filament_slot(slot)
             if kind == "inserted":
                 self.event(
                     "Filament changed",
@@ -2018,6 +2064,7 @@ class Service:
             )
             changed_objects = set()
             if new_epoch or reset_clock:
+                self.messages.reset_connection()
                 changed_objects.update(self.status)
                 self.status_epoch += 1
                 self.status_times.clear()
@@ -2060,7 +2107,18 @@ class Service:
                     changed_objects.add(name)
                     state_changed = True
             self.integration.observe(self.status)
+            if "bed_inspection" in delta:
+                state_changed |= self.messages.restore_bed_inspection(
+                    self.status["bed_inspection"])
+            if "print_watch" in delta:
+                state_changed |= self.messages.restore_failed_print(
+                    self.status["print_watch"])
             webhooks = self.status.get("webhooks", {})
+            if webhooks.get("state") in ("shutdown", "error"):
+                self.clear_calibration_completion_unknown()
+                if previous_webhooks.get("state") != webhooks.get("state"):
+                    self.bed_retry_restart_epoch += 1
+                self.clear_bed_retry_completion_unknown()
             fault = webhooks.get("state_message", "")
             if webhooks.get("state") in ("error", "shutdown") and fault and fault != previous_fault:
                 self.event("Klipper error", fault, fault=True, history_only=True)
@@ -2161,8 +2219,17 @@ class Service:
             self.merge_display_status(params[0], params[1] if len(params) > 1 else None)
             self.set_stream_connected(True)
         elif method == "notify_gcode_response":
-            line = message.get("params", [""])[0]
-            if line.startswith("!!"):
+            params = message.get("params") or []
+            line = params[0] if params else ""
+            with self.lock:
+                prompt_response = self.messages.response_line(line)
+                if prompt_response:
+                    self.changed()
+                    if self.gcode_prompts.current:
+                        self.wake_screen()
+            if prompt_response:
+                return
+            if isinstance(line, str) and line.startswith("!!"):
                 self.event("Printer error", line[2:].strip(), fault=True)
         elif "result" in message and "status" in message["result"]:
             result = message["result"]
@@ -2183,6 +2250,11 @@ class Service:
             self.settings_refresh_needed = True
             if method == "notify_klippy_ready":
                 self.printer_generation += 1
+            if method in ("notify_klippy_shutdown", "notify_klippy_ready"):
+                self.clear_calibration_completion_unknown()
+                with self.lock:
+                    self.bed_retry_restart_epoch += 1
+                self.clear_bed_retry_completion_unknown()
             self.bed_screws.abort()
             self.stream_connected = False
             self.connected = False
@@ -2276,7 +2348,7 @@ class Service:
             ws = None
             wake = None
             try:
-                ws = WebSocket(self.mr.base)
+                ws = WebSocket(self.mr.base, self.timeouts)
                 wake = WakeChannel()
                 with self.lock:
                     self.subscription_wake = wake
@@ -2556,7 +2628,7 @@ class Service:
             or not meta.get("thumbnails")
         ):
             try:
-                extra, embedded = gcode_metadata.read(self.mr.base, path)
+                extra, embedded = gcode_metadata.read(self.mr, path)
                 for key, value in extra.items():
                     if not meta.get(key):
                         meta[key] = value
@@ -2650,15 +2722,10 @@ class Service:
         selected = max(thumbnails, key=lambda t: t.get("width", 0) * t.get("height", 0))
         parent = Path(path).parent.as_posix()
         relative = selected["relative_path"]
-        url = (
-            self.mr.base
-            + "/server/files/gcodes/"
-            + urllib.parse.quote(
-                (parent + "/" if parent != "." else "") + relative, safe="/"
-            )
+        path = "/server/files/gcodes/" + urllib.parse.quote(
+            (parent + "/" if parent != "." else "") + relative, safe="/"
         )
-        with urllib.request.urlopen(url, timeout=15) as response:
-            data = response.read(8 * 1024 * 1024 + 1)
+        data, _ = self.mr.read_bytes(path, limit=8 * 1024 * 1024 + 1, media=True)
         if len(data) > 8 * 1024 * 1024:
             raise ValueError("Thumbnail is too large")
         ready = storage.prepare_image(
@@ -2847,7 +2914,7 @@ class Service:
             self.notify_state()
 
     def poll(self):
-        config_at = platform_at = alerts_at = 0
+        timelapse_at = platform_at = alerts_at = 0
         while True:
             querying_status = False
             try:
@@ -2870,30 +2937,20 @@ class Service:
                         clock_baseline=baseline,
                     )
                     querying_status = False
-                if (
-                    now - config_at > 30
-                    or not self.settings
-                    or self.settings_refresh_needed
+                if (self.settings_refresh_needed or not self.settings) and self.connected and (
+                    self.status.get("webhooks", {}).get("state") == "ready"
                 ):
                     with self.lock:
                         epoch = self.status_epoch
                     refreshed = self.mr.settings()
                     with self.lock:
-                        settings_changed = epoch == self.status_epoch and not same_value(self.settings, refreshed)
                         if epoch == self.status_epoch:
+                            settings_changed = not same_value(self.settings, refreshed)
                             self.settings = refreshed
                             self.settings_refresh_needed = False
-                    previous_resource = self.resources.descriptor
-                    self.resources.publish({
-                        "settings": self.settings,
-                        "zones": storage.timezones(),
-                        "timezone_presets": storage.timezone_presets(),
-                        "tune_limits": model.TUNE_LIMITS,
-                    })
-                    with self.lock:
-                        if settings_changed or previous_resource != self.resources.descriptor:
-                            self.notify_state()
-                    config_at = now
+                            self.publish_settings(settings_changed)
+                if now - timelapse_at > 30:
+                    timelapse_at = now
                     previous_timelapse = self.platform.get("timelapse")
                     try:
                         timelapse = self.action_request("timelapse.get")
@@ -2954,8 +3011,12 @@ class Service:
             time.sleep(3 if self.stream_connected else 1)
 
     def read_software_control(self, kind):
+        if kind in ("bed_debris", "failed_print"):
+            return self.system.print_watch_state(kind)
         if kind == "bridge":
             return dict(self.system.bridge_status(), available=True)
+        if kind == "ssh":
+            return dict(self.system.ssh_status(), available=True)
         return {"id": self.system.web_selection(), "available": True}
 
     def refresh_software_controls(self, names):
@@ -2978,11 +3039,15 @@ class Service:
                     self.software_controls[kind] = updated
                     self.notify_state()
 
-    def change_software_control(self, kind, value):
+    def change_software_control(self, kind, value, previous_id=""):
         error = ""
         try:
             if kind == "bridge":
                 self.system.set_bridge_enabled(value)
+            elif kind == "ssh":
+                self.system.set_ssh_enabled(value)
+            elif kind in ("bed_debris", "failed_print"):
+                self.system.set_print_watch(kind, value)
             else:
                 self.system.set_web_selection(value)
         except (RuntimeError, ValueError) as failure:
@@ -2991,6 +3056,8 @@ class Service:
             state = self.read_software_control(kind)
         except RuntimeError as failure:
             state = {"available": False}
+            if kind == "webui":
+                state["id"] = previous_id
             if not error:
                 error = str(failure)
         with self.lock:

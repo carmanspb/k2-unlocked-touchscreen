@@ -101,6 +101,19 @@ under `thumbnails/` and the backend writes versioned resource files at the
 cache root. If the setting is absent or blank, the backend keeps all generated
 files in `native-screen-cache/` beside the configuration file.
 
+Moonraker HTTP requests and status streaming go through `backend/moonraker_client.py`.
+The optional `[moonraker_timeouts]` section in `touchscreen.cfg` sets response
+limits in seconds. `read` covers status and file queries, `quick_setting` covers
+short POST/DELETE requests, `media` covers thumbnail downloads, and `upload`
+covers streaming USB imports. `restart`
+applies to Restart Klipper, firmware restart, and `SAVE_CONFIG`; its default is
+120 seconds. `startup` sets the matching backend and on-screen readiness wait.
+The optional screw adjustment uses `bed_adjustment`, `bed_mesh`, and `cleanup`.
+`stream_connect`, `stream_handshake`, and `stream_idle` cover the Moonraker status
+WebSocket. `long_command` defaults to 0, meaning no HTTP response limit for
+calibration and other long G-code. A dropped restart response does not by itself
+mean the printer failed to restart; the status screen keeps watching readiness.
+
 The backend publishes these versioned resource files:
 
 - `screen-resources.json`: printer configuration and capabilities, time-zone
@@ -505,8 +518,12 @@ Record the model and package revision alongside the test result.
 | Private socket | `/run/k2-unlocked/touchscreen/screen.sock` |
 | Backend log | `/var/log/k2-unlocked/touchscreen/touchscreen-backend.log` |
 | UI log | `/var/log/k2-unlocked/touchscreen/touchscreen.log` |
-| Display configuration | `/mnt/UDISK/.k2-unlocked/printer_data/config/touchscreen/native-screen.cfg` |
-| Preferences | `native-screen-settings.json` beside the display configuration |
+| Display configuration | `/mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/touchscreen.cfg` |
+| Preferences | `touchscreen-preferences.cfg` beside the display configuration |
+
+The backend writes preferences in an editable `[preferences]` section, for example
+`brightness = 75` and `first_run_complete = true`.
+
 
 ### Slow responses and connection recovery
 
@@ -519,10 +536,12 @@ Stream reconnects and background refresh failures are logged separately.
 Routine snapshots are sent at up to five updates per second; incoming commands
 wake the socket loop immediately. A failed peripheral refresh does not invalidate
 a healthy printer stream. Same-host reconnects retain cached settings while
-refreshing them; a remote clock reset still invalidates the old configuration.
-The backend validates current settings again before printer actions. Once Klipper
-is ready and idle with fresh configuration, the screen reapplies the saved Klipper idle timeout once per startup. Restoration waits during printing, pauses and
-screen operations, and retries failed commands. Ordinary stream reconnects do
+refreshing them once after Klipper is ready; a remote clock reset still invalidates
+the old configuration. Printer actions use fresh status and the cached settings
+from the current Klipper connection. Once Klipper is ready and idle with fresh
+configuration, the screen reapplies the saved Klipper idle timeout once per
+startup. Restoration waits during printing, pauses and screen operations, and
+retries failed commands. Ordinary stream reconnects do
 not overwrite live timer changes. CFS refill is never restored automatically.
 The Idle shutdown row shows the live printer value.
 

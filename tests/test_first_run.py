@@ -12,15 +12,52 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 import first_run
 import action_policy
-from service import Service
+from service import Moonraker, Service
 from tests.test_service import settings, status
 
 
 class FirstRunTests(unittest.TestCase):
+    def test_gcode_request_has_no_fixed_completion_timeout(self):
+        moonraker = Moonraker("http://localhost")
+        with mock.patch.object(moonraker, "request") as request:
+            moonraker.run_gcode("PID_CALIBRATE HEATER=heater_bed TARGET=60")
+        request.assert_called_once_with(
+            "/printer/gcode/script",
+            {"script": "PID_CALIBRATE HEATER=heater_bed TARGET=60"},
+            None,
+        )
+
+    def test_save_config_reconnect_returns_as_soon_as_ready(self):
+        service = mock.Mock()
+        from moonraker_client import DEFAULT_TIMEOUTS
+        service.timeouts = DEFAULT_TIMEOUTS
+        service.lock = mock.MagicMock()
+        service.printer_generation = 3
+        service.mr.query.side_effect = [
+            {"webhooks": {"state": "startup"}},
+            {"webhooks": {"state": "ready"}},
+        ]
+        service.integration.status.side_effect = lambda status, _: status
+        with mock.patch.object(first_run.time, "sleep") as sleep:
+            first_run.wait_reconnected(service, 3)
+        self.assertEqual(service.mr.query.call_count, 2)
+        sleep.assert_called_once_with(0.5)
+
+    def test_save_config_checks_ready_state_after_response_deadline(self):
+        service = mock.Mock()
+        service.lock = mock.MagicMock()
+        service.printer_generation = 4
+        service.mr.query.return_value = {"webhooks": {"state": "ready"}}
+        service.integration.status.side_effect = lambda status, _: status
+        with mock.patch.object(first_run.time, "sleep") as sleep:
+            first_run.wait_reconnected(service, 3, timeout=0)
+        service.mr.query.assert_called_once()
+        sleep.assert_not_called()
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.config = Path(self.directory.name) / "native-screen.cfg"
+        self.config = Path(self.directory.name) / "touchscreen.cfg"
         self.config.write_text("[screen]\n")
         self.mr = mock.Mock()
         self.state = status()
@@ -55,8 +92,9 @@ class FirstRunTests(unittest.TestCase):
             ["G28", "Z_TILT_ADJUST", "G28 Z",
              "SAVE_GCODE_STATE NAME=NATIVE_MOVE\nG90\nG1 Z125.0000 F300.0\n"
              "RESTORE_GCODE_STATE NAME=NATIVE_MOVE", "M400", "CALIBRATE_CUT_POS",
-             "PID_CALIBRATE HEATER=extruder TARGET=230",
-             "PID_CALIBRATE HEATER=heater_bed TARGET=100", "SHAPER_CALIBRATE", "SAVE_CONFIG"],
+             "PID_CALIBRATE HEATER=extruder TARGET=200",
+             "M140 S40\nTEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=39\nM140 S0",
+             "SHAPER_CALIBRATE", "SAVE_CONFIG"],
         )
         self.assertEqual(self.service.first_run_state["stage"], "complete")
         self.assertEqual(self.service.first_run_state["step"], 6)
@@ -104,13 +142,26 @@ class FirstRunTests(unittest.TestCase):
         wait.assert_not_called()
 
     @mock.patch.object(first_run, "wait_reconnected")
-    def test_pid_target_respects_printer_limits(self, wait):
-        self.configured["heater_bed"]["max_temp"] = 80
+    def test_bed_heat_target_respects_printer_limits(self, wait):
+        self.configured["heater_bed"]["max_temp"] = 40
         first_run.run(self.service)
-        self.assertIn("bed_pid", self.service.first_run_state["failed"])
-        self.assertNotIn("PID_CALIBRATE HEATER=heater_bed TARGET=100",
-                         [call.args[0] for call in self.mr.run_gcode.call_args_list])
+        self.assertIn("bed_heat", self.service.first_run_state["failed"])
+        self.assertFalse(any("M140 S40" in call.args[0]
+                             for call in self.mr.run_gcode.call_args_list))
         self.assertEqual(self.mr.run_gcode.call_args.args[0], "SAVE_CONFIG")
+        wait.assert_called_once()
+
+    @mock.patch.object(first_run, "wait_reconnected")
+    def test_failed_bed_heat_check_turns_heater_off(self, wait):
+        def run(command):
+            if command.startswith("M140 S40"):
+                raise RuntimeError("Bed did not reach 40 °C")
+        self.mr.run_gcode.side_effect = run
+        first_run.run(self.service)
+        commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
+        self.assertEqual(commands[-2:], ["M140 S0", "SAVE_CONFIG"])
+        self.assertEqual(self.service.first_run_state["failed"], ["bed_heat"])
+        self.assertNotIn("SHAPER_CALIBRATE", commands)
         wait.assert_called_once()
 
     @mock.patch.object(first_run, "wait_reconnected")
@@ -120,7 +171,7 @@ class FirstRunTests(unittest.TestCase):
         }
         first_run.run(self.service)
         commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
-        self.assertNotIn("PID_CALIBRATE HEATER=extruder TARGET=230", commands)
+        self.assertNotIn("PID_CALIBRATE HEATER=extruder TARGET=200", commands)
         self.assertIn("nozzle_pid", self.service.first_run_state["failed"])
         self.assertIn("Unload filament", self.service.first_run_state["errors"]["nozzle_pid"])
         self.assertEqual(commands[-1], "SAVE_CONFIG")
@@ -179,20 +230,48 @@ class FirstRunTests(unittest.TestCase):
             self.service.submit(request)
         self.assertEqual(self.service.result["error"], reason)
 
-    @mock.patch.object(first_run.hardware_overrides, "stop_uncertain_tuning")
-    def test_lost_pid_response_stops_klipper_and_aborts_sequence(self, stop):
+    def test_pid_timeout_aborts_sequence_without_emergency_stop(self):
         def run(command):
-            if command == "PID_CALIBRATE HEATER=extruder TARGET=230":
+            if command == "PID_CALIBRATE HEATER=extruder TARGET=200":
                 raise TimeoutError("Moonraker response timed out")
         self.mr.run_gcode.side_effect = run
-        first_run.run(self.service)
-        stop.assert_called_once_with(self.mr)
+        self.service.operations[42] = {
+            "id": 42, "action": "first_run_calibrate", "label": "Initial calibration",
+            "resources": ["*"], "interrupt": False,
+        }
+        self.service.run_operation({"action": "first_run_calibrate", "confirm": True}, 42)
+        self.assertFalse(any(call.args[0] == "/printer/emergency_stop"
+                             for call in self.mr.request.call_args_list))
         commands = [call.args[0] for call in self.mr.run_gcode.call_args_list]
-        self.assertNotIn("PID_CALIBRATE HEATER=heater_bed TARGET=100", commands)
+        self.assertFalse(any("M140 S40" in command for command in commands))
         self.assertNotIn("SHAPER_CALIBRATE", commands)
         self.assertNotIn("SAVE_CONFIG", commands)
         self.assertEqual(self.service.first_run_state["stage"], "complete")
         self.assertEqual(self.service.first_run_state["failed"], ["nozzle_pid"])
+        self.assertIn("did not confirm completion",
+                      self.service.first_run_state["errors"]["nozzle_pid"])
+        self.assertIn(-1, self.service.operations)
+        self.assertNotIn(42, self.service.operations)
+        with self.assertRaisesRegex(action_policy.ActionBusy, "completion is unconfirmed"):
+            self.service.submit({"action": "first_run_calibrate", "confirm": True})
+        self.assertEqual(action_policy.reason(
+            {"action": "first_run_finish"}, self.service.status, True,
+            self.service.operations.values()), "")
+        self.service.execute({"action": "first_run_finish"})
+        self.assertIn(-1, self.service.operations)
+        restarted = Service(self.config, self.mr)
+        self.assertIn(-1, restarted.operations)
+        restarted.merge_status({"webhooks": {"state": "shutdown"}})
+        self.assertNotIn(-1, restarted.operations)
+        self.assertNotIn("calibration_completion_unknown", restarted.prefs)
+        restarted.mark_calibration_completion_unknown()
+        with self.assertRaises(EOFError):
+            restarted.stream_message({"method": "notify_klippy_disconnected"})
+        self.assertIn(-1, restarted.operations)
+        with self.assertRaises(EOFError):
+            restarted.stream_message({"method": "notify_klippy_ready"})
+        self.assertNotIn(-1, restarted.operations)
+        self.assertNotIn("calibration_completion_unknown", restarted.prefs)
 
 
 if __name__ == "__main__":

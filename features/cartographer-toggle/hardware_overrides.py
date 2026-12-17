@@ -7,6 +7,10 @@ PID_FIELDS = ("control", "pid_kp", "pid_ki", "pid_kd")
 PID_STATUS = "/printer/objects/query?configfile=save_config_pending,save_config_pending_items"
 
 
+class TuningCompletionUnknown(RuntimeError):
+    """The PID request ended before Klipper confirmed its completion."""
+
+
 def pending_config(mr):
     return mr.request(PID_STATUS)["status"]["configfile"]
 
@@ -18,22 +22,6 @@ def check_hotend_tune(mr, settings):
         raise ValueError("Configured hotend temperature limits do not allow PID tuning at 200 °C")
     if pending_config(mr)["save_config_pending"]:
         raise ValueError("Save pending printer calibration before switching hotends")
-
-
-def stop_uncertain_tuning(mr):
-    # A lost HTTP response does not cancel the G-code in Klipper. Hold the
-    # hardware operation and leave the UI stop control available until safe.
-    while True:
-        try:
-            mr.request("/printer/emergency_stop", {})
-            return
-        except (OSError, RuntimeError):
-            try:
-                if mr.query().get("webhooks", {}).get("state") == "shutdown":
-                    return
-            except (OSError, RuntimeError):
-                pass
-        time.sleep(2)
 
 
 def require_unloaded(mr):
@@ -65,8 +53,9 @@ def tune_hotend(mr, settings):
     try:
         mr.run_gcode(f"PID_CALIBRATE HEATER=extruder TARGET={HOTEND_PID_TARGET}")
     except OSError as error:
-        stop_uncertain_tuning(mr)
-        raise RuntimeError("PID tuning lost its connection. Klipper was stopped for safety.") from error
+        raise TuningCompletionUnknown(
+            "PID tuning did not confirm completion. Check printer status before retrying."
+        ) from error
     pending = pending_config(mr)["save_config_pending_items"]
     expected = pending.get("extruder") or {}
     if set(pending) != {"extruder"} or set(expected) != set(PID_FIELDS):

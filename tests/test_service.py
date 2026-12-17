@@ -191,23 +191,41 @@ class ServiceTests(unittest.TestCase):
     def test_timelapse_can_be_toggled_during_print(self):
         self.state["print_stats"]["state"] = "printing"
         self.s.platform["timelapse"] = {"enabled": False}
+        current = {"enabled": False}
+
+        def request(path, body=None):
+            if body is not None:
+                current.update(body)
+                return {}
+            return dict(current)
+
+        self.mr.request.side_effect = request
         for value in (True, False):
             self.run_action("timelapse", enabled=value)
-            self.mr.request.assert_called_with(
-                "/machine/timelapse/settings", {"enabled": value}
+            self.assertIn(
+                mock.call("/machine/timelapse/settings", {"enabled": value}),
+                self.mr.request.call_args_list,
             )
             self.assertEqual(self.s.platform["timelapse"]["enabled"], value)
 
+    def test_lost_timelapse_response_uses_actual_setting(self):
+        self.s.platform["timelapse"] = {"enabled": False}
+        self.mr.request.side_effect = [TimeoutError("response lost"), {"enabled": True}]
+        self.run_action("timelapse", enabled=True)
+        self.assertTrue(self.s.platform["timelapse"]["enabled"])
+
     def test_limits_change_without_model_assumptions(self):
         self.run_action("temperature", heater="extruder", value=350)
-        self.mr.run_gcode.assert_called_with("M104 S350")
+        self.mr.run_gcode.assert_called_with("M104 S350", timeout=self.s.timeouts.quick_setting)
         self.config["extruder"]["max_temp"] = 285
+        self.s.settings_refresh_needed = True
         with self.assertRaises(ValueError):
             self.run_action("temperature", heater="extruder", value=300)
         self.run_action("temperature", heater="chamber", value=60)
         with self.assertRaises(ValueError):
             self.run_action("temperature", heater="chamber", value=61)
         self.config.pop("extruder")
+        self.s.settings_refresh_needed = True
         with self.assertRaises(ValueError):
             self.run_action("temperature", heater="extruder", value=200)
 
@@ -351,7 +369,18 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_action("fan", fan="part", value=101)
         self.run_action("fan", fan="part", value=50)
-        self.mr.run_gcode.assert_called_with("M106 S127")
+        self.mr.run_gcode.assert_called_with("M106 S127", timeout=self.s.timeouts.quick_setting)
+
+    def test_quick_setting_timeout_checks_actual_state(self):
+        from dataclasses import replace
+        self.s.timeouts = replace(self.s.timeouts, quick_setting=0.02)
+        self.mr.run_gcode.side_effect = TimeoutError("response lost")
+        self.state["heater_bed"] = {"temperature": 25, "target": 40}
+        self.s.quick_gcode("M140 S40", "heater_bed", "target", 40)
+        self.mr.status_snapshot.assert_called()
+        self.state["heater_bed"]["target"] = 0
+        with self.assertRaisesRegex(RuntimeError, "not confirmed"):
+            self.s.quick_gcode("M140 S40", "heater_bed", "target", 40)
 
 
     def prepare_mesh(self):
@@ -718,6 +747,42 @@ class ServiceTests(unittest.TestCase):
         self.mr.run_gcode.assert_called_once()
         self.assertFalse(self.s.timer_preferences_pending)
 
+    def test_settings_are_cached_until_klipper_requires_refresh(self):
+        self.s.settings_refresh_needed = False
+        self.s.stream_connected = True
+        self.s.update_screen_idle = mock.Mock()
+        self.s.preload_files = mock.Mock()
+        self.s.refresh_platform = mock.Mock()
+        with mock.patch("service.time.sleep", side_effect=[None, StopIteration]):
+            with self.assertRaises(StopIteration):
+                self.s.poll()
+        self.mr.settings.assert_not_called()
+        self.assertIn("timelapse", self.s.platform)
+        self.s.fresh()
+        self.mr.settings.assert_not_called()
+
+        self.s.settings_refresh_needed = True
+        self.config["extruder"]["max_temp"] = 300
+        _, loaded = self.s.fresh()
+        self.assertEqual(loaded["extruder"]["max_temp"], 300)
+        resource = json.loads(Path(self.s.resources.descriptor["path"]).read_text())
+        self.assertEqual(resource["settings"]["extruder"]["max_temp"], 300)
+        self.s.fresh()
+        self.mr.settings.assert_called_once_with()
+
+    def test_settings_poll_waits_for_klipper_ready(self):
+        self.s.settings_refresh_needed = True
+        self.s.status["webhooks"]["state"] = "startup"
+        self.s.stream_connected = True
+        self.s.update_screen_idle = mock.Mock()
+        self.s.preload_files = mock.Mock()
+        self.s.refresh_platform = mock.Mock()
+        with mock.patch("service.time.sleep", side_effect=StopIteration):
+            with self.assertRaises(StopIteration):
+                self.s.poll()
+        self.mr.settings.assert_not_called()
+        self.assertTrue(self.s.settings_refresh_needed)
+
 
     def test_background_refresh_failure_does_not_disconnect_live_printer(self):
         self.s.merge_status(self.state, 10)
@@ -1014,6 +1079,21 @@ class ServiceTests(unittest.TestCase):
             self.run_action("home")
         self.run_action("restart", confirm=True)
         self.mr.request.assert_called_with("/printer/restart", {})
+
+    def test_save_config_uses_client_without_a_second_reconnect_wait(self):
+        self.run_action("save_config", confirm=True)
+        self.mr.run_gcode.assert_called_with("SAVE_CONFIG")
+
+    def test_lost_calibration_response_blocks_retry_as_unconfirmed(self):
+        import first_run
+        self.mr.run_gcode.side_effect = ConnectionResetError("response lost")
+        with self.assertRaises(first_run.CalibrationCompletionUnknown):
+            self.run_action("calibrate", kind="nozzle_pid", confirm=True)
+        self.assertTrue(self.s.prefs["calibration_completion_unknown"])
+        self.mr.run_gcode.side_effect = None
+        with mock.patch.object(self.s, "execute", side_effect=first_run.CalibrationCompletionUnknown("unknown")):
+            self.s.run_operation({"action": "calibrate", "kind": "nozzle_pid"}, 42)
+        self.assertEqual(self.s.notices[-1]["title"], "Calibration completion unconfirmed")
 
 
     def test_missing_hardware_capabilities_do_not_invent_heaters(self):

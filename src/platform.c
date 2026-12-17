@@ -117,7 +117,8 @@ static void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *colo
                 write_pixel(x, y, value);
         }
 
-    if (memory && !framebuffer_owned && lv_disp_flush_is_last(driver)) {
+    /* LVGL can flush its empty root before the first backend-selected screen exists. */
+    if (memory && !framebuffer_owned && app.rendered && lv_disp_flush_is_last(driver)) {
         if (display_handoff("/run/k2-unlocked/display.sock", fb)) {
             perror("Boot splash display handoff");
             exit(EXIT_FAILURE);

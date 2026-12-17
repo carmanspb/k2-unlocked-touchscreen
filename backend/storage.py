@@ -1,6 +1,5 @@
 """Bounded host I/O for the framebuffer UI; no drawing or navigation."""
 
-import json
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
@@ -8,7 +7,6 @@ import shutil
 import subprocess
 import time
 import urllib.parse
-import urllib.request
 from functools import lru_cache
 import re
 from zoneinfo import available_timezones
@@ -146,8 +144,7 @@ def free_space(path):
 
 
 def request_json(mr, path):
-    with urllib.request.urlopen(mr.base + path, timeout=10) as response:
-        return json.load(response)["result"]
+    return mr.request(path)
 
 
 def list_recordings(mr):
@@ -192,9 +189,6 @@ def list_usb_files():
 
 def import_usb_file(mr, name):
     """Stream the selected file into Moonraker without changing its roots."""
-    import http.client
-    import uuid
-
     path = PurePosixPath(name)
     if path.is_absolute() or ".." in path.parts:
         raise ValueError("Invalid USB filename")
@@ -205,60 +199,7 @@ def import_usb_file(mr, name):
     if root.resolve() not in source.resolve().parents or source.is_symlink():
         raise ValueError("Invalid USB path")
     basename = path.name.replace('"', "_").replace("\r", "_").replace("\n", "_")
-    boundary = "native-screen-" + uuid.uuid4().hex
-    fields = []
-    for key, value in (("root", "gcodes"), ("path", "usb_imports")):
-        fields.append(
-            (
-                '--%s\r\nContent-Disposition: form-data; name="%s"'
-                "\r\n\r\n%s\r\n" % (boundary, key, value)
-            ).encode()
-        )
-    fields.append(
-        (
-            '--%s\r\nContent-Disposition: form-data; name="file"; '
-            'filename="%s"\r\nContent-Type: application/octet-stream'
-            "\r\n\r\n" % (boundary, basename)
-        ).encode()
-    )
-    prefix = b"".join(fields)
-    suffix = ("\r\n--%s--\r\n" % boundary).encode()
-    url = urllib.parse.urlsplit(mr.base)
-    connection_type = (
-        http.client.HTTPSConnection
-        if url.scheme == "https"
-        else http.client.HTTPConnection
-    )
-    connection = connection_type(url.hostname, url.port, timeout=30)
-    try:
-        with source.open("rb") as handle:
-            size = os.fstat(handle.fileno()).st_size
-            connection.putrequest("POST", url.path.rstrip("/") + "/server/files/upload")
-            connection.putheader(
-                "Content-Type", "multipart/form-data; boundary=" + boundary
-            )
-            connection.putheader(
-                "Content-Length", str(len(prefix) + size + len(suffix))
-            )
-            connection.endheaders()
-            connection.send(prefix)
-            remaining = size
-            while remaining:
-                chunk = handle.read(min(1024 * 1024, remaining))
-                if not chunk:
-                    raise RuntimeError("USB file changed during import.")
-                connection.send(chunk)
-                remaining -= len(chunk)
-            connection.send(suffix)
-        response = connection.getresponse()
-        payload = json.loads(response.read())
-        if response.status >= 400:
-            raise RuntimeError(
-                payload.get("error", {}).get("message", "USB import failed")
-            )
-        return payload["result"]["item"]["path"]
-    finally:
-        connection.close()
+    return mr.upload_file(source, basename, root="gcodes", path="usb_imports")
 
 
 def prepare_image(source, cache, name, bounds, lighten=False, trim=False):
