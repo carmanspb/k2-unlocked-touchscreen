@@ -217,18 +217,21 @@ class FirstRunTests(unittest.TestCase):
         self.mr.run_gcode.assert_not_called()
         self.assertEqual(self.service.result["error"], reason)
 
-    def test_hardware_apply_waits_for_pending_config_save(self):
+    def test_pending_config_allows_hardware_apply_only_when_idle(self):
         before = action_policy.availability_inputs(self.state, True, ())
         self.state["configfile"] = {"save_config_pending": True}
         self.assertNotEqual(before, action_policy.availability_inputs(self.state, True, ()))
         self.service.status = copy.deepcopy(self.state)
-        request = {"action": "hardware_apply", "confirm": True,
-                   "changes": {"dxc2": True}, "cartographer_offsets": {}}
-        reason = "Wait for the pending configuration save to finish"
-        self.assertEqual(action_policy.reason(request, self.state, True, ()), reason)
-        with self.assertRaisesRegex(action_policy.ActionBusy, reason):
-            self.service.submit(request)
-        self.assertEqual(self.service.result["error"], reason)
+        controls = self.service.snapshot()["availability"]
+        self.assertTrue(controls["hardware_apply"]["enabled"])
+        self.assertFalse(controls["cartographer"]["enabled"])
+        for change in ({"print_stats": {"state": "printing"}},
+                       {"print_stats": {"state": "paused"}},
+                       {"idle_timeout": {"state": "Printing"}},
+                       {"k2_cfs": {"change_pending": True}}):
+            with self.subTest(change=change):
+                self.assertTrue(action_policy.reason(
+                    {"action": "hardware_apply"}, dict(self.state, **change), True, ()))
 
     def test_pid_timeout_aborts_sequence_without_emergency_stop(self):
         def run(command):
