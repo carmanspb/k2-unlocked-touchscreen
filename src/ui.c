@@ -1028,7 +1028,7 @@ void ui_route(const char *route, bool back) {
         saving |= !strcmp(jstr(operation, "action", ""), "slot_save") &&
                   !strcmp(jstr(operation, "slot", ""), app.selected_slot);
     }
-    if (app.edit_dirty && editing && !saving && strcmp(route, "edit") &&
+    if (app.edit_dirty && editing && !saving && (*app.notice_slot || strcmp(route, "edit")) &&
         strcmp(route, "materials") && strcmp(route, "colors")) {
         snprintf(app.pending_route, sizeof(app.pending_route), "%s", route);
         ui_confirm("Discard unsaved filament changes?", "discard");

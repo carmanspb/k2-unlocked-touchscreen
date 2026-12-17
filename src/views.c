@@ -815,12 +815,6 @@ static void fans_view(void) {
     }
 }
 static void filament_view(void) {
-    if (*app.notice_slot) {
-        snprintf(app.selected_slot, sizeof(app.selected_slot), "%s", app.notice_slot);
-        slot_unit(app.notice_slot, app.cfs_unit, sizeof(app.cfs_unit));
-        app.select_feeding_cfs = false;
-        app.notice_slot[0] = 0;
-    }
     ui_tabs(false, "filament");
     if ((!app.connected || strcmp(S("status.webhooks.state"), "ready")) &&
         ui_unavailable("Filament controls", "loading, retracting or editing filament"))
@@ -1121,18 +1115,19 @@ static void edit_view(void) {
     const char *actions[] = {"route:materials", "route:colors", "draft_temperature"};
     char temperature[50];
     snprintf(temperature, sizeof(temperature), "%.0f°C", jnum(details, "nozzle_temp", 0));
-    const char *values[] = {jstr(details, "name", "Choose material"),
-                            jstr(details, "color", "Choose colour"), temperature};
+    const char *name = jstr(details, "name", "");
+    const char *color = jstr(details, "color", "");
+    const char *values[] = {*name ? name : "Choose material", "Choose colour", temperature};
     for (int i = 0; i < 3; i++) {
         lv_obj_t *field =
             identified ? box(app.content, 37, 104 + i * 90, 600, 76, false)
                        : button(app.content, "", 37, 104 + i * 90, 600, 76, actions[i], false);
         text(field, labels[i], 20, 26, 210, &font_ui_18, true);
-        if (i == 1) {
+        if (i == 1 && *color) {
             lv_obj_t *swatch = box(field, 506, 19, 36, 36, false);
             lv_obj_clear_flag(swatch, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_set_style_radius(swatch, 18, 0);
-            lv_obj_set_style_bg_color(swatch, colour(jstr(details, "color", "828b98")), 0);
+            lv_obj_set_style_bg_color(swatch, colour(color), 0);
             lv_obj_set_style_border_color(swatch, colour("a4aebb"), 0);
         } else
             right(text(field, values[i], 230, 25, 320, &font_ui_20, false));
@@ -2659,6 +2654,16 @@ static void objects_view(void) {
 void views_render(void) {
     const char *p = app.route;
     const char *title = "Settings";
+    if (!strcmp(p, "edit") && *app.notice_slot) {
+        snprintf(app.selected_slot, sizeof(app.selected_slot), "%s", app.notice_slot);
+        slot_unit(app.notice_slot, app.cfs_unit, sizeof(app.cfs_unit));
+        app.select_feeding_cfs = false;
+        app.notice_slot[0] = 0;
+        cJSON_Delete(app.draft);
+        app.draft = NULL;
+        app.edit_dirty = false;
+    }
+
     if (!strcmp(p, "move") || !strcmp(p, "heat") || !strcmp(p, "fans") || !strcmp(p, "filament") ||
         !strcmp(p, "tune") || !strcmp(p, "calibration"))
         title = "Printer controls";
@@ -3752,7 +3757,7 @@ void views_action(const char *a) {
         close_modal();
         if (slot_record(slot)) {
             snprintf(app.notice_slot, sizeof(app.notice_slot), "%s", slot);
-            ui_route("filament", false);
+            ui_route("edit", false);
             app.dirty = true;
         }
         cJSON_Delete(payload);
@@ -3858,7 +3863,7 @@ void views_overlay(void) {
                 free(encoded);
             } else
                 snprintf(action, sizeof(action), "notice_ack:%llu", (unsigned long long)id);
-            button(app.body, "OK", 160, 282, 240, 60, action, true);
+            button(app.body, *slot ? "Add details" : "OK", 160, 282, 240, 60, action, true);
             return;
         }
     }

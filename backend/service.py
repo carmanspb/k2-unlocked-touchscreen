@@ -231,6 +231,9 @@ class Service:
         self.requested_values = {}
         self.selection_id = 0
         self.cfs_event_id = None
+        self.cfs_presence = {}
+        self.pending_spool = None
+        self.spool_deadline = None
         self.file_read = {"busy": False, "path": ""}
         self.files_preloaded = False
         self.files_refreshed_at = None
@@ -593,6 +596,8 @@ class Service:
 
     def next_snapshot_deadline(self):
         deadlines = [entry[1] for entry in self.requested_values.values()]
+        if self.spool_deadline is not None:
+            deadlines.append(self.spool_deadline)
         if self.visible_page in {"hardware", "cartographer", "first_run"}:
             deadlines.append(self.cartographer_device_probe_at)
         return min(deadlines, default=None)
@@ -607,6 +612,9 @@ class Service:
                 if connected != self.cartographer_device_seen:
                     self.cartographer_device_seen = connected
                     self.notify_state()
+            if self.spool_deadline is not None and time.monotonic() >= self.spool_deadline:
+                self.spool_deadline = None
+                self.update_spool_prompt()
             if self.presentation_deadline is not None and time.monotonic() >= self.presentation_deadline:
                 self.notify_state()
                 self.presentation_deadline = None
@@ -2060,7 +2068,64 @@ class Service:
         self.prefs[key] = value
         self.save_preferences()
 
+    def prompt_for_spool(self, slot):
+        if any(item.get("filament_slot") for item in self.notices):
+            return
+        label = "1" + slot if len(slot) == 1 else slot
+        self.event("New filament in slot " + label, "Choose the material and colour.",
+                   filament_slot=slot)
+
+    def reset_spool_tracking(self):
+        self.cfs_event_id = None
+        self.cfs_presence = {}
+        self.pending_spool = self.spool_deadline = None
+        self.notices = [item for item in self.notices if not item.get("filament_slot")]
+
+    def update_spool_prompt(self):
+        """Only an observed empty-to-present edge can start a native prompt."""
+        box = self.status.get("box") or {}
+        cfs = self.status.get("k2_cfs") or {}
+        records = (self.status.get("hark_cfs_slots") or {}).get("slots", {})
+        presence = {key: record["present"] for key, record in records.items()
+                    if key != "E" and isinstance(record.get("present"), bool)
+                    and self.connected and cfs.get("online")}
+        previous, self.cfs_presence = self.cfs_presence, presence
+
+        def needs_details(key):
+            return (presence.get(key) and not records[key].get("rfid_identified")
+                    and not (records[key].get("material") and records[key].get("color")))
+
+        for item in self.notices:
+            slot = item.get("filament_slot")
+            if slot:
+                if needs_details(slot):
+                    return
+                self.messages.clear_filament_slot(slot)
+        if not needs_details(self.pending_spool):
+            self.spool_deadline = None
+            self.pending_spool = next((key for key in presence
+                                       if previous.get(key) is False and needs_details(key)), None)
+            if self.pending_spool and box.get("rfid_insert_reading_enabled"):
+                # Allow the CFS to enter PRELOAD before evaluating a missing tag.
+                self.spool_deadline = time.monotonic() + 3
+        slot = self.pending_spool
+        if not slot:
+            return
+        if box.get("rfid_insert_reading_enabled"):
+            index = records[slot]["index"]
+            state = next((unit.get("state") for unit in box.get("boxes") or []
+                          if index in unit.get("slots", [])), box.get("state"))
+            if self.spool_deadline is not None or state == "PRELOAD":
+                return
+        if (cfs.get("filament_activity") or {}).get("slot") == slot:
+            return
+        self.pending_spool = self.spool_deadline = None
+        self.prompt_for_spool(slot)
+
     def cfs_slot_notices(self):
+        if "box" in self.status:
+            self.update_spool_prompt()
+            return
         history = self.status.get("k2_cfs", {}).get("slot_event_history", [])
         latest = max((e.get("id", 0) for e in history), default=0)
         if self.cfs_event_id is None or latest < self.cfs_event_id:
@@ -2077,12 +2142,7 @@ class Service:
             if kind in ("removed", "inserted"):
                 self.messages.clear_filament_slot(slot)
             if kind == "inserted":
-                self.event(
-                    "Filament changed",
-                    "Enter the material, color and nozzle temperature for %s."
-                    % model.slot_label(slot),
-                    filament_slot=slot,
-                )
+                self.prompt_for_spool(slot)
         self.cfs_event_id = latest
 
     def merge_status(
@@ -2128,7 +2188,7 @@ class Service:
                 self.requested_values.clear()
                 self.pending_temperatures.clear()
                 self.pending_fans.clear()
-                self.cfs_event_id = None
+                self.reset_spool_tracking()
             if eventtime is not None:
                 delta = {name: values for name, values in delta.items()
                          if eventtime >= self.status_times.get(name, float('-inf'))}
@@ -2183,7 +2243,7 @@ class Service:
                 self.requested_values.clear()
                 self.pending_temperatures.clear()
                 self.pending_fans.clear()
-                self.cfs_event_id = None
+                self.reset_spool_tracking()
             elif "k2_cfs" in delta:
                 self.cfs_slot_notices()
             filename = self.status.get("print_stats", {}).get("filename", "")
@@ -2308,6 +2368,7 @@ class Service:
             self.bed_screws.abort()
             self.stream_connected = False
             self.connected = False
+            self.reset_spool_tracking()
             self.changed()
             raise EOFError("Klipper state changed; renew the subscription")
 
@@ -3038,6 +3099,7 @@ class Service:
                     )
                     if querying_status and not live_stream:
                         self.connected = False
+                        self.reset_spool_tracking()
                         self.platform["connection_error"] = str(error)
                     else:
                         self.platform["background_error"] = str(error)
