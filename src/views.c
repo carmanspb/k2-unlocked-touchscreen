@@ -815,12 +815,6 @@ static void fans_view(void) {
     }
 }
 static void filament_view(void) {
-    if (*app.notice_slot) {
-        snprintf(app.selected_slot, sizeof(app.selected_slot), "%s", app.notice_slot);
-        slot_unit(app.notice_slot, app.cfs_unit, sizeof(app.cfs_unit));
-        app.select_feeding_cfs = false;
-        app.notice_slot[0] = 0;
-    }
     ui_tabs(false, "filament");
     if ((!app.connected || strcmp(S("status.webhooks.state"), "ready")) &&
         ui_unavailable("Filament controls", "loading, retracting or editing filament"))
@@ -2659,6 +2653,16 @@ static void objects_view(void) {
 void views_render(void) {
     const char *p = app.route;
     const char *title = "Settings";
+    if (!strcmp(p, "edit") && *app.notice_slot) {
+        snprintf(app.selected_slot, sizeof(app.selected_slot), "%s", app.notice_slot);
+        slot_unit(app.notice_slot, app.cfs_unit, sizeof(app.cfs_unit));
+        app.select_feeding_cfs = false;
+        app.notice_slot[0] = 0;
+        cJSON_Delete(app.draft);
+        app.draft = NULL;
+        app.edit_dirty = false;
+    }
+
     if (!strcmp(p, "move") || !strcmp(p, "heat") || !strcmp(p, "fans") || !strcmp(p, "filament") ||
         !strcmp(p, "tune") || !strcmp(p, "calibration"))
         title = "Printer controls";
@@ -3752,7 +3756,7 @@ void views_action(const char *a) {
         close_modal();
         if (slot_record(slot)) {
             snprintf(app.notice_slot, sizeof(app.notice_slot), "%s", slot);
-            ui_route("filament", false);
+            ui_route("edit", false);
             app.dirty = true;
         }
         cJSON_Delete(payload);
@@ -3858,7 +3862,7 @@ void views_overlay(void) {
                 free(encoded);
             } else
                 snprintf(action, sizeof(action), "notice_ack:%llu", (unsigned long long)id);
-            button(app.body, "OK", 160, 282, 240, 60, action, true);
+            button(app.body, *slot ? "Add details" : "OK", 160, 282, 240, 60, action, true);
             return;
         }
     }

@@ -61,6 +61,68 @@ class BackendFeedback(unittest.TestCase):
         status, _ = self.s.fresh()
         self.assertEqual(status["toolhead"]["homed_axes"], "xyz")
 
+    def native_slots(self, *slots, **fields):
+        self.s.wake_screen = mock.Mock()
+        self.s.merge_status({"box": {"data_ready": True, "slots": list(slots), **fields}})
+
+    def test_first_new_slot_wins_without_queuing_other_spools(self):
+        empty = [{"index": i, "present": False} for i in (3, 0, 1, 2)]
+        full = [dict(slot, present=True) for slot in empty]
+        self.native_slots(*empty)
+        self.native_slots(*full[:2], *empty[2:])
+        self.native_slots(*full)
+        notice, = self.s.notices
+        self.assertEqual(notice["filament_slot"], "1D")
+        self.assertEqual(notice["title"], "New filament in slot 1D")
+        self.assertEqual(notice["detail"], "Choose the material and colour.")
+        self.s.messages.acknowledge(notice["id"])
+        self.native_slots(*full)
+        self.assertFalse(self.s.notices)
+        self.native_slots(*empty)
+        self.native_slots(*full)
+        self.assertEqual(len(self.s.notices), 1)
+        self.native_slots(*empty)
+        self.assertFalse(self.s.notices)
+
+    def test_existing_external_and_reconnected_spools_do_not_prompt(self):
+        slot = {"index": 4, "present": True}
+        self.native_slots(slot)
+        self.native_slots(dict(slot, present=False), {"external": True, "index": 8, "present": False})
+        self.native_slots(dict(slot, present=False), {"external": True, "index": 8, "present": True})
+        self.assertFalse(self.s.notices)
+        self.native_slots(slot, data_ready=False)
+        self.native_slots(slot)
+        self.assertFalse(self.s.notices)
+        self.native_slots(dict(slot, present=False))
+        self.native_slots(slot)
+        self.assertEqual(self.s.notices[0]["filament_slot"], "2A")
+        self.native_slots(dict(slot, material="PLA", color="FFFFFF"))
+        self.assertFalse(self.s.notices)
+
+    def test_auto_read_waits_for_preload_and_retracts_on_identification(self):
+        slot = {"index": 3, "present": True}
+        self.native_slots(dict(slot, present=False), rfid_insert_reading_enabled=True)
+        self.native_slots(slot, boxes=[{"slots": [3], "state": "PRELOAD"}])
+        self.assertFalse(self.s.notices)
+        with mock.patch("service.time.monotonic", return_value=self.s.spool_deadline + 1):
+            self.s.screen_snapshot()
+        self.assertFalse(self.s.notices)
+        self.native_slots(slot, boxes=[{"slots": [3], "state": "IDLE"}])
+        self.assertEqual(self.s.notices[0]["filament_slot"], "1D")
+        self.native_slots(dict(slot, rfid_percent=0))
+        self.assertFalse(self.s.notices)
+
+    def test_auto_read_success_or_removal_cancels_pending_prompt(self):
+        slot = {"index": 1, "present": True}
+        empty = dict(slot, present=False)
+        for result in (dict(slot, rfid_percent=50), empty):
+            self.native_slots(empty, rfid_insert_reading_enabled=True)
+            self.native_slots(slot)
+            self.assertIsNotNone(self.s.spool_deadline)
+            self.native_slots(result)
+            self.assertIsNone(self.s.spool_deadline)
+            self.assertFalse(self.s.notices)
+
     def test_spool_events_prompt_once_cancel_on_removal_and_hide_old_details(self):
         self.s.wake_screen = mock.Mock()
         self.s.merge_status({"k2_cfs": {"slot_event_history": []}})
@@ -451,7 +513,7 @@ class NativeFeedback(unittest.TestCase):
             later.crop((280, 342, 520, 402)).tobytes(),
         )
 
-    def test_filament_notice_ok_selects_the_affected_slot_and_cfs_tab(self):
+    def test_add_details_opens_the_affected_slot_editor(self):
         data = copy.deepcopy(self.data)
         data["notices"] = [
             {
@@ -466,8 +528,10 @@ class NativeFeedback(unittest.TestCase):
         action = next(
             i["action"] for i in items if i["action"].startswith("filament_notice:")
         )
+        items, commands = self.render("home", [action], data)
+        self.assertTrue(any(i["action"] == "route:materials" for i in items))
         items, commands = self.render(
-            "home", [action, "edit_slot", "reset_spool", "confirmed"], data
+            "home", [action, "reset_spool", "confirmed"], data
         )
         self.assertEqual(
             commands[-1], {"action": "slot_clear", "slot": "D", "confirm": True}
@@ -514,7 +578,7 @@ class NativeFeedback(unittest.TestCase):
         _, commands = self.render("filament", initial + ["close", "save_slot"])
         self.assertEqual(commands[-1]["slot"], "A")
         _, commands = self.render(
-            "filament", initial + ["confirmed", "edit_slot", "reset_spool", "confirmed"]
+            "filament", initial + ["confirmed", "reset_spool", "confirmed"]
         )
         self.assertEqual(
             commands[-1], {"action": "slot_clear", "slot": "D", "confirm": True}

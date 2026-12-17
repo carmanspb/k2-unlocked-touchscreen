@@ -102,7 +102,8 @@ class MessageController:
         filament = event.get("filament_slot")
         message.update({
             "severity": "error" if fault else "action_required",
-            "actions": [] if fault else [{"label": "OK", "action": "ack", "id": event["id"]}],
+            "actions": [] if fault else [{"label": "Add details" if filament else "OK",
+                                         "action": "ack", "id": event["id"]}],
             "clear_when": "error_log_opened" if fault else "acknowledged",
             "surface": "error_indicator" if fault else
                        "filament_dialog" if filament else "dialog",
