@@ -295,6 +295,24 @@ class FlowTests(unittest.TestCase):
             self.assertFalse(next(i for i in items if i["action"] == action)["enabled"])
         self.assertEqual(commands, [])
 
+    def test_refill_group_refreshes_material_and_colour_with_same_slots(self):
+        data = copy.deepcopy(self.data)
+        data["refill"] = [["1A", "1D"]]
+        data["slots"] = [dict(slot=slot, loaded=True, type="PLA", color="#FFFFFF")
+                         for slot in data["refill"][0]]
+        self.render("refill_sequence", data=data)
+        before = Image.open(self.path / "screen.ppm").convert("RGB")
+        updated = copy.deepcopy(data)
+        for slot in updated["slots"]:
+            slot.update(type="PETG", color="#C12E1F")
+        _, commands = self.render("refill_sequence", [{"snapshot": updated}], data=data)
+        after = Image.open(self.path / "screen.ppm").convert("RGB")
+        self.assertEqual(commands, [])
+        self.assertEqual(before.getpixel((147, 136)), (255, 255, 255))
+        self.assertEqual(after.getpixel((147, 136)), (193, 46, 31))
+        material = (185, 100, 319, 170)
+        self.assertNotEqual(before.crop(material).tobytes(), after.crop(material).tobytes())
+
     def test_filament_palette_displays_and_saves_exact_rgb(self):
         steps = ["edit_slot", "route:colors"]
         items, _ = self.render("filament", steps)

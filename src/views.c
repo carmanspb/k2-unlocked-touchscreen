@@ -1778,20 +1778,44 @@ static void refill_view(void) {
     }
     setting_submenu(y, "Auto refill sequence", "route:refill_sequence", NULL, NULL);
 }
+static int refill_group(lv_obj_t *list, int y, const cJSON *group) {
+    char line[300] = "";
+    const cJSON *slot, *record = NULL;
+    int count = 0;
+    cJSON_ArrayForEach(slot, group) {
+        if (!cJSON_IsString(slot))
+            continue;
+        const char *id = slot->valuestring;
+        if (!record)
+            record = slot_record(id);
+        if (count)
+            strncat(line, count % 4 ? " → " : " →\n", sizeof(line) - strlen(line) - 1);
+        strncat(line, strlen(id) == 1 ? slot_label(id) : id, sizeof(line) - strlen(line) - 1);
+        count++;
+    }
+    if (!count)
+        return 0;
+    lv_point_t size;
+    lv_txt_get_size(&size, line, &font_ui_30, 0, 0, 410, LV_TEXT_FLAG_NONE);
+    int height = LV_MAX(94, size.y + 36);
+    lv_obj_t *card = box(list, 0, y, 666, height, false);
+    lv_obj_t *swatch = box(card, 20, (height - 46) / 2, 46, 46, false);
+    lv_obj_set_style_radius(swatch, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(swatch, colour(jstr(record, "color", "828b98")), 0);
+    lv_obj_set_style_border_color(swatch, colour("A4AEBB"), 0);
+    lv_obj_t *material = text(card, jstr(record, "type", "Unknown"), 0, 0, 134, &font_ui_24, false);
+    lv_label_set_long_mode(material, LV_LABEL_LONG_DOT);
+    lv_obj_align(material, LV_ALIGN_LEFT_MID, 82, 0);
+    lv_obj_t *sequence = text(card, line, 0, 0, 410, &font_ui_30, false);
+    lv_obj_align(sequence, LV_ALIGN_LEFT_MID, 234, 0);
+    return height + SETTINGS_CARD_GAP;
+}
 static void refill_sequence(void) {
     lv_obj_t *list = scroll_area(88, 462);
     cJSON *group;
     int y = 0;
     cJSON_ArrayForEach(group, J("refill")) {
-        char line[300] = "";
-        cJSON *slot;
-        cJSON_ArrayForEach(slot, group) {
-            if (*line)
-                strncat(line, " → ", sizeof(line) - strlen(line) - 1);
-            strncat(line, slot_label(slot->valuestring), sizeof(line) - strlen(line) - 1);
-        }
-        row(list, y, line, "", "Matching material and colour", NULL);
-        y += SETTINGS_ROW_PITCH;
+        y += refill_group(list, y, group);
     }
     if (!y)
         text(list,
