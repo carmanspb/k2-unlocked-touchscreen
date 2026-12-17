@@ -37,6 +37,7 @@ class NativeUI(unittest.TestCase):
   service.selected_file='part.gcode';service.metadata['part.gcode']={'estimated_time':7680,'filament_weight_total':64,'layer_count':500,'filaments':[{'tool':0,'type':'PLA','colour':'5035CE'}],'suggested_mapping':{'0':'D'}}
   service.files=[{'path':'part.gcode','modified':1700000000,'size':12345}]
   service.platform={'wifi':{},'timelapse':{'enabled':False},'free':'12 GB free','serial':'TEST','timezone':'America/Detroit'}
+  self.service=service
   self.data=service.snapshot()
   self.data['first_run']['required']=False  # Existing installed printer for non-onboarding UI tests.
 
@@ -1262,6 +1263,18 @@ class NativeUI(unittest.TestCase):
    right=next(i['rect'] for i in off if i['action']=='temp_delta:5')
    self.assertEqual(left[1:],right[1:])
    self.assertEqual(left[1],middle[1]);self.assertEqual(left[3],middle[3])
+
+ def test_print_watch_interrupts_software_settings_with_retry(self):
+  reason='Bed debris detected; clear the bed and retry homing'
+  with mock.patch.object(self.service,'execute',side_effect=RuntimeError(reason)):
+   self.service.run_operation({'action':'home'},1)
+  self.service.merge_display_status({'print_watch':{'blocked':True,'reason':reason}},10)
+  blocked=self.service.snapshot()
+  blocked['first_run']['required']=False
+  items,commands=self.render('software',actions=[{'snapshot':blocked}])
+  self.assertTrue(any(item['action']=='gcode_prompt_button:0' for item in items))
+  self.assertFalse(any(item['action']=='close' for item in items))
+  self.assertEqual(commands,[])
 
  def test_gcode_prompt_has_retry_without_close(self):
   data=copy.deepcopy(self.data)
