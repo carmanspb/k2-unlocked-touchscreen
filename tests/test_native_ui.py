@@ -1862,6 +1862,15 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
   self.assertIn('first_run:features',[i['action'] for i in items])
 
+ def test_first_run_refresh_does_not_require_klipper_ready(self):
+  for connected,state in ((False,'ready'),(True,'startup'),(True,'shutdown')):
+   with self.subTest(connected=connected,state=state):
+    data=self.feature_data()
+    data['connected']=connected
+    data['status']['webhooks']['state']=state
+    _,commands=self.render('first_run',['first_run:features'],data)
+    self.assertIn({'action':'first_run_features_refresh'},commands)
+
  def test_first_run_feature_batch_and_result(self):
   data=self.feature_data()
   actions=['first_run:features','first_run:fluidd','first_run:ssh','ssh_help','close',
