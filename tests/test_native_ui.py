@@ -654,7 +654,7 @@ class NativeUI(unittest.TestCase):
     generic=copy.deepcopy(self.data)
     generic['status']['webhooks']={'state':state}
     self.render('printer_status',data=generic)
-    region=(385,196,777,363)
+    region=(385,125,777,363)
     before=Image.open(self.path/'screen.ppm').crop(region).tobytes()
     fault=copy.deepcopy(generic)
     fault['status']['webhooks']['state_message']='Heater verification failed. Inspect the heater.'
@@ -1506,6 +1506,18 @@ class NativeUI(unittest.TestCase):
   data['status']['exclude_object']['objects']=[]
   items,_=self.render('failed_print',data=data)
   self.assertFalse(any(item['action']=='route:objects' for item in items))
+
+ def test_printer_unavailable_shows_eight_lines_without_scrolling(self):
+  from PIL import Image
+  fault={'state':'shutdown','state_message':'MCU shutdown\n'*7}
+  self.data['status']['webhooks']=fault
+  def message_pixels():
+   self.render('printer_status',data=self.data)
+   with Image.open(self.path/'screen.ppm') as screen:
+    return hashlib.sha256(screen.crop((385,120,765,363)).tobytes()).digest()
+  first_seven=message_pixels()
+  fault['state_message']+='Restart required'
+  self.assertNotEqual(first_seven,message_pixels())
 
  def test_status_screens_share_printer_art_with_distinct_overlays(self):
   from PIL import Image
