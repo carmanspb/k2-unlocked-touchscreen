@@ -105,7 +105,7 @@ icons = {
     "wifi-signal-4": (24,),
     "monitor": (24,),
     "puzzle": (24,),
-    "package": (64,),
+    "package-delivery": (136,),
     "video": (24,),
     "hard-drive": (24,),
     "refresh-cw": (28,),

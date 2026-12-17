@@ -12,7 +12,7 @@ void status_screen_wait(const char *title, const char *detail, bool packages) {
     const int center_x = 564, center_y = HEIGHT / 2;
     if (packages) {
         status_image("status-printer-base", 32, center_y - 142, 284, 284);
-        icon(app.content, "package", 142, center_y - 32, 64, app.accent);
+        icon(app.content, "package-delivery", 106, center_y - 10, 136, app.accent);
     } else {
         status_image("status-touchscreen-base", 44, center_y - 83, 282, 166);
         status_image("status-connection-overlay", 185 - 58, center_y - 33, 116, 66);
