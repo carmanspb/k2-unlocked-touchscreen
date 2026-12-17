@@ -2040,19 +2040,69 @@ static void software_view(void) {
         text(list, error, 16, bridge_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
 }
 
+static bool bridge_busy(void) {
+    return B("software_controls.bridge.pending") ||
+           B("software_controls.bridge.registration.pending");
+}
+
+static bool bridge_running(void) {
+    return B("software_controls.bridge.available") && B("software_controls.bridge.enabled") &&
+           B("software_controls.bridge.running");
+}
+
+static bool bridge_switches(void) {
+    return cJSON_IsBool(J("software_controls.bridge.print_enabled")) &&
+           cJSON_IsBool(J("software_controls.bridge.cloud_enabled"));
+}
+
+static void bridge_controls(void) {
+    const bool known = cJSON_IsBool(J("software_controls.bridge.registration.registered"));
+    const bool registered = B("software_controls.bridge.registration.registered");
+    const bool busy = bridge_busy();
+    SettingsItem print = {.kind = SETTINGS_ITEM_TOGGLE,
+                          .label = "Creality Print",
+                          .enabled = B("software_controls.bridge.print_enabled"),
+                          .action = busy ? NULL : "bridge_print_toggle",
+                          .help_action = "bridge_print_help"};
+    SettingsItem cloud = {.kind = SETTINGS_ITEM_TOGGLE,
+                          .label = "Creality Cloud",
+                          .enabled = registered && B("software_controls.bridge.cloud_enabled"),
+                          .action = !known || busy ? NULL : "bridge_cloud_toggle",
+                          .help_action = "bridge_registration_help"};
+    settings_item(app.content, 90 + SETTINGS_ROW_PITCH, &print);
+    settings_item(app.content, 90 + 2 * SETTINGS_ROW_PITCH, &cloud);
+    const char *label =
+        registered ? "Delete Creality Cloud registration" : "Register with Creality Cloud";
+    if (!known)
+        label = "Registration unavailable";
+    else if (B("software_controls.bridge.registration.pending"))
+        label = registered ? "Deleting registration…" : "Registering…";
+    const char *action = registered ? "bridge_delete" : "bridge_register";
+    lv_obj_t *button = button_fixed(app.content, label, 0, 90 + 3 * SETTINGS_ROW_PITCH, 674, 68,
+                                    known && !busy ? action : NULL, !registered && known);
+    if (!known || busy)
+        lv_obj_set_style_opa(button, LV_OPA_80, 0);
+}
+
 static void creality_bridge_view(void) {
     bool available = B("software_controls.bridge.available");
-    bool pending = B("software_controls.bridge.pending");
+    bool running = bridge_running();
+    bool show_controls = running && bridge_switches();
     setting_toggle(90, "Creality Bridge", B("software_controls.bridge.enabled"),
-                   available && !pending ? "bridge_toggle" : NULL);
+                   available && !bridge_busy() ? "bridge_toggle" : NULL);
+    if (show_controls)
+        bridge_controls();
     const char *message = S("software_controls.bridge.error");
-    if (!*message && available && B("software_controls.bridge.enabled") &&
-        !B("software_controls.bridge.running"))
-        message = "Enabled, but the Bridge service is not running.";
-    if (!*message && pending)
+    if (!*message && B("software_controls.bridge.pending") &&
+        !B("software_controls.bridge.registration.pending"))
         message = "Applying Bridge setting…";
+    if (!*message && available && B("software_controls.bridge.enabled") && !running)
+        message = "Creality Bridge could not start. Turn it off and try again.";
+    if (!*message && show_controls && !bridge_busy())
+        message = S("software_controls.bridge.registration.error");
     if (*message)
-        text(app.content, message, 16, 90 + SETTINGS_ROW_PITCH, 642, &font_ui_16, true);
+        text(app.content, message, 16, show_controls ? 448 : 90 + SETTINGS_ROW_PITCH, 642,
+             &font_ui_16, true);
 }
 
 static void update_view(void) {
@@ -3082,6 +3132,70 @@ bool views_control_key(const char *action, char *key, size_t size) {
         }
     return false;
 }
+static void bridge_registration_action(const char *action) {
+    if (!bridge_running() || !bridge_switches())
+        return;
+    if (!strcmp(action, "bridge_print_help")) {
+        software_message("Creality Print",
+                         "Turn on Creality Print to connect to this printer from a computer on the "
+                         "same local network.\n\n"
+                         "You can print locally without a Creality Cloud account.");
+        return;
+    }
+    const char *instructions =
+        "In the Creality Cloud app, tap Add Device.\n"
+        "Choose Raspberry Pi and download the key.\n\n"
+        "Save one .tk file beside creality-bridge.cfg in\n"
+        "printer_data/config/k2-unlocked-services/\nReopen this page after copying the key.";
+    if (!strcmp(action, "bridge_registration_help")) {
+        const char *saved = "This printer is registered. Turn on Creality Cloud for remote "
+                            "access.\n\nTurning it off keeps your registration.";
+        software_message("Creality Cloud registration",
+                         B("software_controls.bridge.registration.registered") ? saved
+                                                                               : instructions);
+        return;
+    }
+    if (bridge_busy() || !cJSON_IsBool(J("software_controls.bridge.registration.registered")))
+        return;
+    if (B("software_controls.bridge.registration.registered")) {
+        if (!strcmp(action, "bridge_delete"))
+            confirmed("Remove the saved Cloud credentials from this printer?\n\n"
+                      "Your Cloud account and local Creality Print settings will stay the same.",
+                      request("bridge_delete"));
+        return;
+    }
+    if (strcmp(action, "bridge_register"))
+        return;
+    const char *key = S("software_controls.bridge.registration.key_status");
+    if (!strcmp(key, "available"))
+        simple("bridge_register");
+    else if (!strcmp(key, "missing"))
+        software_message("Registration key not found", instructions);
+    else if (!strcmp(key, "multiple"))
+        software_message(
+            "Multiple registration keys",
+            "Leave only one .tk file beside creality-bridge.cfg, then reopen this page.");
+    else
+        software_message("Registration unavailable",
+                         "Could not check the registration key. Try again.");
+}
+
+static void bridge_feature_toggle(bool cloud) {
+    if (!bridge_running() || !bridge_switches() || bridge_busy())
+        return;
+    if (cloud && !B("software_controls.bridge.registration.registered")) {
+        software_message(
+            "Creality Cloud",
+            "Register this printer with Creality Cloud before turning on Cloud access.");
+        return;
+    }
+    cJSON *r = request(cloud ? "bridge_cloud_set" : "bridge_print_set");
+    bool enabled = cloud ? B("software_controls.bridge.cloud_enabled")
+                         : B("software_controls.bridge.print_enabled");
+    cJSON_AddBoolToObject(r, "enabled", !enabled);
+    ui_send(r);
+}
+
 void views_action(const char *a) {
     if (!strcmp(a, "failed_print_continue") || !strcmp(a, "failed_print_cancel")) {
         cJSON *prompt = J("gcode_prompt");
@@ -3121,8 +3235,17 @@ void views_action(const char *a) {
         }
         return;
     }
+    if (!strcmp(a, "bridge_print_help") || !strcmp(a, "bridge_registration_help") ||
+        !strcmp(a, "bridge_register") || !strcmp(a, "bridge_delete")) {
+        bridge_registration_action(a);
+        return;
+    }
+    if (!strcmp(a, "bridge_print_toggle") || !strcmp(a, "bridge_cloud_toggle")) {
+        bridge_feature_toggle(!strcmp(a, "bridge_cloud_toggle"));
+        return;
+    }
     if (!strcmp(a, "bridge_toggle")) {
-        if (B("software_controls.bridge.available") && !B("software_controls.bridge.pending")) {
+        if (B("software_controls.bridge.available") && !bridge_busy()) {
             cJSON *r = request("bridge_set");
             cJSON_AddBoolToObject(r, "enabled", !B("software_controls.bridge.enabled"));
             ui_send(r);

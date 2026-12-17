@@ -712,8 +712,9 @@ void ui_confirm(const char *message, const char *command) {
             ? (!strcmp(jstr(parsed, "operation", ""), "delete")   ? "Delete mesh profile?"
                : !strcmp(jstr(parsed, "operation", ""), "rename") ? "Rename mesh profile?"
                                                                   : "Change mesh profile?")
-        : !strcmp(kind, "motors")  ? "Unlock motors?"
-        : !strcmp(kind, "restart") ? "Restart printer control?"
+        : !strcmp(kind, "bridge_delete") ? "Delete Creality Cloud registration?"
+        : !strcmp(kind, "motors")        ? "Unlock motors?"
+        : !strcmp(kind, "restart")       ? "Restart printer control?"
         : (!strcmp(kind, "delete_file") || !strcmp(kind, "delete_recording")) ? "Delete file?"
         : !strcmp(kind, "micro_swiss")        ? "Confirm hotend installation"
         : !strcmp(kind, "hardware_apply")     ? "Apply hardware settings?"
@@ -727,6 +728,8 @@ void ui_confirm(const char *message, const char *command) {
         (!strcmp(kind, "delete_file") || !strcmp(kind, "delete_recording")) ? "OK" : "Continue";
     if (!strcmp(command, "discard"))
         label = "Discard changes";
+    else if (!strcmp(kind, "bridge_delete"))
+        label = "Delete";
     else if (!strcmp(kind, "slot_clear"))
         label = "Reset";
     else if (!strcmp(kind, "mesh_profile"))

@@ -217,6 +217,78 @@ class NativeUI(unittest.TestCase):
   detail,_=self.render('creality_bridge',data=data)
   self.assertFalse(any(item['action']=='bridge_toggle' for item in detail))
 
+ def test_bridge_registration_actions(self):
+  data=copy.deepcopy(self.data)
+  registration={'registered':False,'key_status':'available'}
+  bridge={'available':True,'enabled':False,'running':False,'pending':False,
+          'print_enabled':True,'cloud_enabled':False,'registration':registration}
+  data['software_controls']['bridge']=bridge
+  def screen(*actions):
+   return self.render('creality_bridge',list(actions),data)
+  register={'tap':[520,411]}
+  for enabled,running in ((False,False),(True,False),(False,True)):
+   bridge.update(enabled=enabled,running=running)
+   items,commands=screen(register,'bridge_register','bridge_delete')
+   self.assertEqual(commands,[])
+   self.assertEqual([i['action'] for i in items if i['action'].startswith('bridge_')],['bridge_toggle'])
+  bridge.update(enabled=True,running=True)
+  items,_=screen()
+  for action in ('bridge_print_help','bridge_registration_help'):
+   x,y,w,h=next(i['rect'] for i in items if i['action']==action)
+   dialog,commands=screen({'tap':[x+w//2,y+h//2]})
+   self.assertEqual(commands,[])
+   self.assertTrue(any(i['action']=='close' for i in dialog))
+  _,commands=screen(register)
+  self.assertEqual(commands,[{'action':'bridge_register'}])
+  for status in ('missing','multiple','unknown'):
+   registration['key_status']=status
+   items,commands=screen(register)
+   self.assertEqual(commands,[])
+   self.assertTrue(any(i['action']=='close' for i in items))
+  registration['registered']=True
+  items,commands=screen(register)
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='confirmed' for i in items))
+  self.assertEqual(screen(register,'close')[1],[])
+  self.assertEqual(screen(register,'confirmed')[1],[{'action':'bridge_delete','confirm':True}])
+  bridge.update(enabled=False,running=False)
+  items,commands=screen('bridge_delete','confirmed')
+  self.assertEqual(commands,[])
+  self.assertFalse(any(i['action']=='bridge_delete' for i in items))
+  bridge.update(enabled=True,running=True)
+  for pending in (bridge,registration):
+   pending['pending']=True
+   items,commands=screen(register,{'tap':[725,129]})
+   self.assertEqual(commands,[])
+   self.assertFalse(any(i['action'] in ('bridge_toggle','bridge_delete','bridge_register') for i in items))
+   pending['pending']=False
+  registration.clear()
+  self.assertEqual(screen(register)[1],[])
+
+ def test_bridge_independent_switches(self):
+  data=copy.deepcopy(self.data)
+  bridge={'available':True,'running':True,'enabled':True,'print_enabled':True,
+          'cloud_enabled':False,'registration':{'registered':False,'key_status':'available'}}
+  data['software_controls']['bridge']=bridge
+  def tap(x,y):
+   return self.render('creality_bridge',[{'tap':[x,y]}],data)
+  self.assertEqual(tap(722,223)[1],[{'action':'bridge_print_set','enabled':False}])
+  items,commands=tap(720,317)
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='close' for i in items))
+  bridge['registration']['registered']=True
+  self.assertEqual(tap(720,317)[1],[{'action':'bridge_cloud_set','enabled':True}])
+  bridge['cloud_enabled']=True
+  self.assertEqual(tap(720,317)[1],[{'action':'bridge_cloud_set','enabled':False}])
+  for y in (223,317):
+   items,commands=tap(261,y)
+   self.assertEqual(commands,[])
+   self.assertTrue(any(i['action']=='close' for i in items))
+  bridge.update(enabled=False,running=False)
+  items,commands=tap(720,317)
+  self.assertEqual(commands,[])
+  self.assertFalse(any(i['action'] in ('bridge_print_toggle','bridge_cloud_toggle','bridge_delete') for i in items))
+
  def test_network_badges_track_each_connection_independently(self):
   data=copy.deepcopy(self.data)
   data['platform']['interfaces']={'ethernet':{'link':True,'address':'192.0.2.20'}}
