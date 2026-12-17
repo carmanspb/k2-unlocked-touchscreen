@@ -908,6 +908,8 @@ class NativeUI(unittest.TestCase):
   publish()
   tap(650,42)
   first=await_action('update_check')
+  self.assertIsInstance(first['request_id'],int)
+  self.assertLess(first['request_id'],10**15)
   data['software_response']={'request_id':first['request_id'],'action':'update_check'}
   publish()
   tap(400,372)

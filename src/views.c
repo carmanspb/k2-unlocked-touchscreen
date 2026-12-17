@@ -2312,9 +2312,9 @@ static void software_details(const char *id, const char *version, const char *no
 
 static void software_send(const char *action, const char *release) {
     cJSON *r = request(action);
-    /* Linux PIDs use at most 22 bits. Leave 31 bits for the sequence so
-     * restarts use distinct IDs and JSON numbers preserve them exactly. */
-    software_waiting = ((uint64_t)getpid() << 31) | (++software_request & 0x7fffffffU);
+    /* cJSON may round a 16-digit integer by one. A 22-bit Linux PID and
+     * 27-bit sequence always fit its initial 15 significant digits. */
+    software_waiting = ((uint64_t)getpid() << 27) | (++software_request & 0x7ffffffU);
     cJSON_AddNumberToObject(r, "request_id", (double)software_waiting);
     if (release)
         cJSON_AddStringToObject(r, "release_id", release);
