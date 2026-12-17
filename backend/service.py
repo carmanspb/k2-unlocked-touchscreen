@@ -199,7 +199,7 @@ class Service:
             "bed_debris": {"available": False, "enabled": False, "pending": False},
             "failed_print": {"available": False, "enabled": False, "pending": False},
         }
-        self.features_loading = False
+        self.features_loading = set()
         self.software_control_generation = {name: 0 for name in self.software_controls}
         self.state_revision = 0
         self.local_revision = 0
@@ -773,7 +773,7 @@ class Service:
             if page == "first_run":
                 with self.lock:
                     if self.first_run_required and not self.features_loading:
-                        self.features_loading = True
+                        self.features_loading = set(self.software_controls)
                         self.notify_state()
                         threading.Thread(target=self.load_first_run_features, daemon=True).start()
             if page in {"software", "creality_bridge"}:
@@ -1259,7 +1259,7 @@ class Service:
                 "dxc2": self.dxc2_state,
                 "micro_swiss": self.micro_swiss_state,
                 "hardware_stage": self.hardware_stage,
-                "first_run": dict(self.first_run_state, features_loading=self.features_loading),
+                "first_run": dict(self.first_run_state, features_loading=bool(self.features_loading)),
                 "session": self.session,
                 "printer_generation": self.printer_generation,
                 "printer_startup_timeout_ms": int(self.timeouts.startup * 1000),
@@ -1301,7 +1301,7 @@ class Service:
                     "software": self.software_summary,
                     "software_response": self.software_response,
                     "software_pending": self.software_pending,
-                    "software_controls": {name: dict(state)
+                    "software_controls": {name: dict(state, checking=True) if name in self.features_loading else dict(state)
                                           for name, state in self.software_controls.items()},
                 }),
                 "model": name,
@@ -3051,20 +3051,25 @@ class Service:
 
     def load_first_run_features(self):
         try:
-            self.refresh_software_controls(tuple(self.software_controls))
+            for name in ("webui", "bed_debris", "failed_print", "ssh", "bridge"):
+                self.refresh_software_controls((name,))
+                with self.lock:
+                    self.features_loading.discard(name)
+                    self.notify_state()
         finally:
             with self.lock:
-                self.features_loading = False
-                self.notify_state()
+                if self.features_loading:
+                    self.features_loading.clear()
+                    self.notify_state()
 
     def reserve_first_run_features(self, changes):
-        if not self.first_run_required or self.features_loading:
+        if not self.first_run_required:
             raise ValueError("Initial software setup is unavailable")
         if not isinstance(changes, dict) or not changes:
             raise ValueError("Missing software settings")
         for kind, value in changes.items():
             state = self.software_controls.get(kind)
-            if not state or not state["available"] or state["pending"]:
+            if not state or kind in self.features_loading or not state["available"] or state["pending"]:
                 raise ValueError("Software setting unavailable. Check current settings.")
             if kind == "webui":
                 if value not in ("fluidd", "mainsail"):

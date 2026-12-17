@@ -1729,10 +1729,17 @@ class NativeUI(unittest.TestCase):
  def test_first_run_loading_and_unavailable_controls(self):
   data=self.feature_data()
   data['first_run']['features_loading']=True
+  data['software_controls']['bridge']['checking']=True
   actions=['first_run:features']
   items,_=self.render('first_run',actions,data)
-  self.assertNotIn('first_run:hardware',[i['action'] for i in items])
+  self.assertIn('first_run:hardware',[i['action'] for i in items])
+  self.assertIn('first_run:start',[i['action'] for i in items])
+  self.assertIn('first_run:ssh',[i['action'] for i in items])
+  self.assertNotIn('first_run:bridge',[i['action'] for i in items])
+  _,commands=self.render('first_run',actions+['first_run:bridge','first_run:ssh','first_run:hardware'],data)
+  self.assertEqual(commands,[{'action':'first_run_features','changes':{'ssh':False}}])
   ready=copy.deepcopy(data)
+  ready['software_controls']['bridge'].pop('checking')
   ready['first_run']['features_loading']=False
   ready['software_controls']['bridge']['available']=False
   items,_=self.render('first_run',actions+[{'snapshot':ready}],data)
@@ -1923,7 +1930,7 @@ class NativeUI(unittest.TestCase):
                       circle.getpixel((x,y))[2]>circle.getpixel((x,y))[0]*1.5
                       for x in range(circle.width) for y in range(circle.height)))
 
- def test_first_run_guides_stay_fixed_and_wifi_scan_has_loading_state(self):
+ def test_first_run_guides_only_on_welcome_and_wifi_scan_has_loading_state(self):
   from PIL import Image, ImageChops
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
@@ -1937,12 +1944,14 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(circle.getpixel((x,y))[2]>140 and
                       circle.getpixel((x,y))[2]>circle.getpixel((x,y))[0]*1.5
                       for x in range(circle.width) for y in range(circle.height)))
-  self.assertIsNone(ImageChops.difference(welcome.crop((290,420,500,452)),
-                                            scanning.crop((290,420,500,452))).getbbox())
+  footer=(290,420,500,452)
+  self.assertGreater(len(welcome.crop(footer).getcolors(10000)),1)
+  self.assertEqual(len(scanning.crop(footer).getcolors(10000)),1)
   busy=copy.deepcopy(data)
   busy['wifi']['busy']=True
   self.render('first_run',['first_run:start',{'snapshot':busy},{'snapshot':data}],data)
   completed=Image.open(self.path/'screen.ppm').copy()
+  self.assertEqual(len(completed.crop(footer).getcolors(10000)),1)
   self.assertIsNotNone(ImageChops.difference(scanning.crop((160,185,620,260)),
                                                 completed.crop((160,185,620,260))).getbbox())
   fast=copy.deepcopy(data)

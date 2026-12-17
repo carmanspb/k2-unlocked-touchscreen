@@ -125,6 +125,8 @@ static bool feature_current(const Feature *feature) {
 
 static const char *feature_status(const Feature *feature) {
     const cJSON *state = feature_state(feature);
+    if (jbool(state, "checking", false))
+        return "Checking…";
     if (jbool(state, "pending", false))
         return "Applying…";
     if (!jbool(state, "available", false))
@@ -144,7 +146,7 @@ static bool feature_action(const char *action) {
                 ? strcmp(action, feature->action)
                 : strcmp(action, "first_run:fluidd") && strcmp(action, "first_run:mainsail"))
             continue;
-        if (feature_status(feature) || B("first_run.features_loading"))
+        if (feature_status(feature))
             return true;
         bool current = feature_current(feature);
         feature->value = feature->action ? !(feature->edited ? feature->value : current)
@@ -156,8 +158,6 @@ static bool feature_action(const char *action) {
 }
 
 static void apply_features(void) {
-    if (B("first_run.features_loading"))
-        return;
     cJSON *request = cJSON_CreateObject();
     cJSON_AddStringToObject(request, "action", "first_run_features");
     cJSON *changes = cJSON_AddObjectToObject(request, "changes");
@@ -933,10 +933,7 @@ void first_run_view(void) {
                          "first_run:features", true);
         }
     } else if (screen == FEATURES) {
-        if (B("first_run.features_loading"))
-            setup_wait("Loading settings", "Checking your software features");
-        else
-            feature_view();
+        feature_view();
     } else if (screen == FEATURES_APPLYING) {
         setup_wait("Applying settings", "Updating your software features");
     } else if (screen == HARDWARE_SETUP) {
@@ -965,17 +962,10 @@ void first_run_view(void) {
         button_fixed(app.content, "Confirm", 517, 402, 251, 64, "first_run:hardware_confirm", true);
     } else if (screen == HARDWARE_APPLYING) {
         hardware_spinner_visible = true;
-        lv_obj_t *spinner = lv_spinner_create(app.content, 1000, 70);
-        lv_obj_set_pos(spinner, 352, 115);
-        lv_obj_set_size(spinner, 64, 64);
-        lv_obj_set_style_arc_width(spinner, 5, LV_PART_MAIN);
-        lv_obj_set_style_arc_width(spinner, 5, LV_PART_INDICATOR);
-        lv_obj_set_style_arc_color(spinner, lv_color_hex(0x333d4a), LV_PART_MAIN);
-        lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
-        lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-        centered_label(hardware_waiting_for_motors ? "Initializing motors"
-                                                   : "Applying hardware settings",
-                       0, 214, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
+        if (hardware_waiting_for_motors)
+            setup_wait("Waiting for motors", "Calibration will start when the motors are ready");
+        else
+            setup_wait("Applying settings", "Updating your hardware configuration");
     } else if (screen == CALIBRATION) {
         calibration_timeline();
     } else if (screen == CALIBRATION_SAVING) {
@@ -991,8 +981,6 @@ void first_run_view(void) {
                         : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING ? 3
                         : screen == CALIBRATION                                   ? 4
                                                                                   : 5);
-        if (screen == NETWORK && !wifi_joining)
-            guides();
         return;
     }
     for (unsigned i = 0; i < lv_obj_get_child_cnt(app.content); i++) {

@@ -84,8 +84,30 @@ class FirstRunTests(unittest.TestCase):
                           [call.kwargs["target"] for call in thread.call_args_list])
         with mock.patch.object(self.service, "refresh_software_controls") as refresh:
             self.service.load_first_run_features()
-            refresh.assert_called_once_with(tuple(self.service.software_controls))
+            self.assertCountEqual([call.args[0][0] for call in refresh.call_args_list],
+                                  self.service.software_controls)
         self.assertFalse(self.service.snapshot()["first_run"]["features_loading"])
+
+    def test_completed_checks_are_editable_while_other_controls_load(self):
+        self.service.features_loading = set(self.service.software_controls)
+        self.service.software_controls["ssh"]["available"] = True
+        self.service.system = mock.Mock()
+        self.service.system.web_selection.return_value = "mainsail"
+
+        def read(name):
+            if name == "bed_debris":
+                controls = self.service.snapshot()["software_controls"]
+                self.assertTrue(controls["ssh"]["checking"])
+                self.assertFalse(controls["webui"].get("checking"))
+                with self.assertRaises(ValueError):
+                    self.service.apply_first_run_features({"ssh": True})
+                self.service.apply_first_run_features({"webui": "mainsail"})
+            return {"available": True, "id": self.service.system.web_selection()}
+
+        with mock.patch.object(self.service, "read_software_control", side_effect=read):
+            self.service.load_first_run_features()
+        self.service.system.set_web_selection.assert_called_once_with("mainsail")
+        self.service.system.set_ssh_enabled.assert_not_called()
 
     def test_feature_batch_validates_before_any_write(self):
         self.service.system = mock.Mock()
