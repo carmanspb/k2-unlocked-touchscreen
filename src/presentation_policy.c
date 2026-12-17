@@ -102,8 +102,9 @@ const PresentationPolicy *presentation_policy(void) {
     if (app.service_link && (!strcmp(app.route, "first_run") ||
                              (B("first_run.required") && !strcmp(app.route, "bed_debris"))))
         return &policies[PRESENTATION_WIZARD];
-    if (!app.service_link && (app.ever_service || (uint32_t)(lv_tick_get() - app.backend_started) >=
-                                                      BACKEND_STARTUP_GRACE_MS))
+    /* On first boot the splash owns the framebuffer until a backend snapshot
+     * selects the wizard or normal screen. Reconnects use our own error view. */
+    if (!app.service_link && app.ever_service)
         return &policies[PRESENTATION_BACKEND_LOST];
     if (app.service_link && cartographer_screen_active())
         return &policies[PRESENTATION_HARDWARE_WORKFLOW];
