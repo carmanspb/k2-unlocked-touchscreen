@@ -54,24 +54,18 @@ def _heater_target(settings, heater, target):
         raise ValueError(f"{heater} target is outside configured limits")
 
 
-def wait_reconnected(service, generation, timeout=None):
-    """Observe the SAVE_CONFIG restart before accepting a ready printer."""
+def wait_reconnected(service, timeout=None):
+    """Wait for Klipper readiness after SAVE_CONFIG has returned."""
     if timeout is None:
         timeout = service.timeouts.startup
     deadline = time.monotonic() + timeout
-    restart_seen = False
     while True:
-        with service.lock:
-            restart_seen |= service.printer_generation != generation
         try:
             status = service.integration.status(service.mr.query(), {})
-            ready = status.get("webhooks", {}).get("state") == "ready"
-            if not ready:
-                restart_seen = True
-            elif restart_seen:
+            if status.get("webhooks", {}).get("state") == "ready":
                 return
         except (OSError, RuntimeError, KeyError, ValueError):
-            restart_seen = True
+            pass
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
@@ -118,8 +112,6 @@ def run(service):
                     raise
             else:
                 run_command(service, command)
-            if name == "z_align":
-                run_command(service, "G28 Z")
             if name == "z_align" or (name == "home" and "z_tilt" not in settings):
                 status, settings = service.fresh(idle=True)
                 if not set("xyz") <= set(status.get("toolhead", {}).get("homed_axes") or ""):
@@ -152,13 +144,9 @@ def run(service):
     publish(service, "saving", completed_steps, failed, errors, steps)
     if save_needed:
         try:
-            reconnect_deadline = time.monotonic() + service.timeouts.startup
-            with service.lock:
-                generation = service.printer_generation
             run_command(service, service.action_command("config.save"))
             publish(service, "reconnecting", completed_steps, failed, errors, steps)
-            wait_reconnected(service, generation,
-                             timeout=max(0, reconnect_deadline - time.monotonic()))
+            wait_reconnected(service)
         except Exception as error:
             failed.append("save")
             errors["save"] = str(error)
