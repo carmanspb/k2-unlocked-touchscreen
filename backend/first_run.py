@@ -54,18 +54,24 @@ def _heater_target(settings, heater, target):
         raise ValueError(f"{heater} target is outside configured limits")
 
 
-def wait_reconnected(service, timeout=None):
-    """Wait for Klipper readiness after SAVE_CONFIG has returned."""
+def wait_reconnected(service, generation, timeout=None):
+    """Require a restart and Klipper readiness after SAVE_CONFIG."""
     if timeout is None:
         timeout = service.timeouts.startup
     deadline = time.monotonic() + timeout
+    restart_seen = False
     while True:
+        with service.lock:
+            restart_seen |= service.printer_generation != generation
         try:
             status = service.integration.status(service.mr.query(), {})
-            if status.get("webhooks", {}).get("state") == "ready":
+            ready = status.get("webhooks", {}).get("state") == "ready"
+            if not ready:
+                restart_seen = True
+            elif restart_seen:
                 return
         except (OSError, RuntimeError, KeyError, ValueError):
-            pass
+            restart_seen = True
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
@@ -144,9 +150,11 @@ def run(service):
     publish(service, "saving", completed_steps, failed, errors, steps)
     if save_needed:
         try:
+            with service.lock:
+                generation = service.printer_generation
             run_command(service, service.action_command("config.save"))
             publish(service, "reconnecting", completed_steps, failed, errors, steps)
-            wait_reconnected(service)
+            wait_reconnected(service, generation)
         except Exception as error:
             failed.append("save")
             errors["save"] = str(error)

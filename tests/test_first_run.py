@@ -31,24 +31,37 @@ class FirstRunTests(unittest.TestCase):
         service = mock.Mock()
         from moonraker_client import DEFAULT_TIMEOUTS
         service.timeouts = DEFAULT_TIMEOUTS
+        service.lock = mock.MagicMock()
+        service.printer_generation = 3
         service.mr.query.side_effect = [
             {"webhooks": {"state": "startup"}},
             {"webhooks": {"state": "ready"}},
         ]
         service.integration.status.side_effect = lambda status, _: status
         with mock.patch.object(first_run.time, "sleep") as sleep:
-            first_run.wait_reconnected(service)
+            first_run.wait_reconnected(service, 3)
         self.assertEqual(service.mr.query.call_count, 2)
         sleep.assert_called_once_with(0.5)
 
-    def test_save_config_accepts_ready_when_restart_notification_was_missed(self):
+    def test_save_config_accepts_ready_after_restart_notification(self):
         service = mock.Mock()
+        service.lock = mock.MagicMock()
+        service.printer_generation = 4
         service.mr.query.return_value = {"webhooks": {"state": "ready"}}
         service.integration.status.side_effect = lambda status, _: status
         with mock.patch.object(first_run.time, "sleep") as sleep:
-            first_run.wait_reconnected(service, timeout=0)
+            first_run.wait_reconnected(service, 3, timeout=0)
         service.mr.query.assert_called_once()
         sleep.assert_not_called()
+
+    def test_save_config_does_not_accept_unchanged_ready_state(self):
+        service = mock.Mock()
+        service.lock = mock.MagicMock()
+        service.printer_generation = 3
+        service.mr.query.return_value = {"webhooks": {"state": "ready"}}
+        service.integration.status.side_effect = lambda status, _: status
+        with self.assertRaisesRegex(RuntimeError, "did not reconnect"):
+            first_run.wait_reconnected(service, 3, timeout=0)
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -95,7 +108,7 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(self.service.first_run_state["stage"], "complete")
         self.assertEqual(self.service.first_run_state["step"], 6)
         self.assertEqual(self.service.first_run_state["failed"], [])
-        wait.assert_called_once_with(self.service)
+        wait.assert_called_once_with(self.service, 0)
 
     def test_save_waits_for_ready_after_expected_restart(self):
         states = ["startup", "ready"]
