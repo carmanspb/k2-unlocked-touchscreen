@@ -1180,17 +1180,28 @@ static void materials_view(void) {
     footer(NULL, NULL, "Back", "route:edit");
 }
 static void colors_view(void) {
-    const char *colors[] = {"20252d", "e9e9e5", "828b98", "e34c55", "e69039", "edce52",
-                            "4f9f73", "28adbc", "3d8bfd", "5035ce", "d472a4", "ab7859"};
-    for (int i = 0; i < 12; i++) {
-        char action[50];
+    // The displayed RGB is also the exact refill match key.
+    static const char *const colors[] = {
+        "000000", "808080", "C0C0C0", "FFFFFF", "D2B48C", "8B4513", "C12E1F", "FF0000", "FF8000",
+        "FFD700", "FFFF00", "00FF00", "008000", "00FFFF", "0000FF", "0A2989", "800080", "9E007E",
+    };
+    const char *hex = jstr(app.draft, "color", "");
+    if (*hex == '#')
+        hex++;
+    for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++) {
+        char action[16];
         snprintf(action, sizeof(action), "color:%s", colors[i]);
         lv_obj_t *b =
-            button(app.content, "", 5 + (i % 6) * 112.5, 90 + (i / 6) * 82, 101, 72, action, false);
+            button(app.content, "", 5 + (i % 6) * 113, 86 + (i / 6) * 101, 100, 88, action, false);
         lv_obj_set_style_bg_color(b, colour(colors[i]), 0);
+        if (!strcasecmp(hex, colors[i])) {
+            lv_obj_set_style_outline_color(b, app.accent, 0);
+            lv_obj_set_style_outline_width(b, 3, 0);
+            lv_obj_set_style_outline_pad(b, 2, 0);
+        }
     }
-    text(app.content, "Hex colour", 0, 258, 673, &font_ui_14, true);
-    button(app.content, jstr(app.draft, "color", ""), 0, 286, 673, 64, "color_hex", false);
+    text(app.content, "Hex colour", 5, 421, 117, &font_ui_20, false);
+    button_fixed(app.content, *hex ? hex : "Enter hex", 127, 402, 226, 64, "color_hex", false);
     footer(NULL, NULL, "Done", "route:edit");
 }
 static void page_progress(const char *title, const char *detail);
