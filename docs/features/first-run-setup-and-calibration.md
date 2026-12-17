@@ -22,7 +22,7 @@ Tap **Continue** to apply your changes together. If a change fails, review the s
 
 ![Applying software settings](images/first-run-applying.png)
 
-If you enable Creality Bridge, register it later in [Software settings](software-settings.md). Changes made in Software settings take effect immediately.
+If you enable Creality Bridge, register it later under [Features](software-settings.md). Changes here take effect immediately.
 
 ## Installed hardware
 

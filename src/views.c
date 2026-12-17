@@ -1983,7 +1983,7 @@ static void usb_view(void) {
     setting_value(90 + SETTINGS_ROW_PITCH, "Available space", S("platform.usb_free"));
     footer("Eject USB", "{\"action\":\"usb_eject\"}", "Format USB…", "usb_format");
 }
-static const char *const software_title = "Software";
+static const char *const software_title = "Features";
 
 static char software_notified[129], software_release[129];
 static unsigned software_request;
@@ -2024,7 +2024,7 @@ static int software_detection_rows(lv_obj_t *list, int y) {
 
 static void software_view(void) {
     ui_tabs(true, "software");
-    lv_obj_t *list = scroll_area(100, 470);
+    lv_obj_t *list = scroll_area(90, 470);
     const int webui_y = 0;
     const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
                                 : !B("software_controls.bridge.available") ? "Unavailable"
@@ -3286,9 +3286,8 @@ void views_action(const char *a) {
         return;
     }
     if (!strcmp(a, "bridge_help")) {
-        software_message("Creality Bridge",
-                         "Enables the Creality Bridge service. "
-                         "You'll need to register it later in Software settings.");
+        software_message("Creality Bridge", "Enables the Creality Bridge service. "
+                                            "You'll need to register it later in Features.");
         return;
     }
     if (!strcmp(a, "ssh_help")) {

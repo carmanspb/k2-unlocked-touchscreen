@@ -84,7 +84,7 @@ from regular builds. See [the feature guide](features/bed_screw_adjust/README.md
 29. [Bed-debris detection](docs/features/bed-debris-detection.md)
 30. [Failed-print detection](docs/features/failed-print-detection.md)
 31. [Network settings](docs/features/network-settings.md)
-32. [Software settings](docs/features/software-settings.md)
+32. [Features](docs/features/software-settings.md)
 33. [USB storage and recordings](docs/features/usb-storage-and-recordings.md)
 34. [Display settings](docs/features/display-settings.md)
 35. [System information](docs/features/system-information.md)

@@ -104,7 +104,7 @@ icons = {
     "wifi-signal-3": (24,),
     "wifi-signal-4": (24,),
     "monitor": (24,),
-    "app-window": (24,),
+    "puzzle": (24,),
     "video": (24,),
     "hard-drive": (24,),
     "refresh-cw": (28,),

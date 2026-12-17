@@ -632,7 +632,7 @@ void ui_tabs(bool settings, const char *selected) {
         {"tune", "Tune", "gauge"}, {"calibration", "Calibrate", "activity"}};
     const char *options[][3] = {
         {"settings", "General", "monitor"},   {"network", "Network", "wifi"},
-        {"storage", "Storage", "hard-drive"}, {"software", "Software", "app-window"},
+        {"storage", "Storage", "hard-drive"}, {"software", "Features", "puzzle"},
         {"hardware", "Hardware", "nozzle"},   {"system", "System", "settings"}};
     tab_row(settings ? options : control, 6, selected, !settings);
 }

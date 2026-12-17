@@ -1,6 +1,6 @@
 # Fluidd and Mainsail
 
-Choose your default web interface in **Settings → Software → WebUI**. The selected interface opens when you enter the printer's IP address in your browser.
+Choose your default web interface in **Settings → Features → WebUI**. The selected interface opens when you enter the printer's IP address in your browser.
 
 ![WebUI switch selecting Fluidd or Mainsail](images/software.png)
 

@@ -638,7 +638,7 @@ sh developer-tools/preview.sh --case software-notification
 ```
 
 Each fixture uses example versions and keeps its interactions local. On the
-printer, opening **System → Software** reads the Creality Bridge service status
+printer, opening **Settings → Features** reads the Creality Bridge service status
 and selected WebUI from K2 System. Opening **Creality Bridge** reads its status
 again. The Bridge switch controls the service's running and boot states; the
 WebUI selector changes the interface at the printer's default address. The
