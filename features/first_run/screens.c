@@ -212,6 +212,15 @@ static const cJSON *latest_retry_result(void) {
     return latest;
 }
 
+static bool retry_homing_in_progress(void) {
+    const cJSON *operation;
+    cJSON_ArrayForEach(operation, J("operations")) {
+        if (!strcmp(jstr(operation, "action", ""), "home"))
+            return true;
+    }
+    return false;
+}
+
 static bool printer_reconnected(void) {
     return B("connected") && !strcmp(S("status.webhooks.state"), "ready");
 }
@@ -336,7 +345,7 @@ void first_run_data(bool session_changed) {
         return;
     if (debris_recovery_pending) {
         const cJSON *retry = latest_retry_result();
-        if (!retry || B("status.bed_inspection.blocked")) {
+        if (!retry || B("status.bed_inspection.blocked") || retry_homing_in_progress()) {
             screen = CALIBRATION;
             app.dirty = true;
             return;

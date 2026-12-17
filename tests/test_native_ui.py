@@ -1960,6 +1960,27 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
   self.assertTrue(any(item['action']=='close' for item in items))
 
+  first_failed=copy.deepcopy(blocked)
+  first_failed['result']={'id':2,'action':'bed_inspection_retry','success':False,
+                          'error':'Wait for bed inspection to end'}
+  first_failed['results'].append(first_failed['result'])
+  second_pending=copy.deepcopy(first_failed)
+  second_pending['status']['bed_inspection']['blocked']=False
+  second_pending['gcode_prompt']=None
+  second_pending['operations']=[{'id':3,'action':'home','label':'Homing',
+                                 'resources':['motion'],'interrupt':False}]
+  _,commands=self.render('first_run',actions+[{'snapshot':first_failed},
+                                             {'snapshot':second_pending}],data)
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
+  second_done=copy.deepcopy(second_pending)
+  second_done['operations']=[]
+  second_done['result']={'id':3,'action':'bed_inspection_retry','success':True,'error':''}
+  second_done['results'].append(second_done['result'])
+  _,commands=self.render('first_run',actions+[{'snapshot':first_failed},
+                                             {'snapshot':second_pending},
+                                             {'snapshot':second_done}],data)
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),2)
+
   restarted=copy.deepcopy(blocked)
   restarted['session']='replacement-backend-session'
   restarted['first_run'].update(stage='idle',step=0,failed=[])
