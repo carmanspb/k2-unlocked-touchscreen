@@ -1416,9 +1416,9 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
 
  def test_unsaved_material_navigation_preserves_draft_until_discard(self):
-  items,_=self.render('filament',['edit_slot','route:colors','color:5035ce','route:home'])
+  items,_=self.render('filament',['edit_slot','route:colors','color:800080','route:home'])
   self.assertTrue(any(item['action']=='confirmed' for item in items))
-  items,commands=self.render('filament',['edit_slot','route:colors','color:5035ce','route:home','confirmed'])
+  items,commands=self.render('filament',['edit_slot','route:colors','color:800080','route:home','confirmed'])
   self.assertEqual(commands,[])
   self.assertTrue(any(item['action']=='open_files' for item in items))
 
@@ -1428,7 +1428,7 @@ class NativeUI(unittest.TestCase):
   for state in (lost,shutdown):
    for page in ('edit','materials','colors'):
     with self.subTest(state=state['connected'],page=page):
-     steps=['edit_slot','route:colors','color:5035ce','route:'+page,{'snapshot':state}]
+     steps=['edit_slot','route:colors','color:800080','route:'+page,{'snapshot':state}]
      items,commands=self.render('filament',steps+['route:settings','close','route:settings','confirmed'])
      self.assertIn('route:display',{item['action'] for item in items})
      self.assertEqual(commands,[])
