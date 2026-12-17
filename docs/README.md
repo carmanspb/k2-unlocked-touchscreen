@@ -44,10 +44,14 @@ Opening Files reuses the listing while its event stream is healthy.
 
 The backend reads Ethernet link and IPv4 address through the K2 System API,
 along with Wi-Fi connection state and signal strength. It refreshes network
-status at startup, on entering Network, Ethernet, Wi-Fi, or machine information
-pages, and periodically while one of those pages is visible. Connection and scan
+status at startup, when you open Network, Ethernet, or Wi-Fi, and periodically
+while one of those pages is visible. Connection and scan
 operations retain their own progress reads. Other pages reuse the last network
 snapshot; USB detection and free-space checks continue in the background.
+
+Machine information shows the factory model and serial number from K2 System
+along with the touchscreen language. The backend caches each valid identity
+field and retries missing fields while the page is open.
 
 Standard Moonraker subscriptions request only fields consumed by the interface
 and model. Coordinates are requested on a usable Move page, and tuning values

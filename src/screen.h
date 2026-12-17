@@ -24,6 +24,7 @@ LV_FONT_DECLARE(font_ui_20);
 LV_FONT_DECLARE(font_ui_22);
 LV_FONT_DECLARE(font_ui_24);
 LV_FONT_DECLARE(font_ui_25);
+LV_FONT_DECLARE(font_ui_28);
 LV_FONT_DECLARE(font_ui_30);
 LV_FONT_DECLARE(font_ui_36);
 LV_FONT_DECLARE(font_heading_28);
@@ -51,7 +52,7 @@ typedef struct {
     double number_min, number_max, step, zoom, plate_x, plate_y;
     bool number_replace, number_open, keyboard_visible, password_visible, dirty, edit_dirty,
         connected, rendered, printer_fault_open, ever_ready, service_link, ever_service;
-    uint64_t last_notice, filament_notice_id;
+    uint64_t last_notice, recovery_fault_id, filament_notice_id;
     uint64_t restart_generation, restart_result_after;
     uint32_t restart_started;
     uint32_t backend_started;
@@ -61,7 +62,7 @@ typedef struct {
     cJSON *object_selection;
     lv_color_t accent;
     unsigned long revision;
-    bool printing, paused, fixture;
+    bool printing, paused, fixture, initial_screen_pending;
     char command_record[1024];
 } NativeScreen;
 extern NativeScreen app;

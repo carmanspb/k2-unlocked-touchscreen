@@ -1,6 +1,6 @@
 # First-run setup and calibration
 
-First-run setup guides you through connecting to the network, selecting installed hardware, and calibrating the printer.
+First-run setup guides you through connecting to the network, choosing software features, selecting installed hardware, and calibrating the printer.
 
 ## Welcome
 
@@ -8,9 +8,21 @@ First-run setup guides you through connecting to the network, selecting installe
 
 ## Network connection
 
-Choose your Wi-Fi network or continue to hardware setup.
+Choose your Wi-Fi network or tap **Skip** to continue to software features.
 
 ![First-run network selection](images/first-run-network.png)
+
+## Software features
+
+The wizard starts checking your settings on the welcome screen. You can use each control as soon as its check finishes. Choose Fluidd or Mainsail and review the switches. Tap **?** next to a feature for details.
+
+![Software features during setup](images/first-run-features.png)
+
+Tap **Continue** to apply your changes together. If a change fails, review the settings shown before trying again. Other changes may have succeeded.
+
+![Applying software settings](images/first-run-applying.png)
+
+If you enable Creality Bridge, register it later in [Software settings](software-settings.md). Changes made in Software settings take effect immediately.
 
 ## Installed hardware
 

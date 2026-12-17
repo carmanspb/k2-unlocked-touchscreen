@@ -165,11 +165,10 @@ class ServiceTests(unittest.TestCase):
     def test_layered_spool_flag_survives_repeated_platform_refreshes(self):
         with (
             mock.patch.object(self.s.network, "status", return_value={}),
-            mock.patch("service.storage.system_serial", return_value=""),
+            mock.patch.object(self.s, "refresh_identity"),
             mock.patch.object(self.s.system, "usb_drive", return_value=None),
             mock.patch("service.storage.free_space", return_value="1 GB"),
             mock.patch.object(self.s.system, "timezone", return_value="UTC"),
-            mock.patch("service.subprocess.check_output", return_value=b"version=test"),
             mock.patch.object(self.s.wifi, "status", return_value={}),
         ):
             self.s.refresh_platform()

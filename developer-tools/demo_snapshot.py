@@ -117,6 +117,7 @@ def snapshot(printing=False):
         }
         service.platform = {
             "timezone": "Etc/GMT+5",
+            "model": "K2 Plus",
             "serial": "DEMO",
             "free": "12 GB free",
             "usb": {"mounted": True, "model": "Demo USB drive"},
@@ -435,17 +436,18 @@ def preview_scenario(name="idle", printing=False):
             "Preparing the printer: waiting for the bed temperature to stabilize before the next operation begins"
         )
     if name in ("spool-inserted", "spool-removed"):
-        data["status"]["hark_cfs_slots"]["slots"]["D"]["loaded"] = False
+        inserted = name == "spool-inserted"
+        data["status"]["hark_cfs_slots"]["slots"]["D"] = {"loaded": inserted}
         for record in data["slots"]:
             if record["slot"] == "D":
                 record.clear()
-                record.update(slot="D", loaded=False)
-        if name == "spool-inserted":
+                record.update(slot="D", loaded=inserted)
+        if inserted:
             data["notices"] = [
                 {
                     "id": 1,
-                    "title": "Filament changed",
-                    "detail": "Enter the material, color and nozzle temperature for slot D.",
+                    "title": "New filament in slot 1D",
+                    "detail": "Choose the material and colour.",
                     "fault": False,
                     "filament_slot": "D",
                 }

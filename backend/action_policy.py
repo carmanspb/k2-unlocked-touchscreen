@@ -41,6 +41,7 @@ HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss", "hardware_apply")
 
 
 ACTIONS = {
+    "first_run_features": rule("Applying software settings", {"preferences"}, ready=False),
     "first_run_finish": rule("Finishing initial setup", {"preferences"}, ready=False),
     "first_run_calibrate": rule("Initial calibration", {"*"}, idle=True),
     "hardware_apply": rule("Applying hardware settings", {"*"}, idle=True),
@@ -176,7 +177,9 @@ def reason(request, status, connected, operations):
         return "Hardware change in progress"
     if request.get("action") in HARDWARE_ACTIONS:
         # Feature-specific checks share the same backend contract as its UI.
-        reason = cartographer_toggle.blocked(status, connected, operations)
+        reason = cartographer_toggle.blocked(
+            status, connected, operations, saves_pending=request["action"] == "hardware_apply"
+        )
         if reason:
             return reason
     if request.get("action") in ("restart", "firmware_restart"):

@@ -175,6 +175,7 @@ void ui_transport_lost(void) {
     platform_cancel_touch();
     app.connected = false;
     app.service_link = false;
+    app.initial_screen_pending = false;
     app.rendered = false;
     close_modal();
     app.dirty = true;
@@ -377,7 +378,8 @@ static lv_obj_t *settings_item_base(lv_obj_t *parent, int y, const SettingsItem 
 }
 
 static void settings_item_toggle(lv_obj_t *card, bool enabled, bool available) {
-    lv_obj_t *track = box(card, 582, (SETTINGS_ROW_HEIGHT - 40) / 2, 76, 40, false);
+    lv_obj_t *track = box(card, 0, 0, 76, 40, false);
+    lv_obj_align(track, LV_ALIGN_RIGHT_MID, -16, 0);
     lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_radius(track, 20, 0);
     lv_obj_set_style_border_width(track, 0, 0);
@@ -393,7 +395,8 @@ static void settings_item_toggle(lv_obj_t *card, bool enabled, bool available) {
 
 static void settings_item_selector(lv_obj_t *card, const SettingsItem *item) {
     const int width = 270, height = 44;
-    lv_obj_t *track = box(card, 388, (SETTINGS_ROW_HEIGHT - height) / 2, width, height, false);
+    lv_obj_t *track = box(card, 0, 0, width, height, false);
+    lv_obj_align(track, LV_ALIGN_RIGHT_MID, -16, 0);
     lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_radius(track, 14, 0);
     lv_obj_set_style_border_width(track, 0, 0);
@@ -432,8 +435,8 @@ static void settings_item_help(lv_obj_t *card, const SettingsItem *item) {
     lv_point_t size;
     lv_txt_get_size(&size, item->label, &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
     int x = 16 + size.x + 5;
-    lv_obj_t *help =
-        button_fixed(card, "", x, (SETTINGS_ROW_HEIGHT - 48) / 2, 48, 48, item->help_action, false);
+    lv_obj_t *help = button_fixed(card, "", x, 0, 48, 48, item->help_action, false);
+    lv_obj_align(help, LV_ALIGN_LEFT_MID, x, 0);
     lv_obj_set_style_bg_opa(help, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(help, 0, 0);
     lv_obj_t *mark = box(help, 0, 0, 24, 24, false);
@@ -712,8 +715,9 @@ void ui_confirm(const char *message, const char *command) {
             ? (!strcmp(jstr(parsed, "operation", ""), "delete")   ? "Delete mesh profile?"
                : !strcmp(jstr(parsed, "operation", ""), "rename") ? "Rename mesh profile?"
                                                                   : "Change mesh profile?")
-        : !strcmp(kind, "motors")  ? "Unlock motors?"
-        : !strcmp(kind, "restart") ? "Restart printer control?"
+        : !strcmp(kind, "bridge_delete") ? "Delete Creality Cloud registration?"
+        : !strcmp(kind, "motors")        ? "Unlock motors?"
+        : !strcmp(kind, "restart")       ? "Restart printer control?"
         : (!strcmp(kind, "delete_file") || !strcmp(kind, "delete_recording")) ? "Delete file?"
         : !strcmp(kind, "micro_swiss")        ? "Confirm hotend installation"
         : !strcmp(kind, "hardware_apply")     ? "Apply hardware settings?"
@@ -727,6 +731,8 @@ void ui_confirm(const char *message, const char *command) {
         (!strcmp(kind, "delete_file") || !strcmp(kind, "delete_recording")) ? "OK" : "Continue";
     if (!strcmp(command, "discard"))
         label = "Discard changes";
+    else if (!strcmp(kind, "bridge_delete"))
+        label = "Delete";
     else if (!strcmp(kind, "slot_clear"))
         label = "Reset";
     else if (!strcmp(kind, "mesh_profile"))
@@ -1011,6 +1017,8 @@ static bool unread_printer_error(void) {
     return unread_printer_error_in(app.data);
 }
 
+static bool automatic_recovery;
+
 void ui_route(const char *route, bool back) {
     bool editing = !strcmp(app.route, "edit") || !strcmp(app.route, "materials") ||
                    !strcmp(app.route, "colors");
@@ -1020,7 +1028,7 @@ void ui_route(const char *route, bool back) {
         saving |= !strcmp(jstr(operation, "action", ""), "slot_save") &&
                   !strcmp(jstr(operation, "slot", ""), app.selected_slot);
     }
-    if (app.edit_dirty && editing && !saving && strcmp(route, "edit") &&
+    if (app.edit_dirty && editing && !saving && (*app.notice_slot || strcmp(route, "edit")) &&
         strcmp(route, "materials") && strcmp(route, "colors")) {
         snprintf(app.pending_route, sizeof(app.pending_route), "%s", route);
         ui_confirm("Discard unsaved filament changes?", "discard");
@@ -1040,6 +1048,7 @@ void ui_route(const char *route, bool back) {
     tune_entry_pending = app.rendered && !strcmp(route, "tune") && strcmp(app.route, "tune") &&
                          (app.printing || app.paused) && !tune_values_ready();
     tune_entered_at = lv_tick_get();
+    automatic_recovery = false;
     snprintf(app.route, sizeof(app.route), "%s", route);
     report_visible_page();
     if (!strcmp(route, "errors") && unread_printer_error()) {
@@ -1218,6 +1227,33 @@ static void move_state(char *buffer, size_t size) {
              jnum(app.data, "settings.extruder.max_extrude_only_distance", 50),
              cJSON_IsObject(J("settings.extruder")));
 }
+static bool klipper_fault(void) {
+    const char *state = S("status.webhooks.state");
+    return app.connected && (!strcmp(state, "error") || !strcmp(state, "shutdown"));
+}
+
+static void show_printer_recovery(bool was_faulted) {
+    PresentationSurface surface = presentation_policy()->surface;
+    if (automatic_recovery && surface == NORMAL)
+        ui_route("home", true);
+    if (!klipper_fault() || surface != WARNING)
+        return;
+    /* Keep faults in the log without replaying their dialogs after recovery. */
+    cJSON *notice;
+    cJSON_ArrayForEach(notice, J("notices")) {
+        uint64_t id = (uint64_t)jnum(notice, "id", 0);
+        if (jbool(notice, "fault", false) && id > app.recovery_fault_id)
+            app.recovery_fault_id = id;
+    }
+    /* Preserve user input and update responses that work independently of Klipper. */
+    if (was_faulted || app.edit_dirty || app.keyboard_visible || !strcmp(app.route, "update"))
+        return;
+    if (strcmp(app.route, "printer_status")) {
+        ui_route("printer_status", true);
+        automatic_recovery = true;
+    }
+}
+
 void ui_data(cJSON *data) {
     if (!cJSON_IsObject(data)) {
         cJSON_Delete(data);
@@ -1234,6 +1270,7 @@ void ui_data(cJSON *data) {
     PresentationStage previous_stage = presentation_policy()->stage;
     bool previous_motors = presentation_motors_pending();
     bool previous_link = app.service_link;
+    bool was_faulted = klipper_fault();
     bool previous_error_warning = unread_printer_error();
     bool view_changed = ui_view_changed(app.data, data);
     bool policy_changed =
@@ -1399,6 +1436,7 @@ void ui_data(cJSON *data) {
         memset(result_ids, 0, sizeof(result_ids));
         result_cursor = 0;
         app.last_notice = 0;
+        app.recovery_fault_id = 0;
         app.last_fault[0] = 0;
         memset(app.temperature_shown, 0, sizeof(app.temperature_shown));
         app.wifi_joining = false;
@@ -1474,6 +1512,7 @@ void ui_data(cJSON *data) {
         }
     }
     first_run_data(session_changed);
+    show_printer_recovery(was_faulted);
     if (!app.overlay)
         ui_update();
     if (app.rendered || app.overlay)
@@ -1664,12 +1703,11 @@ static void navigation(void) {
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 }
 
-static void status_message_panel(const char *title, const char *detail, const char *source,
-                                 bool warning) {
+static void status_message_panel(const char *title, const char *detail, const char *source) {
     lv_obj_t *card = box(app.content, 0, 96, 674, 278, false);
     lv_obj_t *accent = box(card, 0, 0, 5, 278, false);
     lv_obj_set_style_radius(accent, 0, 0);
-    lv_obj_set_style_bg_color(accent, warning ? lv_color_hex(0xe44747) : app.accent, 0);
+    lv_obj_set_style_bg_color(accent, app.accent, 0);
     lv_obj_set_style_border_width(accent, 0, 0);
     lv_obj_t *heading = text(card, title, 24, 18, 620, &font_ui_24, false);
     lv_obj_set_height(heading, 34);
@@ -1706,7 +1744,7 @@ static void printer_status_view(const PresentationPolicy *policy) {
         }
     } else if (policy->surface == NORMAL) {
         text(app.content, "Printer status", 0, 23, 674, &font_heading_28, false);
-        status_message_panel("Printer ready", "Printer control is connected.", source, false);
+        status_message_panel("Printer ready", "Printer control is connected.", source);
         return;
     } else if (policy->surface == PROGRESS) {
         detail = "The touchscreen will update when initialization finishes.";
@@ -1728,7 +1766,7 @@ static void printer_status_view(const PresentationPolicy *policy) {
         status_screen_render(&screen);
     } else {
         text(app.content, "Printer status", 0, 23, 674, &font_heading_28, false);
-        status_message_panel(policy->title, detail, source, false);
+        status_message_panel(policy->title, detail, source);
     }
 }
 
@@ -1765,10 +1803,9 @@ void ui_render(void) {
     }
     if (policy->surface == EXCEPTION) {
         navigation();
-        lv_obj_set_pos(app.content, 61, 0);
-        lv_obj_set_size(app.content, 678, HEIGHT);
-        text(app.content, "Connection", 0, 23, 674, &font_heading_28, false);
-        status_message_panel(policy->title, policy->detail, "TOUCHSCREEN SERVICE", true);
+        lv_obj_set_pos(app.content, 0, 0);
+        lv_obj_set_size(app.content, WIDTH, HEIGHT);
+        status_screen_reconnecting(policy->title, policy->detail);
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;
@@ -1798,9 +1835,6 @@ void ui_update(void) {
 void ui_tick(void) {
     cartographer_tick();
     first_run_tick();
-    if (!app.service_link && !app.ever_service && !app.rendered &&
-        presentation_policy()->surface == EXCEPTION)
-        app.dirty = true;
     if (!app.restart_expired &&
         (app.restart_waiting || presentation_motors_pending() ||
          presentation_connection_state() == CONNECTION_STARTING) &&
@@ -1820,9 +1854,12 @@ void ui_tick(void) {
     if (app.dirty && !rebuild && !app.overlay && first_run_hardware_spinner_visible() &&
         presentation_policy()->surface != EXCEPTION)
         app.dirty = false;
-    bool first_snapshot_pending = !app.fixture && !app.service_link && !app.ever_service &&
-                                  presentation_policy()->surface != EXCEPTION;
-    if ((app.dirty || rebuild) && !first_snapshot_pending && !pressing && !app.overlay &&
+    /* Keep the splash while the printer starts. A disconnect releases it in ui_transport_lost. */
+    if (app.initial_screen_pending && app.service_link &&
+        (B("first_run.required") || presentation_connection_state() == CONNECTION_READY ||
+         presentation_policy()->stage == PRESENTATION_PRINTER_LOST))
+        app.initial_screen_pending = false;
+    if ((app.dirty || rebuild) && !app.initial_screen_pending && !pressing && !app.overlay &&
         !defer_tune_render())
         ui_render();
 }
