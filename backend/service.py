@@ -66,6 +66,7 @@ from snapshot_codec import SnapshotEncoder, same_value
 from static_resources import ResourceFile
 from state_updates import WakeChannel
 import platform_services as platform
+from bridge_client import BridgeClient
 from k2_system_adapter import K2SystemAdapter, Wifi, Network
 import firmware_updates
 import first_run
@@ -239,6 +240,7 @@ class Service:
         self.operation_id = 0
         self.history_id = 0
         self.system = K2SystemAdapter()
+        self.bridge = BridgeClient()
         self.wifi = Wifi(on_change=self.notify_state, api=self.system.api)
         self.network = Network(api=self.system.api)
         self.platform = {}
@@ -744,6 +746,25 @@ class Service:
                 self.software_response = {}
                 self.notify_state()
             threading.Thread(target=self.run_software_action, args=(request,), daemon=True).start()
+            return
+        if action in {"bridge_print_set", "bridge_cloud_set", "bridge_register", "bridge_delete"}:
+            enabled, confirm = request.get("enabled"), request.get("confirm")
+            if action == "bridge_delete" and confirm is not True:
+                raise ValueError("Confirm deletion of the Creality Cloud registration.")
+            if action.endswith("_set") and type(enabled) is not bool:
+                raise ValueError("Invalid Bridge setting")
+            with self.lock:
+                bridge = self.software_controls["bridge"]
+                if bridge["pending"] or not all(bridge.get(k) for k in ("available", "running", "enabled")):
+                    return
+                self.software_control_generation["bridge"] += 1
+                registration = dict(bridge.get("registration", {}), error="",
+                                    pending=action in ("bridge_register", "bridge_delete"))
+                self.software_controls["bridge"] = dict(bridge, pending=True, error="",
+                                                        registration=registration)
+                self.notify_state()
+            threading.Thread(target=self.change_bridge_controls,
+                             args=(action, enabled, confirm), daemon=True).start()
             return
         if action in {"bridge_set", "webui_set", "ssh_set", "print_watch_set"}:
             kind = (request.get("feature") if action == "print_watch_set" else
@@ -3021,11 +3042,33 @@ class Service:
                     self.last_poll_warning = now
             time.sleep(3 if self.stream_connected else 1)
 
+    def change_bridge_controls(self, action, enabled, confirm):
+        try:
+            details = self.bridge.controls(action, enabled, confirm)
+        except (RuntimeError, ValueError) as failure:
+            # A timeout leaves the outcome unknown. Never repeat the mutation.
+            try:
+                details = self.bridge.controls()
+            except RuntimeError:
+                details = {"print_enabled": None, "cloud_enabled": None, "registration": {}}
+            details["error"] = str(failure)
+        with self.lock:
+            self.software_controls["bridge"] = dict(self.software_controls["bridge"],
+                                                    **details, pending=False)
+            self.notify_state()
+
     def read_software_control(self, kind):
         if kind in ("bed_debris", "failed_print"):
             return self.system.print_watch_state(kind)
         if kind == "bridge":
-            return dict(self.system.bridge_status(), available=True)
+            state = dict(self.system.bridge_status(), available=True, print_enabled=None,
+                         cloud_enabled=None, registration={})
+            if state["running"] and state["enabled"] and self.visible_page == "creality_bridge":
+                try:
+                    state.update(self.bridge.controls())
+                except RuntimeError as failure:
+                    state["error"] = str(failure)
+            return state
         if kind == "ssh":
             return dict(self.system.ssh_status(), available=True)
         return {"id": self.system.web_selection(), "available": True}
@@ -3044,7 +3087,7 @@ class Service:
                 if generation != self.software_control_generation[kind] or self.software_controls[kind]["pending"]:
                     continue
                 updated = dict(self.software_controls[kind], **state, pending=False)
-                if state.get("available"):
+                if state.get("available") and not state.get("error"):
                     updated.pop("error", None)
                 if updated != self.software_controls[kind]:
                     self.software_controls[kind] = updated
@@ -3075,7 +3118,7 @@ class Service:
             updated = dict(self.software_controls[kind], **state, pending=False)
             if error:
                 updated["error"] = error
-            else:
+            elif not state.get("error"):
                 updated.pop("error", None)
             self.software_controls[kind] = updated
             self.notify_state()
