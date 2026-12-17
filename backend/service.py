@@ -83,7 +83,7 @@ hardware_overrides = action_policy.hardware_overrides
 LIVE_FIELDS = {
     "webhooks": ("state", "state_message"),
     "bed_inspection": ("blocked", "reason"),
-    "print_watch": ("print_active", "pause_requested", "failed_prompt_active"),
+    "print_watch": ("blocked", "reason", "print_active", "pause_requested", "failed_prompt_active"),
     "toolhead": ("homed_axes", "position"),
     "gcode_move": ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin"),
     "extruder": ("temperature", "target", "can_extrude"),
@@ -1060,6 +1060,10 @@ class Service:
                 )
         except Exception as error:
             failure = str(error)
+            # The command response can arrive before the Print Watch status.
+            # Keep the failed result, but let the retry screen own this stop.
+            if action == "home" and failure == "Bed debris detected; clear the bed and retry homing":
+                return
             printer_fault = action in action_policy.PRINTER_ERROR_ACTIONS and action != "screw_wizard"
             self.event(
                 "Wi-Fi connection failed"

@@ -49,6 +49,30 @@ class PromptParserTests(unittest.TestCase):
 class PromptServiceTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
+    def test_print_watch_block_survives_reconnect_and_clears_on_retry(self):
+        reason = LINES[0][3:]
+        self.s.merge_display_status({"bed_inspection": {}, "print_watch": {
+            "blocked": True, "reason": reason}}, 10, full=True)
+        snapshot = self.s.snapshot()
+        self.assertEqual(snapshot["status"]["bed_inspection"],
+                         {"blocked": True, "reason": reason})
+        self.assertEqual(snapshot["gcode_prompt"]["buttons"][0]["script"],
+                         "RETRY_BED_INSPECTION")
+        self.s.merge_display_status({"print_watch": {"blocked": False, "reason": None}}, 11)
+        self.assertFalse(self.s.snapshot()["status"]["bed_inspection"]["blocked"])
+        self.assertIsNone(self.s.snapshot()["gcode_prompt"])
+
+    def test_debris_abort_before_status_does_not_overlay_retry_screen(self):
+        reason = LINES[0][3:]
+        with mock.patch.object(self.s, "execute", side_effect=RuntimeError(reason)):
+            self.s.run_operation({"action": "home"}, 1)
+        self.assertFalse(self.s.result["success"])
+        self.assertEqual(self.s.result["error"], reason)
+        self.assertEqual(self.s.notices, [])
+        with mock.patch.object(self.s, "execute", side_effect=RuntimeError("Endstop timeout")):
+            self.s.run_operation({"action": "home"}, 2)
+        self.assertEqual(self.s.notices[-1]["title"], "Homing failed")
+
     def test_failed_print_status_restores_prompt_after_reconnect(self):
         self.s.merge_status({"print_watch": {"print_active": True,
                                               "failed_prompt_active": True}}, 10)
