@@ -3299,7 +3299,7 @@ class Service:
                 supported=True, components=self.software_summary["components"]
             )
             if (self.visible_page == "installed" and
-                    self.software_summary.get("packages") != summary["packages"]):
+                    self.software_summary.get("packages") != summary.get("packages")):
                 threading.Thread(target=self.refresh_inventory, daemon=True).start()
             if summary != self.software_summary:
                 self.software_summary = summary
@@ -3329,7 +3329,7 @@ class Service:
             raise ValueError("Installation requires confirmation")
         with self.lock:
             package = request["action"] == "update_packages"
-            if self.software_summary.get("stage"):
+            if self.software_summary.get("stage") or self.software_summary.get("package_updating"):
                 raise ValueError("An update is in progress")
             if package:
                 if release_id != self.software_summary.get("package_id"):

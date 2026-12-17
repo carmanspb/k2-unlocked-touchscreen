@@ -55,6 +55,21 @@ class FirmwareUpdatesTests(unittest.TestCase):
         self.service.publish_software({"package_updating": False})
         self.assertFalse(self.service.snapshot()["package_updating"])
 
+    def test_restart_and_completion_with_inventory_open(self):
+        self.service.visible_page = "installed"
+        plan = {"package_id": "set", "package_updating": True,
+                "packages": [{"name": "Touchscreen", "installed": "1", "version": "2"}]}
+        with patch("service.threading.Thread") as worker:
+            self.service.publish_software(plan)
+            self.assertTrue(self.service.package_updating)
+            with self.assertRaisesRegex(ValueError, "in progress"):
+                self.service.install_software({"action": "update_packages", "confirmed": True}, "set")
+            worker.reset_mock()
+            self.service.publish_software({"package_updating": False})
+            worker.assert_called_once_with(target=self.service.refresh_inventory, daemon=True)
+            self.assertFalse(self.service.package_updating)
+            self.assertNotIn("packages", self.service.software_summary)
+
     def test_package_restart_dialogs_stay_in_history(self):
         self.service.publish_software({"package_updating": True})
         self.service.event("Request failed", "Restarting", modal=True)

@@ -102,6 +102,63 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('update',[{'snapshot':self.data}],busy)
   self.assertIn('update_review',[i['action'] for i in items])
 
+ def test_new_touchscreen_process_resumes_active_update_from_updater_socket(self):
+  import socket
+  import sys
+  # Keep one updater alive while replacing both touchscreen processes.
+  client = """
+import json,sys
+from pathlib import Path
+from unittest.mock import Mock
+sys.path.insert(0,'backend')
+import firmware_updates
+from service import Service
+root = Path(sys.argv[1])
+firmware_updates.RUNTIME = root
+service = Service(root/'native.cfg', Mock())
+stream = firmware_updates.exchange({'action':'subscribe'}, subscribe=True)
+for state in stream:
+    service.publish_software(state)
+    print(json.dumps(service.snapshot()['package_updating']), flush=True)
+    if not service.package_updating:
+        break
+"""
+  with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as updater:
+   updater.bind(str(self.path/'updater.sock'))
+   updater.listen()
+   updater.settimeout(5)
+   for generation in range(2):
+    with subprocess.Popen([sys.executable,'-c',client,str(self.path)],cwd=ROOT,
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE) as backend:
+     try:
+      conn,_=updater.accept()
+      with conn:
+       conn.settimeout(5)
+       with conn.makefile('rb') as reader:
+        self.assertEqual(json.loads(reader.readline()),{'action':'subscribe'})
+       conn.sendall(b'{"type":"state","package_updating":true}\n')
+       import select
+       self.assertTrue(select.select([backend.stdout],[],[],5)[0])
+       busy=copy.deepcopy(self.data)
+       busy['package_updating']=json.loads(backend.stdout.readline())
+       busy['status']['webhooks']['state']='startup'
+       self.assertTrue(busy['package_updating'])
+       items,commands=self.render('home',[{'advance_ms':20}],busy,boot_splash=True)
+       self.assertEqual((items,commands),([],[]))
+       frame=(self.path/'screen.ppm').read_bytes()
+       if generation==0:
+        first_frame=frame
+       else:
+        self.assertEqual(frame,first_frame)
+        conn.sendall(b'{"type":"state","package_updating":false}\n')
+        output,errors=backend.communicate(timeout=5)
+        self.assertEqual(backend.returncode,0,errors)
+        self.assertFalse(json.loads(output))
+     finally:
+      if backend.poll() is None:
+       backend.terminate()
+       backend.communicate(timeout=5)
+
  def test_package_update_resumes_before_klipper_and_tolerates_backend_restart(self):
   busy=copy.deepcopy(self.data)
   busy['package_updating']=True
