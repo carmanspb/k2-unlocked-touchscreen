@@ -1286,8 +1286,28 @@ class NativeUI(unittest.TestCase):
   self.render(actions=loss,data=data)
   unavailable=output.read_bytes()
   self.assertTrue(unavailable!=splash)
-  self.render(actions=loss,data=data,boot_splash=True)
+  items,commands=self.render(actions=loss,data=data,boot_splash=True)
   self.assertTrue(output.read_bytes()==unavailable,'Expected the service unavailable screen')
+  self.assertEqual((items,commands),([],[]))
+  items,commands=self.render(actions=loss+[{'snapshot':self.data}],data=data,boot_splash=True)
+  self.assertTrue(any(item['action']=='open_files' for item in items))
+  self.assertEqual(commands,[])
+
+ def test_reconnect_message_and_spinner_are_centered_beside_the_display(self):
+  from PIL import Image, ImageChops
+  output=self.path/'screen.ppm'
+  loss=[{'transport_lost':True}]
+  self.render(actions=loss)
+  frame=Image.open(output).copy()
+  content=ImageChops.difference(frame,Image.new('RGB',frame.size,frame.getpixel((0,0))))
+  for region in ((0,0,340,480),(340,0,800,480)):
+   bounds=content.crop(region).getbbox()
+   self.assertIsNotNone(bounds)
+   self.assertAlmostEqual((bounds[1]+bounds[3])/2,frame.height/2,delta=1)
+  self.render(actions=loss+[{'advance_ms':300}])
+  changed=ImageChops.difference(frame,Image.open(output))
+  self.assertIsNotNone(changed.crop((540,268,588,316)).getbbox())
+  self.assertIsNone(changed.crop((0,0,800,260)).getbbox())
 
  def test_service_loss_during_startup_is_distinct_from_waiting_for_klipper(self):
   from PIL import Image

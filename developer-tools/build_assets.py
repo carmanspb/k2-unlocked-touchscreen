@@ -26,7 +26,7 @@ for pattern in ("*.png", "*.svg", "font_*.c", "*.json"):
 for family, sizes, source in (
     (
         "ui",
-        (12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 25, 30, 36),
+        (12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 25, 28, 30, 36),
         root / "assets/LiberationSans-Regular.ttf",
     ),
     ("heading", (28,), root / "assets/NotoSans-Regular.ttf"),
@@ -194,12 +194,13 @@ for name in ("house", "printer-3d", "folder-open", "settings"):
 from build_printer_layers import build as build_printer_layers
 build_printer_layers()
 
-# The status screens share one printer illustration with small, separate overlays.
+# Status screens combine device illustrations with separate overlays.
 from PIL import Image
 for name, size in (("status-printer-base", (264, 264)),
+                   ("status-touchscreen-base", (282, 166)),
                    ("status-debris-overlay", (36, 30)),
                    ("status-failed-print-overlay", (125, 110)),
-                   ("status-connection-overlay", (72, 40))):
+                   ("status-connection-overlay", (116, 66))):
     with Image.open(root / "assets" / f"{name}.png") as illustration:
         illustration = illustration.convert("RGBA")
         alpha = illustration.getchannel("A")

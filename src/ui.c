@@ -1703,17 +1703,12 @@ static void navigation(void) {
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 }
 
-static lv_obj_t *status_card(int y, int height, lv_color_t color) {
-    lv_obj_t *card = box(app.content, 0, y, 674, height, false);
-    lv_obj_t *accent = box(card, 0, 0, 5, height, false);
-    lv_obj_set_style_radius(accent, 0, 0);
-    lv_obj_set_style_bg_color(accent, color, 0);
-    lv_obj_set_style_border_width(accent, 0, 0);
-    return card;
-}
-
 static void status_message_panel(const char *title, const char *detail, const char *source) {
-    lv_obj_t *card = status_card(96, 278, app.accent);
+    lv_obj_t *card = box(app.content, 0, 96, 674, 278, false);
+    lv_obj_t *accent = box(card, 0, 0, 5, 278, false);
+    lv_obj_set_style_radius(accent, 0, 0);
+    lv_obj_set_style_bg_color(accent, app.accent, 0);
+    lv_obj_set_style_border_width(accent, 0, 0);
     lv_obj_t *heading = text(card, title, 24, 18, 620, &font_ui_24, false);
     lv_obj_set_height(heading, 34);
     text(card, source, 24, 58, 620, &font_ui_14, true);
@@ -1808,15 +1803,9 @@ void ui_render(void) {
     }
     if (policy->surface == EXCEPTION) {
         navigation();
-        lv_obj_set_pos(app.content, 61, 0);
-        lv_obj_set_size(app.content, 678, HEIGHT);
-        text(app.content, "Connection", 0, 23, 674, &font_heading_28, false);
-        lv_obj_t *card = status_card(192, 96, lv_color_hex(0xe44747));
-        char message[128];
-        snprintf(message, sizeof(message), "%s, %s", policy->title, policy->detail);
-        lv_obj_t *label = text(card, message, 0, 0, 630, &font_ui_24, false);
-        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_center(label);
+        lv_obj_set_pos(app.content, 0, 0);
+        lv_obj_set_size(app.content, WIDTH, HEIGHT);
+        status_screen_reconnecting(policy->title, policy->detail);
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;
