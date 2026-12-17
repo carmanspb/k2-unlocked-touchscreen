@@ -2,6 +2,7 @@
 
 from pathlib import PurePosixPath
 from ipaddress import ip_interface
+import re
 import threading
 
 from system_api import SystemAPI, SystemAPIError
@@ -148,6 +149,19 @@ class K2SystemAdapter:
         if result != selected:
             raise RuntimeError("K2 System did not confirm the WebUI selection.")
         return self.web_selection()
+
+    def factory_model(self):
+        model = self._call("factory.model", timeout=2).get("model")
+        if not isinstance(model, str) or not model.strip():
+            raise RuntimeError("Invalid factory model")
+        model = model.strip()
+        return {"K2Plus": "K2 Plus", "K2Pro": "K2 Pro"}.get(model, model)
+
+    def factory_serial(self):
+        serial = self._call("factory.serial", timeout=2).get("serial")
+        if not isinstance(serial, str) or not re.fullmatch(r"[0-9A-Fa-f]{14}", serial):
+            raise RuntimeError("Invalid factory serial number")
+        return serial
 
     def timezone(self):
         return self._call("timezone.get")["zone"]

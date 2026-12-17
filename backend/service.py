@@ -20,7 +20,6 @@ import re
 import select
 import socket
 import sys
-import subprocess
 import threading
 import time
 import urllib.parse
@@ -67,6 +66,7 @@ from snapshot_codec import SnapshotEncoder, same_value
 from static_resources import ResourceFile
 from state_updates import WakeChannel
 import platform_services as platform
+from bridge_client import BridgeClient
 from k2_system_adapter import K2SystemAdapter, Wifi, Network
 import firmware_updates
 import first_run
@@ -83,7 +83,7 @@ hardware_overrides = action_policy.hardware_overrides
 LIVE_FIELDS = {
     "webhooks": ("state", "state_message"),
     "bed_inspection": ("blocked", "reason"),
-    "print_watch": ("print_active", "pause_requested", "failed_prompt_active"),
+    "print_watch": ("blocked", "reason", "print_active", "pause_requested", "failed_prompt_active"),
     "toolhead": ("homed_axes", "position"),
     "gcode_move": ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin"),
     "extruder": ("temperature", "target", "can_extrude"),
@@ -99,7 +99,7 @@ LIVE_FIELDS = {
     "configfile": ("save_config_pending",),
 }
 TUNING_FIELDS = ("speed_factor", "extrude_factor", "homing_origin")
-NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine", "first_run"))
+NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "first_run"))
 
 
 def cartographer_scan_travel(settings, name):
@@ -241,6 +241,7 @@ class Service:
         self.operation_id = 0
         self.history_id = 0
         self.system = K2SystemAdapter()
+        self.bridge = BridgeClient()
         self.wifi = Wifi(on_change=self.notify_state, api=self.system.api)
         self.network = Network(api=self.system.api)
         self.platform = {}
@@ -343,6 +344,19 @@ class Service:
             if motors else f"Klipper did not become ready within {seconds:g} seconds"
         )
 
+    def save_before_hardware_apply(self):
+        # K2 System requires a clean configuration before the first patch.
+        # Leave the restart to the hardware transaction.
+        status, _ = self.fresh(idle=True)
+        blocked = action_policy.reason({"action": "hardware_apply"}, status, True, ())
+        if blocked:
+            raise action_policy.ActionBusy(blocked)
+        if status.get("configfile", {}).get("save_config_pending") is True:
+            self.gcode(self.action_command("config.save_before_hardware"))
+            status, _ = self.fresh(idle=True)
+        if status.get("configfile", {}).get("save_config_pending") is not False:
+            raise RuntimeError("Could not verify the calibration save. Hardware settings were not applied.")
+
     def apply_hardware(self, request):
         if request.get("confirm") is not True:
             raise ValueError("Hardware changes require confirmation")
@@ -369,7 +383,6 @@ class Service:
             sensor = status.get("filament_switch_sensor filament_sensor", {})
             if sensor.get("filament_detected") is not False:
                 raise ValueError("Unload filament in the Filament screen before applying the hotend setting")
-            hardware_overrides.check_hotend_tune(self.mr, settings)
         edits = [("micro-swiss-flowtech" if key == "micro_swiss" else key,
                   "enabled", value) for key, value in changes.items()]
         edits.extend(("cartographer", key, value) for key, value in offsets.items())
@@ -413,6 +426,10 @@ class Service:
                 state = self.system.hardware(hardware_id)
                 if not isinstance(state, dict) or key not in state:
                     raise RuntimeError(f"K2 System did not provide the current {key} value for {hardware_id}")
+            if status.get("configfile", {}).get("save_config_pending"):
+                self.save_before_hardware_apply()
+            if "micro_swiss" in changes:
+                hardware_overrides.check_hotend_tune(self.mr, settings)
             transaction = ""
             try:
                 for hardware_id, key, value in edits:
@@ -730,6 +747,25 @@ class Service:
                 self.software_response = {}
                 self.notify_state()
             threading.Thread(target=self.run_software_action, args=(request,), daemon=True).start()
+            return
+        if action in {"bridge_print_set", "bridge_cloud_set", "bridge_register", "bridge_delete"}:
+            enabled, confirm = request.get("enabled"), request.get("confirm")
+            if action == "bridge_delete" and confirm is not True:
+                raise ValueError("Confirm deletion of the Creality Cloud registration.")
+            if action.endswith("_set") and type(enabled) is not bool:
+                raise ValueError("Invalid Bridge setting")
+            with self.lock:
+                bridge = self.software_controls["bridge"]
+                if bridge["pending"] or not all(bridge.get(k) for k in ("available", "running", "enabled")):
+                    return
+                self.software_control_generation["bridge"] += 1
+                registration = dict(bridge.get("registration", {}), error="",
+                                    pending=action in ("bridge_register", "bridge_delete"))
+                self.software_controls["bridge"] = dict(bridge, pending=True, error="",
+                                                        registration=registration)
+                self.notify_state()
+            threading.Thread(target=self.change_bridge_controls,
+                             args=(action, enabled, confirm), daemon=True).start()
             return
         if action in {"bridge_set", "webui_set", "ssh_set", "print_watch_set"}:
             kind = (request.get("feature") if action == "print_watch_set" else
@@ -1067,6 +1103,10 @@ class Service:
                 )
         except Exception as error:
             failure = str(error)
+            # The command response can arrive before the Print Watch status.
+            # Keep the failed result, but let the retry screen own this stop.
+            if action == "home" and failure == "Bed debris detected; clear the bed and retry homing":
+                return
             printer_fault = action in action_policy.PRINTER_ERROR_ACTIONS and action != "screw_wizard"
             self.event(
                 "Wi-Fi connection failed"
@@ -2751,13 +2791,9 @@ class Service:
         try:
             network = self.network.status()
             wifi = self.wifi.status()
-            serial = storage.system_serial()
             with self.lock:
                 changed = any(not same_value(self.platform.get(key), value) for key, value in network.items())
                 changed |= not same_value(self.platform.get("wifi"), wifi)
-                if serial:
-                    changed |= self.platform.get("serial") != serial
-                    self.platform["serial"] = serial
                 self.platform.update(network)
                 self.platform["wifi"] = wifi
                 self.network_at = time.monotonic()
@@ -2775,7 +2811,7 @@ class Service:
         with self.lock:
             previous = deepcopy(self.platform)
         # Network reads run once at startup, on entry, and while visible.
-        info = {key: self.platform[key] for key in ("interfaces", "wifi", "serial") if key in self.platform}
+        info = {key: self.platform[key] for key in ("interfaces", "wifi") if key in self.platform}
         previous_disk = previous.get("usb") or {}
         try:
             disk = self.system.usb_drive()
@@ -2793,6 +2829,9 @@ class Service:
         now = time.monotonic()
         if now - self.static_platform_at >= 300:
             self.refresh_static_platform()
+            self.refresh_identity()
+        elif self.visible_page == "machine":
+            self.refresh_identity()
         info.update(self.static_platform)
         with self.lock:
             self.merge_platform(info, disk)
@@ -2813,27 +2852,21 @@ class Service:
         version = Path(__file__).resolve().parents[1] / "VERSION"
         if version.exists():
             self.static_platform["screen_version"] = version.read_text().strip()
-        if self.static_platform.get("stock_firmware"):
-            self.static_platform_at = time.monotonic()
-            return
-        try:
-            self.static_platform["stock_firmware"] = (
-                subprocess.check_output(
-                    ["fw_printenv", "version"], timeout=3, stderr=subprocess.DEVNULL
-                )
-                .decode()
-                .strip()
-                .partition("=")[2]
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
         self.static_platform_at = time.monotonic()
+
+    def refresh_identity(self):
+        for field, read in (("model", self.system.factory_model), ("serial", self.system.factory_serial)):
+            if field in self.static_platform:
+                continue
+            try:
+                self.static_platform[field] = read()
+            except RuntimeError:
+                pass  # Retry missing fields independently on the next refresh.
 
     def merge_platform(self, info, disk):
         for key in (
             "interfaces",
             "wifi",
-            "serial",
             "recordings",
             "timelapse",
             "printer_image",
@@ -2850,7 +2883,6 @@ class Service:
             "starting_file",
             "preview_file",
             "layer_count",
-            "stock_firmware",
         ):
             if key in self.platform:
                 info[key] = self.platform[key]
@@ -3020,11 +3052,33 @@ class Service:
                     self.last_poll_warning = now
             time.sleep(3 if self.stream_connected else 1)
 
+    def change_bridge_controls(self, action, enabled, confirm):
+        try:
+            details = self.bridge.controls(action, enabled, confirm)
+        except (RuntimeError, ValueError) as failure:
+            # A timeout leaves the outcome unknown. Never repeat the mutation.
+            try:
+                details = self.bridge.controls()
+            except RuntimeError:
+                details = {"print_enabled": None, "cloud_enabled": None, "registration": {}}
+            details["error"] = str(failure)
+        with self.lock:
+            self.software_controls["bridge"] = dict(self.software_controls["bridge"],
+                                                    **details, pending=False)
+            self.notify_state()
+
     def read_software_control(self, kind):
         if kind in ("bed_debris", "failed_print"):
             return self.system.print_watch_state(kind)
         if kind == "bridge":
-            return dict(self.system.bridge_status(), available=True)
+            state = dict(self.system.bridge_status(), available=True, print_enabled=None,
+                         cloud_enabled=None, registration={})
+            if state["running"] and state["enabled"] and self.visible_page == "creality_bridge":
+                try:
+                    state.update(self.bridge.controls())
+                except RuntimeError as failure:
+                    state["error"] = str(failure)
+            return state
         if kind == "ssh":
             return dict(self.system.ssh_status(), available=True)
         return {"id": self.system.web_selection(), "available": True}
@@ -3043,7 +3097,7 @@ class Service:
                 if generation != self.software_control_generation[kind] or self.software_controls[kind]["pending"]:
                     continue
                 updated = dict(self.software_controls[kind], **state, pending=False)
-                if state.get("available"):
+                if state.get("available") and not state.get("error"):
                     updated.pop("error", None)
                 if updated != self.software_controls[kind]:
                     self.software_controls[kind] = updated
@@ -3130,7 +3184,7 @@ class Service:
             updated = dict(self.software_controls[kind], **state, pending=batch)
             if error:
                 updated["error"] = error
-            else:
+            elif not state.get("error"):
                 updated.pop("error", None)
             self.software_controls[kind] = updated
             if not batch:

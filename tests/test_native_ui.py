@@ -37,6 +37,7 @@ class NativeUI(unittest.TestCase):
   service.selected_file='part.gcode';service.metadata['part.gcode']={'estimated_time':7680,'filament_weight_total':64,'layer_count':500,'filaments':[{'tool':0,'type':'PLA','colour':'5035CE'}],'suggested_mapping':{'0':'D'}}
   service.files=[{'path':'part.gcode','modified':1700000000,'size':12345}]
   service.platform={'wifi':{},'timelapse':{'enabled':False},'free':'12 GB free','serial':'TEST','timezone':'America/Detroit'}
+  self.service=service
   self.data=service.snapshot()
   self.data['first_run']['required']=False  # Existing installed printer for non-onboarding UI tests.
 
@@ -217,6 +218,78 @@ class NativeUI(unittest.TestCase):
   detail,_=self.render('creality_bridge',data=data)
   self.assertFalse(any(item['action']=='bridge_toggle' for item in detail))
 
+ def test_bridge_registration_actions(self):
+  data=copy.deepcopy(self.data)
+  registration={'registered':False,'key_status':'available'}
+  bridge={'available':True,'enabled':False,'running':False,'pending':False,
+          'print_enabled':True,'cloud_enabled':False,'registration':registration}
+  data['software_controls']['bridge']=bridge
+  def screen(*actions):
+   return self.render('creality_bridge',list(actions),data)
+  register={'tap':[520,411]}
+  for enabled,running in ((False,False),(True,False),(False,True)):
+   bridge.update(enabled=enabled,running=running)
+   items,commands=screen(register,'bridge_register','bridge_delete')
+   self.assertEqual(commands,[])
+   self.assertEqual([i['action'] for i in items if i['action'].startswith('bridge_')],['bridge_toggle'])
+  bridge.update(enabled=True,running=True)
+  items,_=screen()
+  for action in ('bridge_print_help','bridge_registration_help'):
+   x,y,w,h=next(i['rect'] for i in items if i['action']==action)
+   dialog,commands=screen({'tap':[x+w//2,y+h//2]})
+   self.assertEqual(commands,[])
+   self.assertTrue(any(i['action']=='close' for i in dialog))
+  _,commands=screen(register)
+  self.assertEqual(commands,[{'action':'bridge_register'}])
+  for status in ('missing','multiple','unknown'):
+   registration['key_status']=status
+   items,commands=screen(register)
+   self.assertEqual(commands,[])
+   self.assertTrue(any(i['action']=='close' for i in items))
+  registration['registered']=True
+  items,commands=screen(register)
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='confirmed' for i in items))
+  self.assertEqual(screen(register,'close')[1],[])
+  self.assertEqual(screen(register,'confirmed')[1],[{'action':'bridge_delete','confirm':True}])
+  bridge.update(enabled=False,running=False)
+  items,commands=screen('bridge_delete','confirmed')
+  self.assertEqual(commands,[])
+  self.assertFalse(any(i['action']=='bridge_delete' for i in items))
+  bridge.update(enabled=True,running=True)
+  for pending in (bridge,registration):
+   pending['pending']=True
+   items,commands=screen(register,{'tap':[725,129]})
+   self.assertEqual(commands,[])
+   self.assertFalse(any(i['action'] in ('bridge_toggle','bridge_delete','bridge_register') for i in items))
+   pending['pending']=False
+  registration.clear()
+  self.assertEqual(screen(register)[1],[])
+
+ def test_bridge_independent_switches(self):
+  data=copy.deepcopy(self.data)
+  bridge={'available':True,'running':True,'enabled':True,'print_enabled':True,
+          'cloud_enabled':False,'registration':{'registered':False,'key_status':'available'}}
+  data['software_controls']['bridge']=bridge
+  def tap(x,y):
+   return self.render('creality_bridge',[{'tap':[x,y]}],data)
+  self.assertEqual(tap(722,223)[1],[{'action':'bridge_print_set','enabled':False}])
+  items,commands=tap(720,317)
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='close' for i in items))
+  bridge['registration']['registered']=True
+  self.assertEqual(tap(720,317)[1],[{'action':'bridge_cloud_set','enabled':True}])
+  bridge['cloud_enabled']=True
+  self.assertEqual(tap(720,317)[1],[{'action':'bridge_cloud_set','enabled':False}])
+  for y in (223,317):
+   items,commands=tap(261,y)
+   self.assertEqual(commands,[])
+   self.assertTrue(any(i['action']=='close' for i in items))
+  bridge.update(enabled=False,running=False)
+  items,commands=tap(720,317)
+  self.assertEqual(commands,[])
+  self.assertFalse(any(i['action'] in ('bridge_print_toggle','bridge_cloud_toggle','bridge_delete') for i in items))
+
  def test_network_badges_track_each_connection_independently(self):
   data=copy.deepcopy(self.data)
   data['platform']['interfaces']={'ethernet':{'link':True,'address':'192.0.2.20'}}
@@ -248,24 +321,24 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(weak,items)
   self.assertEqual(commands,[])
 
- def test_machine_information_renders_both_ethernet_and_wifi_addresses(self):
+ def test_machine_information_uses_factory_identity_and_ignores_diagnostics(self):
   data=copy.deepcopy(self.data)
+  data['platform'].update(model='K2 Plus',serial='ABCDEF12345678')
+  def screen():
+   _,commands=self.render('machine',[],data)
+   self.assertEqual(commands,[])
+   return (self.path/'screen.ppm').read_bytes()
+  original=screen()
+  data['model']='Configured nickname'
+  data['status']['webhooks']={'state':'ready'}
+  data['status']['motor_control']={'motor_ready':True}
   data['platform']['interfaces']={'ethernet':{'link':True,'address':'192.0.2.20'}}
   data['wifi']['ip_address']='192.0.2.21'
-  # Scroll below the identity and firmware rows to the two network addresses.
-  drag=[{'queue_touch':[650,y,True]} for y in range(430,90,-20)]
-  drag.append({'queue_touch':[650,110,False]})
-  _,commands=self.render('machine',drag+drag,data)
-  self.assertEqual(commands,[])
-  both=(self.path/'screen.ppm').read_bytes()
-  cable=copy.deepcopy(data)
-  cable['platform']['interfaces']['ethernet']['address']='192.0.2.22'
-  self.render('machine',drag+drag,cable)
-  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),both)
-  wifi=copy.deepcopy(data)
-  wifi['wifi']['ip_address']='192.0.2.23'
-  self.render('machine',drag+drag,wifi)
-  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),both)
+  self.assertEqual(screen(),original)
+  for key in ('model','serial'):
+   value=data['platform'].pop(key)
+   self.assertNotEqual(screen(),original)
+   data['platform'][key]=value
 
  def test_idle_home_has_no_history_button_and_right_column_cfs(self):
   items,_=self.render()
@@ -521,6 +594,42 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('filament',[{'snapshot':lost},{'snapshot':self.data}])
   self.assertTrue(any(i['action']=='edit_slot' for i in items))
 
+ def test_klipper_fault_opens_recovery_once_above_pending_prompts(self):
+  prompt=copy.deepcopy(self.data)
+  prompt['gcode_prompt']={'id':7,'title':'Action required','detail':'Check filament',
+                          'buttons':[{'label':'Continue','script':'RESUME'}]}
+  for state in ('error','shutdown'):
+   with self.subTest(state=state):
+    fault=copy.deepcopy(prompt)
+    fault['status']['webhooks']={'state':state,'state_message':'Controller fault'}
+    fault['error']='Controller fault'
+    steps=[{'snapshot':prompt},{'snapshot':fault}]
+    items,commands=self.render('software',steps)
+    actions={i['action'] for i in items}
+    self.assertTrue({'restart:klipper','restart:firmware'} <= actions)
+    self.assertFalse({'gcode_prompt_button:0','error_ack'} & actions)
+    self.assertEqual(commands,[])
+    items,_=self.render('software',steps+['route:settings',{'snapshot':fault}])
+    self.assertIn('route:display',{i['action'] for i in items})
+    items,_=self.render('software',steps+['restart:klipper',{'snapshot':fault}])
+    self.assertIn('confirmed',{i['action'] for i in items})
+
+ def test_unavailable_keeps_failed_operation_in_log_without_replaying_dialog(self):
+  failed=copy.deepcopy(self.data)
+  failed['notices']=[{'id':41,'title':'Homing failed','detail':'Controller fault','fault':True}]
+  failed['events']=failed['notices'][:]
+  fault=copy.deepcopy(failed)
+  fault['status']['webhooks']={'state':'shutdown','state_message':'Controller fault'}
+  steps=[{'snapshot':failed},{'snapshot':fault},{'snapshot':failed}]
+  items,_=self.render('home',steps)
+  self.assertNotIn('notice_ack:41',{i['action'] for i in items})
+  items,_=self.render('home',steps+['route:errors'])
+  self.assertIn('error_event:41',{i['action'] for i in items})
+  fresh=copy.deepcopy(failed)
+  fresh['notices'].append({'id':42,'title':'Homing failed','detail':'Endstop timeout','fault':True})
+  items,_=self.render('home',steps+[{'snapshot':fresh}])
+  self.assertIn('notice_ack:42',{i['action'] for i in items})
+
  def test_klipper_fault_recovery_requires_confirmation(self):
   fault=copy.deepcopy(self.data)
   fault['status']['webhooks']={'state':'shutdown','state_message':'Example controller error'}
@@ -730,6 +839,7 @@ class NativeUI(unittest.TestCase):
    import time
    time.sleep(0.2)
   data=copy.deepcopy(self.data)
+  publish()  # Establish the first usable frame before testing later startup states.
   data['connected']=False
   data['software']={'connected':True,'automatic':False}
   data['software_pending']=False
@@ -1262,6 +1372,18 @@ class NativeUI(unittest.TestCase):
    self.assertEqual(left[1:],right[1:])
    self.assertEqual(left[1],middle[1]);self.assertEqual(left[3],middle[3])
 
+ def test_print_watch_interrupts_software_settings_with_retry(self):
+  reason='Bed debris detected; clear the bed and retry homing'
+  with mock.patch.object(self.service,'execute',side_effect=RuntimeError(reason)):
+   self.service.run_operation({'action':'home'},1)
+  self.service.merge_display_status({'print_watch':{'blocked':True,'reason':reason}},10)
+  blocked=self.service.snapshot()
+  blocked['first_run']['required']=False
+  items,commands=self.render('software',actions=[{'snapshot':blocked}])
+  self.assertTrue(any(item['action']=='gcode_prompt_button:0' for item in items))
+  self.assertFalse(any(item['action']=='close' for item in items))
+  self.assertEqual(commands,[])
+
  def test_gcode_prompt_has_retry_without_close(self):
   data=copy.deepcopy(self.data)
   data['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
@@ -1402,9 +1524,9 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
 
  def test_unsaved_material_navigation_preserves_draft_until_discard(self):
-  items,_=self.render('filament',['edit_slot','route:colors','color:5035ce','route:home'])
+  items,_=self.render('filament',['edit_slot','route:colors','color:800080','route:home'])
   self.assertTrue(any(item['action']=='confirmed' for item in items))
-  items,commands=self.render('filament',['edit_slot','route:colors','color:5035ce','route:home','confirmed'])
+  items,commands=self.render('filament',['edit_slot','route:colors','color:800080','route:home','confirmed'])
   self.assertEqual(commands,[])
   self.assertTrue(any(item['action']=='open_files' for item in items))
 
@@ -1414,7 +1536,7 @@ class NativeUI(unittest.TestCase):
   for state in (lost,shutdown):
    for page in ('edit','materials','colors'):
     with self.subTest(state=state['connected'],page=page):
-     steps=['edit_slot','route:colors','color:5035ce','route:'+page,{'snapshot':state}]
+     steps=['edit_slot','route:colors','color:800080','route:'+page,{'snapshot':state}]
      items,commands=self.render('filament',steps+['route:settings','close','route:settings','confirmed'])
      self.assertIn('route:display',{item['action'] for item in items})
      self.assertEqual(commands,[])

@@ -7,12 +7,22 @@ from unittest import mock
 import test_service  # Adds backend to sys.path.
 from k2_system_adapter import K2SystemAdapter
 from system_api import SystemAPIError
+from bridge_client import BridgeClient
 
 
 class K2SystemAdapterTests(unittest.TestCase):
     def setUp(self):
         self.api = mock.Mock()
         self.system = K2SystemAdapter(self.api)
+
+    def test_factory_model_names(self):
+        for model, label in (("K2Plus", "K2 Plus"), ("K2Pro", "K2 Pro"), ("K2", "K2")):
+            self.api.call.return_value = {"model": model}
+            self.assertEqual(self.system.factory_model(), label)
+        for invalid in (None, " ", 12):
+            self.api.call.return_value = {"model": invalid}
+            with self.assertRaises(RuntimeError):
+                self.system.factory_model()
 
     def test_print_watch_uses_feature_api(self):
         self.api.call.side_effect = [
@@ -229,6 +239,58 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.assertFalse(state["running"])
         self.assertEqual(state["error"], "SSH did not start")
         self.assertFalse(state["pending"])
+
+    def test_bridge_split_controls(self):
+        api = mock.Mock()
+        self.s.system = K2SystemAdapter(api)
+        active = {"enabled": True, "running": True}
+        local = {"print_enabled": True, "cloud_enabled": False,
+                 "registration": {"registered": False, "key_status": "available"}}
+        registered = dict(local, registration={"registered": True, "key_status": "missing"})
+        remote = dict(registered, cloud_enabled=True)
+        api.call.side_effect = [active, {"enabled": False, "running": False}]
+        self.s.bridge._exchange = mock.Mock(side_effect=[
+            local, registered, remote, dict(remote, print_enabled=False), dict(local, print_enabled=False)])
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "view", "page": "creality_bridge"})
+            with self.assertRaises(ValueError):
+                self.s.submit({"action": "bridge_delete"})
+            self.s.submit({"action": "bridge_register"})
+            self.s.submit({"action": "bridge_cloud_set", "enabled": True})
+            self.s.submit({"action": "bridge_print_set", "enabled": False})
+            state = self.s.snapshot()["software_controls"]["bridge"]
+            self.assertTrue(state["cloud_enabled"])
+            self.assertFalse(state["print_enabled"])
+            self.assertFalse(state["pending"])
+            self.s.submit({"action": "bridge_delete", "confirm": True})
+            self.assertFalse(self.s.software_controls["bridge"]["registration"]["registered"])
+            self.s.refresh_software_controls(("bridge",))
+            self.s.submit({"action": "bridge_register"})
+        self.assertEqual(self.s.software_controls["bridge"]["registration"], {})
+        self.assertEqual(api.call.call_args_list, [
+            mock.call("service.get", {"id": "k2-creality-bridge"}, timeout=3),
+            mock.call("service.get", {"id": "k2-creality-bridge"}, timeout=3),
+        ])
+        self.assertEqual(self.s.bridge._exchange.call_args_list, [
+            mock.call("status"), mock.call("register"), mock.call("cloud.on"),
+            mock.call("print.off"), mock.call("delete")])
+
+    def test_direct_bridge_filters_invalid_actions_and_responses(self):
+        client = BridgeClient()
+        with mock.patch.object(client, "_exchange") as exchange:
+            for args in [("bridge_delete",), ("bridge_print_set", 1), ("config",)]:
+                with self.assertRaises(ValueError):
+                    client.controls(*args)
+            exchange.assert_not_called()
+            exchange.return_value = {"print_enabled": True, "cloud_enabled": False,
+                                     "registration": {"registered": True, "key_status": "missing",
+                                                      "extra": "private"}, "error": "private"}
+            self.assertNotIn("private", str(client.controls("bridge_cloud_set", False)))
+            exchange.assert_called_with("cloud.off")
+            exchange.return_value = []
+            with self.assertRaises(RuntimeError):
+                client.controls("bridge_print_set", True)
+            exchange.assert_called_with("print.on")
 
     def test_bridge_and_webui_changes_confirm_state_from_k2_system(self):
         self.s.system.set_bridge_enabled = mock.Mock()

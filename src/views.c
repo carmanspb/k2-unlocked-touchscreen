@@ -1180,17 +1180,28 @@ static void materials_view(void) {
     footer(NULL, NULL, "Back", "route:edit");
 }
 static void colors_view(void) {
-    const char *colors[] = {"20252d", "e9e9e5", "828b98", "e34c55", "e69039", "edce52",
-                            "4f9f73", "28adbc", "3d8bfd", "5035ce", "d472a4", "ab7859"};
-    for (int i = 0; i < 12; i++) {
-        char action[50];
+    // The displayed RGB is also the exact refill match key.
+    static const char *const colors[] = {
+        "000000", "808080", "C0C0C0", "FFFFFF", "D2B48C", "8B4513", "C12E1F", "FF0000", "FF8000",
+        "FFD700", "FFFF00", "00FF00", "008000", "00FFFF", "0000FF", "0A2989", "800080", "9E007E",
+    };
+    const char *hex = jstr(app.draft, "color", "");
+    if (*hex == '#')
+        hex++;
+    for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++) {
+        char action[16];
         snprintf(action, sizeof(action), "color:%s", colors[i]);
         lv_obj_t *b =
-            button(app.content, "", 5 + (i % 6) * 112.5, 90 + (i / 6) * 82, 101, 72, action, false);
+            button(app.content, "", 5 + (i % 6) * 113, 86 + (i / 6) * 101, 100, 88, action, false);
         lv_obj_set_style_bg_color(b, colour(colors[i]), 0);
+        if (!strcasecmp(hex, colors[i])) {
+            lv_obj_set_style_outline_color(b, app.accent, 0);
+            lv_obj_set_style_outline_width(b, 3, 0);
+            lv_obj_set_style_outline_pad(b, 2, 0);
+        }
     }
-    text(app.content, "Hex colour", 0, 258, 673, &font_ui_14, true);
-    button(app.content, jstr(app.draft, "color", ""), 0, 286, 673, 64, "color_hex", false);
+    text(app.content, "Hex colour", 5, 421, 117, &font_ui_20, false);
+    button_fixed(app.content, *hex ? hex : "Enter hex", 127, 402, 226, 64, "color_hex", false);
     footer(NULL, NULL, "Done", "route:edit");
 }
 static void page_progress(const char *title, const char *detail);
@@ -1767,26 +1778,52 @@ static void refill_view(void) {
     }
     setting_submenu(y, "Auto refill sequence", "route:refill_sequence", NULL, NULL);
 }
+static int refill_group(lv_obj_t *list, int y, const cJSON *group) {
+    char line[300] = "";
+    const cJSON *slot, *record = NULL;
+    int count = 0;
+    cJSON_ArrayForEach(slot, group) {
+        if (!cJSON_IsString(slot))
+            continue;
+        const char *id = slot->valuestring;
+        if (!record)
+            record = slot_record(id);
+        if (count)
+            strncat(line, count % 4 ? " → " : " →\n", sizeof(line) - strlen(line) - 1);
+        strncat(line, strlen(id) == 1 ? slot_label(id) : id, sizeof(line) - strlen(line) - 1);
+        count++;
+    }
+    if (!count)
+        return 0;
+    lv_point_t size;
+    lv_txt_get_size(&size, line, &font_ui_30, 0, 0, 410, LV_TEXT_FLAG_NONE);
+    int height = LV_MAX(94, size.y + 36);
+    lv_obj_t *card = box(list, 0, y, 666, height, false);
+    lv_obj_t *swatch = box(card, 20, (height - 46) / 2, 46, 46, false);
+    lv_obj_set_style_radius(swatch, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(swatch, colour(jstr(record, "color", "828b98")), 0);
+    lv_obj_set_style_border_color(swatch, colour("A4AEBB"), 0);
+    lv_obj_t *material = text(card, jstr(record, "type", "Unknown"), 0, 0, 134, &font_ui_24, false);
+    lv_label_set_long_mode(material, LV_LABEL_LONG_DOT);
+    lv_obj_align(material, LV_ALIGN_LEFT_MID, 82, 0);
+    lv_obj_t *sequence = text(card, line, 0, 0, 410, &font_ui_30, false);
+    lv_obj_align(sequence, LV_ALIGN_LEFT_MID, 234, 0);
+    return height + SETTINGS_CARD_GAP;
+}
 static void refill_sequence(void) {
     lv_obj_t *list = scroll_area(88, 462);
     cJSON *group;
     int y = 0;
     cJSON_ArrayForEach(group, J("refill")) {
-        char line[300] = "";
-        cJSON *slot;
-        cJSON_ArrayForEach(slot, group) {
-            if (*line)
-                strncat(line, " → ", sizeof(line) - strlen(line) - 1);
-            strncat(line, slot_label(slot->valuestring), sizeof(line) - strlen(line) - 1);
-        }
-        row(list, y, line, "", "Matching material and colour", NULL);
-        y += SETTINGS_ROW_PITCH;
+        y += refill_group(list, y, group);
     }
-    if (!y)
-        text(list,
-             "No matching loaded filaments. Refill becomes available when two or more loaded slots "
-             "have the same material and colour.",
-             20, 60, 620, &font_ui_20, true);
+    if (!y) {
+        centered(text(list, "No matching spools", 35, 108, 604, &font_ui_30, false));
+        centered(text(list,
+                      "For automatic refill, load at least two spools\n"
+                      "with the same material and colour.",
+                      35, 165, 604, &font_ui_24, true));
+    }
 }
 static const char *ethernet_summary(void) {
     const cJSON *link = J("platform.interfaces.ethernet.link");
@@ -2040,19 +2077,69 @@ static void software_view(void) {
         text(list, error, 16, bridge_y + SETTINGS_ROW_HEIGHT, 642, &font_ui_16, true);
 }
 
+static bool bridge_busy(void) {
+    return B("software_controls.bridge.pending") ||
+           B("software_controls.bridge.registration.pending");
+}
+
+static bool bridge_running(void) {
+    return B("software_controls.bridge.available") && B("software_controls.bridge.enabled") &&
+           B("software_controls.bridge.running");
+}
+
+static bool bridge_switches(void) {
+    return cJSON_IsBool(J("software_controls.bridge.print_enabled")) &&
+           cJSON_IsBool(J("software_controls.bridge.cloud_enabled"));
+}
+
+static void bridge_controls(void) {
+    const bool known = cJSON_IsBool(J("software_controls.bridge.registration.registered"));
+    const bool registered = B("software_controls.bridge.registration.registered");
+    const bool busy = bridge_busy();
+    SettingsItem print = {.kind = SETTINGS_ITEM_TOGGLE,
+                          .label = "Creality Print",
+                          .enabled = B("software_controls.bridge.print_enabled"),
+                          .action = busy ? NULL : "bridge_print_toggle",
+                          .help_action = "bridge_print_help"};
+    SettingsItem cloud = {.kind = SETTINGS_ITEM_TOGGLE,
+                          .label = "Creality Cloud",
+                          .enabled = registered && B("software_controls.bridge.cloud_enabled"),
+                          .action = !known || busy ? NULL : "bridge_cloud_toggle",
+                          .help_action = "bridge_registration_help"};
+    settings_item(app.content, 90 + SETTINGS_ROW_PITCH, &print);
+    settings_item(app.content, 90 + 2 * SETTINGS_ROW_PITCH, &cloud);
+    const char *label =
+        registered ? "Delete Creality Cloud registration" : "Register with Creality Cloud";
+    if (!known)
+        label = "Registration unavailable";
+    else if (B("software_controls.bridge.registration.pending"))
+        label = registered ? "Deleting registration…" : "Registering…";
+    const char *action = registered ? "bridge_delete" : "bridge_register";
+    lv_obj_t *button = button_fixed(app.content, label, 0, 90 + 3 * SETTINGS_ROW_PITCH, 674, 68,
+                                    known && !busy ? action : NULL, !registered && known);
+    if (!known || busy)
+        lv_obj_set_style_opa(button, LV_OPA_80, 0);
+}
+
 static void creality_bridge_view(void) {
     bool available = B("software_controls.bridge.available");
-    bool pending = B("software_controls.bridge.pending");
+    bool running = bridge_running();
+    bool show_controls = running && bridge_switches();
     setting_toggle(90, "Creality Bridge", B("software_controls.bridge.enabled"),
-                   available && !pending ? "bridge_toggle" : NULL);
+                   available && !bridge_busy() ? "bridge_toggle" : NULL);
+    if (show_controls)
+        bridge_controls();
     const char *message = S("software_controls.bridge.error");
-    if (!*message && available && B("software_controls.bridge.enabled") &&
-        !B("software_controls.bridge.running"))
-        message = "Enabled, but the Bridge service is not running.";
-    if (!*message && pending)
+    if (!*message && B("software_controls.bridge.pending") &&
+        !B("software_controls.bridge.registration.pending"))
         message = "Applying Bridge setting…";
+    if (!*message && available && B("software_controls.bridge.enabled") && !running)
+        message = "Creality Bridge could not start. Turn it off and try again.";
+    if (!*message && show_controls && !bridge_busy())
+        message = S("software_controls.bridge.registration.error");
     if (*message)
-        text(app.content, message, 16, 90 + SETTINGS_ROW_PITCH, 642, &font_ui_16, true);
+        text(app.content, message, 16, show_controls ? 448 : 90 + SETTINGS_ROW_PITCH, 642,
+             &font_ui_16, true);
 }
 
 static void update_view(void) {
@@ -2343,47 +2430,11 @@ static void system_view(void) {
 }
 static void machine_view(void) {
     lv_obj_t *list = scroll_area(77, 462);
-    int y = 0;
-    char value[240];
-#define INFO(label, value)                                                                         \
-    do {                                                                                           \
-        row(list, y, label, value, "", NULL);                                                      \
-        y += SETTINGS_ROW_PITCH;                                                                   \
-    } while (0)
-    INFO("Model", S("model"));
-    INFO("Language", "English");
-    INFO("Serial number", *S("platform.serial") ? S("platform.serial") : "Unavailable");
-    INFO("Klipper", S("status.webhooks.state"));
-    if (has("status.motor_control"))
-        INFO("Closed-loop motors", B("status.motor_control.motor_ready") ? "Ready" : "Not ready");
-    INFO("Homed axes", *S("status.toolhead.homed_axes") ? S("status.toolhead.homed_axes") : "None");
-    if (fitted()) {
-        int slots = cJSON_GetArraySize(J("status.hark_cfs_slots.map_targets"));
-        snprintf(value, sizeof(value), "%d configured slots", slots > 0 ? slots - 1 : 0);
-        INFO("CFS driver", value);
-    }
-    INFO("Ethernet address", ethernet_summary());
-    INFO("Wi-Fi address", *S("wifi.ip_address") ? S("wifi.ip_address") : "Not assigned");
-    if (has("settings.input_shaper")) {
-        snprintf(value, sizeof(value), "%s %.1f Hz / %s %.1f Hz",
-                 S("settings.input_shaper.shaper_type_x"), N("settings.input_shaper.shaper_freq_x"),
-                 S("settings.input_shaper.shaper_type_y"),
-                 N("settings.input_shaper.shaper_freq_y"));
-        INFO("Input shaper X / Y", value);
-    }
-    if (has("settings.extruder.pid_kp")) {
-        snprintf(value, sizeof(value), "%.2f / %.2f / %.2f", N("settings.extruder.pid_kp"),
-                 N("settings.extruder.pid_ki"), N("settings.extruder.pid_kd"));
-        INFO("Nozzle PID", value);
-    }
-    if (has("settings.printer.max_z_velocity")) {
-        snprintf(value, sizeof(value), "%.1f mm/s · %.0f mm/s²",
-                 N("settings.printer.max_z_velocity"), N("settings.printer.max_z_accel"));
-        INFO("Z limits", value);
-    }
-    if (*S("platform.stock_firmware"))
-        INFO("Stock base firmware", S("platform.stock_firmware"));
-#undef INFO
+    const char *model = S("platform.model");
+    const char *serial = S("platform.serial");
+    row(list, 0, "Model", *model ? model : "Unavailable", "", NULL);
+    row(list, SETTINGS_ROW_PITCH, "Language", "English", "", NULL);
+    row(list, 2 * SETTINGS_ROW_PITCH, "Serial number", *serial ? serial : "Unavailable", "", NULL);
 }
 static void timezone_view(void) {
     const char *current = *S("prefs.timezone") ? S("prefs.timezone") : S("platform.timezone");
@@ -3082,6 +3133,70 @@ bool views_control_key(const char *action, char *key, size_t size) {
         }
     return false;
 }
+static void bridge_registration_action(const char *action) {
+    if (!bridge_running() || !bridge_switches())
+        return;
+    if (!strcmp(action, "bridge_print_help")) {
+        software_message("Creality Print",
+                         "Turn on Creality Print to connect to this printer from a computer on the "
+                         "same local network.\n\n"
+                         "You can print locally without a Creality Cloud account.");
+        return;
+    }
+    const char *instructions =
+        "In the Creality Cloud app, tap Add Device.\n"
+        "Choose Raspberry Pi and download the key.\n\n"
+        "Save one .tk file beside creality-bridge.cfg in\n"
+        "printer_data/config/k2-unlocked-services/\nReopen this page after copying the key.";
+    if (!strcmp(action, "bridge_registration_help")) {
+        const char *saved = "This printer is registered. Turn on Creality Cloud for remote "
+                            "access.\n\nTurning it off keeps your registration.";
+        software_message("Creality Cloud registration",
+                         B("software_controls.bridge.registration.registered") ? saved
+                                                                               : instructions);
+        return;
+    }
+    if (bridge_busy() || !cJSON_IsBool(J("software_controls.bridge.registration.registered")))
+        return;
+    if (B("software_controls.bridge.registration.registered")) {
+        if (!strcmp(action, "bridge_delete"))
+            confirmed("Remove the saved Cloud credentials from this printer?\n\n"
+                      "Your Cloud account and local Creality Print settings will stay the same.",
+                      request("bridge_delete"));
+        return;
+    }
+    if (strcmp(action, "bridge_register"))
+        return;
+    const char *key = S("software_controls.bridge.registration.key_status");
+    if (!strcmp(key, "available"))
+        simple("bridge_register");
+    else if (!strcmp(key, "missing"))
+        software_message("Registration key not found", instructions);
+    else if (!strcmp(key, "multiple"))
+        software_message(
+            "Multiple registration keys",
+            "Leave only one .tk file beside creality-bridge.cfg, then reopen this page.");
+    else
+        software_message("Registration unavailable",
+                         "Could not check the registration key. Try again.");
+}
+
+static void bridge_feature_toggle(bool cloud) {
+    if (!bridge_running() || !bridge_switches() || bridge_busy())
+        return;
+    if (cloud && !B("software_controls.bridge.registration.registered")) {
+        software_message(
+            "Creality Cloud",
+            "Register this printer with Creality Cloud before turning on Cloud access.");
+        return;
+    }
+    cJSON *r = request(cloud ? "bridge_cloud_set" : "bridge_print_set");
+    bool enabled = cloud ? B("software_controls.bridge.cloud_enabled")
+                         : B("software_controls.bridge.print_enabled");
+    cJSON_AddBoolToObject(r, "enabled", !enabled);
+    ui_send(r);
+}
+
 void views_action(const char *a) {
     if (!strcmp(a, "failed_print_continue") || !strcmp(a, "failed_print_cancel")) {
         cJSON *prompt = J("gcode_prompt");
@@ -3121,8 +3236,17 @@ void views_action(const char *a) {
         }
         return;
     }
+    if (!strcmp(a, "bridge_print_help") || !strcmp(a, "bridge_registration_help") ||
+        !strcmp(a, "bridge_register") || !strcmp(a, "bridge_delete")) {
+        bridge_registration_action(a);
+        return;
+    }
+    if (!strcmp(a, "bridge_print_toggle") || !strcmp(a, "bridge_cloud_toggle")) {
+        bridge_feature_toggle(!strcmp(a, "bridge_cloud_toggle"));
+        return;
+    }
     if (!strcmp(a, "bridge_toggle")) {
-        if (B("software_controls.bridge.available") && !B("software_controls.bridge.pending")) {
+        if (B("software_controls.bridge.available") && !bridge_busy()) {
             cJSON *r = request("bridge_set");
             cJSON_AddBoolToObject(r, "enabled", !B("software_controls.bridge.enabled"));
             ui_send(r);
@@ -3643,8 +3767,8 @@ void views_action(const char *a) {
         close_modal();
     }
 }
-static bool show_gcode_prompt(void) {
-    cJSON *prompt = app.connected ? J("gcode_prompt") : NULL;
+static bool show_gcode_prompt(PresentationSurface surface) {
+    cJSON *prompt = app.connected && surface != WARNING ? J("gcode_prompt") : NULL;
     if (bed_debris_prompt(prompt) || failed_print_prompt(prompt)) {
         prompt = NULL;
         if (gcode_prompt_open) {
@@ -3688,9 +3812,9 @@ static bool show_gcode_prompt(void) {
 
 /* Long fault text remains available in place, without a duplicate Details page. */
 void views_overlay(void) {
-    if (show_gcode_prompt())
-        return;
     PresentationSurface surface = presentation_policy()->surface;
+    if (show_gcode_prompt(surface))
+        return;
     if (surface != NORMAL) {
         if (app.service_link && (surface == PROGRESS || surface == WARNING))
             software_overlay();
@@ -3714,6 +3838,8 @@ void views_overlay(void) {
             (!strcmp(jstr(notice, "title", ""), "Printer error") && jbool(notice, "fault", false)))
             continue;
         uint64_t id = (uint64_t)jnum(notice, "id", 0);
+        if (jbool(notice, "fault", false) && id <= app.recovery_fault_id)
+            continue;
         if (id > app.last_notice) {
             app.last_notice = id;
             const char *title = jstr(notice, "title", "Notice"),

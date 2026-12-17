@@ -177,7 +177,9 @@ def reason(request, status, connected, operations):
         return "Hardware change in progress"
     if request.get("action") in HARDWARE_ACTIONS:
         # Feature-specific checks share the same backend contract as its UI.
-        reason = cartographer_toggle.blocked(status, connected, operations)
+        reason = cartographer_toggle.blocked(
+            status, connected, operations, saves_pending=request["action"] == "hardware_apply"
+        )
         if reason:
             return reason
     if request.get("action") in ("restart", "firmware_restart"):

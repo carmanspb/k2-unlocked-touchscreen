@@ -51,7 +51,7 @@ typedef struct {
     double number_min, number_max, step, zoom, plate_x, plate_y;
     bool number_replace, number_open, keyboard_visible, password_visible, dirty, edit_dirty,
         connected, rendered, printer_fault_open, ever_ready, service_link, ever_service;
-    uint64_t last_notice, filament_notice_id;
+    uint64_t last_notice, recovery_fault_id, filament_notice_id;
     uint64_t restart_generation, restart_result_after;
     uint32_t restart_started;
     uint32_t backend_started;

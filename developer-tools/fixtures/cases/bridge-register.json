@@ -1,0 +1,21 @@
+{
+  "description": "Creality Bridge registration preview with synthetic status.",
+  "scenario": "idle",
+  "page": "creality_bridge",
+  "printer_image": "assets/demo-printer-combo.png",
+  "actions": [],
+  "software_controls": {
+    "bridge": {
+      "available": true,
+      "enabled": true,
+      "running": true,
+      "pending": false,
+      "print_enabled": true,
+      "cloud_enabled": false,
+      "registration": {
+        "registered": false,
+        "key_status": "available"
+      }
+    }
+  }
+}

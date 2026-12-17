@@ -27,7 +27,7 @@ class FirstRunTests(unittest.TestCase):
             None,
         )
 
-    def test_save_config_reconnect_returns_as_soon_as_ready(self):
+    def test_save_config_waits_until_ready(self):
         service = mock.Mock()
         from moonraker_client import DEFAULT_TIMEOUTS
         service.timeouts = DEFAULT_TIMEOUTS
@@ -43,7 +43,7 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(service.mr.query.call_count, 2)
         sleep.assert_called_once_with(0.5)
 
-    def test_save_config_checks_ready_state_after_response_deadline(self):
+    def test_save_config_accepts_ready_after_restart_notification(self):
         service = mock.Mock()
         service.lock = mock.MagicMock()
         service.printer_generation = 4
@@ -53,6 +53,15 @@ class FirstRunTests(unittest.TestCase):
             first_run.wait_reconnected(service, 3, timeout=0)
         service.mr.query.assert_called_once()
         sleep.assert_not_called()
+
+    def test_save_config_does_not_accept_unchanged_ready_state(self):
+        service = mock.Mock()
+        service.lock = mock.MagicMock()
+        service.printer_generation = 3
+        service.mr.query.return_value = {"webhooks": {"state": "ready"}}
+        service.integration.status.side_effect = lambda status, _: status
+        with self.assertRaisesRegex(RuntimeError, "did not reconnect"):
+            first_run.wait_reconnected(service, 3, timeout=0)
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -162,7 +171,7 @@ class FirstRunTests(unittest.TestCase):
         first_run.run(self.service)
         self.assertEqual(
             [call.args[0] for call in self.mr.run_gcode.call_args_list],
-            ["G28", "Z_TILT_ADJUST", "G28 Z",
+            ["G28", "Z_TILT_ADJUST",
              "SAVE_GCODE_STATE NAME=NATIVE_MOVE\nG90\nG1 Z125.0000 F300.0\n"
              "RESTORE_GCODE_STATE NAME=NATIVE_MOVE", "M400", "CALIBRATE_CUT_POS",
              "PID_CALIBRATE HEATER=extruder TARGET=200",
@@ -172,7 +181,25 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(self.service.first_run_state["stage"], "complete")
         self.assertEqual(self.service.first_run_state["step"], 6)
         self.assertEqual(self.service.first_run_state["failed"], [])
-        wait.assert_called_once()
+        wait.assert_called_once_with(self.service, 0)
+
+    def test_save_waits_for_ready_after_expected_restart(self):
+        states = ["startup", "ready"]
+        original_query = self.mr.query.side_effect
+
+        def query():
+            snapshot = original_query()
+            if self.mr.run_gcode.call_args and self.mr.run_gcode.call_args.args[0] == "SAVE_CONFIG":
+                snapshot["webhooks"]["state"] = states.pop(0) if states else "ready"
+            return snapshot
+
+        self.mr.query.side_effect = query
+        with mock.patch.object(first_run.time, "sleep") as sleep:
+            first_run.run(self.service)
+        self.assertEqual(states, [])
+        sleep.assert_called_once_with(0.5)
+        self.assertEqual(self.service.first_run_state["stage"], "complete")
+        self.assertEqual(self.service.first_run_state["failed"], [])
 
     @mock.patch.object(first_run, "wait_reconnected")
     def test_failed_step_stops_before_later_calibrations(self, wait):
@@ -290,18 +317,21 @@ class FirstRunTests(unittest.TestCase):
         self.mr.run_gcode.assert_not_called()
         self.assertEqual(self.service.result["error"], reason)
 
-    def test_hardware_apply_waits_for_pending_config_save(self):
+    def test_pending_config_allows_hardware_apply_only_when_idle(self):
         before = action_policy.availability_inputs(self.state, True, ())
         self.state["configfile"] = {"save_config_pending": True}
         self.assertNotEqual(before, action_policy.availability_inputs(self.state, True, ()))
         self.service.status = copy.deepcopy(self.state)
-        request = {"action": "hardware_apply", "confirm": True,
-                   "changes": {"dxc2": True}, "cartographer_offsets": {}}
-        reason = "Wait for the pending configuration save to finish"
-        self.assertEqual(action_policy.reason(request, self.state, True, ()), reason)
-        with self.assertRaisesRegex(action_policy.ActionBusy, reason):
-            self.service.submit(request)
-        self.assertEqual(self.service.result["error"], reason)
+        controls = self.service.snapshot()["availability"]
+        self.assertTrue(controls["hardware_apply"]["enabled"])
+        self.assertFalse(controls["cartographer"]["enabled"])
+        for change in ({"print_stats": {"state": "printing"}},
+                       {"print_stats": {"state": "paused"}},
+                       {"idle_timeout": {"state": "Printing"}},
+                       {"k2_cfs": {"change_pending": True}}):
+            with self.subTest(change=change):
+                self.assertTrue(action_policy.reason(
+                    {"action": "hardware_apply"}, dict(self.state, **change), True, ()))
 
     def test_pid_timeout_aborts_sequence_without_emergency_stop(self):
         def run(command):

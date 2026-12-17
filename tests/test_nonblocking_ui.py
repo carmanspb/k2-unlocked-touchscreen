@@ -93,7 +93,7 @@ class FlowTests(unittest.TestCase):
         actions = [
             "edit_slot",
             "route:colors",
-            "color:5035ce",
+            "color:800080",
             {"snapshot": active},
             "route:files",
         ]
@@ -294,6 +294,47 @@ class FlowTests(unittest.TestCase):
         ):
             self.assertFalse(next(i for i in items if i["action"] == action)["enabled"])
         self.assertEqual(commands, [])
+
+    def test_refill_group_refreshes_material_and_colour_with_same_slots(self):
+        data = copy.deepcopy(self.data)
+        data["refill"] = [["1A", "1D"]]
+        data["slots"] = [dict(slot=slot, loaded=True, type="PLA", color="#FFFFFF")
+                         for slot in data["refill"][0]]
+        self.render("refill_sequence", data=data)
+        before = Image.open(self.path / "screen.ppm").convert("RGB")
+        updated = copy.deepcopy(data)
+        for slot in updated["slots"]:
+            slot.update(type="PETG", color="#C12E1F")
+        _, commands = self.render("refill_sequence", [{"snapshot": updated}], data=data)
+        after = Image.open(self.path / "screen.ppm").convert("RGB")
+        self.assertEqual(commands, [])
+        self.assertEqual(before.getpixel((147, 136)), (255, 255, 255))
+        self.assertEqual(after.getpixel((147, 136)), (193, 46, 31))
+        material = (185, 100, 319, 170)
+        self.assertNotEqual(before.crop(material).tobytes(), after.crop(material).tobytes())
+
+    def test_filament_palette_displays_and_saves_exact_rgb(self):
+        steps = ["edit_slot", "route:colors"]
+        items, _ = self.render("filament", steps)
+        swatches = {i["action"][6:]: i["rect"] for i in items
+                    if i["action"].startswith("color:")}
+        self.assertEqual(len(swatches), 18)
+        self.assertEqual(len({rect[1] for rect in swatches.values()}), 3)
+        self.assertTrue({"000000", "FFFFFF", "FF0000", "0000FF"} <= swatches.keys())
+        image = Image.open(self.path / "screen.ppm").convert("RGB")
+        for code, (x, y, w, h) in swatches.items():
+            with self.subTest(code=code):
+                self.assertEqual(image.getpixel((x + w // 2, y + h // 2)),
+                                 tuple(bytes.fromhex(code)))
+                _, commands = self.render("filament", steps + ["color:" + code, "save_slot"])
+                self.assertEqual(commands[-1]["record"]["color"], code)
+        self.assertTrue(any(i["action"] == "color_hex" and i["enabled"] for i in items))
+
+    def test_custom_hex_still_saves_a_non_preset_colour(self):
+        steps = ["edit_slot", "route:colors", "color:FFFFFF",
+                 "route:colors", "color_hex"] + ["key_back"] * 6
+        _, commands = self.render("filament", steps + ["key:12AB34", "key_done", "save_slot"])
+        self.assertEqual(commands[-1]["record"]["color"], "12AB34")
 
     def test_color_field_shows_swatch_and_language_is_not_a_dead_picker(self):
         self.render("filament", ["edit_slot"])

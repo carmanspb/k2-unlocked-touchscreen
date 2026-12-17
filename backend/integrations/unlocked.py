@@ -80,6 +80,12 @@ class Unlocked:
 
     def status(self, delta, previous):
         """Adapt native status to UI presentation fields; never change native data."""
+        # Print Watch now owns the block. Keep the UI's bed_inspection
+        # fields compatible with older Klipper versions and partial updates.
+        watch = delta.get('print_watch') or {}
+        inspection = {key: watch[key] for key in ('blocked', 'reason') if key in watch}
+        if inspection:
+            delta = dict(delta, bed_inspection=inspection)
         if 'heater_generic chamber_heater' in delta:
             chamber = dict(previous.get('heater_generic chamber_heater') or {},
                            **(delta['heater_generic chamber_heater'] or {}))

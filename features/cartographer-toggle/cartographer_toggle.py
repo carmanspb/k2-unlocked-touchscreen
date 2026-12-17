@@ -21,7 +21,7 @@ def require_device():
 
 
 
-def blocked(status, connected, operations):
+def blocked(status, connected, operations, *, saves_pending=False):
     if not connected or status.get("webhooks", {}).get("state") != "ready":
         return "Printer is not ready"
     if status.get("print_stats", {}).get("state") not in IDLE:
@@ -30,7 +30,7 @@ def blocked(status, connected, operations):
         return "Wait for the current operation to finish"
     if status.get("idle_timeout", {}).get("state") not in ("Idle", "Ready"):
         return "Wait for printer movement to finish"
-    if status.get("configfile", {}).get("save_config_pending"):
+    if not saves_pending and status.get("configfile", {}).get("save_config_pending"):
         return "Wait for the pending configuration save to finish"
     cfs = status.get("k2_cfs", {})
     if cfs.get("change_pending") or (cfs.get("filament_activity") or {}).get(
