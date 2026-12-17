@@ -1927,6 +1927,12 @@ class NativeUI(unittest.TestCase):
            {'snapshot':blocked}]
   items,commands=self.render('first_run',actions,data)
   self.assertTrue(any(item['action']=='gcode_prompt_button:0' for item in items))
+  self.assertFalse(any(item['action'].startswith('route:') for item in items))
+  items,commands=self.render('first_run',actions+['route:home','back',
+                                                 'gcode_prompt_button:0'],data)
+  self.assertTrue(any(item['action']=='gcode_prompt_button:0' for item in items))
+  self.assertIn({'action':'gcode_prompt_button','id':7,'index':0},commands)
+  self.assertFalse(any(item['action'].startswith('route:') for item in items))
   self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
 
   retrying=copy.deepcopy(blocked)

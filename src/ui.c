@@ -1067,6 +1067,9 @@ void ui_route(const char *route, bool back) {
 void ui_action(const char *action) {
     if (first_run_action(action))
         return;
+    if (B("first_run.required") && !strcmp(app.route, "bed_debris") &&
+        (!strncmp(action, "route:", 6) || !strcmp(action, "back")))
+        return;
     if (bed_screw_navigation_locked() && !strncmp(action, "route:", 6))
         return;
     if (app.fixture && !*ui_control_reason(action) && bed_screw_wizard_action(action))
