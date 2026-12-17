@@ -175,6 +175,7 @@ void ui_transport_lost(void) {
     platform_cancel_touch();
     app.connected = false;
     app.service_link = false;
+    app.initial_screen_pending = false;
     app.rendered = false;
     close_modal();
     app.dirty = true;
@@ -1702,12 +1703,11 @@ static void navigation(void) {
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
 }
 
-static void status_message_panel(const char *title, const char *detail, const char *source,
-                                 bool warning) {
+static void status_message_panel(const char *title, const char *detail, const char *source) {
     lv_obj_t *card = box(app.content, 0, 96, 674, 278, false);
     lv_obj_t *accent = box(card, 0, 0, 5, 278, false);
     lv_obj_set_style_radius(accent, 0, 0);
-    lv_obj_set_style_bg_color(accent, warning ? lv_color_hex(0xe44747) : app.accent, 0);
+    lv_obj_set_style_bg_color(accent, app.accent, 0);
     lv_obj_set_style_border_width(accent, 0, 0);
     lv_obj_t *heading = text(card, title, 24, 18, 620, &font_ui_24, false);
     lv_obj_set_height(heading, 34);
@@ -1744,7 +1744,7 @@ static void printer_status_view(const PresentationPolicy *policy) {
         }
     } else if (policy->surface == NORMAL) {
         text(app.content, "Printer status", 0, 23, 674, &font_heading_28, false);
-        status_message_panel("Printer ready", "Printer control is connected.", source, false);
+        status_message_panel("Printer ready", "Printer control is connected.", source);
         return;
     } else if (policy->surface == PROGRESS) {
         detail = "The touchscreen will update when initialization finishes.";
@@ -1766,7 +1766,7 @@ static void printer_status_view(const PresentationPolicy *policy) {
         status_screen_render(&screen);
     } else {
         text(app.content, "Printer status", 0, 23, 674, &font_heading_28, false);
-        status_message_panel(policy->title, detail, source, false);
+        status_message_panel(policy->title, detail, source);
     }
 }
 
@@ -1803,10 +1803,9 @@ void ui_render(void) {
     }
     if (policy->surface == EXCEPTION) {
         navigation();
-        lv_obj_set_pos(app.content, 61, 0);
-        lv_obj_set_size(app.content, 678, HEIGHT);
-        text(app.content, "Connection", 0, 23, 674, &font_heading_28, false);
-        status_message_panel(policy->title, policy->detail, "TOUCHSCREEN SERVICE", true);
+        lv_obj_set_pos(app.content, 0, 0);
+        lv_obj_set_size(app.content, WIDTH, HEIGHT);
+        status_screen_reconnecting(policy->title, policy->detail);
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;
@@ -1855,16 +1854,12 @@ void ui_tick(void) {
     if (app.dirty && !rebuild && !app.overlay && first_run_hardware_spinner_visible() &&
         presentation_policy()->surface != EXCEPTION)
         app.dirty = false;
-    /* The first service snapshot may still describe a printer that is starting.
-     * Let the splash retain the framebuffer until the wizard, a usable printer,
-     * or a real printer fault has a destination screen ready. */
-    static bool initial_screen_pending = true;
-    if (app.service_link &&
+    /* Keep the splash while the printer starts. A disconnect releases it in ui_transport_lost. */
+    if (app.initial_screen_pending && app.service_link &&
         (B("first_run.required") || presentation_connection_state() == CONNECTION_READY ||
          presentation_policy()->stage == PRESENTATION_PRINTER_LOST))
-        initial_screen_pending = false;
-    bool first_screen_pending = !app.fixture && initial_screen_pending;
-    if ((app.dirty || rebuild) && !first_screen_pending && !pressing && !app.overlay &&
+        app.initial_screen_pending = false;
+    if ((app.dirty || rebuild) && !app.initial_screen_pending && !pressing && !app.overlay &&
         !defer_tune_render())
         ui_render();
 }

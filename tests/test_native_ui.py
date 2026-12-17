@@ -41,12 +41,13 @@ class NativeUI(unittest.TestCase):
   self.data=service.snapshot()
   self.data['first_run']['required']=False  # Existing installed printer for non-onboarding UI tests.
 
- def render(self,page='home',actions=None,data=None,timeout=20):
+ def render(self,page='home',actions=None,data=None,timeout=20,boot_splash=False):
   fixture=self.path/'fixture.json';fixture.write_text(json.dumps(data or self.data))
   action_file=self.path/'actions.json';action_file.write_text(json.dumps(actions or []))
   output=self.path/'screen.ppm';geometry=self.path/'geometry.json';record=self.path/'commands.jsonl'
   if record.exists():record.unlink()
   result=subprocess.run([str(BINARY),'--assets',str(ASSETS),'--fixture',str(fixture),'--page',page,
+                         *(['--boot-splash'] if boot_splash else []),
                          '--actions',str(action_file),'--record-commands',str(record),
                          '--snapshot',str(output),'--geometry',str(geometry)],capture_output=True,timeout=timeout)
   self.assertEqual(result.returncode,0,result.stderr.decode()+result.stdout.decode())
@@ -1272,6 +1273,41 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
   items,_=self.render('move',[{'transport_lost':True},{'snapshot':self.data}])
   self.assertTrue(any(i['action'].startswith('jog:') for i in items))
+
+ def test_backend_disconnect_releases_boot_splash_before_klipper_is_ready(self):
+  data=copy.deepcopy(self.data)
+  data['status']['webhooks']['state']='startup'
+  output=self.path/'screen.ppm'
+  subprocess.run([str(BINARY),'--assets',str(ASSETS),'--snapshot',str(output)],check=True,timeout=20)
+  splash=output.read_bytes()
+  self.render(actions=[{'advance_ms':20}],data=data,boot_splash=True)
+  self.assertTrue(output.read_bytes()==splash,'Startup replaced the boot splash too early')
+  loss=[{'advance_ms':20},{'transport_lost':True}]
+  self.render(actions=loss,data=data)
+  unavailable=output.read_bytes()
+  self.assertTrue(unavailable!=splash)
+  items,commands=self.render(actions=loss,data=data,boot_splash=True)
+  self.assertTrue(output.read_bytes()==unavailable,'Expected the service unavailable screen')
+  self.assertEqual((items,commands),([],[]))
+  items,commands=self.render(actions=loss+[{'snapshot':self.data}],data=data,boot_splash=True)
+  self.assertTrue(any(item['action']=='open_files' for item in items))
+  self.assertEqual(commands,[])
+
+ def test_reconnect_message_and_spinner_are_centered_beside_the_display(self):
+  from PIL import Image, ImageChops
+  output=self.path/'screen.ppm'
+  loss=[{'transport_lost':True}]
+  self.render(actions=loss)
+  frame=Image.open(output).copy()
+  content=ImageChops.difference(frame,Image.new('RGB',frame.size,frame.getpixel((0,0))))
+  for region in ((0,0,340,480),(340,0,800,480)):
+   bounds=content.crop(region).getbbox()
+   self.assertIsNotNone(bounds)
+   self.assertAlmostEqual((bounds[1]+bounds[3])/2,frame.height/2,delta=1)
+  self.render(actions=loss+[{'advance_ms':300}])
+  changed=ImageChops.difference(frame,Image.open(output))
+  self.assertIsNotNone(changed.crop((540,268,588,316)).getbbox())
+  self.assertIsNone(changed.crop((0,0,800,260)).getbbox())
 
  def test_service_loss_during_startup_is_distinct_from_waiting_for_klipper(self):
   from PIL import Image

@@ -24,6 +24,7 @@ LV_FONT_DECLARE(font_ui_20);
 LV_FONT_DECLARE(font_ui_22);
 LV_FONT_DECLARE(font_ui_24);
 LV_FONT_DECLARE(font_ui_25);
+LV_FONT_DECLARE(font_ui_28);
 LV_FONT_DECLARE(font_ui_30);
 LV_FONT_DECLARE(font_ui_36);
 LV_FONT_DECLARE(font_heading_28);
@@ -61,7 +62,7 @@ typedef struct {
     cJSON *object_selection;
     lv_color_t accent;
     unsigned long revision;
-    bool printing, paused, fixture;
+    bool printing, paused, fixture, initial_screen_pending;
     char command_record[1024];
 } NativeScreen;
 extern NativeScreen app;
