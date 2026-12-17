@@ -117,6 +117,7 @@ def snapshot(printing=False):
         }
         service.platform = {
             "timezone": "Etc/GMT+5",
+            "model": "K2 Plus",
             "serial": "DEMO",
             "free": "12 GB free",
             "usb": {"mounted": True, "model": "Demo USB drive"},

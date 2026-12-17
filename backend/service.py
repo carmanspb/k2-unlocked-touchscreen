@@ -20,7 +20,6 @@ import re
 import select
 import socket
 import sys
-import subprocess
 import threading
 import time
 import urllib.parse
@@ -99,7 +98,7 @@ LIVE_FIELDS = {
     "configfile": ("save_config_pending",),
 }
 TUNING_FIELDS = ("speed_factor", "extrude_factor", "homing_origin")
-NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "machine", "first_run"))
+NETWORK_PAGES = frozenset(("network", "ethernet", "wifi", "networks", "first_run"))
 
 
 def cartographer_scan_travel(settings, name):
@@ -2741,13 +2740,9 @@ class Service:
         try:
             network = self.network.status()
             wifi = self.wifi.status()
-            serial = storage.system_serial()
             with self.lock:
                 changed = any(not same_value(self.platform.get(key), value) for key, value in network.items())
                 changed |= not same_value(self.platform.get("wifi"), wifi)
-                if serial:
-                    changed |= self.platform.get("serial") != serial
-                    self.platform["serial"] = serial
                 self.platform.update(network)
                 self.platform["wifi"] = wifi
                 self.network_at = time.monotonic()
@@ -2765,7 +2760,7 @@ class Service:
         with self.lock:
             previous = deepcopy(self.platform)
         # Network reads run once at startup, on entry, and while visible.
-        info = {key: self.platform[key] for key in ("interfaces", "wifi", "serial") if key in self.platform}
+        info = {key: self.platform[key] for key in ("interfaces", "wifi") if key in self.platform}
         previous_disk = previous.get("usb") or {}
         try:
             disk = self.system.usb_drive()
@@ -2783,6 +2778,9 @@ class Service:
         now = time.monotonic()
         if now - self.static_platform_at >= 300:
             self.refresh_static_platform()
+            self.refresh_identity()
+        elif self.visible_page == "machine":
+            self.refresh_identity()
         info.update(self.static_platform)
         with self.lock:
             self.merge_platform(info, disk)
@@ -2803,27 +2801,21 @@ class Service:
         version = Path(__file__).resolve().parents[1] / "VERSION"
         if version.exists():
             self.static_platform["screen_version"] = version.read_text().strip()
-        if self.static_platform.get("stock_firmware"):
-            self.static_platform_at = time.monotonic()
-            return
-        try:
-            self.static_platform["stock_firmware"] = (
-                subprocess.check_output(
-                    ["fw_printenv", "version"], timeout=3, stderr=subprocess.DEVNULL
-                )
-                .decode()
-                .strip()
-                .partition("=")[2]
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
         self.static_platform_at = time.monotonic()
+
+    def refresh_identity(self):
+        for field, read in (("model", self.system.factory_model), ("serial", self.system.factory_serial)):
+            if field in self.static_platform:
+                continue
+            try:
+                self.static_platform[field] = read()
+            except RuntimeError:
+                pass  # Retry missing fields independently on the next refresh.
 
     def merge_platform(self, info, disk):
         for key in (
             "interfaces",
             "wifi",
-            "serial",
             "recordings",
             "timelapse",
             "printer_image",
@@ -2840,7 +2832,6 @@ class Service:
             "starting_file",
             "preview_file",
             "layer_count",
-            "stock_firmware",
         ):
             if key in self.platform:
                 info[key] = self.platform[key]
