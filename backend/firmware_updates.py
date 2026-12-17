@@ -64,23 +64,21 @@ def installed_components():
     return items + sorted(packages, key=lambda item: item["name"].casefold())
 
 
-def package_offers(state):
-    """Only the updater decides which package versions this printer can install."""
-    offers = state.get("packages", [])
-    if not isinstance(offers, list):
-        return []
-    result = []
-    seen = set()
-    for item in offers:
-        if not isinstance(item, dict):
-            continue
-        fields = {key: item.get(key) for key in ("id", "name", "version", "installed")}
-        if not all(isinstance(v, str) and len(v) <= 128 and (v or k == "installed")
-                   for k, v in fields.items()) or fields["id"] in seen:
-            continue
-        seen.add(fields["id"])
-        result.append(fields)
-    return result
+def package_update(state):
+    """Keep the updater's complete transaction together, including dependencies."""
+    items = state.get("packages", [])
+    if not items:
+        return {}
+    plan = state.get("package_id")
+    if not isinstance(plan, str) or not 0 < len(plan) <= 128 or not isinstance(items, list):
+        raise ValueError("Invalid package update")
+    for item in items:
+        if not isinstance(item, dict) or not all(
+            isinstance(item.get(key), str) and len(item[key]) <= 128
+            and (item[key] or key == "installed") for key in ("name", "version", "installed")
+        ):
+            raise ValueError("Incomplete package update")
+    return {"package_id": plan, "packages": items}
 
 
 def exchange(request, *, subscribe=False, timeout=5):

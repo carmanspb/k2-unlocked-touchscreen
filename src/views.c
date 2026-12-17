@@ -2152,7 +2152,7 @@ static void update_view(void) {
     button(app.content, check, 442, 13, 232, 60, ready ? "update_check" : NULL, ready);
     lv_obj_t *list = scroll_area(88, 470);
     SettingsItem toggle = {.kind = SETTINGS_ITEM_TOGGLE,
-                           .label = "Auto-update packages",
+                           .label = "Update packages automatically",
                            .enabled = B("software.automatic"),
                            .action = ready ? "update_automatic" : NULL,
                            .help_action = "update_help"};
@@ -2170,20 +2170,8 @@ static void update_view(void) {
             ready ? "update_details" : NULL);
         y += SETTINGS_ROW_PITCH;
     }
-    int updates = 0, available = 0;
-    cJSON *entry;
-    cJSON_ArrayForEach(entry, J("software.packages")) {
-        if (*jstr(entry, "installed", ""))
-            updates++;
-        else
-            available++;
-    }
-    if (updates || available) {
-        char summary[96];
-        snprintf(summary, sizeof(summary), "%d to update    ·    %d available to install", updates,
-                 available);
-        row(list, y, "Packages", "›", summary, "route:packages");
-    }
+    if (*S("software.package_id"))
+        row(list, y, "Package updates", "›", "Review changes", ready ? "update_review" : NULL);
 }
 
 static void software_inventory(void) {
@@ -2214,40 +2202,6 @@ static void software_inventory(void) {
         }
         y += 8;
     }
-}
-
-static void package_list(void) {
-    lv_obj_t *list = scroll_area(84, 470);
-    if (*S("software.stage")) {
-        update_progress(list, 0);
-        return;
-    }
-    int y = 0;
-    for (int update = 1; update >= 0; update--) {
-        bool heading = false;
-        int index = 0;
-        cJSON *item;
-        cJSON_ArrayForEach(item, J("software.packages")) {
-            const char *old = jstr(item, "installed", "");
-            int number = index++;
-            if ((*old != 0) != update)
-                continue;
-            if (!heading) {
-                text(list, update ? "Updates" : "Available to install", 12, y, 630, &font_ui_18,
-                     true);
-                y += 32;
-                heading = true;
-            }
-            char action[48], version[280];
-            snprintf(action, sizeof(action), "update_offer:%d", number);
-            snprintf(version, sizeof(version), "%s%s%s", old, update ? "  →  " : "",
-                     jstr(item, "version", ""));
-            row(list, y, jstr(item, "name", ""), "›", version, action);
-            y += SETTINGS_ROW_PITCH;
-        }
-    }
-    if (!y)
-        text(list, "No packages available", 12, 12, 630, &font_ui_20, true);
 }
 
 static void software_message(const char *title, const char *message) {
@@ -2304,40 +2258,42 @@ static void software_send(const char *action, const char *release) {
         cJSON_AddStringToObject(r, "release_id", release);
     if (!strcmp(action, "update_automatic"))
         cJSON_AddBoolToObject(r, "enabled", !B("software.automatic"));
-    if (!strcmp(action, "update_install") || !strcmp(action, "update_package"))
+    if (!strcmp(action, "update_install") || !strcmp(action, "update_packages"))
         cJSON_AddBoolToObject(r, "confirmed", true);
     ui_send(r);
 }
 
-static bool package_current(void) {
-    cJSON *entry;
-    cJSON_ArrayForEach(
-        entry,
-        J("software.packages")) if (!strcmp(software_release, jstr(entry, "id", ""))) return true;
-    return false;
-}
-
-static void review_package(cJSON *item) {
-    if (!item)
+static void review_packages(void) {
+    if (!*S("software.package_id"))
         return;
     reviewing_package = true;
-    snprintf(software_release, sizeof(software_release), "%s", jstr(item, "id", ""));
-    const char *old = jstr(item, "installed", "");
-    modal_frame(*old ? "Update package" : "Install package", 120, 60, 560, 360, false);
-    char detail[460];
-    snprintf(detail, sizeof(detail), "%s\n%s%s%s", jstr(item, "name", ""), old, *old ? "  →  " : "",
-             jstr(item, "version", ""));
-    modal_message(detail);
-    app.update_install_status = text(app.body, "", 24, 248, 550, &font_ui_16, true);
-    button(app.body, "Cancel", 24, 282, 236, 60, "close", false);
-    app.update_install =
-        button(app.body, *old ? "Update" : "Install", 300, 282, 236, 60, "update_install", true);
+    snprintf(software_release, sizeof(software_release), "%s", S("software.package_id"));
+    modal_frame("Package updates", 48, 24, 704, 432, false);
+    lv_obj_t *list = lv_obj_create(app.body);
+    lv_obj_remove_style_all(list);
+    lv_obj_set_pos(list, 15, 70);
+    lv_obj_set_size(list, 674, 240);
+    lv_obj_set_scroll_dir(list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
+    int y = 0;
+    cJSON *item;
+    cJSON_ArrayForEach(item, J("software.packages")) {
+        const char *old = jstr(item, "installed", "");
+        char version[280];
+        snprintf(version, sizeof(version), "%s%s%s", old,
+                 *old ? "  →  " : "Required for this update  ·  ", jstr(item, "version", ""));
+        row(list, y, jstr(item, "name", ""), "", version, NULL);
+        y += SETTINGS_ROW_HEIGHT + 3;
+    }
+    app.update_install_status = text(app.body, "", 24, 320, 650, &font_ui_16, true);
+    button(app.body, "Cancel", 24, 353, 300, 60, "close", false);
+    app.update_install = button(app.body, "Update all", 380, 353, 300, 60, "update_install", true);
     lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
     software_overlay();
 }
 
 static bool current_offer(void) {
-    return reviewing_package ? package_current()
+    return reviewing_package ? !strcmp(software_release, S("software.package_id"))
                              : (app.fixture || !strcmp(software_release, S("software.release_id")));
 }
 
@@ -2345,19 +2301,18 @@ static bool software_action(const char *action) {
     if (strncmp(action, "update_", 7))
         return false;
     if (!strcmp(action, "update_help")) {
-        software_message(
-            "Auto-update packages",
-            "Automatically update compatible installed packages when the printer is idle.\n\n"
-            "New packages need your approval. You still receive firmware "
-            "notifications when this is off. "
-            "Full firmware updates always require confirmation.");
+        software_message("Update packages automatically",
+                         "When your printer is idle, it updates packages that work with your "
+                         "current firmware.\n\n"
+                         "You still get firmware notifications if you turn this off. "
+                         "You choose when to install firmware updates.");
         return true;
     }
     if (!B("software.connected") || B("software_pending") || software_waiting ||
         *S("software.stage"))
         return true;
-    if (!strncmp(action, "update_offer:", 13)) {
-        review_package(cJSON_GetArrayItem(J("software.packages"), atoi(action + 13)));
+    if (!strcmp(action, "update_review")) {
+        review_packages();
     } else if (!strcmp(action, "update_automatic")) {
         if (app.fixture) {
             cJSON_ReplaceItemInObjectCaseSensitive(J("software"), "automatic",
@@ -2379,10 +2334,10 @@ static bool software_action(const char *action) {
                current_offer()) {
         close_modal();
         if (app.fixture)
-            software_message("Installing update",
-                             reviewing_package ? "Preparing package" : "Preparing firmware");
+            software_message("Installing update", reviewing_package ? "Preparing package updates"
+                                                                    : "Preparing firmware");
         else
-            software_send(reviewing_package ? "update_package" : action, software_release);
+            software_send(reviewing_package ? "update_packages" : action, software_release);
     }
     return true;
 }
@@ -2760,8 +2715,7 @@ void views_render(void) {
         title = "Software updates";
     else if (!strcmp(p, "installed"))
         title = "Installed software";
-    else if (!strcmp(p, "packages"))
-        title = "Packages";
+
     else if (!strcmp(p, "timezone"))
         title = "Time zone";
     else if (!strcmp(p, "restart"))
@@ -2884,8 +2838,7 @@ void views_render(void) {
         update_view();
     } else if (!strcmp(p, "installed")) {
         software_inventory();
-    } else if (!strcmp(p, "packages")) {
-        package_list();
+
     } else if (!strcmp(p, "language")) {
         setting_value(90, "Language", "English");
     } else if (!strcmp(p, "help")) {

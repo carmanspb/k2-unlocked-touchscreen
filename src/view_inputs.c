@@ -47,7 +47,7 @@ static const ViewSpec views[] = {
     {"system|language|help|restart|save",
      {"platform", "settings", "model", "software.release_id", "software.packages",
       "status.toolhead.homed_axes", "status.motor_control.motor_ready"}},
-    {"software|update|installed|packages",
+    {"software|update|installed",
      {"software", "software_controls", "software_pending", "operations", "status.print_stats.state",
       "status.k2_cfs.change_pending", "status.idle_timeout.state", "bed_screws.active"}},
     {"timezone", {"prefs.timezone", "platform.timezone", "timezone_presets"}},

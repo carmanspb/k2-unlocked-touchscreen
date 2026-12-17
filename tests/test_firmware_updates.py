@@ -101,10 +101,13 @@ class FirmwareUpdatesTests(unittest.TestCase):
             self.service.refresh_inventory()
             self.assertEqual(self.service.software_summary["components"][-1]["version"], "2.0-r4")
 
-    def test_optional_install_requires_current_offer_confirmation_and_idle(self):
-        offer = {"id": "tool-1", "name": "Tool", "version": "1-r0", "installed": ""}
-        self.service.publish_software({"automatic": True, "packages": [offer]})
-        request = {"action": "update_package", "request_id": 10, "release_id": "tool-1"}
+    def test_grouped_install_requires_current_plan_confirmation_and_idle(self):
+        packages = [{"name": "Camera", "version": "2-r0", "installed": "1-r0"},
+                    {"name": "Library", "version": "1-r0", "installed": ""}]
+        with self.assertRaises(ValueError):
+            firmware_updates.package_update({"package_id": "set-1", "packages": packages + [{}]})
+        self.service.publish_software({"automatic": True, "package_id": "set-1", "packages": packages})
+        request = {"action": "update_packages", "request_id": 10, "release_id": "set-1"}
         self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
         with patch("firmware_updates.command") as command:
             self.service.run_software_action(request)
@@ -115,7 +118,7 @@ class FirmwareUpdatesTests(unittest.TestCase):
             command.assert_not_called()
             self.service.status["print_stats"]["state"] = "standby"
             self.service.run_software_action(request)
-            command.assert_called_once_with("install_package", offer_id="tool-1")
+            command.assert_called_once_with("update_packages", package_id="set-1")
 
     def test_seen_notice_survives_restart_and_ignores_stale_ids(self):
         self.service.submit({"action": "update_seen", "release_id": "release-1"})

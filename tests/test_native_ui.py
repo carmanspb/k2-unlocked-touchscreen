@@ -72,15 +72,20 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('home')
   self.assertNotIn('update_details',[item['action'] for item in items])
 
- def test_update_navigation_and_optional_package_review(self):
-  self.data['software']={'connected':True,'automatic':True,'packages':[
-      {'name':'Optional','version':'2.0-r1','installed':'','id':'optional-2'}]}
+ def test_update_navigation_and_grouped_package_review(self):
+  self.data['software']={'connected':True,'automatic':True,'package_id':'set-2','packages':[
+      {'name':'Camera','version':'2.0-r1','installed':'1.0-r0'},
+      {'name':'Camera Support','version':'2.0-r1','installed':''}]}
   items,_=self.render('update')
-  self.assertTrue({'update_check','update_help','route:installed','route:packages'} <=
+  self.assertTrue({'update_check','update_help','route:installed','update_review'} <=
                   {item['action'] for item in items})
-  items,commands=self.render('update',['route:packages','update_offer:0'])
+  items,commands=self.render('update',['update_review'])
   self.assertIn('update_install',[item['action'] for item in items])
   self.assertFalse(commands)
+  changed=copy.deepcopy(self.data)
+  changed['software']['package_id']='set-3'
+  items,_=self.render('update',['update_review',{'snapshot':changed},'update_install'])
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_install'))
   items,_=self.render('update',['route:installed'])
   self.assertIn('back',[item['action'] for item in items])
 

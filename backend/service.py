@@ -749,7 +749,7 @@ class Service:
                     self.save_preferences()
                     self.notify_state()
             return
-        if action in {"update_automatic", "update_check", "update_details", "update_install", "update_package"}:
+        if action in {"update_automatic", "update_check", "update_details", "update_install", "update_packages"}:
             request_id = request.get("request_id")
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
@@ -3268,7 +3268,7 @@ class Service:
                 self.notify_state()
 
     def publish_software(self, state):
-        summary = {"connected": True, "packages": firmware_updates.package_offers(state)}
+        summary = {"connected": True, **firmware_updates.package_update(state)}
         for field in ("automatic",):
             if type(state.get(field)) is bool:
                 summary[field] = state[field]
@@ -3315,12 +3315,12 @@ class Service:
         if request.get("confirmed") is not True:
             raise ValueError("Installation requires confirmation")
         with self.lock:
-            package = request["action"] == "update_package"
+            package = request["action"] == "update_packages"
             if self.software_summary.get("stage"):
                 raise ValueError("An update is in progress")
             if package:
-                if not any(item["id"] == release_id for item in self.software_summary.get("packages", [])):
-                    raise ValueError("Package changed. Review it again.")
+                if release_id != self.software_summary.get("package_id"):
+                    raise ValueError("Package updates changed. Review them again.")
             elif release_id != self.software_summary.get("release_id"):
                 raise ValueError("The available release changed. Review it again.")
             if (
@@ -3335,7 +3335,7 @@ class Service:
             ):
                 raise ValueError("Wait until the printer is idle to install")
         if package:
-            firmware_updates.command("install_package", offer_id=release_id)
+            firmware_updates.command("update_packages", package_id=release_id)
         else:
             firmware_updates.command("install", release_id=release_id)
 
@@ -3352,7 +3352,7 @@ class Service:
                 firmware_updates.command("set_automatic", enabled=enabled)
             elif action == "update_check":
                 result = firmware_updates.command("check")
-                response["has_packages"] = bool(firmware_updates.package_offers(result))
+                response["has_packages"] = bool(firmware_updates.package_update(result))
                 release = result.get("release")
                 if release is not None:
                     if not isinstance(release, dict) or not isinstance(release.get("id"), str):
