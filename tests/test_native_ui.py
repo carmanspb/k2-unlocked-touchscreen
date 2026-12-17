@@ -1800,6 +1800,84 @@ class NativeUI(unittest.TestCase):
   items,_=self.render(data=waiting,actions=['route:tune',{'advance_ms':180},'route:home'])
   self.assertTrue(any(i['action']=='route:objects' for i in items))
 
+ def feature_data(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  for state in data['software_controls'].values():
+   state['available']=True
+  data['software_controls']['webui']['id']='mainsail'
+  data['software_controls']['ssh'].update(running=True,enabled=False)
+  data['software_controls']['bridge'].update(running=False,enabled=True)
+  data['software_controls']['bed_debris']['enabled']=True
+  return data
+
+ def test_first_run_feature_help_and_no_changes(self):
+  data=self.feature_data()
+  actions=['first_run:features']
+  items,_=self.render('first_run',actions,data)
+  for name in ('webui','foreign_object','failed_print','ssh','bridge'):
+   help_action=name+'_help'
+   self.assertIn(help_action,[i['action'] for i in items])
+   modal,commands=self.render('first_run',actions+[help_action],data)
+   self.assertIn('close',[i['action'] for i in modal])
+   self.assertFalse(commands)
+  items,commands=self.render('first_run',actions+['first_run:ssh','first_run:ssh',
+       'first_run:mainsail','first_run:hardware'],data)
+  self.assertFalse(commands)
+  self.assertIn('first_run:features',[i['action'] for i in items])
+
+ def test_first_run_feature_batch_and_result(self):
+  data=self.feature_data()
+  actions=['first_run:features','first_run:fluidd','first_run:ssh','ssh_help','close',
+           'first_run:bridge','first_run:debris','first_run:failed_print']
+  _,commands=self.render('first_run',actions,data)
+  self.assertFalse(commands)
+  actions+=['first_run:hardware','first_run:hardware']
+  items,commands=self.render('first_run',actions,data)
+  self.assertEqual(commands,[{'action':'first_run_features','changes':{
+   'webui':'fluidd','ssh':False,'bridge':False,'bed_debris':False,'failed_print':True}}])
+  self.assertFalse(any(i['action'].startswith('first_run:') for i in items))
+  updated=copy.deepcopy(data)
+  updated['result']={'id':1,'action':'first_run_features','success':True}
+  items,_=self.render('first_run',actions+[{'snapshot':updated}],data)
+  self.assertIn('first_run:hardware_confirm',[i['action'] for i in items])
+  updated['result'].update(success=False,error='SSH failed')
+  items,_=self.render('first_run',actions+[{'snapshot':updated}],data)
+  self.assertIn('close',[i['action'] for i in items])
+  items,commands=self.render('first_run',actions+[{'snapshot':updated},'close','first_run:hardware'],data)
+  self.assertEqual(len(commands),1)
+  self.assertIn('first_run:hardware_confirm',[i['action'] for i in items])
+
+ def test_first_run_loading_and_unavailable_controls(self):
+  data=self.feature_data()
+  data['first_run']['features_loading']=True
+  data['software_controls']['bridge']['checking']=True
+  actions=['first_run:features']
+  items,_=self.render('first_run',actions,data)
+  self.assertIn('first_run:hardware',[i['action'] for i in items])
+  self.assertIn('first_run:start',[i['action'] for i in items])
+  self.assertIn('first_run:ssh',[i['action'] for i in items])
+  self.assertNotIn('first_run:bridge',[i['action'] for i in items])
+  _,commands=self.render('first_run',actions+['first_run:bridge','first_run:ssh','first_run:hardware'],data)
+  self.assertEqual(commands,[{'action':'first_run_features','changes':{'ssh':False}}])
+  ready=copy.deepcopy(data)
+  ready['software_controls']['bridge'].pop('checking')
+  ready['first_run']['features_loading']=False
+  ready['software_controls']['bridge']['available']=False
+  items,_=self.render('first_run',actions+[{'snapshot':ready}],data)
+  self.assertNotIn('first_run:bridge',[i['action'] for i in items])
+  self.assertIn('first_run:ssh',[i['action'] for i in items])
+
+ def test_first_run_wifi_success_and_skip_open_features(self):
+  data=self.feature_data()
+  data['first_run']['live_fixture']=False
+  actions=['first_run:start']
+  items,_=self.render('first_run',actions,data)
+  self.assertIn('first_run:features',[i['action'] for i in items])
+  items,_=self.render('first_run',actions+['wifi_select:{"ssid":"Demo","secured":true}',
+                                          'key_done','close'],data)
+  self.assertIn('first_run:fluidd',[i['action'] for i in items])
+
  def test_first_run_welcome_always_shows_cfs_printer_art(self):
   data=copy.deepcopy(self.data)
   data['first_run']['required']=True
@@ -1967,14 +2045,14 @@ class NativeUI(unittest.TestCase):
   actions=['first_run:start','wifi_select:{"ssid":"Demo","secured":false}','confirmed']
   items,commands=self.render('first_run',actions,data)
   self.assertTrue(any(command['action']=='wifi_join' for command in commands))
-  self.assertFalse(any(item['action']=='first_run:hardware' for item in items))
+  self.assertFalse(any(item['action']=='first_run:features' for item in items))
   image=Image.open(self.path/'screen.ppm').convert('RGB')
   circle=image.crop((370,170,430,230))
   self.assertTrue(any(circle.getpixel((x,y))[2]>140 and
                       circle.getpixel((x,y))[2]>circle.getpixel((x,y))[0]*1.5
                       for x in range(circle.width) for y in range(circle.height)))
 
- def test_first_run_guides_stay_fixed_and_wifi_scan_has_loading_state(self):
+ def test_first_run_guides_only_on_welcome_and_wifi_scan_has_loading_state(self):
   from PIL import Image, ImageChops
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
@@ -1983,17 +2061,19 @@ class NativeUI(unittest.TestCase):
   welcome=Image.open(self.path/'screen.ppm').copy()
   items,_=self.render('first_run',['first_run:start'],data)
   scanning=Image.open(self.path/'screen.ppm').copy()
-  self.assertFalse(any(item['action']=='first_run:hardware' for item in items))
+  self.assertFalse(any(item['action']=='first_run:features' for item in items))
   circle=scanning.crop((370,170,430,230))
   self.assertTrue(any(circle.getpixel((x,y))[2]>140 and
                       circle.getpixel((x,y))[2]>circle.getpixel((x,y))[0]*1.5
                       for x in range(circle.width) for y in range(circle.height)))
-  self.assertIsNone(ImageChops.difference(welcome.crop((290,420,500,452)),
-                                            scanning.crop((290,420,500,452))).getbbox())
+  footer=(290,420,500,452)
+  self.assertGreater(len(welcome.crop(footer).getcolors(10000)),1)
+  self.assertEqual(len(scanning.crop(footer).getcolors(10000)),1)
   busy=copy.deepcopy(data)
   busy['wifi']['busy']=True
   self.render('first_run',['first_run:start',{'snapshot':busy},{'snapshot':data}],data)
   completed=Image.open(self.path/'screen.ppm').copy()
+  self.assertEqual(len(completed.crop(footer).getcolors(10000)),1)
   self.assertIsNotNone(ImageChops.difference(scanning.crop((160,185,620,260)),
                                                 completed.crop((160,185,620,260))).getbbox())
   fast=copy.deepcopy(data)

@@ -377,7 +377,8 @@ static lv_obj_t *settings_item_base(lv_obj_t *parent, int y, const SettingsItem 
 }
 
 static void settings_item_toggle(lv_obj_t *card, bool enabled, bool available) {
-    lv_obj_t *track = box(card, 582, (SETTINGS_ROW_HEIGHT - 40) / 2, 76, 40, false);
+    lv_obj_t *track = box(card, 0, 0, 76, 40, false);
+    lv_obj_align(track, LV_ALIGN_RIGHT_MID, -16, 0);
     lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_radius(track, 20, 0);
     lv_obj_set_style_border_width(track, 0, 0);
@@ -393,7 +394,8 @@ static void settings_item_toggle(lv_obj_t *card, bool enabled, bool available) {
 
 static void settings_item_selector(lv_obj_t *card, const SettingsItem *item) {
     const int width = 270, height = 44;
-    lv_obj_t *track = box(card, 388, (SETTINGS_ROW_HEIGHT - height) / 2, width, height, false);
+    lv_obj_t *track = box(card, 0, 0, width, height, false);
+    lv_obj_align(track, LV_ALIGN_RIGHT_MID, -16, 0);
     lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_radius(track, 14, 0);
     lv_obj_set_style_border_width(track, 0, 0);
@@ -432,8 +434,8 @@ static void settings_item_help(lv_obj_t *card, const SettingsItem *item) {
     lv_point_t size;
     lv_txt_get_size(&size, item->label, &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
     int x = 16 + size.x + 5;
-    lv_obj_t *help =
-        button_fixed(card, "", x, (SETTINGS_ROW_HEIGHT - 48) / 2, 48, 48, item->help_action, false);
+    lv_obj_t *help = button_fixed(card, "", x, 0, 48, 48, item->help_action, false);
+    lv_obj_align(help, LV_ALIGN_LEFT_MID, x, 0);
     lv_obj_set_style_bg_opa(help, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(help, 0, 0);
     lv_obj_t *mark = box(help, 0, 0, 24, 24, false);

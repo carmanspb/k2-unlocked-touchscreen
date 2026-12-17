@@ -38,7 +38,7 @@ static const ViewSpec views[] = {
       "hardware_stage", "micro_swiss.tuning"}},
     {"first_run",
      {"wifi.networks", "wifi.wpa_state", "platform.printer_image", "hardware_draft", "cartographer",
-      "dxc2", "micro_swiss", "first_run.z_align"}},
+      "dxc2", "micro_swiss", "first_run.z_align", "software_controls"}},
     {"network|ethernet|wifi|networks", {"wifi", "platform.interfaces"}},
     {"recordings|storage|usb",
      {"platform.timelapse", "platform.recordings", "platform.usb", "platform.usb_free",
