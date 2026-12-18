@@ -215,6 +215,8 @@ class Unlocked:
                 raise TimeoutError('Native CFS operation is unresolved; inspect it before retrying')
         if operation.get('state') != 'succeeded' or operation.get('uncertain'):
             error = operation.get('error') or {}
+            if action == 'rfid_refresh' and not error.get('message'):
+                raise RuntimeError('Please check your CFS.')
             raise RuntimeError(error.get('message', 'Native CFS needs attention: ' + operation.get('state', 'unknown')))
         return operation
 
