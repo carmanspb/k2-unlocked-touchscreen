@@ -434,7 +434,9 @@ static void settings_item_selector(lv_obj_t *card, const SettingsItem *item) {
         lv_obj_align(label, i ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, 0, 0);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
         if (item->choice_actions[i]) {
-            lv_obj_t *target = box(track, i * width / 2, 0, width / 2, height, false);
+            // Keep the visible track compact while giving each half a full touch target.
+            lv_obj_t *target = box(card, SETTINGS_ROW_WIDTH - 16 - width + i * width / 2,
+                                   (SETTINGS_ROW_HEIGHT - 52) / 2, width / 2, 52, false);
             lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_set_style_bg_opa(target, LV_OPA_TRANSP, 0);
             lv_obj_set_style_border_width(target, 0, 0);
@@ -451,8 +453,9 @@ static void settings_item_help(lv_obj_t *card, const SettingsItem *item) {
     lv_point_t size;
     lv_txt_get_size(&size, item->label, &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
     int x = 16 + size.x + 5;
-    lv_obj_t *help = button_fixed(card, "", x, 0, 48, 48, item->help_action, false);
-    lv_obj_align(help, LV_ALIGN_LEFT_MID, x, 0);
+    lv_obj_t *help = button_fixed(card, "", x, 0, 52, 52, item->help_action, false);
+    lv_obj_set_size(help, 52, 52);
+    lv_obj_align(help, LV_ALIGN_LEFT_MID, x, item->subtitle ? -12 : 0);
     lv_obj_set_style_bg_opa(help, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(help, 0, 0);
     lv_obj_t *mark = box(help, 0, 0, 24, 24, false);
@@ -1332,6 +1335,7 @@ void ui_data(cJSON *data) {
     bool old_asleep = B("platform.asleep");
     bool files_busy = B("files_refresh.busy");
     bool wifi_busy = B("wifi.busy");
+    bool boot_pending = B("boot_firmware.pending");
     bool webui_pending = B("software_controls.webui.pending");
     bool old_print = app.printing, old_pause = app.paused;
     char previous_file[1024];
@@ -1343,6 +1347,7 @@ void ui_data(cJSON *data) {
     app.data = json_update(app.data, data);
     data = app.data;
     if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
+        boot_pending != B("boot_firmware.pending") ||
         webui_pending != B("software_controls.webui.pending") ||
         previous_error_warning != unread_printer_error())
         app.nav_dirty = true;
@@ -1652,6 +1657,10 @@ static const ActivitySpec *sidebar_activity(void) {
     const ActivitySpec *filament = activity_spec(S("filament_activity.action"));
     if (filament && (!selected || activity_priority(filament) >= activity_priority(selected)))
         selected = filament;
+    static const ActivitySpec boot = {"boot_set", "Saving\nsettings"};
+    if (B("boot_firmware.pending") &&
+        (!selected || activity_priority(&boot) >= activity_priority(selected)))
+        selected = &boot;
     static const ActivitySpec webui = {"webui_set", "Switching\nWeb UI"};
     if (B("software_controls.webui.pending") &&
         (!selected || activity_priority(&webui) >= activity_priority(selected)))

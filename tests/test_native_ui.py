@@ -104,6 +104,50 @@ class NativeUI(unittest.TestCase):
     else:
      self.assertEqual(len(set(captures)),len(states))
 
+ def test_boot_selector_saves_only_a_new_idle_choice_without_restart(self):
+  data=copy.deepcopy(self.data)
+  data['status']['motor_control']={'motor_ready':True}
+  data['status']['print_stats']['state']='standby'
+  data['boot_firmware']={'id':'unlocked','pending':False}
+  items,commands=self.render('system',data=data)
+  self.assertEqual(commands,[])
+  rects={i['action']:i['rect'] for i in items}
+  self.assertIn('boot_help',rects)
+  x,y,w,h=rects['boot_select:creality']
+  self.assertGreaterEqual(min(w,h),52)
+  self.assertLess(y,rects['route:machine'][1])
+  _,commands=self.render('system',['boot_select:unlocked',{'tap':[x+w//2,y+h//2]}],data=data)
+  self.assertEqual(commands,[{'action':'boot_set','id':'creality'}])
+  help_items,commands=self.render('system',['boot_help'],data=data)
+  self.assertIn('close',[i['action'] for i in help_items])
+  self.assertEqual(commands,[])
+  for change in ({'pending':True},{'checking':True},{'id':''}):
+   blocked=copy.deepcopy(data)
+   blocked['boot_firmware'].update(change)
+   items,commands=self.render('system',['boot_select:creality'],data=blocked)
+   self.assertEqual(commands,[])
+   self.assertFalse(any(i['action'].startswith('boot_select:') for i in items))
+  data['status']['print_stats']['state']='printing'
+  _,commands=self.render('system',['boot_select:creality'],data=data)
+  self.assertEqual(commands,[])
+
+ def test_boot_saving_sidebar_clears_on_verified_snapshot(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['boot_firmware']={'id':'unlocked','pending':False}
+  def sidebar(actions):
+   _,commands=self.render('system',actions,data=data)
+   self.assertEqual(commands,[])
+   with Image.open(self.path/'screen.ppm') as image:
+    return image.crop((0,370,84,480)).tobytes()
+  before=sidebar([])
+  pending=copy.deepcopy(data)
+  pending['boot_firmware']['pending']=True
+  saved=copy.deepcopy(data)
+  saved['boot_firmware']['id']='creality'
+  self.assertNotEqual(before,sidebar([{'snapshot':pending}]))
+  self.assertEqual(before,sidebar([{'snapshot':pending},{'snapshot':saved}]))
+
  def test_webui_choice_sends_selection_only_when_live_status_is_available(self):
   data=copy.deepcopy(self.data)
   data['software_controls']['webui']={'available':True,'id':'fluidd','pending':False}
@@ -516,7 +560,7 @@ class NativeUI(unittest.TestCase):
   for index,page in enumerate(('machine','timezone','help','restart')):
    with self.subTest(page=page):
     self.assertEqual(list(rects['route:'+page]),
-                     [x+(index%2)*(half+16),y+(1+index//2)*(height+16),half,height])
+                     [x+(index%2)*(half+16),y+(2+index//2)*(height+16),half,height])
 
  def test_wifi_submenus_keep_network_identity_and_security(self):
   data=copy.deepcopy(self.data)

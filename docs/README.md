@@ -620,6 +620,17 @@ The detached [bed screw suggestion engine](../features/bed_screw_adjust/README.m
 simulation runner under `features/bed_screw_adjust/verification/`. It stays pure; the [runtime coordinator](../features/bed_screw_adjust/INTEGRATION.md) now connects it to the
 reviewed native wizard using typed service requests.
 
+### Preview boot firmware
+
+Run `sh developer-tools/preview.sh --case idle --page system` to see
+**Settings → System → Boot firmware**. The preview uses synthetic data.
+On a printer the touchscreen reads the saved default through K2 System
+(`boot.get`). Selecting K2 Unlocked or Creality sends `boot.set` and shows
+**Saving settings** until the service verifies the selection. The new
+default takes effect on the next boot. Neither action restarts the printer.
+The selector stays unavailable if K2 System cannot identify one installation
+of each firmware. The question mark opens guidance for switching back.
+
 ### Preview firmware updates
 
 With a K2 Unlocked host build, open **System → Software → Update** or launch a

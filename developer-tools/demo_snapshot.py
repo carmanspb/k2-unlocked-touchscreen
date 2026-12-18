@@ -23,6 +23,7 @@ def snapshot(printing=False):
         config.write_text("[brand]\nmodel: Demo 3D printer\n[screen]\n")
         service = Service(config)
         service.connected = True
+        service.boot_firmware["id"] = "unlocked"
         service.settings = {
             "extruder": {"min_temp": 0, "max_temp": 300, "min_extrude_temp": 170},
             "heater_bed": {"min_temp": 0, "max_temp": 110},

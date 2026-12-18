@@ -193,6 +193,7 @@ class Service:
         }
         self.software_response = {}
         self.software_pending = False
+        self.boot_firmware = {"id": "", "pending": False, "checking": False}
         self.software_controls = {
             "bridge": {"available": False, "enabled": False, "running": False, "pending": False},
             "webui": {"available": False, "id": "", "pending": False},
@@ -761,11 +762,19 @@ class Service:
         if action == "screw_wizard" and request.get("verb") != "start":
             self.bed_screws.command(request)
             return
+        if action == "boot_set":
+            selected = request.get("id")
+            if selected not in ("unlocked", "creality"):
+                raise ValueError("Choose K2 Unlocked or Creality.")
+            self.start_boot_request(selected)
+            return
         if action in {"update_automatic", "update_check", "update_details", "update_install"}:
             request_id = request.get("request_id")
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
             with self.lock:
+                if self.boot_firmware["pending"]:
+                    raise ValueError("Wait for boot firmware settings to finish saving.")
                 if self.software_pending:
                     return
                 self.software_pending = True
@@ -835,6 +844,8 @@ class Service:
                 if page != previous_page:
                     self.notify_state()
                 self.refresh_display_subscription(previous_subscription)
+            if page == "system" and previous_page != page:
+                self.start_boot_request()
             if page in {"hardware", "cartographer", "first_run"}:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
@@ -1368,6 +1379,7 @@ class Service:
                     "software": self.software_summary,
                     "software_response": self.software_response,
                     "software_pending": self.software_pending,
+                    "boot_firmware": dict(self.boot_firmware),
                     "software_controls": {name: dict(state, checking=True) if name in self.features_loading else dict(state)
                                           for name, state in self.software_controls.items()},
                 }),
@@ -3146,6 +3158,41 @@ class Service:
         with self.lock:
             self.software_controls["bridge"] = dict(self.software_controls["bridge"],
                                                     **details, pending=False)
+            self.notify_state()
+
+    def start_boot_request(self, selected=None):
+        with self.lock:
+            state = self.boot_firmware
+            if state["pending"] or state["checking"]:
+                return
+            if selected is not None:
+                if not state["id"] or selected == state["id"]:
+                    return
+                if (self.software_pending or self.software_summary.get("stage") or
+                        self.operations or model.active(self.status) or model.stopped(self.status)):
+                    raise ValueError("Wait for the printer to be idle.")
+            self.boot_firmware = dict(state, checking=selected is None,
+                                      pending=selected is not None, error="")
+            self.notify_state()
+        threading.Thread(target=self.resolve_boot_request, args=(selected,), daemon=True).start()
+
+    def resolve_boot_request(self, selected):
+        error = ""
+        try:
+            confirmed = self.system.boot_firmware(selected)
+        except (RuntimeError, ValueError):
+            confirmed = ""
+            if selected is not None:
+                error = "Save failed. Check printer readiness."
+                # A lost reply can follow a successful write. Read back before enabling retries.
+                try:
+                    confirmed = self.system.boot_firmware()
+                    if confirmed == selected:
+                        error = ""
+                except (RuntimeError, ValueError):
+                    error = "Unverified. Reopen System to check."
+        with self.lock:
+            self.boot_firmware = dict(id=confirmed, pending=False, checking=False, error=error)
             self.notify_state()
 
     def read_software_control(self, kind):
