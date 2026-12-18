@@ -276,6 +276,8 @@ class Service:
         self.status_times = {}
         self.status_epoch = 0
         self.printer_generation = 0
+        self.klipper_restart_deadline = None
+        self.klipper_restart_seen = False
         self.bed_retry_restart_epoch = 0
         self.settings_refresh_needed = True
         self.timer_preferences_pending = True
@@ -331,6 +333,44 @@ class Service:
         with self.lock:
             self.hardware_stage = stage
             self.changed()
+
+    def request_klipper_restart(self, request, *args):
+        with self.lock:
+            deadline = time.monotonic() + self.timeouts.startup
+            self.klipper_restart_deadline = deadline
+            self.klipper_restart_seen = False
+            self.changed()
+        try:
+            return request(*args)
+        except Exception:
+            with self.lock:
+                if self.klipper_restart_deadline == deadline and not self.klipper_restart_seen:
+                    self.klipper_restart_deadline = None
+                    self.changed()
+            raise
+
+    def observe_klipper_restart(self, previous, current):
+        if self.klipper_restart_deadline is None:
+            return
+        state = current.get("state")
+        if state in ("error", "shutdown"):
+            # A recovery request can start while the previous fault is still visible.
+            if self.klipper_restart_seen or current != previous:
+                self.klipper_restart_deadline = None
+        elif state == "ready":
+            if self.klipper_restart_seen:
+                self.klipper_restart_deadline = None
+        elif state:
+            self.klipper_restart_seen = True
+
+    def expire_klipper_restart(self):
+        with self.lock:
+            deadline = self.klipper_restart_deadline
+            if deadline is not None and time.monotonic() >= deadline:
+                self.klipper_restart_deadline = None
+                self.event("Klipper restart timed out",
+                           f"Klipper did not reconnect within {self.timeouts.startup:g} seconds.",
+                           fault=True)
 
     def wait_hardware_ready(self, *, motors=False):
         deadline = time.monotonic() + self.timeouts.startup
@@ -455,7 +495,7 @@ class Service:
                 for hardware_id, key, value in edits:
                     result = self.system.patch_hardware(hardware_id, key, value, transaction)
                     transaction = result["transaction"]
-                self.system.restart_klipper_service(transaction)
+                self.request_klipper_restart(self.system.restart_klipper_service, transaction)
             except Exception:
                 if transaction:
                     try:
@@ -477,7 +517,7 @@ class Service:
                     self.micro_swiss_state = dict(self.micro_swiss_state, tuning=True)
                     self.changed()
                 try:
-                    hardware_overrides.tune_hotend(self.mr, self.mr.settings())
+                    self.tune_hotend(self.mr.settings())
                 except hardware_overrides.TuningCompletionUnknown:
                     self.mark_calibration_completion_unknown()
                     raise
@@ -554,14 +594,17 @@ class Service:
             tune_hotend = name == "micro_swiss" and state.get("enabled") is not desired
             if tune_hotend:
                 hardware_overrides.check_hotend_tune(self.mr, settings)
-            self.system.set_hardware(hardware_id, desired)
+            if state.get("enabled") is desired:
+                self.system.set_hardware(hardware_id, desired)
+            else:
+                self.request_klipper_restart(self.system.set_hardware, hardware_id, desired)
             _, settings = self.fresh(idle=True)
             if tune_hotend:
                 with self.lock:
                     setattr(self, state_name, dict(getattr(self, state_name), tuning=True))
                     self.changed()
                 try:
-                    hardware_overrides.tune_hotend(self.mr, settings)
+                    self.tune_hotend(settings)
                 except hardware_overrides.TuningCompletionUnknown as error:
                     self.mark_calibration_completion_unknown()
                     raise RuntimeError(
@@ -1320,7 +1363,9 @@ class Service:
                 error = (
                     status.get("webhooks", {}).get("state_message") or "Printer stopped"
                 )
+            restarting = self.klipper_restart_deadline is not None
             return {
+                "klipper_restarting": restarting,
                 "cartographer": self.cartographer_state,
                 "cartographer_device_connected": cartographer_toggle.device_connected(),
                 "dxc2": self.dxc2_state,
@@ -1351,7 +1396,7 @@ class Service:
                 "events": self.events,
                 "notices": self.notices,
                 "gcode_prompt": self.gcode_prompts.current,
-                "messages": self.messages.model(status, self.connected),
+                "messages": self.messages.model(status, self.connected, restarting=restarting),
                 "operation": dict(self.operation) if self.operation else None,
                 "operations": [dict(op) for op in self.operations.values()],
                 "filament_activity": self.cached_presentation(
@@ -1400,7 +1445,12 @@ class Service:
             }
 
     def gcode(self, command):
+        if command.strip() == "SAVE_CONFIG":
+            return self.request_klipper_restart(self.integration.gcode, self.mr, command, self.settings)
         return self.integration.gcode(self.mr, command, self.settings)
+
+    def tune_hotend(self, settings):
+        hardware_overrides.tune_hotend(self.mr, settings, save_config=self.gcode)
 
     def run_gcode_prompt_button(self, prompt_id, script, token=None):
         success, failure = False, ""
@@ -1496,7 +1546,7 @@ class Service:
                 raise ValueError("Restart requires confirmation")
             if self.bed_screws.claimed:
                 self.bed_screws.abort()
-            self.action_request("printer." + action)
+            self.request_klipper_restart(self.action_request, "printer." + action)
             return
         spec = action_policy.describe(r)
         local_actions = {
@@ -2243,13 +2293,18 @@ class Service:
                 state_changed |= self.messages.restore_failed_print(
                     self.status["print_watch"])
             webhooks = self.status.get("webhooks", {})
+            if "webhooks" in delta:
+                restart_pending = self.klipper_restart_deadline is not None
+                self.observe_klipper_restart(previous_webhooks, webhooks)
+                state_changed |= restart_pending != (self.klipper_restart_deadline is not None)
             if webhooks.get("state") in ("shutdown", "error"):
                 self.clear_calibration_completion_unknown()
                 if previous_webhooks.get("state") != webhooks.get("state"):
                     self.bed_retry_restart_epoch += 1
                 self.clear_bed_retry_completion_unknown()
             fault = webhooks.get("state_message", "")
-            if webhooks.get("state") in ("error", "shutdown") and fault and fault != previous_fault:
+            if (self.klipper_restart_deadline is None and fault and fault != previous_fault
+                    and webhooks.get("state") in ("error", "shutdown")):
                 self.event("Klipper error", fault, fault=True, history_only=True)
             self.connected = True
             self.last_status_at = time.monotonic()
@@ -2374,21 +2429,23 @@ class Service:
         ):
             # A subscription from the previous Klipper instance must not stop
             # HTTP polling or retain the old instance's partial CFS schema.
-            self.timer_preferences_pending = True
-            self.timer_restore_token = None
-            self.settings_refresh_needed = True
-            if method == "notify_klippy_ready":
-                self.printer_generation += 1
-            if method in ("notify_klippy_shutdown", "notify_klippy_ready"):
-                self.clear_calibration_completion_unknown()
-                with self.lock:
+            with self.lock:
+                if self.klipper_restart_deadline is not None:
+                    self.klipper_restart_seen |= method != "notify_klippy_shutdown"
+                self.timer_preferences_pending = True
+                self.timer_restore_token = None
+                self.settings_refresh_needed = True
+                if method == "notify_klippy_ready":
+                    self.printer_generation += 1
+                if method in ("notify_klippy_shutdown", "notify_klippy_ready"):
+                    self.clear_calibration_completion_unknown()
                     self.bed_retry_restart_epoch += 1
-                self.clear_bed_retry_completion_unknown()
-            self.bed_screws.abort()
-            self.stream_connected = False
-            self.connected = False
-            self.reset_spool_tracking()
-            self.changed()
+                    self.clear_bed_retry_completion_unknown()
+                self.bed_screws.abort()
+                self.stream_connected = False
+                self.connected = False
+                self.reset_spool_tracking()
+                self.changed()
             raise EOFError("Klipper state changed; renew the subscription")
 
     def set_stream_connected(self, connected):
@@ -2513,7 +2570,8 @@ class Service:
                     self.stream_connected = False
                     self.status.pop("motion_report", None)
                     self.notify_state()
-                if time.monotonic() - last_warning >= 30:
+                    restarting = self.klipper_restart_deadline is not None
+                if not restarting and time.monotonic() - last_warning >= 30:
                     print("screen status stream: %s" % error, flush=True)
                     last_warning = time.monotonic()
                 time.sleep(2)
@@ -3038,6 +3096,7 @@ class Service:
     def poll(self):
         timelapse_at = platform_at = alerts_at = 0
         while True:
+            self.expire_klipper_restart()
             querying_status = False
             try:
                 now = time.monotonic()
@@ -3119,12 +3178,16 @@ class Service:
                     if querying_status and not live_stream:
                         self.connected = False
                         self.reset_spool_tracking()
-                        self.platform["connection_error"] = str(error)
+                        if self.klipper_restart_deadline is None:
+                            self.platform["connection_error"] = str(error)
+                        else:
+                            self.klipper_restart_seen = True
                     else:
                         self.platform["background_error"] = str(error)
+                    expected_disconnect = querying_status and self.klipper_restart_deadline is not None
                     self.changed()
                 now = time.monotonic()
-                if now - self.last_poll_warning >= 30:
+                if not expected_disconnect and now - self.last_poll_warning >= 30:
                     print(
                         "screen refresh (%s): %s"
                         % ("status" if querying_status else "background", error),

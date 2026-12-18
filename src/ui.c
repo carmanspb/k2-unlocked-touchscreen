@@ -1314,6 +1314,7 @@ void ui_data(cJSON *data) {
     static unsigned result_cursor;
     PresentationStage previous_stage = presentation_policy()->stage;
     bool previous_motors = presentation_motors_pending();
+    bool was_klipper_restarting = B("klipper_restarting");
     bool previous_link = app.service_link;
     bool was_faulted = klipper_fault();
     bool previous_error_warning = unread_printer_error();
@@ -1393,14 +1394,17 @@ void ui_data(cJSON *data) {
     app.ever_service = true;
     ConnectionMode actual = presentation_connection_state();
     if (app.restart_waiting) {
-        if (actual != CONNECTION_READY)
-            app.restart_seen_disconnect = true;
-        else if (app.restart_seen_disconnect ||
-                 (uint64_t)N("printer_generation") != app.restart_generation) {
+        bool startup_fault =
+            !B("klipper_restarting") && klipper_fault() && (was_klipper_restarting || !was_faulted);
+        if (startup_fault || (actual == CONNECTION_READY &&
+                              (app.restart_seen_disconnect ||
+                               (uint64_t)N("printer_generation") != app.restart_generation))) {
             app.restart_waiting = false;
             app.restart_action[0] = 0;
             app.restart_expired = false;
             app.dirty = true;
+        } else if (actual != CONNECTION_READY) {
+            app.restart_seen_disconnect = true;
         }
     }
     ConnectionMode connection = ui_connection_mode();
@@ -1708,7 +1712,9 @@ static void navigation(void) {
     bool failed_print =
         !warning && !bed_blocked && app.connected && presentation_failed_print_active();
     bool progress = policy->surface == PROGRESS;
-    bool error_warning = !warning && !bed_blocked && !failed_print && unread_printer_error();
+    bool restarting = policy->stage == PRESENTATION_RESTARTING;
+    bool error_warning =
+        !warning && !bed_blocked && !failed_print && !restarting && unread_printer_error();
     if (!warning && !bed_blocked && !failed_print && !error_warning && !progress && !activity)
         return;
     const char *caption = warning         ? policy->caption
@@ -1718,12 +1724,12 @@ static void navigation(void) {
                           : progress      ? policy->caption
                                           : activity->caption;
     lv_obj_t *control = button_fixed(app.nav, "", 4, 391, 76, 70,
-                                     warning         ? "route:printer_status"
-                                     : bed_blocked   ? "route:bed_debris"
-                                     : failed_print  ? "route:failed_print"
-                                     : error_warning ? "route:errors"
-                                     : progress      ? NULL
-                                                     : "route:history",
+                                     (warning || restarting) ? "route:printer_status"
+                                     : bed_blocked           ? "route:bed_debris"
+                                     : failed_print          ? "route:failed_print"
+                                     : error_warning         ? "route:errors"
+                                     : progress              ? NULL
+                                                             : "route:history",
                                      false);
     lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(control, 0, 0);
@@ -1791,7 +1797,7 @@ static void printer_status_view(const PresentationPolicy *policy) {
         text(app.content, "Printer status", 0, 23, 674, &font_heading_28, false);
         status_message_panel("Printer ready", "Printer control is connected.", source);
         return;
-    } else if (policy->surface == PROGRESS) {
+    } else if (policy->surface == PROGRESS && policy->stage != PRESENTATION_RESTARTING) {
         detail = "The touchscreen will update when initialization finishes.";
     }
     if (policy->surface == WARNING) {

@@ -43,7 +43,8 @@ ConnectionMode presentation_connection_state(void) {
 }
 ConnectionMode ui_connection_mode(void) {
     ConnectionMode mode = presentation_connection_state();
-    if ((app.restart_waiting || (mode == CONNECTION_STARTING && app.restart_expired)) &&
+    if ((app.restart_waiting || B("klipper_restarting") ||
+         (mode == CONNECTION_STARTING && app.restart_expired)) &&
         mode != CONNECTION_SERVICE_LOST)
         return CONNECTION_LOST;
     return mode;
@@ -67,7 +68,7 @@ bool bed_screw_navigation_locked(void) {
 bool presentation_printer_ready(void) {
     return app.connected && !strcmp(S("status.webhooks.state"), "ready") &&
            cJSON_GetArraySize(J("settings")) > 0 && cJSON_GetArraySize(J("heaters")) > 0 &&
-           !app.restart_waiting;
+           !app.restart_waiting && !B("klipper_restarting");
 }
 
 bool presentation_motors_pending(void) {
@@ -77,7 +78,8 @@ bool presentation_motors_pending(void) {
 
 static PresentationStage printer_stage(void) {
     const char *state = S("status.webhooks.state");
-    if (app.restart_waiting && !app.restart_expired && !presentation_motors_pending())
+    if (B("klipper_restarting") ||
+        (app.restart_waiting && !app.restart_expired && !presentation_motors_pending()))
         return PRESENTATION_RESTARTING;
     if (!strcmp(state, "error") || !strcmp(state, "shutdown"))
         return PRESENTATION_PRINTER_LOST;

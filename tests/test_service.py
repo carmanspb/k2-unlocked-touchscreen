@@ -85,6 +85,60 @@ class ServiceTests(unittest.TestCase):
         self.s.connected = True
         self.s.materials = [{"name": "PLA", "type": "PLA", "nozzle_temp": 220}]
 
+    def test_screen_restart_ignores_expected_disconnect_until_klipper_is_ready(self):
+        for action in ("restart", "firmware_restart", "save_config"):
+            with self.subTest(action=action):
+                self.s.execute({"action": action, "confirm": True})
+                self.s.merge_display_status({"webhooks": {"state": "ready"}})
+                self.assertTrue(self.s.snapshot()["klipper_restarting"])
+                with self.assertRaises(EOFError):
+                    self.s.stream_message({"method": "notify_klippy_disconnected"})
+                snapshot = self.s.snapshot()
+                self.assertTrue(snapshot["klipper_restarting"])
+                self.assertFalse(snapshot["connected"])
+                self.assertFalse(any(m["id"] == "printer_unavailable"
+                                     for m in snapshot["messages"]["active"]))
+                self.s.merge_display_status({"webhooks": {"state": "startup"}})
+                self.assertTrue(self.s.snapshot()["klipper_restarting"])
+                self.s.merge_display_status({"webhooks": {"state": "ready"}})
+                self.assertFalse(self.s.snapshot()["klipper_restarting"])
+        self.assertFalse(any(event["fault"] for event in self.s.events))
+
+    def test_uncorrelated_disconnect_still_reports_unavailability(self):
+        with self.assertRaises(EOFError):
+            self.s.stream_message({"method": "notify_klippy_disconnected"})
+        snapshot = self.s.snapshot()
+        self.assertFalse(snapshot["klipper_restarting"])
+        self.assertIn("printer_unavailable", [m["id"] for m in snapshot["messages"]["active"]])
+
+    def test_restart_startup_error_is_visible_and_logged(self):
+        self.s.execute({"action": "restart", "confirm": True})
+        self.s.merge_display_status({"webhooks": {"state": "error", "state_message": "Invalid config"}})
+        snapshot = self.s.snapshot()
+        self.assertFalse(snapshot["klipper_restarting"])
+        self.assertIn("printer_unavailable", [m["id"] for m in snapshot["messages"]["active"]])
+        self.assertEqual([event["detail"] for event in self.s.events if event["fault"]],
+                         ["Invalid config"])
+
+    def test_restart_timeout_does_not_keep_suppressing_disconnect(self):
+        self.s.execute({"action": "restart", "confirm": True})
+        with self.assertRaises(EOFError):
+            self.s.stream_message({"method": "notify_klippy_disconnected"})
+        with mock.patch("service.time.monotonic", return_value=self.s.klipper_restart_deadline):
+            self.s.expire_klipper_restart()
+        self.s.expire_klipper_restart()
+        snapshot = self.s.snapshot()
+        self.assertFalse(snapshot["klipper_restarting"])
+        self.assertIn("printer_unavailable", [m["id"] for m in snapshot["messages"]["active"]])
+        self.assertEqual([event["title"] for event in self.s.events if event["fault"]],
+                         ["Klipper restart timed out"])
+
+    def test_rejected_restart_clears_expectation(self):
+        self.s.action_request = mock.Mock(side_effect=RuntimeError("Request rejected"))
+        with self.assertRaisesRegex(RuntimeError, "Request rejected"):
+            self.s.execute({"action": "restart", "confirm": True})
+        self.assertFalse(self.s.snapshot()["klipper_restarting"])
+
     def test_motor_startup_blocks_motion_and_leaves_independent_actions_available(self):
         state = status()
         state["motor_control"] = {"motor_ready": False}

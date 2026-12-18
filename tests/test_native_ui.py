@@ -945,6 +945,30 @@ class NativeUI(unittest.TestCase):
   self.assertNotEqual(before.crop((120,50,540,150)).tobytes(),after.crop((120,50,540,150)).tobytes())
   self.assertEqual(before.crop((120,180,540,360)).tobytes(),after.crop((120,180,540,360)).tobytes())
 
+ def test_expected_hardware_restart_opens_progress_from_home(self):
+  restarting=copy.deepcopy(self.data)
+  restarting.update(connected=False,klipper_restarting=True)
+  steps=[{'snapshot':restarting},'route:printer_status']
+  items,commands=self.render(actions=steps)
+  actions={i['action'] for i in items}
+  self.assertIn('route:printer_status',actions)
+  self.assertNotIn('restart:klipper',actions)
+  self.assertNotIn('route:errors',actions)
+  self.assertEqual(commands,[])
+  items,_=self.render(actions=steps+[{'snapshot':self.data},'route:home'])
+  self.assertIn('open_files',{i['action'] for i in items})
+  failed=copy.deepcopy(restarting)
+  failed['klipper_restarting']=False
+  items,_=self.render(actions=steps+[{'snapshot':failed}])
+  self.assertIn('restart:klipper',{i['action'] for i in items})
+
+ def test_restart_startup_fault_warns_even_if_the_disconnect_snapshot_was_coalesced(self):
+  failed=copy.deepcopy(self.data)
+  failed['status']['webhooks']={'state':'error','state_message':'Invalid printer configuration'}
+  steps=['restart:klipper','confirmed',{'snapshot':failed}]
+  items,_=self.render(actions=steps)
+  self.assertIn('restart:klipper',{i['action'] for i in items})
+
  def test_restart_waits_for_reconnection_and_hides_retry_buttons(self):
   for action in ('restart','firmware_restart'):
    choice='klipper' if action=='restart' else 'firmware'
