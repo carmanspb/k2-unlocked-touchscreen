@@ -78,9 +78,10 @@ bool presentation_motors_pending(void) {
 
 static PresentationStage printer_stage(void) {
     const char *state = S("status.webhooks.state");
-    if (B("klipper_restarting") ||
-        (app.restart_waiting && !app.restart_expired && !presentation_motors_pending()))
+    if (app.restart_waiting && !app.restart_expired && !presentation_motors_pending())
         return PRESENTATION_RESTARTING;
+    if (B("klipper_restarting") && !app.restart_waiting)
+        return PRESENTATION_EXPECTED_RESTART;
     if (!strcmp(state, "error") || !strcmp(state, "shutdown"))
         return PRESENTATION_PRINTER_LOST;
     if (presentation_motors_pending())

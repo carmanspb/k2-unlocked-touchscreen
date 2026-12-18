@@ -1416,7 +1416,8 @@ void ui_data(cJSON *data) {
         app.restart_started = lv_tick_get();
         app.restart_expired = false;
     }
-    if (previous_stage != presentation_policy()->stage || !previous_link) {
+    const PresentationPolicy *policy = presentation_policy();
+    if (previous_stage != policy->stage || !previous_link) {
         app.nav_dirty = true;
         app.dirty = true;
         if (!previous_link || presentation_blocks_page(app.route) ||
@@ -1424,11 +1425,12 @@ void ui_data(cJSON *data) {
             platform_cancel_touch();
             close_modal();
         }
-        if (presentation_policy()->surface == WARNING && app.number_open)
+        if (policy->surface == WARNING && app.number_open)
             close_modal();
-        if (presentation_policy()->surface != NORMAL && !strcmp(modal_kind, "fault"))
+        if ((policy->surface != NORMAL || policy->stage == PRESENTATION_EXPECTED_RESTART) &&
+            !strcmp(modal_kind, "fault"))
             close_modal();
-        if (presentation_policy()->surface != NORMAL) {
+        if (policy->surface != NORMAL) {
             app.last_notice = 0;
             app.rendered = false;
         }
@@ -1712,9 +1714,7 @@ static void navigation(void) {
     bool failed_print =
         !warning && !bed_blocked && app.connected && presentation_failed_print_active();
     bool progress = policy->surface == PROGRESS;
-    bool restarting = policy->stage == PRESENTATION_RESTARTING;
-    bool error_warning =
-        !warning && !bed_blocked && !failed_print && !restarting && unread_printer_error();
+    bool error_warning = !warning && !bed_blocked && !failed_print && unread_printer_error();
     if (!warning && !bed_blocked && !failed_print && !error_warning && !progress && !activity)
         return;
     const char *caption = warning         ? policy->caption
@@ -1724,12 +1724,12 @@ static void navigation(void) {
                           : progress      ? policy->caption
                                           : activity->caption;
     lv_obj_t *control = button_fixed(app.nav, "", 4, 391, 76, 70,
-                                     (warning || restarting) ? "route:printer_status"
-                                     : bed_blocked           ? "route:bed_debris"
-                                     : failed_print          ? "route:failed_print"
-                                     : error_warning         ? "route:errors"
-                                     : progress              ? NULL
-                                                             : "route:history",
+                                     warning         ? "route:printer_status"
+                                     : bed_blocked   ? "route:bed_debris"
+                                     : failed_print  ? "route:failed_print"
+                                     : error_warning ? "route:errors"
+                                     : progress      ? NULL
+                                                     : "route:history",
                                      false);
     lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(control, 0, 0);
@@ -1795,9 +1795,13 @@ static void printer_status_view(const PresentationPolicy *policy) {
         }
     } else if (policy->surface == NORMAL) {
         text(app.content, "Printer status", 0, 23, 674, &font_heading_28, false);
-        status_message_panel("Printer ready", "Printer control is connected.", source);
+        if (policy->stage == PRESENTATION_EXPECTED_RESTART)
+            status_message_panel("Printer controls unavailable",
+                                 "Controls will become available shortly.", source);
+        else
+            status_message_panel("Printer ready", "Printer control is connected.", source);
         return;
-    } else if (policy->surface == PROGRESS && policy->stage != PRESENTATION_RESTARTING) {
+    } else if (policy->surface == PROGRESS) {
         detail = "The touchscreen will update when initialization finishes.";
     }
     if (policy->surface == WARNING) {

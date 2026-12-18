@@ -3791,11 +3791,13 @@ static bool show_gcode_prompt(PresentationSurface surface) {
 
 /* Long fault text remains available in place, without a duplicate Details page. */
 void views_overlay(void) {
-    PresentationSurface surface = presentation_policy()->surface;
+    const PresentationPolicy *policy = presentation_policy();
+    PresentationSurface surface = policy->surface;
     if (show_gcode_prompt(surface))
         return;
-    if (surface != NORMAL) {
-        if (app.service_link && (surface == PROGRESS || surface == WARNING))
+    bool expected_restart = policy->stage == PRESENTATION_EXPECTED_RESTART;
+    if (surface != NORMAL || expected_restart) {
+        if (app.service_link && (surface == PROGRESS || surface == WARNING || expected_restart))
             software_overlay();
         return;
     }
