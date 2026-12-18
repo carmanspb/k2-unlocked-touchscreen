@@ -4,7 +4,6 @@ import json
 import os
 import platform
 import re
-import socket
 from pathlib import Path
 
 from system_api import SystemAPI, SystemAPIError
@@ -109,28 +108,6 @@ def package_update(state):
     ]}
 
 
-def exchange(request, *, subscribe=False, timeout=5):
-    """A command returns one JSON object; a subscription streams state changes."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        connection.settimeout(timeout)
-        connection.connect(str(RUNTIME / "updater.sock"))
-        connection.sendall(json.dumps(request).encode() + b"\n")
-        with connection.makefile("rb") as stream:
-            while True:
-                line = stream.readline(MAX_MESSAGE + 1)
-                if not line:
-                    raise OSError("Firmware updater disconnected")
-                if len(line) > MAX_MESSAGE or not line.endswith(b"\n"):
-                    raise ValueError("Invalid firmware updater response")
-                value = json.loads(line)
-                if not isinstance(value, dict):
-                    raise ValueError("Invalid firmware updater response")
-                yield value
-                if not subscribe:
-                    return
-                connection.settimeout(None)
-
-
 def command(action, **fields):
     methods = {"update_packages": "packages.start", "check": "packages.check",
                "status": "packages.status", "set_automatic": "packages.automatic"}
@@ -149,11 +126,12 @@ def command(action, **fields):
 
 
 def firmware_command(action, **fields):
-    messages = exchange(dict(action=action, **fields), timeout=30 if action == "check" else 5)
+    if action == "install":
+        fields["confirmed"] = True
     try:
-        response = next(messages)
-    finally:
-        messages.close()
-    if response.get("ok") is not True:
-        raise ValueError(str(response.get("error") or "Firmware updater rejected the request")[:512])
-    return response
+        return SystemAPI().call("firmware." + action, fields or None,
+                                timeout=48 if action in {"check", "install"} else 6)
+    except SystemAPIError as error:
+        raise ValueError(str(error)) from error
+    except (OSError, RuntimeError, ValueError) as error:
+        raise OSError("Could not reach the firmware updater.") from error

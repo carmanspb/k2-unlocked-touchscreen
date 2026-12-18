@@ -193,6 +193,7 @@ class Service:
         self.package_io = threading.Lock()
         self.package_state = {}
         self.firmware_state = {}
+        self.firmware_io = threading.Lock()
         self.software_controls = {
             "bridge": {"available": False, "enabled": False, "running": False, "pending": False},
             "webui": {"available": False, "id": "", "pending": False},
@@ -3315,23 +3316,46 @@ class Service:
             self.package_state = state
             self.publish_software({**state, **self.firmware_state})
 
+    def check_firmware(self):
+        with self.firmware_io:
+            release = firmware_updates.firmware_command("check").get("release")
+            if release is not None and (not isinstance(release, dict) or not release.get("id")):
+                raise ValueError("Invalid firmware release")
+            with self.lock:
+                self.firmware_state["release"] = release
+                if self.software_summary["connected"]:
+                    self.publish_packages(self.package_state)
+            return release
+
+    def firmware_progress(self, result):
+        stages = {"downloading": "Downloading firmware", "preparing": "Preparing firmware",
+                  "restarting": "Restarting printer", "confirming": "Checking firmware"}
+        stage = result.get("stage")
+        with self.lock:
+            self.firmware_state.pop("stage", None)
+            self.firmware_state.pop("message", None)
+            if stage in stages:
+                self.firmware_state.update(stage=stages[stage], message="Keep your printer on.")
+            elif stage == "failed":
+                self.firmware_state["message"] = "Firmware update stopped. Check the printer."
+            elif stage == "complete":
+                self.firmware_state.pop("release", None)
+                self.firmware_state["message"] = "Firmware updated."
+            if self.software_summary["connected"]:
+                self.publish_packages(self.package_state)
+
     def follow_firmware(self):
-        # The full-image channel owns only release information and firmware progress.
+        check_after = time.monotonic() + 30
         while True:
             try:
-                for state in firmware_updates.exchange({"action": "subscribe"}, subscribe=True):
-                    if state.get("type") == "state":
-                        with self.lock:
-                            self.firmware_state = {k: state[k] for k in
-                                                   ("release", "stage", "message", "percent") if k in state}
-                            if self.software_summary["connected"]:
-                                self.publish_packages(self.package_state)
+                self.firmware_progress(firmware_updates.firmware_command("status"))
+                if time.monotonic() >= check_after and not self.firmware_state.get("stage"):
+                    check_after = time.monotonic() + 300
+                    self.check_firmware()
+                    check_after = time.monotonic() + 86400
             except (OSError, ValueError):
-                with self.lock:
-                    self.firmware_state = {}
-                    if self.software_summary["connected"]:
-                        self.publish_packages(self.package_state)
-                time.sleep(10)
+                pass
+            time.sleep(1 if self.firmware_state.get("stage") else 5)
 
     def follow_software(self):
         while True:
@@ -3384,7 +3408,8 @@ class Service:
                     return
                 self.publish_packages(state)
         else:
-            firmware_updates.command("install", release_id=release_id)
+            result = firmware_updates.command("install", release_id=release_id)
+            self.firmware_progress(result)
 
     def run_software_action(self, request):
         action = request["action"]
@@ -3399,17 +3424,26 @@ class Service:
                 with self.package_io:
                     self.publish_packages(firmware_updates.command("set_automatic", enabled=enabled))
             elif action == "update_check":
-                with self.package_io:
-                    result = firmware_updates.command("check")
-                    self.publish_packages(result)
-                response["has_packages"] = bool(firmware_updates.package_update(result))
-                release = self.firmware_state.get("release")
-                if (firmware_updates.RUNTIME / "updater.sock").is_socket():
-                    release = firmware_updates.firmware_command("check").get("release")
-                if release is not None:
-                    if not isinstance(release, dict) or not isinstance(release.get("id"), str):
-                        raise ValueError("Invalid update result")
+                package_error = None
+                try:
+                    with self.package_io:
+                        result = firmware_updates.command("check")
+                        self.publish_packages(result)
+                    response["has_packages"] = bool(firmware_updates.package_update(result))
+                except (OSError, ValueError) as error:
+                    package_error = error
+                try:
+                    release = self.check_firmware()
+                except (OSError, ValueError):
+                    if package_error:
+                        raise package_error
+                    if not response["has_packages"]:
+                        raise ValueError("K2 packages are up to date. Firmware could not be checked.")
+                    release = None
+                if release:
                     response.update(self.software_details(release["id"]))
+                elif package_error:
+                    raise package_error
             else:
                 release_id = request.get("release_id")
                 if not isinstance(release_id, str) or not release_id or len(release_id) > 128:
@@ -3427,10 +3461,13 @@ class Service:
                 self.software_pending = False
                 self.notify_state()
 
-    @staticmethod
-    def software_details(release_id):
-        document = firmware_updates.read_object(firmware_updates.RUNTIME / "available.json")
-        release = document.get("release")
+    def software_details(self, release_id):
+        release = self.firmware_state.get("release")
+        if not release:
+            document = firmware_updates.read_object(firmware_updates.RUNTIME / "available.json")
+            release = document.get("release")
+        elif not release.get("notes"):
+            release = dict(release, notes=f"Platform {release.get('platform', '')}\nKernel {release.get('kernel', '')}")
         if not isinstance(release, dict) or release.get("id") != release_id:
             raise ValueError("The available release changed. Review it again.")
         version, notes = release.get("version"), release.get("notes")

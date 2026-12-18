@@ -33,7 +33,9 @@ class FirmwareUpdatesTests(unittest.TestCase):
             call = api.return_value.call
             call.return_value = plan
             self.service.run_software_action({"action": "update_check", "request_id": 1})
-            call.assert_called_once_with("packages.check", None, timeout=48)
+            self.assertEqual(call.call_count, 2)
+            call.assert_any_call("packages.check", None, timeout=48)
+            call.assert_any_call("firmware.check", None, timeout=48)
             self.assertEqual(self.service.software_summary["packages"][0]["name"], "System")
             call.reset_mock()
             call.side_effect = ConnectionResetError()
@@ -208,3 +210,22 @@ class FirmwareUpdatesTests(unittest.TestCase):
         self.service.submit({"action": "update_seen", "release_id": "old"})
         restarted = Service(self.root / "touchscreen.cfg")
         self.assertEqual(restarted.prefs["firmware_notice"], "release-1")
+
+
+    def test_firmware_available_with_broken_package_feed(self):
+        release = {"id": "new", "version": "2.0.0", "platform": "2.0.0", "kernel": "6.18.2"}
+        with patch("firmware_updates.command", side_effect=OSError("offline")), \
+                patch("firmware_updates.firmware_command", return_value={"release": release}):
+            self.service.run_software_action({"action": "update_check", "request_id": 8})
+        self.assertEqual(self.service.software_response["release_id"], "new")
+        self.assertIn("6.18.2", self.service.software_response["notes"])
+
+    def test_firmware_install_is_confirmed_once(self):
+        with patch("firmware_updates.SystemAPI") as api:
+            api.return_value.call.return_value = {"stage": "downloading"}
+            self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
+            self.service.run_software_action({"action": "update_install", "confirmed": True,
+                                              "request_id": 2, "release_id": "release-1"})
+            api.return_value.call.assert_called_once_with(
+                "firmware.install", {"release_id": "release-1", "confirmed": True}, timeout=48)
+            self.assertEqual(self.service.software_summary["stage"], "Downloading firmware")

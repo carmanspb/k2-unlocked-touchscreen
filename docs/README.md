@@ -646,8 +646,11 @@ every five seconds when idle and every second while updating. If the start
 reply is lost, it resumes watching status without repeating the request.
 The review lists version changes, new K2 packages from the configured feed
 and required dependencies together. Automatic updates include new K2 packages too.
-The automatic toggle calls `packages.automatic`. The firmware updater socket
-continues to handle full firmware releases separately.
+The automatic toggle calls `packages.automatic` and affects packages only.
+The separate firmware check uses `firmware.check` on the K2 System socket
+after startup, daily and on request. The touchscreen sends `firmware.install`
+once after confirmation and follows `firmware.status` through the restart.
+If a check fails, any offer from the other channel remains available.
 
 Deploy the matching K2 System package before this touchscreen build. On older
 K2 System versions the update controls show the updater as unavailable.
