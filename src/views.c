@@ -1257,8 +1257,8 @@ static void calibration_view(void) {
         return;
     if (bed_screw_wizard_enabled())
         button(app.content, "Bed Screw Adjust (Beta)", 0, 376, 330, 84, "screw:open", false);
-    const char *labels[] = {"Home all",          "Z tilt",       "Full bed mesh",
-                            "Input shaping",     "Belt tension", "Cutter calibration",
+    const char *labels[] = {"Home all",          "Z tilt Adjust", "Full bed mesh",
+                            "Input shaping",     "Belt tension",  "Cutter calibration",
                             "Save configuration"};
     const char *keys[] = {"home", "tilt", "mesh", "shaper", "belt", "cutter", "save"};
     const char *caps[] = {NULL,
@@ -1268,8 +1268,11 @@ static void calibration_view(void) {
                           "settings.k2_belt_tension",
                           "settings.motor_control",
                           NULL};
+    bool is_k2_plus = !strcmp(S("platform.model"), "K2 Plus");
     int visible = 0;
     for (int i = 0; i < 7; i++) {
+        if (!is_k2_plus && (!strcmp(keys[i], "tilt") || !strcmp(keys[i], "belt")))
+            continue;
         if (caps[i] && !has(caps[i]))
             continue;
         char action[80];
