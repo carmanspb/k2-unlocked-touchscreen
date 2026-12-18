@@ -1987,7 +1987,6 @@ static const char *const software_title = "Features";
 
 static char software_notified[129], software_release[129];
 static unsigned software_request;
-static uint64_t software_waiting;
 static bool reviewing_package;
 
 static bool software_idle(void) {
@@ -2316,8 +2315,8 @@ static void software_send(const char *action, const char *release) {
     cJSON *r = request(action);
     /* cJSON may round a 16-digit integer by one. A 22-bit Linux PID and
      * 27-bit sequence always fit its initial 15 significant digits. */
-    software_waiting = ((uint64_t)getpid() << 27) | (++software_request & 0x7ffffffU);
-    cJSON_AddNumberToObject(r, "request_id", (double)software_waiting);
+    app.software_waiting = ((uint64_t)getpid() << 27) | (++software_request & 0x7ffffffU);
+    cJSON_AddNumberToObject(r, "request_id", (double)app.software_waiting);
     if (release)
         cJSON_AddStringToObject(r, "release_id", release);
     if (!strcmp(action, "update_automatic"))
@@ -2382,7 +2381,7 @@ static bool software_action(const char *action) {
             "You choose when to install it.");
         return true;
     }
-    if (!B("software.connected") || B("software_pending") || software_waiting ||
+    if (!B("software.connected") || B("software_pending") || app.software_waiting ||
         *S("software.stage"))
         return true;
     if (!strcmp(action, "update_review")) {
@@ -2404,7 +2403,7 @@ static bool software_action(const char *action) {
                              *S("software.version") ? S("software.version") : "1.5.0",
                              S("software.fixture_notes"), J("software.sections"));
         else if (!cJSON_GetArraySize(J("software.packages")))
-            software_message("No updates available", "Your printer is up to date.");
+            software_message("Package updates", "Your K2 packages are up to date.");
     } else if (!strcmp(action, "update_install") && !reviewing_package && app.release_pages &&
                software_idle() && current_offer()) {
         modal_frame("Update firmware?", 120, 60, 560, 360, false);
@@ -2433,8 +2432,8 @@ static bool software_action(const char *action) {
 }
 
 static void software_overlay(void) {
-    if (software_waiting && !B("software.connected") && !B("software_pending"))
-        software_waiting = 0;
+    if (app.software_waiting && !B("software.connected") && !B("software_pending"))
+        app.software_waiting = 0;
     if (app.update_install) {
         const char *reason = !B("software.connected") ? "Updater unavailable"
                              : !current_offer()       ? "This update is no longer available"
@@ -2447,9 +2446,9 @@ static void software_overlay(void) {
             lv_obj_clear_state(app.update_install, LV_STATE_DISABLED);
         label_update(app.update_install_status, reason);
     }
-    if (!app.overlay && software_waiting && !B("software_pending") &&
-        software_waiting == (uint64_t)N("software_response.request_id")) {
-        software_waiting = 0;
+    if (!app.overlay && app.software_waiting && !B("software_pending") &&
+        app.software_waiting == (uint64_t)N("software_response.request_id")) {
+        app.software_waiting = 0;
         if (*S("software_response.error"))
             software_message("Software updates", S("software_response.error"));
         else if (*S("software_response.release_id")) {
@@ -2458,14 +2457,14 @@ static void software_overlay(void) {
                              S("software_response.notes"), J("software_response.sections"));
         } else if (!strcmp(S("software_response.action"), "update_check") &&
                    !B("software_response.has_packages"))
-            software_message("No updates available", "Your printer is up to date.");
+            software_message("Package updates", "Your K2 packages are up to date.");
     }
     firmware_notice();
 }
 
 static void firmware_notice(void) {
     const char *release = S("software.release_id");
-    if (app.overlay || software_waiting || B("software_pending") || !B("software.connected") ||
+    if (app.overlay || app.software_waiting || B("software_pending") || !B("software.connected") ||
         !software_idle() || !*release || !strcmp(release, software_notified) ||
         !strcmp(release, S("prefs.firmware_notice")) || B("platform.asleep") ||
         strcmp(app.route, "home") || B("first_run.required") || *S("software.stage") ||

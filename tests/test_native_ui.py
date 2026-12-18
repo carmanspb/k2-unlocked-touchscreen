@@ -1008,6 +1008,19 @@ while True:
   tap(650,42)
   third=await_action('update_check')
   self.assertNotEqual(second['request_id'],third['request_id'])
+  # A replacement backend has current state but no reply to the last request.
+  reader.close()
+  connection.close()
+  connection,_=server.accept()
+  self.addCleanup(connection.close)
+  connection.settimeout(5)
+  reader=connection.makefile('rb')
+  self.addCleanup(reader.close)
+  data['software_response']={}
+  data['status']['webhooks']={'state':'ready'}
+  publish()
+  tap(650,42)
+  self.assertNotEqual(await_action('update_check')['request_id'],third['request_id'])
 
  def test_software_install_and_automatic_prompt_wait_for_motor_initialization(self):
   data=copy.deepcopy(self.data)

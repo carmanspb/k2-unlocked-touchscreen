@@ -176,6 +176,8 @@ void ui_transport_lost(void) {
     app.connected = false;
     /* Keep the last update view while OpenRC restarts the backend. */
     app.update_reconnecting = B("package_updating");
+    /* The replacement backend reports job status, but cannot reply to the old request. */
+    app.software_waiting = 0;
     app.update_disconnect_at = lv_tick_get();
     app.service_link = false;
     app.initial_screen_pending = false;
