@@ -362,6 +362,13 @@ class Service:
         if status.get("configfile", {}).get("save_config_pending") is not False:
             raise RuntimeError("Could not verify the calibration save. Hardware settings were not applied.")
 
+    @staticmethod
+    def check_hotend_change_filament(status, changes):
+        if "micro_swiss" in changes:
+            sensor = status.get("filament_switch_sensor filament_sensor", {})
+            if sensor.get("filament_detected") is not False:
+                raise ValueError("Unload filament in the Filament screen before applying the hotend setting")
+
     def apply_hardware(self, request):
         if request.get("confirm") is not True:
             raise ValueError("Hardware changes require confirmation")
@@ -381,13 +388,12 @@ class Service:
         if not changes and not offsets:
             raise ValueError("No hardware settings were changed")
         wizard_calibration = request.get("wizard_calibration") is True and self.first_run_required
+        if "software_changes" in request and not wizard_calibration:
+            raise ValueError("Combined setup settings are available only during initial setup")
         if changes.get("cartographer") is True:
             cartographer_toggle.require_device()
         status, settings = self.fresh(idle=True)
-        if "micro_swiss" in changes:
-            sensor = status.get("filament_switch_sensor filament_sensor", {})
-            if sensor.get("filament_detected") is not False:
-                raise ValueError("Unload filament in the Filament screen before applying the hotend setting")
+        self.check_hotend_change_filament(status, changes)
         edits = [("micro-swiss-flowtech" if key == "micro_swiss" else key,
                   "enabled", value) for key, value in changes.items()]
         edits.extend(("cartographer", key, value) for key, value in offsets.items())
@@ -431,6 +437,15 @@ class Service:
                 state = self.system.hardware(hardware_id)
                 if not isinstance(state, dict) or key not in state:
                     raise RuntimeError(f"K2 System did not provide the current {key} value for {hardware_id}")
+            if "software_changes" in request:
+                # Finish and verify the software batch before staging hardware.
+                # The hardware operation owns both under the same resource lock.
+                self.apply_first_run_features(request["software_changes"])
+                status, settings = self.fresh(idle=True)
+                blocked = action_policy.reason({"action": "hardware_apply"}, status, True, ())
+                if blocked:
+                    raise action_policy.ActionBusy(blocked)
+                self.check_hotend_change_filament(status, changes)
             if status.get("configfile", {}).get("save_config_pending"):
                 self.save_before_hardware_apply()
             if "micro_swiss" in changes:
