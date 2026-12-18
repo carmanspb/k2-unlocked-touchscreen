@@ -1965,11 +1965,11 @@ class Service:
         elif action == "timelapse":
             value = bool(r["enabled"])
             try:
-                self.action_request("timelapse.set", {"enabled": value})
-            except OSError:
-                # The short POST may have applied before its response was lost.
+                self.system.timelapse(value)
+            except (RuntimeError, OSError):
+                # The local request may have applied before its response was lost.
                 pass
-            actual = self.action_request("timelapse.get")
+            actual = self.system.timelapse()
             if actual.get("enabled") is not value:
                 raise RuntimeError("Time-lapse setting was not confirmed")
             self.platform["timelapse"] = actual
@@ -3087,7 +3087,7 @@ class Service:
                     timelapse_at = now
                     previous_timelapse = self.platform.get("timelapse")
                     try:
-                        timelapse = self.action_request("timelapse.get")
+                        timelapse = self.system.timelapse()
                         with self.lock:
                             self.platform["timelapse"] = timelapse
                             if not same_value(previous_timelapse, timelapse):
