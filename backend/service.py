@@ -67,6 +67,7 @@ from static_resources import ResourceFile
 from state_updates import WakeChannel
 import platform_services as platform
 from bridge_client import BridgeClient
+from print_watch_client import PrintWatchClient
 from k2_system_adapter import K2SystemAdapter, Wifi, Network
 import firmware_updates
 import first_run
@@ -246,6 +247,7 @@ class Service:
         self.operation_id = 0
         self.history_id = 0
         self.system = K2SystemAdapter()
+        self.print_watch = PrintWatchClient()
         self.bridge = BridgeClient()
         self.wifi = Wifi(on_change=self.notify_state, api=self.system.api)
         self.network = Network(api=self.system.api)
@@ -362,6 +364,13 @@ class Service:
         if status.get("configfile", {}).get("save_config_pending") is not False:
             raise RuntimeError("Could not verify the calibration save. Hardware settings were not applied.")
 
+    @staticmethod
+    def check_hotend_change_filament(status, changes):
+        if "micro_swiss" in changes:
+            sensor = status.get("filament_switch_sensor filament_sensor", {})
+            if sensor.get("filament_detected") is not False:
+                raise ValueError("Unload filament in the Filament screen before applying the hotend setting")
+
     def apply_hardware(self, request):
         if request.get("confirm") is not True:
             raise ValueError("Hardware changes require confirmation")
@@ -381,13 +390,12 @@ class Service:
         if not changes and not offsets:
             raise ValueError("No hardware settings were changed")
         wizard_calibration = request.get("wizard_calibration") is True and self.first_run_required
+        if "software_changes" in request and not wizard_calibration:
+            raise ValueError("Combined setup settings are available only during initial setup")
         if changes.get("cartographer") is True:
             cartographer_toggle.require_device()
         status, settings = self.fresh(idle=True)
-        if "micro_swiss" in changes:
-            sensor = status.get("filament_switch_sensor filament_sensor", {})
-            if sensor.get("filament_detected") is not False:
-                raise ValueError("Unload filament in the Filament screen before applying the hotend setting")
+        self.check_hotend_change_filament(status, changes)
         edits = [("micro-swiss-flowtech" if key == "micro_swiss" else key,
                   "enabled", value) for key, value in changes.items()]
         edits.extend(("cartographer", key, value) for key, value in offsets.items())
@@ -431,6 +439,15 @@ class Service:
                 state = self.system.hardware(hardware_id)
                 if not isinstance(state, dict) or key not in state:
                     raise RuntimeError(f"K2 System did not provide the current {key} value for {hardware_id}")
+            if "software_changes" in request:
+                # Finish and verify the software batch before staging hardware.
+                # The hardware operation owns both under the same resource lock.
+                self.apply_first_run_features(request["software_changes"])
+                status, settings = self.fresh(idle=True)
+                blocked = action_policy.reason({"action": "hardware_apply"}, status, True, ())
+                if blocked:
+                    raise action_policy.ActionBusy(blocked)
+                self.check_hotend_change_filament(status, changes)
             if status.get("configfile", {}).get("save_config_pending"):
                 self.save_before_hardware_apply()
             if "micro_swiss" in changes:
@@ -819,6 +836,14 @@ class Service:
             threading.Thread(target=self.change_software_control,
                              args=(kind, value, previous_id), daemon=True).start()
             return
+        if action == "first_run_features_refresh":
+            with self.lock:
+                if not self.first_run_required or self.features_loading:
+                    return
+                self.features_loading = set(self.software_controls)
+                self.notify_state()
+            threading.Thread(target=self.load_first_run_features, daemon=True).start()
+            return
         if action == "view":
             page = str(request.get("page", ""))[:48]
             with self.lock:
@@ -834,12 +859,6 @@ class Service:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
-            if page == "first_run":
-                with self.lock:
-                    if self.first_run_required and not self.features_loading:
-                        self.features_loading = set(self.software_controls)
-                        self.notify_state()
-                        threading.Thread(target=self.load_first_run_features, daemon=True).start()
             if page in {"software", "creality_bridge"}:
                 names = ("bridge", "webui", "ssh", "bed_debris", "failed_print") if page == "software" else ("bridge",)
                 threading.Thread(target=self.refresh_software_controls,
@@ -1955,11 +1974,11 @@ class Service:
         elif action == "timelapse":
             value = bool(r["enabled"])
             try:
-                self.action_request("timelapse.set", {"enabled": value})
-            except OSError:
-                # The short POST may have applied before its response was lost.
+                self.system.timelapse(value)
+            except (RuntimeError, OSError):
+                # The local request may have applied before its response was lost.
                 pass
-            actual = self.action_request("timelapse.get")
+            actual = self.system.timelapse()
             if actual.get("enabled") is not value:
                 raise RuntimeError("Time-lapse setting was not confirmed")
             self.platform["timelapse"] = actual
@@ -3077,7 +3096,7 @@ class Service:
                     timelapse_at = now
                     previous_timelapse = self.platform.get("timelapse")
                     try:
-                        timelapse = self.action_request("timelapse.get")
+                        timelapse = self.system.timelapse()
                         with self.lock:
                             self.platform["timelapse"] = timelapse
                             if not same_value(previous_timelapse, timelapse):
@@ -3152,7 +3171,7 @@ class Service:
 
     def read_software_control(self, kind):
         if kind in ("bed_debris", "failed_print"):
-            return self.system.print_watch_state(kind)
+            return self.print_watch.state(kind)
         if kind == "bridge":
             state = dict(self.system.bridge_status(), available=True, print_enabled=None,
                          cloud_enabled=None, registration={})
@@ -3250,7 +3269,7 @@ class Service:
             elif kind == "ssh":
                 self.system.set_ssh_enabled(value)
             elif kind in ("bed_debris", "failed_print"):
-                self.system.set_print_watch(kind, value)
+                self.print_watch.set_enabled(kind, value)
             else:
                 self.system.set_web_selection(value)
         except (RuntimeError, ValueError) as failure:

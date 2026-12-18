@@ -24,18 +24,6 @@ class K2SystemAdapterTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.system.factory_model()
 
-    def test_print_watch_uses_feature_api(self):
-        self.api.call.side_effect = [
-            {"feature": "bed_debris", "available": True, "enabled": False},
-            {"feature": "bed_debris", "available": True, "enabled": True},
-        ]
-        self.assertFalse(self.system.print_watch_state("bed_debris")["enabled"])
-        self.assertTrue(self.system.set_print_watch("bed_debris", True)["enabled"])
-        self.assertEqual(self.api.call.call_args_list, [
-            mock.call("print_watch.get", {"feature": "bed_debris"}, timeout=4),
-            mock.call("print_watch.set", {"feature": "bed_debris", "enabled": True}, timeout=5),
-        ])
-
     def test_system_operations_send_service_parameters(self):
         self.api.call.side_effect = [
             {"zone": "America/Detroit"},
@@ -189,7 +177,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.s.system.bridge_status = mock.Mock(return_value={"running": False, "enabled": False})
         self.s.system.ssh_status = mock.Mock(return_value={"running": False, "enabled": False})
         self.s.system.web_selection = mock.Mock(return_value="mainsail")
-        self.s.system.print_watch_state = mock.Mock(side_effect=lambda feature: {
+        self.s.print_watch.state = mock.Mock(side_effect=lambda feature: {
             "feature": feature, "available": feature == "bed_debris", "enabled": False})
         with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
             self.s.submit({"action": "view", "page": "software"})
@@ -198,7 +186,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.assertEqual(self.s.system.bridge_status.call_count, 3)
         self.assertEqual(self.s.system.web_selection.call_count, 2)
         self.assertEqual(self.s.system.ssh_status.call_count, 2)
-        self.assertEqual(self.s.system.print_watch_state.call_count, 4)
+        self.assertEqual(self.s.print_watch.state.call_count, 4)
         controls = self.s.snapshot()["software_controls"]
         self.assertFalse(controls["bridge"]["enabled"])
         self.assertEqual(controls["webui"]["id"], "mainsail")
@@ -206,14 +194,14 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.assertTrue(controls["bed_debris"]["available"])
         self.assertFalse(controls["failed_print"]["available"])
 
-    def test_debris_toggle_uses_k2_system_and_preserves_service(self):
-        self.s.system.print_watch_state = mock.Mock(return_value={
+    def test_debris_toggle_uses_print_watch_and_preserves_service(self):
+        self.s.print_watch.state = mock.Mock(return_value={
             "feature": "bed_debris", "available": True, "enabled": False})
-        self.s.system.set_print_watch = mock.Mock()
+        self.s.print_watch.set_enabled = mock.Mock()
         self.s.software_controls["bed_debris"]["available"] = True
         with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
             self.s.submit({"action": "print_watch_set", "feature": "bed_debris", "enabled": True})
-        self.s.system.set_print_watch.assert_called_once_with("bed_debris", True)
+        self.s.print_watch.set_enabled.assert_called_once_with("bed_debris", True)
         self.assertFalse(self.s.snapshot()["software_controls"]["bed_debris"]["enabled"])
         with self.assertRaisesRegex(ValueError, "Invalid"):
             self.s.submit({"action": "print_watch_set", "feature": "bed_debris", "enabled": "yes"})

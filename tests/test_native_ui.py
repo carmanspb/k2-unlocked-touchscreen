@@ -646,6 +646,35 @@ while True:
                       and item['rect'][2]>=674
                       for item in system))
 
+ def test_system_uses_settings_height_and_preserves_paired_navigation(self):
+  general,_=self.render('settings')
+  height=next(i['rect'][3] for i in general if i['action']=='route:display')
+  items,_=self.render('system')
+  rects={i['action']:i['rect'] for i in items}
+  x,y,width,h=rects['route:update']
+  self.assertEqual(h,height)
+  half=(width-16)//2
+  for index,page in enumerate(('machine','timezone','help','restart')):
+   with self.subTest(page=page):
+    self.assertEqual(list(rects['route:'+page]),
+                     [x+(index%2)*(half+16),y+(1+index//2)*(height+16),half,height])
+
+ def test_wifi_submenus_keep_network_identity_and_security(self):
+  data=copy.deepcopy(self.data)
+  data['wifi'].update(networks=[['Guest',-80,False],['Office',-45,True]],busy=False)
+  items,_=self.render('networks',data=data)
+  rows=[i for i in items if i['action'].startswith('wifi_select:')]
+  self.assertEqual([json.loads(i['action'].split(':',1)[1]) for i in rows],
+                   [{'ssid':'Guest','secured':False},{'ssid':'Office','secured':True}])
+  self.assertEqual([i['rect'][3] for i in rows],[78,78])
+
+ def test_timer_choices_preserve_seconds_and_never(self):
+  items,_=self.render('timers')
+  options=[json.loads(i['action']) for i in items if i['action'].startswith('{')]
+  for key,values in [('sleep_after',[120,300,600,0]),('idle',[900,1800,3600,86400])]:
+   self.assertEqual([o['value'] for o in options if o.get('action')=='preference'
+                     and o.get('key')==key],values)
+
  def test_general_timelapse_switch_refreshes_after_external_change(self):
   data=copy.deepcopy(self.data)
   data['platform']['timelapse']={'enabled':False}
@@ -795,7 +824,7 @@ while True:
     generic=copy.deepcopy(self.data)
     generic['status']['webhooks']={'state':state}
     self.render('printer_status',data=generic)
-    region=(385,196,777,363)
+    region=(385,125,777,363)
     before=Image.open(self.path/'screen.ppm').crop(region).tobytes()
     fault=copy.deepcopy(generic)
     fault['status']['webhooks']['state_message']='Heater verification failed. Inspect the heater.'
@@ -1665,6 +1694,18 @@ while True:
   items,_=self.render('failed_print',data=data)
   self.assertFalse(any(item['action']=='route:objects' for item in items))
 
+ def test_printer_unavailable_shows_eight_lines_without_scrolling(self):
+  from PIL import Image
+  fault={'state':'shutdown','state_message':'MCU shutdown\n'*7}
+  self.data['status']['webhooks']=fault
+  def message_pixels():
+   self.render('printer_status',data=self.data)
+   with Image.open(self.path/'screen.ppm') as screen:
+    return hashlib.sha256(screen.crop((385,120,765,363)).tobytes()).digest()
+  first_seven=message_pixels()
+  fault['state_message']+='Restart required'
+  self.assertNotEqual(first_seven,message_pixels())
+
  def test_status_screens_share_printer_art_with_distinct_overlays(self):
   from PIL import Image
   debris=copy.deepcopy(self.data)
@@ -2008,38 +2049,70 @@ while True:
  def test_first_run_feature_help_and_no_changes(self):
   data=self.feature_data()
   actions=['first_run:features']
-  items,_=self.render('first_run',actions,data)
-  for name in ('webui','foreign_object','failed_print','ssh','bridge'):
-   help_action=name+'_help'
-   self.assertIn(help_action,[i['action'] for i in items])
-   modal,commands=self.render('first_run',actions+[help_action],data)
-   self.assertIn('close',[i['action'] for i in modal])
-   self.assertFalse(commands)
+  steps=[(actions,{'webui_help','ssh_help','bridge_help'}),
+         (actions+['first_run:experimental'],{'foreign_object_help','failed_print_help'})]
+  for step,help_actions in steps:
+   items,_=self.render('first_run',step,data)
+   self.assertEqual({i['action'] for i in items if i['action'].endswith('_help')},help_actions)
+   for help_action in help_actions:
+    modal,commands=self.render('first_run',step+[help_action],data)
+    self.assertIn('close',[i['action'] for i in modal])
+    self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
   items,commands=self.render('first_run',actions+['first_run:ssh','first_run:ssh',
-       'first_run:mainsail','first_run:hardware'],data)
-  self.assertFalse(commands)
-  self.assertIn('first_run:features',[i['action'] for i in items])
+       'first_run:mainsail','first_run:experimental','first_run:hardware'],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
+  self.assertIn('first_run:hardware_confirm',[i['action'] for i in items])
+
+ def test_first_run_refresh_does_not_require_klipper_ready(self):
+  for connected,state in ((False,'ready'),(True,'startup'),(True,'shutdown')):
+   with self.subTest(connected=connected,state=state):
+    data=self.feature_data()
+    data['connected']=connected
+    data['status']['webhooks']['state']=state
+    _,commands=self.render('first_run',['first_run:features'],data)
+    self.assertIn({'action':'first_run_features_refresh'},commands)
+
+ def test_first_run_refresh_keeps_experimental_open_on_backend_reconnect(self):
+  data=self.feature_data()
+  restarted=copy.deepcopy(data)
+  restarted['session']='replacement-backend-session'
+  actions=['first_run:features','first_run:experimental',{'snapshot':restarted}]
+  items,commands=self.render('first_run',actions,data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'}]*2)
+  self.assertIn('failed_print_help',[i['action'] for i in items])
 
  def test_first_run_feature_batch_and_result(self):
   data=self.feature_data()
+  data['status']['motor_control']={'motor_ready':True}
   actions=['first_run:features','first_run:fluidd','first_run:ssh','ssh_help','close',
-           'first_run:bridge','first_run:debris','first_run:failed_print']
-  _,commands=self.render('first_run',actions,data)
-  self.assertFalse(commands)
-  actions+=['first_run:hardware','first_run:hardware']
+           'first_run:bridge','first_run:experimental','first_run:debris','first_run:failed_print',
+           'first_run:features','first_run:experimental','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm']
   items,commands=self.render('first_run',actions,data)
-  self.assertEqual(commands,[{'action':'first_run_features','changes':{
-   'webui':'fluidd','ssh':False,'bridge':False,'bed_debris':False,'failed_print':True}}])
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
+  self.assertIn('confirmed',[i['action'] for i in items])
+  _,commands=self.render('first_run',actions+['close'],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
+
+  actions+=['confirmed','first_run:hardware_confirm']
+  items,commands=self.render('first_run',actions,data)
+  batch={'action':'hardware_apply','changes':{'dxc2':True},'cartographer_offsets':{},
+         'confirm':True,'wizard_calibration':True,'software_changes':{
+          'webui':'fluidd','ssh':False,'bridge':False,'bed_debris':False,'failed_print':True}}
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},batch])
   self.assertFalse(any(i['action'].startswith('first_run:') for i in items))
+
   updated=copy.deepcopy(data)
-  updated['result']={'id':1,'action':'first_run_features','success':True}
-  items,_=self.render('first_run',actions+[{'snapshot':updated}],data)
-  self.assertIn('first_run:hardware_confirm',[i['action'] for i in items])
-  updated['result'].update(success=False,error='SSH failed')
-  items,_=self.render('first_run',actions+[{'snapshot':updated}],data)
+  updated['result']={'id':1,'action':'hardware_apply','success':True}
+  _,commands=self.render('first_run',actions+[{'snapshot':updated}],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},batch,{'action':'first_run_calibrate','confirm':True}])
+
+  updated['result'].update(success=False,error='Could not confirm: SSH.')
+  items,commands=self.render('first_run',actions+[{'snapshot':updated}],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},batch])
   self.assertIn('close',[i['action'] for i in items])
-  items,commands=self.render('first_run',actions+[{'snapshot':updated},'close','first_run:hardware'],data)
-  self.assertEqual(len(commands),1)
+  items,commands=self.render('first_run',actions+[{'snapshot':updated},'close'],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},batch])
   self.assertIn('first_run:hardware_confirm',[i['action'] for i in items])
 
  def test_first_run_loading_and_unavailable_controls(self):
@@ -2048,12 +2121,22 @@ while True:
   data['software_controls']['bridge']['checking']=True
   actions=['first_run:features']
   items,_=self.render('first_run',actions,data)
-  self.assertIn('first_run:hardware',[i['action'] for i in items])
+  self.assertIn('first_run:experimental',[i['action'] for i in items])
   self.assertIn('first_run:start',[i['action'] for i in items])
   self.assertIn('first_run:ssh',[i['action'] for i in items])
   self.assertNotIn('first_run:bridge',[i['action'] for i in items])
-  _,commands=self.render('first_run',actions+['first_run:bridge','first_run:ssh','first_run:hardware'],data)
-  self.assertEqual(commands,[{'action':'first_run_features','changes':{'ssh':False}}])
+  staged=actions+['first_run:bridge','first_run:ssh','first_run:experimental','first_run:hardware',
+                  'first_run:hardware_confirm']
+  _,commands=self.render('first_run',staged,data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
+  software={'action':'first_run_features','changes':{'ssh':False}}
+  _,commands=self.render('first_run',staged+['close'],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},software])
+  applied=copy.deepcopy(data)
+  applied['status']['motor_control']={'motor_ready':True}
+  applied['result']={'id':1,'action':'first_run_features','success':True}
+  _,commands=self.render('first_run',staged+['close',{'snapshot':applied}],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},software,{'action':'first_run_calibrate','confirm':True}])
   ready=copy.deepcopy(data)
   ready['software_controls']['bridge'].pop('checking')
   ready['first_run']['features_loading']=False

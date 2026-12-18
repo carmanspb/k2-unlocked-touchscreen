@@ -365,8 +365,9 @@ void row(lv_obj_t *parent, int y, const char *label, const char *value, const ch
     lv_obj_set_style_bg_color(o, lv_color_mix(app.accent, panel, 55), LV_STATE_PRESSED);
 }
 
-static lv_obj_t *settings_item_base(lv_obj_t *parent, int y, const SettingsItem *item) {
-    lv_obj_t *card = box(parent, 0, y, 674, SETTINGS_ROW_HEIGHT, false);
+static lv_obj_t *settings_item_base(lv_obj_t *parent, int x, int y, int width,
+                                    const SettingsItem *item) {
+    lv_obj_t *card = box(parent, x, y, width, SETTINGS_ROW_HEIGHT, false);
     lv_obj_set_style_border_width(card, 0, 0);
     lv_obj_set_style_bg_color(card, lv_color_mix(app.accent, panel, 55), LV_STATE_PRESSED);
     if (item->action) {
@@ -375,10 +376,25 @@ static lv_obj_t *settings_item_base(lv_obj_t *parent, int y, const SettingsItem 
         if (*ui_control_reason(item->action))
             lv_obj_add_state(card, LV_STATE_DISABLED | LV_STATE_USER_1);
     }
-    lv_obj_t *label = text(card, item->label, 16, 0, 430, &font_ui_20, false);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
+    int left = item->leading_icon ? 56 : 16;
+    if (item->leading_icon) {
+        icon(card, item->leading_icon, 20, (SETTINGS_ROW_HEIGHT - 24) / 2 - 2, 24, fg);
+        lv_obj_set_style_img_recolor_opa(lv_obj_get_child(card, -1), 0, 0);
+    }
+    const lv_font_t *font = item->leading_icon ? &font_ui_22 : &font_ui_20;
+    int max_width = LV_MIN(width - left - 48, item->leading_icon ? 480 : 430);
+    lv_obj_t *label = text(card, item->label, left, 0, max_width, font, false);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, left, item->subtitle ? -12 : 0);
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-    lv_obj_set_height(label, 26);
+    lv_obj_set_height(label, item->leading_icon ? 28 : 26);
+    if (item->subtitle)
+        text(card, item->subtitle, left, 44, max_width, &font_ui_14, true);
+    if (item->pending) {
+        lv_point_t size;
+        lv_txt_get_size(&size, item->label, font, 0, 0, max_width, LV_TEXT_FLAG_NONE);
+        icon(card, "pending", left + size.x + 12, (SETTINGS_ROW_HEIGHT - 24) / 2, 24,
+             lv_color_hex(0xe5ad42));
+    }
     return card;
 }
 
@@ -456,12 +472,17 @@ static void settings_item_help(lv_obj_t *card, const SettingsItem *item) {
     lv_obj_set_style_text_align(symbol, LV_TEXT_ALIGN_CENTER, 0);
 }
 
-lv_obj_t *settings_item(lv_obj_t *parent, int y, const SettingsItem *item) {
-    lv_obj_t *card = settings_item_base(parent, y, item);
+static lv_obj_t *settings_item_at(lv_obj_t *parent, int x, int y, int width,
+                                  const SettingsItem *item) {
+    lv_obj_t *card = settings_item_base(parent, x, y, width, item);
     if (item->kind == SETTINGS_ITEM_SUBMENU || item->kind == SETTINGS_ITEM_ACTION) {
         const char *trailing = item->trailing_icon ? item->trailing_icon : "chevron-right";
         int size = item->trailing_icon ? 24 : 28;
-        icon(card, trailing, 658 - size, (SETTINGS_ROW_HEIGHT - size) / 2, size, muted);
+        icon(card, trailing, width - 16 - size, (SETTINGS_ROW_HEIGHT - size) / 2, size,
+             item->leading_icon ? fg : muted);
+        if (item->accent_icon)
+            icon(card, item->accent_icon, width - 83, (SETTINGS_ROW_HEIGHT - 28) / 2, 28,
+                 app.accent);
         if (item->value) {
             lv_obj_t *value = text(card, item->value, 520, 0, 104, &font_ui_18, true);
             lv_obj_align(value, LV_ALIGN_RIGHT_MID, -48, 0);
@@ -490,30 +511,54 @@ lv_obj_t *settings_item(lv_obj_t *parent, int y, const SettingsItem *item) {
     return card;
 }
 
+lv_obj_t *settings_item(lv_obj_t *parent, int y, const SettingsItem *item) {
+    return settings_item_at(parent, 0, y, SETTINGS_ROW_WIDTH, item);
+}
+
+void settings_submenu_pair(lv_obj_t *parent, int y, const SettingsItem *left,
+                           const SettingsItem *right) {
+    int width = (SETTINGS_ROW_WIDTH - SETTINGS_CARD_GAP) / 2;
+    settings_item_at(parent, 0, y, width, left);
+    settings_item_at(parent, width + SETTINGS_CARD_GAP, y, width, right);
+}
+
 void wifi_network_row(lv_obj_t *parent, int y, const char *ssid, const char *action,
                       int signal_level) {
-    lv_obj_t *item = box(parent, 0, y, 673, SETTINGS_ROW_HEIGHT, false);
-    lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
-    bind(item, action);
-    lv_obj_set_style_border_width(item, 0, 0);
-    lv_obj_set_style_bg_color(item, lv_color_mix(app.accent, panel, 55), LV_STATE_PRESSED);
-
     char signal_icon[24];
     snprintf(signal_icon, sizeof(signal_icon), "wifi-signal-%d", signal_level);
-    lv_point_t name_size;
-    lv_txt_get_size(&name_size, ssid, &font_ui_22, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    int name_width = name_size.x + 2;
-    if (name_width > 480)
-        name_width = 480;
-    int start = 20;
-    icon(item, signal_icon, start, (SETTINGS_ROW_HEIGHT - 24) / 2 - 2, 24, fg);
-    lv_obj_set_style_img_recolor_opa(lv_obj_get_child(item, -1), 0, 0);
+    SettingsItem item = {.kind = SETTINGS_ITEM_SUBMENU,
+                         .label = ssid,
+                         .action = action,
+                         .leading_icon = signal_icon};
+    settings_item(parent, y, &item);
+}
 
-    lv_obj_t *name = text(item, ssid, start + 24 + 12, (SETTINGS_ROW_HEIGHT - 28) / 2, name_width,
-                          &font_ui_22, false);
-    lv_obj_set_height(name, 28);
-    lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
-    icon(item, "chevron-right", 639, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, fg);
+void settings_choices(lv_obj_t *parent, int y, const char *title, const SettingsChoice *options,
+                      int count) {
+    if (count <= 0)
+        return;
+    text(parent, title, 2, y, SETTINGS_ROW_WIDTH - 1, &font_ui_20, false);
+    bool colors = options[0].label == NULL;
+    int inset = colors ? 6 : 0, gap = colors ? 11 : 10;
+    int width = (SETTINGS_ROW_WIDTH - 2 * inset - gap * (count - 1)) / count;
+    for (int i = 0; i < count; i++) {
+        const SettingsChoice *choice = &options[i];
+        int x = inset + i * (width + gap);
+        if (!colors) {
+            button(parent, choice->label, x, y + 32, width, 64, choice->action, choice->selected);
+            continue;
+        }
+        lv_obj_t *b =
+            button_fixed(parent, "", x, y + 32, width, 76, choice->action, choice->selected);
+        lv_obj_set_style_bg_color(b, choice->color, 0);
+        lv_obj_set_style_radius(b, 11, 0);
+        lv_obj_set_style_border_width(b, 2, 0);
+        if (choice->selected) {
+            lv_obj_set_style_outline_color(b, app.accent, 0);
+            lv_obj_set_style_outline_width(b, 3, 0);
+            lv_obj_set_style_outline_pad(b, 3, 0);
+        }
+    }
 }
 
 bool ui_section_root(void) {
@@ -1769,6 +1814,7 @@ static void printer_status_view(const PresentationPolicy *policy) {
         StatusScreen screen = {
             .title = policy->title,
             .detail = detail,
+            .align_title_to_printer = true,
             .overlay = "status-connection-overlay",
             .overlay_x = 94,
             .overlay_y = 190,

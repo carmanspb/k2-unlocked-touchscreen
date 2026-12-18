@@ -1,8 +1,8 @@
 /* Native first-run wizard; fixture actions remain local to desktop previews. */
 #include "screens.h"
 #include "../cartographer-toggle/cartographer_toggle.h"
-#include "screen.h"
 #include "presentation_policy.h"
+#include "screen.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,18 +13,19 @@ typedef enum {
     SKIP_WARNING,
     NETWORK,
     FEATURES,
-    FEATURES_APPLYING,
+    EXPERIMENTAL,
     HARDWARE_SETUP,
     HARDWARE_APPLYING,
     CALIBRATION,
     CALIBRATION_SAVING,
     CALIBRATION_RECONNECTING
 } Screen;
+enum { SELECTION_TITLE_Y = 36, SELECTION_ROW_Y = 107, SELECTION_ROW_GAP = 86 };
 static Screen screen = WELCOME;
 static bool wifi_connected;
 static bool connection_notice_pending;
 static bool connection_succeeded;
-static bool hardware_confirm_pending;
+static bool hardware_confirm_pending, software_waiting;
 static bool hardware_failure_pending, hardware_failure_notice_pending;
 static uint32_t hardware_failure_started;
 static bool chamber_notice_pending;
@@ -80,7 +81,7 @@ static void printer_art(void) {
     lv_obj_set_pos(printer_image, -60, 72);
 }
 static void wizard_progress(int active) {
-    const int count = 5;
+    const int count = 6;
     const int gap = 4;
     for (int i = 0; i < count; i++) {
         int x = i * (768 + gap) / count;
@@ -97,17 +98,27 @@ static void wizard_progress(int active) {
 }
 typedef struct {
     const char *key, *label, *action, *help;
+    bool experimental;
     bool edited, value;
 } Feature;
 
 static Feature features[] = {
-    {"webui", "WebUI", NULL, "webui_help", false, false},
-    {"bed_debris", "Foreign object detection (Beta)", "first_run:debris", "foreign_object_help",
-     false, false},
-    {"failed_print", "Failed print detection (Alpha)", "first_run:failed_print",
-     "failed_print_help", false, false},
-    {"ssh", "SSH", "first_run:ssh", "ssh_help", false, false},
-    {"bridge", "Creality Bridge", "first_run:bridge", "bridge_help", false, false},
+    {.key = "webui", .label = "WebUI", .help = "webui_help"},
+    {.key = "ssh", .label = "SSH", .action = "first_run:ssh", .help = "ssh_help"},
+    {.key = "bridge",
+     .label = "Creality Bridge",
+     .action = "first_run:bridge",
+     .help = "bridge_help"},
+    {.key = "bed_debris",
+     .label = "Foreign object detection (Beta)",
+     .action = "first_run:debris",
+     .help = "foreign_object_help",
+     .experimental = true},
+    {.key = "failed_print",
+     .label = "Failed print detection (Alpha)",
+     .action = "first_run:failed_print",
+     .help = "failed_print_help",
+     .experimental = true},
 };
 static const size_t feature_count = sizeof(features) / sizeof(features[0]);
 static uint64_t feature_result_after;
@@ -142,6 +153,8 @@ static void reset_features(void) {
 static bool feature_action(const char *action) {
     for (size_t i = 0; i < feature_count; i++) {
         Feature *feature = &features[i];
+        if (feature->experimental != (screen == EXPERIMENTAL))
+            continue;
         if (feature->action
                 ? strcmp(action, feature->action)
                 : strcmp(action, "first_run:fluidd") && strcmp(action, "first_run:mainsail"))
@@ -157,19 +170,16 @@ static bool feature_action(const char *action) {
     return false;
 }
 
-static void apply_features(void) {
-    cJSON *request = cJSON_CreateObject();
-    cJSON_AddStringToObject(request, "action", "first_run_features");
-    cJSON *changes = cJSON_AddObjectToObject(request, "changes");
+static bool collect_feature_changes(cJSON *changes) {
     for (size_t i = 0; i < feature_count; i++) {
         Feature *feature = &features[i];
         if (!feature->edited)
             continue;
         if (feature_status(feature)) {
-            cJSON_Delete(request);
             feature->edited = false;
+            screen = feature->experimental ? EXPERIMENTAL : FEATURES;
             ui_notice("Setting unavailable", feature->label);
-            return;
+            return false;
         }
         if (feature->value == feature_current(feature))
             continue;
@@ -178,29 +188,14 @@ static void apply_features(void) {
         else
             cJSON_AddStringToObject(changes, feature->key, feature->value ? "mainsail" : "fluidd");
     }
-    if (!cJSON_GetArraySize(changes)) {
-        cJSON_Delete(request);
-        reset_features();
-        screen = HARDWARE_SETUP;
-        return;
-    }
-    char *raw = cJSON_PrintUnformatted(request);
-    cJSON_Delete(request);
-    const char *reason = ui_control_reason(raw);
-    if (*reason || !presentation_allows_command("first_run_features"))
-        ui_notice("Cannot apply settings", *reason ? reason : "Check printer status");
-    else {
-        feature_result_after = (uint64_t)N("result.id");
-        screen = FEATURES_APPLYING;
-        ui_command(raw);
-    }
-    free(raw);
+    return true;
 }
 
-static void feature_view(void) {
-    centered_label("Choose your features", 0, 14, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
+static void feature_rows(bool experimental, int y) {
     for (size_t i = 0; i < feature_count; i++) {
         const Feature *feature = &features[i];
+        if (feature->experimental != experimental)
+            continue;
         const char *status = feature_status(feature);
         bool enabled = feature->edited ? feature->value : feature_current(feature);
         SettingsItem item = {.kind = status            ? SETTINGS_ITEM_VALUE
@@ -215,14 +210,36 @@ static void feature_view(void) {
                                                 : "Fluidd",
                              .choices = {"Fluidd", "Mainsail"},
                              .choice_actions = {"first_run:fluidd", "first_run:mainsail"}};
-        lv_obj_t *card = settings_item(app.content, 72 + i * 65, &item);
+        lv_obj_t *card = settings_item(app.content, y, &item);
+        y += experimental ? 65 : SELECTION_ROW_GAP;
         lv_obj_set_x(card, 47);
-        lv_obj_set_height(card, 58);
+        if (experimental)
+            lv_obj_set_height(card, 58);
         if (!status && !feature->edited && !strcmp(feature->key, "bridge") && enabled &&
             !jbool(feature_state(feature), "running", false))
-            text(card, "Stopped", 480, 16, 100, &font_ui_18, true);
+            text(card, "Stopped", 480, 26, 100, &font_ui_18, true);
     }
+}
+
+static void feature_view(void) {
+    centered_label("Choose your features", 0, SELECTION_TITLE_Y, 768, &font_ui_36,
+                   lv_color_hex(0xf2f4f7));
+    feature_rows(false, SELECTION_ROW_Y);
     button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:start", false);
+    button_fixed(app.content, "Continue", 517, 402, 251, 64, "first_run:experimental", true);
+}
+
+static void experimental_view(void) {
+    centered_label("Experimental features", 0, 14, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
+    label("These detection models run directly on your K2. They were trained on images from "
+          "K2 printers and work great in many cases. They're still in beta testing, so they may "
+          "miss some cases.",
+          47, 72, 674, &font_ui_20, lv_color_hex(0xb5bfcb));
+    label("If you'd like to help improve detection, share photos or time-lapses of failed prints "
+          "at k2unlocked.org.",
+          47, 158, 674, &font_ui_20, lv_color_hex(0xb5bfcb));
+    feature_rows(true, 227);
+    button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:features", false);
     button_fixed(app.content, "Continue", 517, 402, 251, 64, "first_run:hardware", true);
 }
 
@@ -380,6 +397,13 @@ static void send_setup_request(const char *action, bool confirm) {
     ui_send(request);
 }
 
+static void open_features(void) {
+    bool refresh = screen != EXPERIMENTAL && !simulated_fixture();
+    screen = FEATURES;
+    if (refresh)
+        send_setup_request("first_run_features_refresh", false);
+}
+
 static void start_calibration(void) {
     if (!simulated_fixture()) {
         if (!B("status.motor_control.motor_ready")) {
@@ -411,6 +435,105 @@ static void start_calibration(void) {
         calibration_started = true;
         send_setup_request("first_run_calibrate", true);
     }
+}
+
+static const char *settings_block_reason(const char *command, const char *action) {
+    const char *reason = ui_control_reason(command);
+    if (*reason)
+        return reason;
+    return presentation_allows_command(action) ? "" : "Check printer status";
+}
+
+static void preview_feature_changes(const cJSON *changes) {
+    const cJSON *change;
+    cJSON_ArrayForEach(change, changes) {
+        const char *key = change->string;
+        cJSON *state = cJSON_GetObjectItemCaseSensitive(J("software_controls"), key);
+        const char *value_key = !strcmp(key, "webui") ? "id" : "enabled";
+        cJSON_DeleteItemFromObjectCaseSensitive(state, value_key);
+        cJSON_AddItemToObject(state, value_key, cJSON_Duplicate(change, false));
+        if (!strcmp(key, "ssh") || !strcmp(key, "bridge")) {
+            cJSON_DeleteItemFromObjectCaseSensitive(state, "running");
+            cJSON_AddItemToObject(state, "running", cJSON_Duplicate(change, false));
+        }
+    }
+}
+
+static void send_setup_settings(cJSON *request, bool applies_hardware) {
+    const char *action = jstr(request, "action", "");
+    char *command = cJSON_PrintUnformatted(request);
+    const char *reason = settings_block_reason(command, action);
+    if (*reason)
+        ui_notice("Cannot apply settings", reason);
+    else {
+        screen = HARDWARE_APPLYING;
+        uint64_t after = (uint64_t)N("result.id");
+        if (applies_hardware) {
+            hardware_result_after = after;
+            hardware_waiting = true;
+        } else {
+            feature_result_after = after;
+            software_waiting = true;
+        }
+        app.dirty = true;
+        ui_command(command);
+    }
+    free(command);
+}
+
+static void apply_setup_settings(cJSON *hardware) {
+    cJSON *changes = cJSON_CreateObject();
+    if (!collect_feature_changes(changes)) {
+        cJSON_Delete(changes);
+        cJSON_Delete(hardware);
+        return;
+    }
+    hardware_spinner_visible = false;
+    bool software_changed = cJSON_GetArraySize(changes) > 0;
+    if (simulated_fixture() || (!hardware && !software_changed)) {
+        if (software_changed)
+            preview_feature_changes(changes);
+        cJSON_Delete(changes);
+        reset_features();
+        if (hardware) {
+            cJSON_Delete(hardware);
+            ui_action("hardware_preview:apply");
+            screen = HARDWARE_APPLYING;
+            app.dirty = true;
+        } else
+            start_calibration();
+        return;
+    }
+    bool applies_hardware = hardware != NULL;
+    const char *action = applies_hardware ? "hardware_apply" : "first_run_features";
+    cJSON *request = hardware;
+    if (!request) {
+        request = cJSON_CreateObject();
+        cJSON_AddStringToObject(request, "action", action);
+    }
+    if (software_changed)
+        cJSON_AddItemToObject(request, applies_hardware ? "software_changes" : "changes", changes);
+    else
+        cJSON_Delete(changes);
+    send_setup_settings(request, applies_hardware);
+    cJSON_Delete(request);
+}
+
+static void finish_feature_apply(bool session_changed) {
+    const cJSON *result = new_result("first_run_features", feature_result_after);
+    if (!session_changed && !result)
+        return;
+    software_waiting = false;
+    if (!session_changed && jbool(result, "success", false)) {
+        reset_features();
+        start_calibration();
+        return;
+    }
+    screen = HARDWARE_SETUP;
+    app.dirty = true;
+    ui_notice("Check software settings", session_changed
+                                             ? "Setup interrupted. Review your settings."
+                                             : jstr(result, "error", "Could not apply settings"));
 }
 
 static void finish_setup(void) {
@@ -451,7 +574,7 @@ void first_run_tick(void) {
     hardware_failure_notice_pending = true;
     char message[512];
     hardware_failure_message(hardware_error, message, sizeof(message));
-    ui_notice("Hardware setup failed", message);
+    ui_notice("Could not apply settings", message);
 }
 
 bool first_run_hardware_spinner_visible(void) {
@@ -476,23 +599,17 @@ void first_run_data(bool session_changed) {
         if (!B("status.bed_inspection.blocked"))
             ui_route("first_run", true);
     }
-    if (session_changed)
+    if (session_changed) {
         reset_features();
-    if (!strcmp(app.route, "first_run") && screen == FEATURES_APPLYING) {
-        const cJSON *result = new_result("first_run_features", feature_result_after);
-        if (!session_changed && !result)
-            return;
-        reset_features();
-        bool success = !session_changed && jbool(result, "success", false);
-        screen = success ? HARDWARE_SETUP : FEATURES;
-        app.dirty = true;
-        if (!success)
-            ui_notice("Check software settings",
-                      session_changed ? "Setup interrupted. Review your settings."
-                                      : jstr(result, "error", "Could not apply settings"));
+        if (!strcmp(app.route, "first_run") && !simulated_fixture() &&
+            (screen == FEATURES || screen == EXPERIMENTAL || screen == HARDWARE_SETUP ||
+             screen == HARDWARE_APPLYING))
+            send_setup_request("first_run_features_refresh", false);
     }
     if (strcmp(app.route, "first_run") || simulated_fixture())
         return;
+    if (software_waiting)
+        finish_feature_apply(session_changed);
     if (debris_recovery_pending) {
         const cJSON *retry = latest_retry_result();
         if (!retry || B("status.bed_inspection.blocked") || retry_homing_in_progress()) {
@@ -551,9 +668,10 @@ void first_run_data(bool session_changed) {
     }
     if (hardware_waiting && (result = new_result("hardware_apply", hardware_result_after))) {
         hardware_waiting = false;
-        if (jbool(result, "success", false))
+        if (jbool(result, "success", false)) {
+            reset_features();
             start_calibration();
-        else {
+        } else {
             snprintf(hardware_error, sizeof(hardware_error), "%s",
                      jstr(result, "error", "Check printer status"));
             hardware_error[0] = (char)toupper((unsigned char)hardware_error[0]);
@@ -663,43 +781,33 @@ bool first_run_action(const char *action) {
             screen = HARDWARE_SETUP;
             app.dirty = true;
         } else
-            start_calibration();
+            apply_setup_settings(NULL);
         return true;
     }
     if (!strcmp(app.route, "first_run") && hardware_confirm_pending &&
         (!strcmp(action, "close") || !strcmp(action, "confirmed"))) {
         bool apply = !strcmp(action, "confirmed");
-        char command[sizeof(app.confirm)];
-        snprintf(command, sizeof(command), "%s", app.confirm);
-        char blocked_reason[256] = "";
+        cJSON *hardware = apply ? cJSON_Parse(app.confirm) : NULL;
+        char reason[256] = "";
         if (apply && !simulated_fixture())
-            snprintf(blocked_reason, sizeof(blocked_reason), "%s", ui_control_reason(command));
+            snprintf(reason, sizeof(reason), "%s",
+                     settings_block_reason(app.confirm, "hardware_apply"));
         hardware_confirm_pending = false;
         ui_action("close");
-        if (*blocked_reason) {
-            ui_notice("Hardware setup unavailable", blocked_reason);
-            return true;
-        }
-        if (apply) {
-            hardware_spinner_visible = false;
-            if (simulated_fixture())
-                ui_action("hardware_preview:apply");
-            else {
-                hardware_result_after = (uint64_t)N("result.id");
-                hardware_waiting = true;
-                cJSON *request = cJSON_Parse(command);
-                if (request)
-                    ui_send(request);
-            }
-            screen = HARDWARE_APPLYING;
-            app.dirty = true;
-        }
+        if (*reason) {
+            cJSON_Delete(hardware);
+            ui_notice("Hardware setup unavailable", reason);
+        } else if (hardware)
+            apply_setup_settings(hardware);
         return true;
     }
     if (!strcmp(app.route, "first_run") && connection_notice_pending && !strcmp(action, "close")) {
         connection_notice_pending = false;
         ui_action("close");
-        screen = connection_succeeded ? FEATURES : NETWORK;
+        if (connection_succeeded)
+            open_features();
+        else
+            screen = NETWORK;
         app.dirty = true;
         return true;
     }
@@ -768,7 +876,7 @@ bool first_run_action(const char *action) {
     if (strcmp(app.route, "first_run") || strncmp(action, "first_run:", 10))
         return false;
     const char *a = action + 10;
-    if (screen == FEATURES_APPLYING)
+    if (screen == HARDWARE_APPLYING && (!simulated_fixture() || strcmp(a, "hardware_ready")))
         return true;
     if (!strcmp(a, "start")) {
         screen = NETWORK;
@@ -789,13 +897,15 @@ bool first_run_action(const char *action) {
     } else if (!strcmp(a, "network_back"))
         screen = WELCOME;
     else if (!strcmp(a, "features"))
-        screen = FEATURES;
-    else if (screen == FEATURES && feature_action(action)) {
+        open_features();
+    else if (!strcmp(a, "experimental") && (screen == FEATURES || screen == HARDWARE_SETUP))
+        screen = EXPERIMENTAL;
+    else if ((screen == FEATURES || screen == EXPERIMENTAL) && feature_action(action)) {
         app.dirty = true;
         return true;
-    } else if (!strcmp(a, "hardware") && screen == FEATURES)
-        apply_features();
-    else if (app.fixture && !strcmp(a, "hardware"))
+    } else if (!strcmp(a, "hardware") && screen == EXPERIMENTAL)
+        screen = HARDWARE_SETUP;
+    else if (app.fixture && screen == NETWORK && !strcmp(a, "hardware"))
         screen = HARDWARE_SETUP;
     else if (!strcmp(a, "cartographer")) {
         cJSON_Delete(cartographer_draft_before);
@@ -810,8 +920,8 @@ bool first_run_action(const char *action) {
             char *raw = cJSON_PrintUnformatted(request);
             hardware_confirm_pending = true;
             ui_confirm("Make sure the chamber is empty and the selected hardware is "
-                       "installed. "
-                       "Applying these settings will restart Klipper",
+                       "installed. Your feature and hardware choices will be applied "
+                       "and Klipper will restart before calibration.",
                        raw);
             free(raw);
             cJSON_Delete(request);
@@ -934,11 +1044,11 @@ void first_run_view(void) {
         }
     } else if (screen == FEATURES) {
         feature_view();
-    } else if (screen == FEATURES_APPLYING) {
-        setup_wait("Applying settings", "Updating your software features");
+    } else if (screen == EXPERIMENTAL) {
+        experimental_view();
     } else if (screen == HARDWARE_SETUP) {
-        centered_label("Tell me what mods you have installed", 0, 36, 768, &font_ui_36,
-                       lv_color_hex(0xf2f4f7));
+        centered_label("Tell me what mods you have installed", 0, SELECTION_TITLE_Y, 768,
+                       &font_ui_36, lv_color_hex(0xf2f4f7));
         const char *names[] = {"cartographer", "dxc2", "micro_swiss"};
         const char *labels[] = {"Cartographer", "DXC2 extruder", "Microswiss FlowTech Hotend"};
         for (int i = 0; i < 3; i++) {
@@ -950,7 +1060,8 @@ void first_run_view(void) {
                                  .value = i == 0 ? (enabled ? "On" : "Off") : NULL,
                                  .action = i == 0 ? "first_run:cartographer" : action,
                                  .enabled = enabled};
-            lv_obj_t *card = settings_item(app.content, 107 + i * 86, &item);
+            lv_obj_t *card =
+                settings_item(app.content, SELECTION_ROW_Y + i * SELECTION_ROW_GAP, &item);
             lv_obj_set_x(card, 47);
             if (hardware_preview_pending(names[i])) {
                 lv_point_t size;
@@ -958,14 +1069,14 @@ void first_run_view(void) {
                 icon(card, "pending", 16 + size.x + 12, 27, 24, lv_color_hex(0xe5ad42));
             }
         }
-        button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:features", false);
+        button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:experimental", false);
         button_fixed(app.content, "Confirm", 517, 402, 251, 64, "first_run:hardware_confirm", true);
     } else if (screen == HARDWARE_APPLYING) {
         hardware_spinner_visible = true;
         if (hardware_waiting_for_motors)
             setup_wait("Waiting for motors", "Calibration will start when the motors are ready");
         else
-            setup_wait("Applying settings", "Updating your hardware configuration");
+            setup_wait("Applying settings", "Calibration starts next");
     } else if (screen == CALIBRATION) {
         calibration_timeline();
     } else if (screen == CALIBRATION_SAVING) {
@@ -977,10 +1088,11 @@ void first_run_view(void) {
     lv_obj_update_layout(app.content);
     if (screen != WELCOME && screen != SKIP_WARNING) {
         wizard_progress(screen == NETWORK                                         ? 1
-                        : screen == FEATURES || screen == FEATURES_APPLYING       ? 2
-                        : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING ? 3
-                        : screen == CALIBRATION                                   ? 4
-                                                                                  : 5);
+                        : screen == FEATURES                                      ? 2
+                        : screen == EXPERIMENTAL                                  ? 3
+                        : screen == HARDWARE_SETUP || screen == HARDWARE_APPLYING ? 4
+                        : screen == CALIBRATION                                   ? 5
+                                                                                  : 6);
         return;
     }
     for (unsigned i = 0; i < lv_obj_get_child_cnt(app.content); i++) {

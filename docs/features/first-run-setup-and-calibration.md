@@ -1,6 +1,6 @@
 # First-run setup and calibration
 
-First-run setup guides you through connecting to the network, choosing software features, selecting installed hardware, and calibrating the printer.
+First-run setup guides you through connecting to the network, choosing software and experimental features, selecting installed hardware, and calibrating the printer.
 
 ## Welcome
 
@@ -18,17 +18,23 @@ The wizard starts checking your settings on the welcome screen. You can use each
 
 ![Software features during setup](images/first-run-features.png)
 
-Tap **Continue** to apply your changes together. If a change fails, review the settings shown before trying again. Other changes may have succeeded.
+Tap **Continue** to review the experimental features. If you enable Creality Bridge, register it later in [Features](software-settings.md).
 
-![Applying software settings](images/first-run-applying.png)
+## Experimental features
 
-If you enable Creality Bridge, register it later under [Features](software-settings.md). Changes here take effect immediately.
+Review Foreign object detection and Failed print detection. Both models run on the K2. Tap **?** for details about each model.
+
+![Experimental detection options during setup](images/first-run-experimental.png)
 
 ## Installed hardware
 
-Select the modifications fitted to your printer. Confirm the settings before calibration and make sure the chamber is empty.
+Select the modifications fitted to your printer. Tap **Confirm**, check that the chamber is empty, and confirm the prompt. The wizard applies the software, experimental, and hardware choices at this point. Hardware changes use one Klipper restart for the batch.
 
 ![First-run hardware selection](images/first-run-hardware.png)
+
+![Applying first-run settings](images/first-run-applying.png)
+
+If a setting fails, review the current settings before retrying. Some changes may already have taken effect.
 
 ## Calibration
 

@@ -1630,41 +1630,33 @@ static void settings_view(void) {
 }
 static void choices(int y, const char *title, const char *key, const int *values,
                     const char **labels, int count, int current) {
-    text(app.content, title, 2, y, 673, &font_ui_20, false);
-    int w = (674 - 10 * (count - 1)) / count;
+    SettingsChoice options[count];
+    char *actions[count];
     for (int i = 0; i < count; i++) {
         cJSON *r = request("preference");
         cJSON_AddStringToObject(r, "key", key);
-        cJSON_AddNumberToObject(r, "value", values[i]);
-        char *a = encode(r);
-        button(app.content, labels[i], i * (w + 10), y + 32, w, 64, a, values[i] == current);
-        free(a);
+        if (values)
+            cJSON_AddNumberToObject(r, "value", values[i]);
+        else
+            cJSON_AddStringToObject(r, "value", labels[i]);
+        actions[i] = encode(r);
+        options[i] = (SettingsChoice){.label = values ? labels[i] : NULL,
+                                      .color = values ? lv_color_black() : colour(labels[i]),
+                                      .action = actions[i],
+                                      .selected = values ? values[i] == current
+                                                         : !strcmp(S("prefs.accent"), labels[i])};
     }
+    settings_choices(app.content, y, title, options, count);
+    for (int i = 0; i < count; i++)
+        free(actions[i]);
 }
 static void display_view(void) {
     int brightness[] = {25, 50, 75, 100};
     const char *bl[] = {"25%", "50%", "75%", "100%"};
     choices(78, "Brightness", "brightness", brightness, bl, 4,
             (int)jnum(app.data, "prefs.brightness", 100));
-    text(app.content, "Highlights", 2, 198, 673, &font_ui_20, false);
     const char *colors[] = {"#3d8bfd", "#d9434a", "#f39c12", "#27ae60", "#8e44ad", "#d9dfe8"};
-    for (int i = 0; i < 6; i++) {
-        cJSON *r = request("preference");
-        cJSON_AddStringToObject(r, "key", "accent");
-        cJSON_AddStringToObject(r, "value", colors[i]);
-        char *a = encode(r);
-        lv_obj_t *b = button_fixed(app.content, "", 6 + i * 112, 230, 101, 76, a,
-                                   !strcmp(S("prefs.accent"), colors[i]));
-        lv_obj_set_style_bg_color(b, colour(colors[i]), 0);
-        lv_obj_set_style_radius(b, 11, 0);
-        lv_obj_set_style_border_width(b, 2, 0);
-        if (!strcmp(S("prefs.accent"), colors[i])) {
-            lv_obj_set_style_outline_color(b, app.accent, 0);
-            lv_obj_set_style_outline_width(b, 3, 0);
-            lv_obj_set_style_outline_pad(b, 3, 0);
-        }
-        free(a);
-    }
+    choices(198, "Highlights", "accent", NULL, colors, 6, 0);
 }
 static void timers_view(void) {
     int idle[] = {900, 1800, 3600, 86400};
@@ -1686,25 +1678,13 @@ static void hardware_preview_view(int top) {
         bool pending = hardware_preview_pending(names[i]);
         char action[80];
         snprintf(action, sizeof(action), "hardware_preview:%s", names[i]);
-        lv_obj_t *card;
-        if (i == 0) {
-            SettingsItem item = {.kind = SETTINGS_ITEM_SUBMENU,
-                                 .label = labels[i],
-                                 .value = enabled ? "On" : "Off",
-                                 .action = "route:cartographer"};
-            card = settings_item(list, y, &item);
-        } else {
-            SettingsItem item = {.kind = SETTINGS_ITEM_TOGGLE,
-                                 .label = labels[i],
-                                 .enabled = enabled,
-                                 .action = action};
-            card = settings_item(list, y, &item);
-        }
-        if (pending) {
-            lv_point_t size;
-            lv_txt_get_size(&size, labels[i], &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
-            icon(card, "pending", 16 + size.x + 12, 27, 24, colour("e5ad42"));
-        }
+        SettingsItem item = {.kind = i == 0 ? SETTINGS_ITEM_SUBMENU : SETTINGS_ITEM_TOGGLE,
+                             .label = labels[i],
+                             .pending = pending,
+                             .enabled = enabled,
+                             .value = i == 0 ? (enabled ? "On" : "Off") : NULL,
+                             .action = i == 0 ? "route:cartographer" : action};
+        settings_item(list, y, &item);
         y += SETTINGS_ROW_PITCH;
     }
     if (hardware_preview_dirty())
@@ -2486,27 +2466,22 @@ static void firmware_notice(void) {
 
 static void system_view(void) {
     ui_tabs(true, "system");
-    lv_obj_t *update = button(app.content, "", 0, 100, 674, 100, "route:update", false);
-    lv_obj_set_style_border_width(update, 0, 0);
-    text(update, "Software updates", 16, 38, 550, &font_ui_20, false);
-    if (*S("software.release_id") || cJSON_GetArraySize(J("software.packages")))
-        icon(update, "circle-arrow-up", 591, 36, 28, app.accent);
-    icon(update, "chevron-right", 640, 36, 28, colour("a4aebb"));
-    const char *labels[] = {"Machine information", "Time zone", "Help & logs", "Restart"};
-    const char *routes[] = {"machine", "timezone", "help", "restart"};
-    int width = (674 - SETTINGS_CARD_GAP) / 2;
-    for (int i = 0; i < 4; i++) {
-        char action[80];
-        snprintf(action, sizeof(action), "route:%s", routes[i]);
-        lv_obj_t *card =
-            button(app.content, "", (i % 2) * (width + SETTINGS_CARD_GAP),
-                   216 + (i / 2) * (100 + SETTINGS_CARD_GAP), width, 100, action, false);
-        lv_obj_set_style_border_width(card, 0, 0);
-        lv_obj_t *label = text(card, labels[i], 16, 38, 262, &font_ui_20, false);
-        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-        lv_obj_set_height(label, 28);
-        icon(card, "chevron-right", width - 34, 36, 28, colour("a4aebb"));
-    }
+    SettingsItem update = {
+        .kind = SETTINGS_ITEM_SUBMENU,
+        .label = "Software updates",
+        .action = "route:update",
+        .accent_icon = (*S("software.release_id") || cJSON_GetArraySize(J("software.packages")))
+                           ? "circle-arrow-up"
+                           : NULL};
+    const SettingsItem links[] = {
+        {.kind = SETTINGS_ITEM_SUBMENU, .label = "Machine information", .action = "route:machine"},
+        {.kind = SETTINGS_ITEM_SUBMENU, .label = "Time zone", .action = "route:timezone"},
+        {.kind = SETTINGS_ITEM_SUBMENU, .label = "Help & logs", .action = "route:help"},
+        {.kind = SETTINGS_ITEM_SUBMENU, .label = "Restart", .action = "route:restart"},
+    };
+    settings_item(app.content, 100, &update);
+    settings_submenu_pair(app.content, 100 + SETTINGS_ROW_PITCH, &links[0], &links[1]);
+    settings_submenu_pair(app.content, 100 + 2 * SETTINGS_ROW_PITCH, &links[2], &links[3]);
 }
 static void machine_view(void) {
     lv_obj_t *list = scroll_area(77, 462);
@@ -3391,7 +3366,9 @@ void views_action(const char *a) {
         software_message("Foreign object detection",
                          "Experimental beta. Checks the bed for debris or leftover prints "
                          "before Z homing and print start. Use good lighting; reflective "
-                         "plates can reduce accuracy.");
+                         "plates can reduce accuracy.\n\n"
+                         "Help improve it by uploading photos of debris or leftover prints "
+                         "on the bed at https://k2unlocked.org/");
         return;
     }
     if (!strcmp(a, "failed_print_help")) {
