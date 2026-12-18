@@ -37,12 +37,15 @@ void status_screen_render(const StatusScreen *screen) {
         status_image(screen->overlay, screen->overlay_x, screen->overlay_y - 12,
                      screen->overlay_width, screen->overlay_height);
 
-    lv_obj_t *heading = text(app.content, screen->title, 282, 132, 418, &font_ui_36, false);
+    /* The first visible pixels of font_ui_36 sit 10 px below the label top. */
+    const int title_y = screen->align_title_to_printer ? 71 - 10 : 132;
+    const int detail_y = title_y + 64;
+    lv_obj_t *heading = text(app.content, screen->title, 282, title_y, 418, &font_ui_36, false);
     lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(heading, lv_color_hex(0xf2f4f7), 0);
-    lv_obj_t *area = scroll_area(196, 363);
-    lv_obj_set_pos(area, 282, 196);
-    lv_obj_set_size(area, 392, 167);
+    lv_obj_t *area = scroll_area(detail_y, 363);
+    lv_obj_set_pos(area, 282, detail_y);
+    lv_obj_set_size(area, 392, 363 - detail_y);
     lv_obj_t *detail = text(area, screen->detail, 0, 0, 392, &font_ui_20, true);
     lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
 

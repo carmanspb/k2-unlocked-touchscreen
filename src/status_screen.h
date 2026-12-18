@@ -1,9 +1,11 @@
 #ifndef STATUS_SCREEN_H
 #define STATUS_SCREEN_H
+#include <stdbool.h>
 
 typedef struct {
     const char *title;
     const char *detail;
+    bool align_title_to_printer;
     const char *overlay;
     int overlay_x, overlay_y, overlay_width, overlay_height;
     const char *primary_label, *primary_action;
