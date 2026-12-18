@@ -397,6 +397,13 @@ static void send_setup_request(const char *action, bool confirm) {
     ui_send(request);
 }
 
+static void open_features(void) {
+    bool refresh = screen != EXPERIMENTAL && !simulated_fixture();
+    screen = FEATURES;
+    if (refresh)
+        send_setup_request("first_run_features_refresh", false);
+}
+
 static void start_calibration(void) {
     if (!simulated_fixture()) {
         if (!B("status.motor_control.motor_ready")) {
@@ -592,8 +599,13 @@ void first_run_data(bool session_changed) {
         if (!B("status.bed_inspection.blocked"))
             ui_route("first_run", true);
     }
-    if (session_changed)
+    if (session_changed) {
         reset_features();
+        if (!strcmp(app.route, "first_run") && !simulated_fixture() &&
+            (screen == FEATURES || screen == EXPERIMENTAL || screen == HARDWARE_SETUP ||
+             screen == HARDWARE_APPLYING))
+            send_setup_request("first_run_features_refresh", false);
+    }
     if (strcmp(app.route, "first_run") || simulated_fixture())
         return;
     if (software_waiting)
@@ -792,7 +804,10 @@ bool first_run_action(const char *action) {
     if (!strcmp(app.route, "first_run") && connection_notice_pending && !strcmp(action, "close")) {
         connection_notice_pending = false;
         ui_action("close");
-        screen = connection_succeeded ? FEATURES : NETWORK;
+        if (connection_succeeded)
+            open_features();
+        else
+            screen = NETWORK;
         app.dirty = true;
         return true;
     }
@@ -882,7 +897,7 @@ bool first_run_action(const char *action) {
     } else if (!strcmp(a, "network_back"))
         screen = WELCOME;
     else if (!strcmp(a, "features"))
-        screen = FEATURES;
+        open_features();
     else if (!strcmp(a, "experimental") && (screen == FEATURES || screen == HARDWARE_SETUP))
         screen = EXPERIMENTAL;
     else if ((screen == FEATURES || screen == EXPERIMENTAL) && feature_action(action)) {

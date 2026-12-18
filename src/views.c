@@ -3301,7 +3301,9 @@ void views_action(const char *a) {
         software_message("Foreign object detection",
                          "Experimental beta. Checks the bed for debris or leftover prints "
                          "before Z homing and print start. Use good lighting; reflective "
-                         "plates can reduce accuracy.");
+                         "plates can reduce accuracy.\n\n"
+                         "Help improve it by uploading photos of debris or leftover prints "
+                         "on the bed at https://k2unlocked.org/");
         return;
     }
     if (!strcmp(a, "failed_print_help")) {
