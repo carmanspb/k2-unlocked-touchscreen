@@ -9,6 +9,7 @@
 #define LEFT 103
 #define RIGHT 781
 enum {
+    SETTINGS_ROW_WIDTH = 674,
     SETTINGS_ROW_HEIGHT = 78,
     SETTINGS_CARD_GAP = 16,
     SETTINGS_ROW_PITCH = SETTINGS_ROW_HEIGHT + SETTINGS_CARD_GAP
@@ -153,6 +154,10 @@ typedef struct {
     const char *label;
     const char *value;
     const char *action;
+    const char *leading_icon;
+    const char *accent_icon;
+    const char *subtitle;
+    bool pending;
     const char *status_icon;
     const char *trailing_icon;
     const char *help_action;
@@ -161,6 +166,14 @@ typedef struct {
     bool enabled;
 } SettingsItem;
 lv_obj_t *settings_item(lv_obj_t *, int, const SettingsItem *);
+void settings_submenu_pair(lv_obj_t *, int, const SettingsItem *, const SettingsItem *);
+typedef struct {
+    const char *label;
+    lv_color_t color;
+    const char *action;
+    bool selected;
+} SettingsChoice;
+void settings_choices(lv_obj_t *, int, const char *, const SettingsChoice *, int);
 void wifi_network_row(lv_obj_t *, int, const char *, const char *, int);
 void footer(const char *, const char *, const char *, const char *);
 void center_message(const char *, const char *, const char *, const char *);
