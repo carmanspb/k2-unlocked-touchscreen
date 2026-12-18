@@ -246,6 +246,32 @@ class Profiles(unittest.TestCase):
         request = mr.request.call_args.args[1]["request"]
         self.assertEqual((request["operation"], request["slot"]), ("rfid_refresh", 1))
 
+    def test_rfid_failure_uses_cfs_guidance_when_no_error_message_is_available(self):
+        client = Unlocked()
+        status = {
+            "box": {"slots": [{"index": 0, "present": True}]},
+            "k2_cfs": {"rfid_supported": True},
+        }
+        info = {
+            "ok": True, "api_version": 1, "backend_ready": True,
+            "next_request_id": "session:1", "topology": "current",
+            "capabilities": {"operations": ["rfid_refresh"]},
+        }
+        for error, expected in (
+            (None, "Please check your CFS."),
+            ({"message": ""}, "Please check your CFS."),
+            ({"message": "Selected CFS must be idle for RFID"}, "Selected CFS must be idle for RFID"),
+        ):
+            with self.subTest(error=error):
+                mr = mock.Mock()
+                mr.request.side_effect = [info, {
+                    "ok": True, "api_version": 1,
+                    "operation": {"terminal": True, "state": "failed", "error": error},
+                }]
+                with self.assertRaises(RuntimeError) as raised:
+                    client.filament(mr, "rfid_refresh", {"slot": "1A"}, status=status)
+                self.assertEqual(str(raised.exception), expected)
+
     def test_native_errors_unknown_version_and_lost_response_never_fall_back(self):
         client=Unlocked()
         for response in ({'ok':False,'api_version':1,'error':{'message':'stale topology'}},{'ok':True,'api_version':2}):
