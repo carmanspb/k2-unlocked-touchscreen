@@ -171,14 +171,6 @@
       "path": "/server/files/timelapse/{path}",
       "method": "DELETE"
     },
-    "timelapse.get": {
-      "path": "/machine/timelapse/settings",
-      "method": "GET"
-    },
-    "timelapse.set": {
-      "path": "/machine/timelapse/settings",
-      "method": "POST"
-    },
     "cfs.info": {
       "path": "/printer/box/api/info",
       "method": "POST"

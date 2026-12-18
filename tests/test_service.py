@@ -198,18 +198,19 @@ class ServiceTests(unittest.TestCase):
                 return {}
             return dict(current)
 
-        self.mr.request.side_effect = request
+        self.s.system.api.call = mock.Mock(side_effect=request)
         for value in (True, False):
             self.run_action("timelapse", enabled=value)
-            self.assertIn(
-                mock.call("/machine/timelapse/settings", {"enabled": value}),
-                self.mr.request.call_args_list,
-            )
+            self.s.system.api.call.assert_has_calls([
+                mock.call("timelapse.set", {"enabled": value}),
+                mock.call("timelapse.get"),
+            ])
             self.assertEqual(self.s.platform["timelapse"]["enabled"], value)
+        self.mr.request.assert_not_called()
 
     def test_lost_timelapse_response_uses_actual_setting(self):
         self.s.platform["timelapse"] = {"enabled": False}
-        self.mr.request.side_effect = [TimeoutError("response lost"), {"enabled": True}]
+        self.s.system.api.call = mock.Mock(side_effect=[TimeoutError("response lost"), {"enabled": True}])
         self.run_action("timelapse", enabled=True)
         self.assertTrue(self.s.platform["timelapse"]["enabled"])
 
@@ -747,6 +748,7 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse(self.s.timer_preferences_pending)
 
     def test_settings_are_cached_until_klipper_requires_refresh(self):
+        self.s.system.timelapse = mock.Mock(return_value={"enabled": True})
         self.s.settings_refresh_needed = False
         self.s.stream_connected = True
         self.s.update_screen_idle = mock.Mock()
