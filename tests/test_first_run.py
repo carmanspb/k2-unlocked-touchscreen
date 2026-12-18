@@ -85,9 +85,9 @@ class FirstRunTests(unittest.TestCase):
         self.service.status = copy.deepcopy(self.state)
         self.service.settings = copy.deepcopy(self.configured)
 
-    def test_preload_features_when_wizard_opens(self):
+    def test_refresh_features_when_the_feature_page_opens(self):
         with mock.patch("service.threading.Thread") as thread:
-            self.service.submit({"action": "view", "page": "first_run"})
+            self.service.submit({"action": "first_run_features_refresh"})
             self.assertTrue(self.service.snapshot()["first_run"]["features_loading"])
             self.assertIn(self.service.load_first_run_features,
                           [call.kwargs["target"] for call in thread.call_args_list])
@@ -96,6 +96,26 @@ class FirstRunTests(unittest.TestCase):
             self.assertCountEqual([call.args[0][0] for call in refresh.call_args_list],
                                   self.service.software_controls)
         self.assertFalse(self.service.snapshot()["first_run"]["features_loading"])
+
+    def test_reentering_feature_page_rechecks_a_service_that_started_late(self):
+        self.service.system = mock.Mock()
+        self.service.system.ssh_status.return_value = {"running": True, "enabled": True}
+        self.service.system.bridge_status.return_value = {"running": False, "enabled": False}
+        client = self.service.print_watch = mock.Mock()
+        client.state.side_effect = RuntimeError("Print Watch is unavailable.")
+        with mock.patch("service.threading.Thread"):
+            self.service.submit({"action": "view", "page": "first_run"})
+            self.assertFalse(self.service.features_loading)
+            self.service.submit({"action": "first_run_features_refresh"})
+            self.service.load_first_run_features()
+            self.assertFalse(self.service.software_controls["bed_debris"]["available"])
+
+            client.state.side_effect = None
+            client.state.return_value = {"available": True, "enabled": False}
+            self.service.submit({"action": "first_run_features_refresh"})
+            self.service.load_first_run_features()
+            self.assertTrue(self.service.software_controls["bed_debris"]["available"])
+            self.assertNotIn("error", self.service.software_controls["bed_debris"])
 
     def test_completed_checks_are_editable_while_other_controls_load(self):
         self.service.features_loading = set(self.service.software_controls)
@@ -146,16 +166,15 @@ class FirstRunTests(unittest.TestCase):
         self.assertTrue(self.service.software_controls["ssh"]["running"])
         self.assertFalse(any(state["pending"] for state in self.service.software_controls.values()))
         system.set_web_selection.assert_called_once_with("mainsail")
-        system.set_print_watch.assert_not_called()
 
     def test_feature_batch_success(self):
-        system = self.service.system = mock.Mock()
-        system.print_watch_state.return_value = {"available": True, "enabled": True}
+        print_watch = self.service.print_watch = mock.Mock()
+        print_watch.state.return_value = {"available": True, "enabled": True}
         self.service.software_controls["bed_debris"]["available"] = True
         self.service.run_operation({"action": "first_run_features",
                                     "changes": {"bed_debris": True}}, 11)
         self.assertTrue(self.service.result["success"])
-        system.set_print_watch.assert_called_once_with("bed_debris", True)
+        print_watch.set_enabled.assert_called_once_with("bed_debris", True)
         self.assertTrue(self.service.software_controls["bed_debris"]["enabled"])
 
     def test_missing_completion_flag_starts_wizard_and_completion_persists(self):
