@@ -629,7 +629,7 @@ On a printer the touchscreen reads the saved default through K2 System
 **Saving settings** until the service verifies the selection. The new
 default takes effect on the next boot. Neither action restarts the printer.
 The selector stays unavailable if K2 System cannot identify one installation
-of each firmware. The question mark opens guidance for switching back.
+of each firmware. The question mark explains when the change takes effect and shows the guides address.
 
 ### Preview firmware updates
 

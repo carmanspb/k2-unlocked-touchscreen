@@ -3319,8 +3319,7 @@ void views_action(const char *a) {
             "Boot firmware",
             "Choose which firmware starts the next time you turn on or restart the printer. "
             "Saving this setting leaves the printer running.\n\n"
-            "Switching back from Creality to K2 Unlocked requires a separate step.\nGuides: "
-            "k2unlocked.org");
+            "Guides: k2unlocked.org");
         return;
     }
     if (!strcmp(a, "boot_select:unlocked") || !strcmp(a, "boot_select:creality")) {
