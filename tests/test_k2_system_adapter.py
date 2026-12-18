@@ -193,13 +193,26 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
                 self.s.submit({"action": "boot_set", "id": "creality"})
             thread.assert_called_once()
             self.assertTrue(self.s.snapshot()["boot_firmware"]["pending"])
-            with self.assertRaises(ValueError):
-                self.s.submit({"action": "update_install", "request_id": 3})
+            for number, action in enumerate(("update_check", "update_install"), 3):
+                self.s.submit({"action": action, "request_id": number})
+                snapshot = self.s.snapshot()
+                self.assertFalse(snapshot["software_pending"])
+                reply = snapshot["software_response"]
+                self.assertEqual((reply["request_id"], reply["action"]), (number, action))
+                self.assertIn("boot firmware", reply["error"])
+            thread.assert_called_once()
             thread.call_args.kwargs["target"](*thread.call_args.kwargs["args"])
         state = self.s.snapshot()["boot_firmware"]
         self.assertFalse(state["pending"])
         self.assertEqual(state["id"], "creality")
         self.assertEqual(self.s.system.boot_firmware.call_args_list, [mock.call(None), mock.call("creality")])
+
+        self.s.software_summary["connected"] = True
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread), \
+                mock.patch("service.firmware_updates.command", return_value={}) as command:
+            self.s.submit({"action": "update_check", "request_id": 5})
+        command.assert_called_once_with("check")
+        self.assertEqual(self.s.snapshot()["software_response"], {"request_id": 5, "action": "update_check"})
 
     def test_boot_failure_recovers_actual_selection_or_disables_control(self):
         for actual in ("unlocked", "creality", RuntimeError("offline")):

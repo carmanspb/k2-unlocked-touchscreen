@@ -774,7 +774,13 @@ class Service:
                 raise ValueError("Invalid update request ID")
             with self.lock:
                 if self.boot_firmware["pending"]:
-                    raise ValueError("Wait for boot firmware settings to finish saving.")
+                    self.software_response = {
+                        "request_id": request_id,
+                        "action": action,
+                        "error": "Wait for boot firmware settings to finish saving.",
+                    }
+                    self.notify_state()
+                    return
                 if self.software_pending:
                     return
                 self.software_pending = True
