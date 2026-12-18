@@ -27,7 +27,7 @@ class MoonrakerClientTests(unittest.TestCase):
         with mock.patch("moonraker_client.urllib.request.urlopen", return_value=self.response) as open_url:
             self.client.request("/printer/objects/query?webhooks")
             self.assertEqual(open_url.call_args.kwargs["timeout"], DEFAULT_TIMEOUTS.read)
-            self.client.request("/machine/timelapse/settings", {"enabled": True})
+            self.client.request("/printer/objects/query", {"objects": {"print_stats": None}})
             self.assertEqual(open_url.call_args.kwargs["timeout"], DEFAULT_TIMEOUTS.quick_setting)
 
     def test_restart_save_config_and_calibration_use_their_configured_limits(self):
@@ -77,7 +77,7 @@ class MoonrakerClientTests(unittest.TestCase):
         with mock.patch("moonraker_client.urllib.request.urlopen", return_value=self.response) as open_url:
             client.request("/printer/objects/query?webhooks")
             self.assertEqual(open_url.call_args.kwargs["timeout"], 4)
-            client.request("/machine/timelapse/settings", {"enabled": True})
+            client.request("/printer/objects/query", {"objects": {"print_stats": None}})
             self.assertEqual(open_url.call_args.kwargs["timeout"], 6)
             client.request("/printer/restart", {})
             self.assertEqual(open_url.call_args.kwargs["timeout"], 125)
