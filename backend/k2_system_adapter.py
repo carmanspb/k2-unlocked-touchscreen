@@ -165,6 +165,11 @@ class K2SystemAdapter:
     def format_usb(self, drive_id):
         self._call("usb.format", {"id": drive_id, "confirm": True}, timeout=50)
 
+    def timelapse(self, enabled=None):
+        if enabled is None:
+            return self._call("timelapse.get")
+        return self._call("timelapse.set", {"enabled": enabled})
+
     def export_usb(self, drive_id, kind, name):
         self._call("usb.export", {"id": drive_id, "kind": kind, "name": name},
                    timeout=50)
