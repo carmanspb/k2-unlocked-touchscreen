@@ -505,6 +505,35 @@ class NativeUI(unittest.TestCase):
                       and item['rect'][2]>=674
                       for item in system))
 
+ def test_system_uses_settings_height_and_preserves_paired_navigation(self):
+  general,_=self.render('settings')
+  height=next(i['rect'][3] for i in general if i['action']=='route:display')
+  items,_=self.render('system')
+  rects={i['action']:i['rect'] for i in items}
+  x,y,width,h=rects['route:update']
+  self.assertEqual(h,height)
+  half=(width-16)//2
+  for index,page in enumerate(('machine','timezone','help','restart')):
+   with self.subTest(page=page):
+    self.assertEqual(list(rects['route:'+page]),
+                     [x+(index%2)*(half+16),y+(1+index//2)*(height+16),half,height])
+
+ def test_wifi_submenus_keep_network_identity_and_security(self):
+  data=copy.deepcopy(self.data)
+  data['wifi'].update(networks=[['Guest',-80,False],['Office',-45,True]],busy=False)
+  items,_=self.render('networks',data=data)
+  rows=[i for i in items if i['action'].startswith('wifi_select:')]
+  self.assertEqual([json.loads(i['action'].split(':',1)[1]) for i in rows],
+                   [{'ssid':'Guest','secured':False},{'ssid':'Office','secured':True}])
+  self.assertEqual([i['rect'][3] for i in rows],[78,78])
+
+ def test_timer_choices_preserve_seconds_and_never(self):
+  items,_=self.render('timers')
+  options=[json.loads(i['action']) for i in items if i['action'].startswith('{')]
+  for key,values in [('sleep_after',[120,300,600,0]),('idle',[900,1800,3600,86400])]:
+   self.assertEqual([o['value'] for o in options if o.get('action')=='preference'
+                     and o.get('key')==key],values)
+
  def test_general_timelapse_switch_refreshes_after_external_change(self):
   data=copy.deepcopy(self.data)
   data['platform']['timelapse']={'enabled':False}
