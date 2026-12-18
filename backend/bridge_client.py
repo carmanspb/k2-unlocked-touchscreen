@@ -17,6 +17,13 @@ _MESSAGES = {
 }
 
 
+_KEY_ERRORS = {
+    "missing": "Copy one .tk file beside creality-bridge.cfg, then try again.",
+    "multiple": "Leave only one .tk file beside creality-bridge.cfg, then try again.",
+    "unavailable": "Could not check the registration key. Try again.",
+}
+
+
 class BridgeClient:
     def __init__(self, path="/run/k2-unlocked/creality-bridge/control.sock"):
         self.path = path
@@ -67,6 +74,8 @@ class BridgeClient:
             raise RuntimeError("Invalid Bridge status.")
         error = state.get("error", "")
         message = _MESSAGES.get(error, "Bridge command failed.") if error else ""
+        if command == "register" and error == "registration_failed":
+            message = _KEY_ERRORS.get(registration["key_status"], message)
         return {"print_enabled": state["print_enabled"], "cloud_enabled": state["cloud_enabled"],
                 "registration": {"registered": registration["registered"],
                                  "key_status": registration["key_status"], "error": message}}

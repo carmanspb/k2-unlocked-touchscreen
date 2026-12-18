@@ -242,11 +242,9 @@ class NativeUI(unittest.TestCase):
    self.assertTrue(any(i['action']=='close' for i in dialog))
   _,commands=screen(register)
   self.assertEqual(commands,[{'action':'bridge_register'}])
-  for status in ('missing','multiple','unknown'):
+  for status in ('missing','multiple','unavailable'):
    registration['key_status']=status
-   items,commands=screen(register)
-   self.assertEqual(commands,[])
-   self.assertTrue(any(i['action']=='close' for i in items))
+   self.assertEqual(screen(register)[1],[{'action':'bridge_register'}])
   registration['registered']=True
   items,commands=screen(register)
   self.assertEqual(commands,[])
