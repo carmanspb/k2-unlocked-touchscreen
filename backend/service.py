@@ -2249,6 +2249,8 @@ class Service:
                 self.status_times.clear()
                 self.status.clear()
                 if remote_reboot or reset_clock:
+                    if self.klipper_restart_deadline is not None:
+                        self.klipper_restart_seen = True
                     self.timer_preferences_pending = True
                     self.timer_restore_token = None
                     self.settings = {}

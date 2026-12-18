@@ -104,6 +104,15 @@ class ServiceTests(unittest.TestCase):
                 self.assertFalse(self.s.snapshot()["klipper_restarting"])
         self.assertFalse(any(event["fault"] for event in self.s.events))
 
+    def test_restart_recovers_from_ready_clock_reset_without_disconnect_notification(self):
+        for options in ({"new_epoch": True}, {"clock_baseline": 100}):
+            with self.subTest(options=options):
+                self.s.merge_display_status(status(), eventtime=100, full=True, new_epoch=True)
+                self.s.execute({"action": "restart", "confirm": True})
+                self.s.merge_display_status(status(), eventtime=1, full=True, **options)
+                self.assertFalse(self.s.snapshot()["klipper_restarting"])
+                self.assertFalse(any(event["fault"] for event in self.s.events))
+
     def test_uncorrelated_disconnect_still_reports_unavailability(self):
         with self.assertRaises(EOFError):
             self.s.stream_message({"method": "notify_klippy_disconnected"})
