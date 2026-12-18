@@ -52,7 +52,7 @@ class HardwareOverridesTests(unittest.TestCase):
                 service.system.set_hardware.assert_any_call(hardware_id, True)
                 self.assertTrue(service.snapshot()[action]["enabled"])
                 if action == "micro_swiss":
-                    tune.assert_called_once_with(self.mr, settings())
+                    tune.assert_called_once_with(self.mr, settings(), save_config=service.gcode)
 
     def test_failed_pid_tune_clears_waiting_state(self):
         profile = self.root / "screen.cfg"
@@ -94,6 +94,18 @@ class HardwareOverridesTests(unittest.TestCase):
         service.system.hardware.return_value = {"enabled": False}
         service.system.patch_hardware.return_value = {"transaction": "draft"}
         service.wait_hardware_ready = mock.Mock(return_value=saved)
+        service.connected = True
+        service.status = pending
+
+        def observe_disconnect(_transaction):
+            self.assertTrue(service.snapshot()["klipper_restarting"])
+            with self.assertRaises(EOFError):
+                service.stream_message({"method": "notify_klippy_disconnected"})
+            snapshot = service.snapshot()
+            self.assertTrue(snapshot["klipper_restarting"])
+            self.assertEqual(snapshot["messages"]["active"], [])
+
+        service.system.restart_klipper_service.side_effect = observe_disconnect
         calls = mock.Mock()
         calls.attach_mock(self.mr.run_gcode, "save")
         calls.attach_mock(service.system.patch_hardware, "patch")
@@ -105,6 +117,8 @@ class HardwareOverridesTests(unittest.TestCase):
             mock.call.patch("cartographer", "enabled", False, ""),
             mock.call.restart("draft"),
         ])
+        service.merge_display_status(saved)
+        self.assertFalse(service.snapshot()["klipper_restarting"])
 
     def test_unverified_save_stops_before_hardware_changes(self):
         pending = dict(status(), configfile={"save_config_pending": True})

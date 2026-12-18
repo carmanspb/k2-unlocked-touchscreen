@@ -59,7 +59,7 @@ class MessageController:
         self.prompts.current = None
         self.prompts.pending = None
 
-    def model(self, status, connected, *, include_history=False):
+    def model(self, status, connected, *, restarting=False, include_history=False):
         """One semantic contract; legacy snapshot fields remain view adapters."""
         active = [self._notice_model(event) for event in self.notices]
         inspection = status.get("bed_inspection") or {}
@@ -72,8 +72,8 @@ class MessageController:
                 "clear_when": "bed_inspection.blocked=false", "surface": "bed_debris",
             })
         webhooks = status.get("webhooks") or {}
-        if webhooks.get("state") in ("error", "shutdown") or (
-                not connected and webhooks.get("state") == "ready"):
+        if not restarting and (webhooks.get("state") in ("error", "shutdown") or
+                               (not connected and webhooks.get("state") == "ready")):
             active.append({
                 "id": "printer_unavailable", "source": "klipper", "severity": "blocking",
                 "title": "Printer unavailable", "detail": webhooks.get("state_message") or

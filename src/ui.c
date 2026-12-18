@@ -1314,6 +1314,7 @@ void ui_data(cJSON *data) {
     static unsigned result_cursor;
     PresentationStage previous_stage = presentation_policy()->stage;
     bool previous_motors = presentation_motors_pending();
+    bool was_klipper_restarting = B("klipper_restarting");
     bool previous_link = app.service_link;
     bool was_faulted = klipper_fault();
     bool previous_error_warning = unread_printer_error();
@@ -1393,14 +1394,17 @@ void ui_data(cJSON *data) {
     app.ever_service = true;
     ConnectionMode actual = presentation_connection_state();
     if (app.restart_waiting) {
-        if (actual != CONNECTION_READY)
-            app.restart_seen_disconnect = true;
-        else if (app.restart_seen_disconnect ||
-                 (uint64_t)N("printer_generation") != app.restart_generation) {
+        bool startup_fault =
+            !B("klipper_restarting") && klipper_fault() && (was_klipper_restarting || !was_faulted);
+        if (startup_fault || (actual == CONNECTION_READY &&
+                              (app.restart_seen_disconnect ||
+                               (uint64_t)N("printer_generation") != app.restart_generation))) {
             app.restart_waiting = false;
             app.restart_action[0] = 0;
             app.restart_expired = false;
             app.dirty = true;
+        } else if (actual != CONNECTION_READY) {
+            app.restart_seen_disconnect = true;
         }
     }
     ConnectionMode connection = ui_connection_mode();
@@ -1412,7 +1416,8 @@ void ui_data(cJSON *data) {
         app.restart_started = lv_tick_get();
         app.restart_expired = false;
     }
-    if (previous_stage != presentation_policy()->stage || !previous_link) {
+    const PresentationPolicy *policy = presentation_policy();
+    if (previous_stage != policy->stage || !previous_link) {
         app.nav_dirty = true;
         app.dirty = true;
         if (!previous_link || presentation_blocks_page(app.route) ||
@@ -1420,11 +1425,12 @@ void ui_data(cJSON *data) {
             platform_cancel_touch();
             close_modal();
         }
-        if (presentation_policy()->surface == WARNING && app.number_open)
+        if (policy->surface == WARNING && app.number_open)
             close_modal();
-        if (presentation_policy()->surface != NORMAL && !strcmp(modal_kind, "fault"))
+        if ((policy->surface != NORMAL || policy->stage == PRESENTATION_EXPECTED_RESTART) &&
+            !strcmp(modal_kind, "fault"))
             close_modal();
-        if (presentation_policy()->surface != NORMAL) {
+        if (policy->surface != NORMAL) {
             app.last_notice = 0;
             app.rendered = false;
         }
@@ -1789,7 +1795,11 @@ static void printer_status_view(const PresentationPolicy *policy) {
         }
     } else if (policy->surface == NORMAL) {
         text(app.content, "Printer status", 0, 23, 674, &font_heading_28, false);
-        status_message_panel("Printer ready", "Printer control is connected.", source);
+        if (policy->stage == PRESENTATION_EXPECTED_RESTART)
+            status_message_panel("Printer controls unavailable",
+                                 "Controls will become available shortly.", source);
+        else
+            status_message_panel("Printer ready", "Printer control is connected.", source);
         return;
     } else if (policy->surface == PROGRESS) {
         detail = "The touchscreen will update when initialization finishes.";
