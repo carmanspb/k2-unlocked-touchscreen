@@ -157,6 +157,31 @@ class FirstRunTests(unittest.TestCase):
         self.assertFalse(any(state["pending"] for state in self.service.software_controls.values()))
         system.set_web_selection.assert_called_once_with("mainsail")
 
+    def test_timelapse_is_read_and_verified_through_the_feature_batch(self):
+        system = self.service.system = mock.Mock()
+        for current in (False, True):
+            with self.subTest(current=current):
+                system.timelapse.reset_mock()
+                system.timelapse.side_effect = [
+                    {"enabled": current}, None, {"enabled": not current},
+                ]
+                self.service.refresh_software_controls(("timelapse",))
+                state = self.service.software_controls["timelapse"]
+                self.assertTrue(state["available"])
+                self.assertIs(state["enabled"], current)
+                self.service.apply_first_run_features({"timelapse": not current})
+                self.assertEqual(system.timelapse.call_args_list,
+                                 [mock.call(), mock.call(not current), mock.call()])
+                self.assertIs(self.service.platform["timelapse"]["enabled"], not current)
+
+    def test_timelapse_batch_reports_unconfirmed_setting(self):
+        system = self.service.system = mock.Mock()
+        system.timelapse.return_value = {"enabled": False}
+        self.service.refresh_software_controls(("timelapse",))
+        with self.assertRaisesRegex(RuntimeError, "Could not confirm: Time-lapse"):
+            self.service.apply_first_run_features({"timelapse": True})
+        self.assertFalse(self.service.software_controls["timelapse"]["pending"])
+
     def test_feature_batch_success(self):
         print_watch = self.service.print_watch = mock.Mock()
         print_watch.state.return_value = {"available": True, "enabled": True}

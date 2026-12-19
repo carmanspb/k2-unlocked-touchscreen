@@ -203,6 +203,7 @@ class Service:
             "ssh": {"available": False, "enabled": False, "running": False, "pending": False},
             "bed_debris": {"available": False, "enabled": False, "pending": False},
             "failed_print": {"available": False, "enabled": False, "pending": False},
+            "timelapse": {"available": False, "enabled": False, "pending": False},
         }
         self.features_loading = set()
         self.software_control_generation = {name: 0 for name in self.software_controls}
@@ -2042,11 +2043,7 @@ class Service:
                 self.system.export_usb(disk["id"], "timelapse", r["path"])
         elif action == "timelapse":
             value = bool(r["enabled"])
-            try:
-                self.system.timelapse(value)
-            except (RuntimeError, OSError):
-                # The local request may have applied before its response was lost.
-                pass
+            self.request_timelapse(value)
             actual = self.system.timelapse()
             if actual.get("enabled") is not value:
                 raise RuntimeError("Time-lapse setting was not confirmed")
@@ -3294,6 +3291,13 @@ class Service:
             self.boot_firmware = dict(id=confirmed, pending=False, checking=False, error=error)
             self.notify_state()
 
+    def request_timelapse(self, enabled):
+        try:
+            self.system.timelapse(enabled)
+        except (RuntimeError, OSError):
+            # The local request may have applied before its response was lost.
+            pass
+
     def read_software_control(self, kind):
         if kind in ("bed_debris", "failed_print"):
             return self.print_watch.state(kind)
@@ -3308,6 +3312,9 @@ class Service:
             return state
         if kind == "ssh":
             return dict(self.system.ssh_status(), available=True)
+        if kind == "timelapse":
+            enabled = self.system.timelapse().get("enabled")
+            return {"available": type(enabled) is bool, "enabled": enabled}
         return {"id": self.system.web_selection(), "available": True}
 
     def refresh_software_controls(self, names):
@@ -3332,7 +3339,7 @@ class Service:
 
     def load_first_run_features(self):
         try:
-            for name in ("webui", "bed_debris", "failed_print", "ssh", "bridge"):
+            for name in ("webui", "bed_debris", "failed_print", "ssh", "bridge", "timelapse"):
                 self.refresh_software_controls((name,))
                 with self.lock:
                     self.features_loading.discard(name)
@@ -3368,7 +3375,8 @@ class Service:
         with self.lock:
             self.reserve_first_run_features(changes)
         labels = {"bridge": "Creality Bridge", "ssh": "SSH", "webui": "WebUI",
-                  "bed_debris": "Foreign object detection", "failed_print": "Failed print detection"}
+                  "bed_debris": "Foreign object detection", "failed_print": "Failed print detection",
+                  "timelapse": "Time-lapse"}
         failed = []
         try:
             for kind, value in changes.items():
@@ -3395,6 +3403,8 @@ class Service:
                 self.system.set_ssh_enabled(value)
             elif kind in ("bed_debris", "failed_print"):
                 self.print_watch.set_enabled(kind, value)
+            elif kind == "timelapse":
+                self.request_timelapse(value)
             else:
                 self.system.set_web_selection(value)
         except (RuntimeError, ValueError) as failure:
@@ -3414,6 +3424,8 @@ class Service:
             elif not state.get("error"):
                 updated.pop("error", None)
             self.software_controls[kind] = updated
+            if kind == "timelapse" and state.get("available"):
+                self.platform["timelapse"] = dict(self.platform.get("timelapse", {}), enabled=state["enabled"])
             if not batch:
                 self.notify_state()
             return updated

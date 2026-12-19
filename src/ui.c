@@ -444,8 +444,8 @@ static void settings_item_selector(lv_obj_t *card, const SettingsItem *item) {
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
         if (item->choice_actions[i]) {
             // Keep the visible track compact while giving each half a full touch target.
-            lv_obj_t *target = box(card, SETTINGS_ROW_WIDTH - 16 - width + i * width / 2,
-                                   (SETTINGS_ROW_HEIGHT - 52) / 2, width / 2, 52, false);
+            lv_obj_t *target = box(card, 0, 0, width / 2, 52, false);
+            lv_obj_align(target, LV_ALIGN_RIGHT_MID, -16 - (1 - i) * width / 2, 0);
             lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_set_style_bg_opa(target, LV_OPA_TRANSP, 0);
             lv_obj_set_style_border_width(target, 0, 0);

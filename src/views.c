@@ -3404,6 +3404,11 @@ void views_action(const char *a) {
                          "do it remotely.");
         return;
     }
+    if (!strcmp(a, "timelapse_help")) {
+        software_message("Time-lapse",
+                         "Record time-lapse videos of your prints with the printer camera.");
+        return;
+    }
     if (!strcmp(a, "ssh_help")) {
         software_message("SSH access", "Username: root\nDefault password: k2unlocked\n\n"
                                        "Change the default password the next time you "

@@ -14,7 +14,7 @@ Choose your Wi-Fi network or tap **Skip** to continue to software features.
 
 ## Software features
 
-The wizard starts checking your settings on the welcome screen. You can use each control as soon as its check finishes. Choose Fluidd or Mainsail and review the switches. Tap **?** next to a feature for details.
+The wizard starts checking your settings on the welcome screen. You can use each control as soon as its check finishes. Choose Fluidd or Mainsail and review the switches. Turn on **Time-lapse** to record videos of your prints with the printer camera. Tap **?** next to a feature for details.
 
 ![Software features during setup](images/first-run-features.png)
 

@@ -109,6 +109,10 @@ static Feature features[] = {
      .label = "Creality Bridge",
      .action = "first_run:bridge",
      .help = "bridge_help"},
+    {.key = "timelapse",
+     .label = "Time-lapse",
+     .action = "first_run:timelapse",
+     .help = "timelapse_help"},
     {.key = "bed_debris",
      .label = "Foreign object detection (Beta)",
      .action = "first_run:debris",
@@ -211,20 +215,20 @@ static void feature_rows(bool experimental, int y) {
                              .choices = {"Fluidd", "Mainsail"},
                              .choice_actions = {"first_run:fluidd", "first_run:mainsail"}};
         lv_obj_t *card = settings_item(app.content, y, &item);
-        y += experimental ? 65 : SELECTION_ROW_GAP;
+        y += experimental ? 65 : 80;
         lv_obj_set_x(card, 47);
-        if (experimental)
-            lv_obj_set_height(card, 58);
+        lv_obj_set_height(card, experimental ? 58 : 64);
         if (!status && !feature->edited && !strcmp(feature->key, "bridge") && enabled &&
-            !jbool(feature_state(feature), "running", false))
-            text(card, "Stopped", 480, 26, 100, &font_ui_18, true);
+            !jbool(feature_state(feature), "running", false)) {
+            lv_obj_t *stopped = text(card, "Stopped", 0, 0, 100, &font_ui_18, true);
+            lv_obj_align(stopped, LV_ALIGN_LEFT_MID, 480, 0);
+        }
     }
 }
 
 static void feature_view(void) {
-    centered_label("Choose your features", 0, SELECTION_TITLE_Y, 768, &font_ui_36,
-                   lv_color_hex(0xf2f4f7));
-    feature_rows(false, SELECTION_ROW_Y);
+    centered_label("Choose your features", 0, 20, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
+    feature_rows(false, 76);
     button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:start", false);
     button_fixed(app.content, "Continue", 517, 402, 251, 64, "first_run:experimental", true);
 }
