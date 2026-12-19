@@ -18,9 +18,9 @@ The wizard starts checking your settings on the welcome screen. You can use each
 
 ![Software features during setup](images/first-run-features.png)
 
-Tap **Continue** to review Print Watch. If you enable Creality Bridge, register it later in [Features](software-settings.md).
+Tap **Continue** to review the experimental features. If you enable Creality Bridge, register it later in [Features](software-settings.md).
 
-## Print Watch
+## Experimental features
 
 Review **Foreign object detection**, **Failed print detection**, and
 **Extrusion failure detection**. The first two use the printer camera.

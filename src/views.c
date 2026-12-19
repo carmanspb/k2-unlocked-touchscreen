@@ -3484,10 +3484,9 @@ void views_action(const char *a) {
     if (!strcmp(a, "no_extrusion_help")) {
         software_message(
             "Extrusion failure detection",
-            "Looks for signs that the nozzle has stopped laying down filament. If the CFS "
-            "feeds less filament than expected for long enough, Print Watch "
-            "pauses the print so you can check the nozzle and extruder. "
-            "Requires a supported CFS encoder.");
+            "Works only with a supported CFS. If the CFS feeds less filament than expected "
+            "for long enough, Print Watch pauses the print so you can check whether the "
+            "nozzle or extruder is clogged.");
         return;
     }
     if (!strcmp(a, "failed_print_help")) {

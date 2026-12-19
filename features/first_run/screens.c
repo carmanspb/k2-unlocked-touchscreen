@@ -239,13 +239,13 @@ static void feature_view(void) {
 }
 
 static void experimental_view(void) {
-    centered_label("Print Watch", 0, 14, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
-    label("Camera detection uses images from your K2. Extrusion failure detection uses a "
-          "qualified CFS encoder.",
-          47, 72, 674, &font_ui_20, lv_color_hex(0xb5bfcb));
-    label("Share photos or time-lapses of failed prints at k2unlocked.org.", 47, 142, 674,
+    centered_label("Experimental features", 0, 14, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
+    label("The camera models were trained on images from K2 printers. They're still in beta "
+          "testing, so they may miss some cases.",
+          47, 69, 674, &font_ui_20, lv_color_hex(0xb5bfcb));
+    label("Share photos or time-lapses of failed prints at k2unlocked.org.", 47, 129, 674,
           &font_ui_20, lv_color_hex(0xb5bfcb));
-    feature_rows(true, 203);
+    feature_rows(true, 174);
     button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:features", false);
     button_fixed(app.content, "Continue", 517, 402, 251, 64, "first_run:hardware", true);
 }
