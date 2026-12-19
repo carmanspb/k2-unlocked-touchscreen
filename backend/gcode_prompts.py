@@ -42,7 +42,7 @@ class GcodePrompts:
                 self.current = {
                     "id": self.generation,
                     "title": "Bed debris detected",
-                    "detail": "Remove the object from the bed before retrying homing.",
+                    "detail": "Remove the object from the bed before retrying homing",
                     "buttons": [{"label": "Retry homing", "script": "RETRY_BED_INSPECTION",
                                  "style": "primary"}],
                 }
@@ -61,7 +61,7 @@ class GcodePrompts:
             self.current = {
                 "id": self.generation,
                 "title": "Print needs attention",
-                "detail": "Something appears to have gone wrong with the print. Check it before continuing.",
+                "detail": "Something appears to have gone wrong with the print. Check it before continuing",
                 "buttons": [
                     {"label": "Continue print", "script": "RESUME", "style": "primary"},
                     {"label": "Cancel print", "script": "CANCEL_PRINT", "style": "error"},
