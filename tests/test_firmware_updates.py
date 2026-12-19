@@ -36,7 +36,7 @@ class FirmwareUpdatesTests(unittest.TestCase):
             self.assertEqual(call.call_count, 2)
             call.assert_any_call("packages.check", None, timeout=48)
             call.assert_any_call("firmware.check", None, timeout=48)
-            self.assertEqual(self.service.software_summary["packages"][0]["name"], "System")
+            self.assertEqual(self.service.software_summary["packages"][0]["name"], "K2 System")
             call.reset_mock()
             call.side_effect = ConnectionResetError()
             self.service.run_software_action({"action": "update_packages", "confirmed": True,
@@ -198,10 +198,34 @@ class FirmwareUpdatesTests(unittest.TestCase):
             self.service.refresh_inventory()
             items = self.service.software_summary["components"]
             self.assertEqual([(i["name"], i["version"]) for i in items if not i.get("system")],
-                             [("Camera", "1.3-r1"), ("New Tool", "2.0-r3")])
+                             [("Camera", "1.3-r1"), ("K2 New Tool", "2.0-r3")])
             database.write_text("P:k2-new-tool\nV:2.0-r4\n")
             self.service.refresh_inventory()
             self.assertEqual(self.service.software_summary["components"][-1]["version"], "2.0-r4")
+
+    def test_package_labels_preserve_service_and_application_names(self):
+        names = {
+            "k2-application-settings": "K2 Application Settings",
+            "k2-boot-cleanup": "K2 Boot Cleanup",
+            "k2-bootsplash": "Boot Splash",
+            "k2-data-layout": "K2 Data Layout",
+            "k2-unlocked-config": "K2 Config",
+            "k2-unlocked-ngnix-config": "NGINX Config",
+            "k2-unlocked-fluidd": "Fluidd",
+            "k2-unlocked-klipper": "Klipper",
+            "k2-unlocked-mainsail": "Mainsail",
+            "k2-unlocked-moonraker": "Moonraker",
+        }
+        for package, label in names.items():
+            self.assertEqual(firmware_updates.package_name(package), label)
+
+    def test_missing_feed_and_firmware_metadata_are_both_reported(self):
+        packages = "Package updates unavailable (HTTP 404)\nPackages.adb was not found"
+        firmware = "Firmware updates unavailable (HTTP 404)\nlatest.json was not found"
+        with patch("firmware_updates.command", side_effect=ValueError(packages)), \
+                patch("firmware_updates.firmware_command", side_effect=ValueError(firmware)):
+            self.service.run_software_action({"action": "update_check", "request_id": 4})
+        self.assertEqual(self.service.software_response["error"], packages + "\n\n" + firmware)
 
     def test_review_distinguishes_new_k2_packages_and_dependencies(self):
         plan = firmware_updates.package_update({"package_id": "set", "packages": [

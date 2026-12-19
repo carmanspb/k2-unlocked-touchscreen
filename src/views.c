@@ -2133,11 +2133,16 @@ static bool updates_ready(void) {
 
 static void update_view(void) {
     bool ready = updates_ready();
-    const char *check = !B("software.connected")     ? "Updater unavailable"
-                        : B("boot_firmware.pending") ? "Saving settings…"
-                        : B("software_pending")      ? "Please wait…"
-                                                     : "Check for updates";
-    button(app.content, check, 442, 13, 232, 60, ready ? "update_check" : NULL, ready);
+    if (ready)
+        button_fixed(app.content, "icon:refresh-cw", 618, 15, 56, 56, "update_check", false);
+    else {
+        const char *status = !B("software.connected")     ? "Updater unavailable"
+                             : B("boot_firmware.pending") ? "Saving settings…"
+                             : B("software_pending")      ? "Please wait…"
+                                                          : "";
+        lv_obj_t *label = text(app.content, status, 436, 30, 238, &font_ui_18, true);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_RIGHT, 0);
+    }
     lv_obj_t *list = scroll_area(88, 470);
     bool packages_offline = B("software.packages_offline");
     SettingsItem toggle = {.kind = SETTINGS_ITEM_TOGGLE,
@@ -2179,7 +2184,7 @@ static void software_inventory(void) {
     lv_obj_t *list = scroll_area(84, 470);
     int y = 0;
     for (int system = 1; system >= 0; system--) {
-        text(list, system ? "System" : "Packages", 12, y, 640, &font_ui_18, true);
+        text(list, system ? "System" : "K2 Unlocked packages", 12, y, 640, &font_ui_18, true);
         y += 31;
         cJSON *entry;
         int start = y;
@@ -2197,8 +2202,8 @@ static void software_inventory(void) {
             y += 58;
         }
         if (start == y) {
-            text(list, system ? "Reading versions…" : "No installed K2 packages", 12, y, 630,
-                 &font_ui_18, true);
+            text(list, system ? "Reading versions…" : "No K2 Unlocked packages installed", 12, y,
+                 630, &font_ui_18, true);
             y += 50;
         }
         y += 8;
@@ -2510,17 +2515,24 @@ static void boot_selector(int y) {
 
 static void system_view(void) {
     ui_tabs(true, "system");
+    bool firmware = *S("software.release_id");
+    bool packages = cJSON_GetArraySize(J("software.packages")) > 0;
     SettingsItem update = {.kind = SETTINGS_ITEM_SUBMENU,
                            .label = "Software updates",
                            .action = "route:update",
-                           .accent_icon = ui_update_available() ? "circle-arrow-up" : NULL};
+                           .accent_icon = firmware   ? "circle-arrow-up"
+                                          : packages ? "package"
+                                                     : NULL};
     const SettingsItem links[] = {
         {.kind = SETTINGS_ITEM_SUBMENU, .label = "Machine information", .action = "route:machine"},
         {.kind = SETTINGS_ITEM_SUBMENU, .label = "Time zone", .action = "route:timezone"},
         {.kind = SETTINGS_ITEM_SUBMENU, .label = "Help & logs", .action = "route:help"},
         {.kind = SETTINGS_ITEM_SUBMENU, .label = "Restart", .action = "route:restart"},
     };
-    settings_item(app.content, 100, &update);
+    lv_obj_t *updates = settings_item(app.content, 100, &update);
+    if (firmware && packages)
+        icon(updates, "package", SETTINGS_ROW_WIDTH - 123, (SETTINGS_ROW_HEIGHT - 28) / 2, 28,
+             app.accent);
     boot_selector(100 + SETTINGS_ROW_PITCH);
     settings_submenu_pair(app.content, 100 + 2 * SETTINGS_ROW_PITCH, &links[0], &links[1]);
     settings_submenu_pair(app.content, 100 + 3 * SETTINGS_ROW_PITCH, &links[2], &links[3]);

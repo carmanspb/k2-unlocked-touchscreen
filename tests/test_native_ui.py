@@ -77,6 +77,7 @@ class NativeUI(unittest.TestCase):
       {'name':'Camera','version':'2.0-r1','installed':'1.0-r0'},
       {'name':'Camera Support','version':'2.0-r1','installed':''}]}
   items,_=self.render('update')
+  self.assert_rect(items,'update_check',[721,15,56,56])
   self.assertTrue({'update_check','update_help','route:installed','update_review'} <=
                   {item['action'] for item in items})
   items,commands=self.render('update',['update_review'])
@@ -756,12 +757,16 @@ while True:
   data['software']['release_id']=''
   self.render('system',data=data)
   before=(self.path/'screen.ppm').read_bytes()
-  for offer in ({'release_id':'release-1'},{'packages':[{'name':'Camera','version':'2'}]}):
+  packages=[{'name':'Camera','version':'2'}]
+  frames={before}
+  for offer in ({'release_id':'release-1'},{'packages':packages},
+                {'release_id':'release-1','packages':packages}):
    changed=copy.deepcopy(data)
    changed['software'].update(offer)
    _,commands=self.render('system',actions=[{'snapshot':changed}],data=data)
    self.assertEqual(commands,[])
-   self.assertNotEqual((self.path/'screen.ppm').read_bytes(),before)
+   frames.add((self.path/'screen.ppm').read_bytes())
+  self.assertEqual(len(frames),4)
 
  def test_cfs_preferences_are_first_on_hardware(self):
   general,_=self.render('settings')
@@ -1081,7 +1086,7 @@ while True:
   data['software']={'connected':True,'automatic':False}
   data['software_pending']=False
   publish()
-  tap(650,42)
+  tap(745,42)
   first=await_action('update_check')
   self.assertIsInstance(first['request_id'],int)
   self.assertLess(first['request_id'],10**15)
@@ -1090,7 +1095,7 @@ while True:
   tap(400,372)
   await_action('activity')  # Touch press.
   await_action('activity')  # The response dialog's OK action.
-  tap(650,42)
+  tap(745,42)
   second=await_action('update_check')
   self.assertNotEqual(first['request_id'],second['request_id'])
   data['connected']=True
@@ -1100,7 +1105,7 @@ while True:
   tap(400,372)
   await_action('activity')
   await_action('activity')
-  tap(650,42)
+  tap(745,42)
   third=await_action('update_check')
   self.assertNotEqual(second['request_id'],third['request_id'])
   # A replacement backend has current state but no reply to the last request.
@@ -1114,7 +1119,7 @@ while True:
   data['software_response']={}
   data['status']['webhooks']={'state':'ready'}
   publish()
-  tap(650,42)
+  tap(745,42)
   self.assertNotEqual(await_action('update_check')['request_id'],third['request_id'])
 
  def test_software_install_and_automatic_prompt_wait_for_motor_initialization(self):
