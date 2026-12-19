@@ -30,7 +30,7 @@ class Unlocked:
 
     def set_cfs_preference(self, mr, status, key, enabled):
         if key not in self.cfs_preferences(status):
-            raise ValueError("This CFS setting is unavailable in the native driver")
+            raise ValueError("This printer does not support changing that CFS setting.")
         _, command = self._cfs_preferences[key]
         # Only fixed commands and boolean values reach this adapter.
         return mr.run_gcode(self.profile.command(command, enabled=int(enabled)))
@@ -155,7 +155,7 @@ class Unlocked:
         response = self.profile.request(
             mr, 'cfs.' + method, None if request is None else {'request': request})
         if response.get('api_version') != 1 or response.get('ok') is not True:
-            raise RuntimeError(response.get('error', {}).get('message', 'Native CFS API version 1 is unavailable'))
+            raise RuntimeError(response.get('error', {}).get('message', 'The touchscreen cannot use the printer’s CFS controls. Check that the touchscreen and printer software are up to date.'))
         return response
 
     @staticmethod
@@ -165,7 +165,7 @@ class Unlocked:
         if re.fullmatch(r'[1-4][A-D]', str(value)):
             return (int(value[0]) - 1) * 4 + 'ABCD'.index(value[1])
         if not re.fullmatch(r'(?:[0-9]|1[0-5])', str(value)):
-            raise ValueError('Choose a native CFS slot; legacy A–D addressing is not supported')
+            raise ValueError('Choose a CFS slot that includes its unit number, such as 1A.')
         return int(value)
 
     def filament(self, mr, action, request, timeout=3600, status=None):
@@ -178,19 +178,23 @@ class Unlocked:
         if action == 'rfid_refresh':
             record = next((record for record in box.get('slots', [])
                            if not record.get('external') and record.get('index') == slot), {})
-            if not cfs.get('rfid_supported') or not record.get('present'):
-                raise ValueError('Choose an occupied CFS slot that supports RFID scanning')
+            if not cfs.get('rfid_supported'):
+                raise ValueError('RFID scanning is unavailable on this printer.')
+            if not record.get('present'):
+                raise ValueError('No filament is detected in this slot. Insert a spool and try again.')
             if self.rfid_identified(record):
-                raise ValueError('This slot is already identified by RFID')
+                raise ValueError('This slot is already identified by RFID. Open Filament Details to see the spool information.')
         target = box.get('loaded_slot') if action == 'unload' else slot
         if isinstance(target, int) and not self.slot_online(box, target):
-            raise ValueError("This CFS unit is offline")
+            raise ValueError("This CFS unit is offline. Check its connection and try again when it reappears.")
         info = self.call(mr, 'info')
         with self.condition:
             if self.api_status.get('session_id') and info.get('session_id') != self.api_status['session_id']:
-                raise RuntimeError('Native CFS status needs refreshing before another request')
-        if not info.get('backend_ready') or action not in info.get('capabilities', {}).get('operations', []):
-            raise ValueError('Native CFS operation is unavailable')
+                raise RuntimeError('The printer reconnected. Wait for the CFS slots to refresh, then try again.')
+        if not info.get('backend_ready'):
+            raise ValueError('The CFS controls are still starting. Wait for the CFS slots to refresh and try again.')
+        if action not in info.get('capabilities', {}).get('operations', []):
+            raise ValueError('This printer does not support that CFS operation.')
         payload = {'api_version': 1, 'request_id': info['next_request_id'], 'topology': info['topology'],
                    'operation': action, 'slot': slot}
         # Submit once. A lost response never authorizes a new physical request ID.
@@ -200,7 +204,7 @@ class Unlocked:
             with self.condition:
                 api=self.api_status
                 if api.get('session_id') and api['session_id'] != info.get('session_id',payload['request_id'].split(':')[0]):
-                    raise RuntimeError('Native CFS restarted; inspect state before requesting another operation')
+                    raise RuntimeError('The printer’s CFS controls restarted during the request. Check whether the filament moved before trying again.')
                 recorded=next((r for r in api.get('results',[]) if r.get('request_id')==payload['request_id']),None)
                 if recorded and recorded.get('terminal'):
                     operation=recorded
@@ -212,12 +216,21 @@ class Unlocked:
             # One reconciliation query, using the original ID, after a status gap.
             operation=self.call(mr,'result',{'api_version':1,'request_id':payload['request_id']})['operation']
             if not operation.get('terminal'):
-                raise TimeoutError('Native CFS operation is unresolved; inspect it before retrying')
+                raise TimeoutError('The printer hasn’t confirmed that the CFS operation finished. Check the filament and wait for any movement to stop before trying again.')
         if operation.get('state') != 'succeeded' or operation.get('uncertain'):
             error = operation.get('error') or {}
-            if action == 'rfid_refresh' and not error.get('message'):
-                raise RuntimeError('Please check your CFS.')
-            raise RuntimeError(error.get('message', 'Native CFS needs attention: ' + operation.get('state', 'unknown')))
+            if error.get('message'):
+                raise RuntimeError(error['message'])
+            if action == 'rfid_refresh' and not operation.get('uncertain'):
+                outcome = (operation.get('result') or {}).get('outcome')
+                if outcome == 'unmapped':
+                    raise RuntimeError(
+                        'The CFS read the RFID tag, but its material code has no match in the printer’s filament list.')
+                if outcome == 'invalid':
+                    raise RuntimeError(
+                        'The CFS couldn’t use the filament details from the RFID tag. Try scanning the spool again.')
+            raise RuntimeError(
+                'The CFS operation did not report success. Check the filament before trying again.')
         return operation
 
     def start_print(self, mr, path, mapping, status, calibrate=False):
@@ -227,14 +240,14 @@ class Unlocked:
         if not box.get('boxes') and set(mapping.values()) == {'E'}:
             return self.profile.request(mr, 'print.start', {'filename': path})
         if box.get('print_mapping_version') != 1:
-            raise ValueError('Native print mapping is unavailable; update the printer backend')
+            raise ValueError('This printer software does not support assigning CFS slots to the print. Update the printer software to use this feature.')
         if not path or any(char in path for char in '\n\r"\\'):
             raise ValueError('Filename cannot be passed to native print startup')
         targets = {('E' if slot.get('external') else '%d%s' % (slot['index'] // 4 + 1, 'ABCD'[slot['index'] % 4])): slot['index']
                    for slot in box.get('slots', [])
                    if slot.get('external') or self.slot_online(box, slot['index'])}
         if not mapping or any(slot not in targets for slot in mapping.values()):
-            raise ValueError('Choose known native print slots')
+            raise ValueError('Choose CFS slots shown on the Filament screen for this print.')
         if any(type(tool) is not int or not 0 <= tool <= 255 for tool in mapping):
             raise ValueError('Invalid native print tool')
         pairs = ','.join('%d:%d' % (tool, targets[slot]) for tool, slot in sorted(mapping.items()))
@@ -265,20 +278,20 @@ class Unlocked:
     def metadata_slot(self, status, value):
         box = status.get('box') or {}
         if not box.get('data_ready'):
-            raise ValueError('Native CFS data is still loading')
+            raise ValueError('The printer is still checking the CFS slots. Wait for the slots to appear.')
         slot = self.slot(value)
         for record in box.get('slots', []):
             if (slot == 'external' if record.get('external') else record.get('index') == slot):
                 if not record.get('external') and not self.slot_online(box, record['index']):
-                    raise ValueError("This CFS unit is offline")
+                    raise ValueError("This CFS unit is offline. Check its connection and try again when it reappears.")
                 if not record.get('external'):
                     if self.rfid_identified(record):
-                        raise ValueError('RFID filament details are read-only')
+                        raise ValueError('This spool’s filament details come from its RFID tag and can’t be edited here.')
                     activity = (status.get('k2_cfs') or {}).get('filament_activity') or {}
                     if activity.get('action') == 'rfid_refresh' and activity.get('slot') and self.slot(activity['slot']) == slot:
                         raise ValueError('Wait for this slot’s RFID scan to finish')
                 return record['index']
-        raise ValueError('Choose a known native filament slot')
+        raise ValueError('Choose a filament slot shown on the Filament screen.')
 
     def save_slot(self, mr, status, slot, material, color, temperature,
                   per_slot_temperature=False):
@@ -287,11 +300,11 @@ class Unlocked:
         filament_type = material.get('type') or name
         if not all(re.fullmatch(r'[A-Za-z0-9 _+.-]{1,80}', value)
                    for value in (name, filament_type)):
-            raise ValueError('Invalid native filament profile name or material')
+            raise ValueError('Enter a filament name and material using up to 80 letters, numbers, spaces, or these symbols: _ + . -')
         if not re.fullmatch(r'[0-9a-fA-F]{6}', color):
             raise ValueError('Invalid filament color')
         if not 170 <= temperature <= 350 or not temperature.is_integer():
-            raise ValueError('Native material temperature must be a whole number from 170 to 350 C')
+            raise ValueError('Enter a whole number from 170 to 350 °C for the filament temperature.')
         # Old Klipper versions only support a temperature shared by the family.
         kind = json.dumps(filament_type.upper())
         current = ((status.get('box') or {}).get('materials') or {}).get(filament_type.upper(), {})
