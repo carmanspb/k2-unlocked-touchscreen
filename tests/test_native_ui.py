@@ -135,6 +135,12 @@ class NativeUI(unittest.TestCase):
   items,commands=self.render('update',actions,busy)
   self.assertEqual([i['action'] for i in items if i['enabled']],['packages_ok'])
   self.assert_rect(items,'packages_ok',[439,316,250,66])
+  from PIL import Image, ImageChops
+  with Image.open(self.path/'screen.ppm') as screen:
+   ink=ImageChops.difference(screen,Image.new(screen.mode,screen.size,screen.getpixel((0,0))))
+   printer_bottom=ink.crop((0,0,330,480)).getbbox()[3]
+   button_bottom=ink.crop((400,0,720,480)).getbbox()[3]
+   self.assertEqual(button_bottom,printer_bottom)
   self.assertFalse(commands)
   items,_=self.render('update',actions+['packages_ok',{'snapshot':done}],busy)
   home,_=self.render('home')

@@ -8,8 +8,10 @@ static void status_image(const char *name, int x, int y, int width, int height) 
     ui_image_fit(app.content, path, x, y, width, height);
 }
 
+enum { PRINTER_SIZE = 284, PRINTER_TOP = (HEIGHT - PRINTER_SIZE) / 2 };
+
 static void package_artwork(void) {
-    status_image("status-printer-base", 32, HEIGHT / 2 - 142, 284, 284);
+    status_image("status-printer-base", 32, PRINTER_TOP, PRINTER_SIZE, PRINTER_SIZE);
     status_image("package-delivery-136", 106, HEIGHT / 2 - 10, 136, 78);
 }
 
@@ -34,7 +36,9 @@ void status_screen_progress(const char *title, const PresentationPolicy *policy)
     lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
 
     if (complete) {
-        button_fixed(app.content, "OK", center_x - 125, center_y + 76, 250, 66, "packages_ok",
+        const int button_height = 66;
+        const int button_y = PRINTER_TOP + PRINTER_SIZE - button_height;
+        button_fixed(app.content, "OK", center_x - 125, button_y, 250, button_height, "packages_ok",
                      true);
         return;
     }
