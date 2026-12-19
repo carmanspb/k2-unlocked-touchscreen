@@ -41,7 +41,7 @@ HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss", "hardware_apply")
 
 
 ACTIONS = {
-    "first_run_features": rule("Applying software settings", {"preferences"}, ready=False),
+    "first_run_features": rule("Applying software settings", {"preferences", "timelapse"}, ready=False),
     "first_run_finish": rule("Finishing initial setup", {"preferences"}, ready=False),
     "first_run_calibrate": rule("Initial calibration", {"*"}, idle=True),
     "hardware_apply": rule("Applying hardware settings", {"*"}, idle=True),

@@ -2134,12 +2134,13 @@ while True:
   data['software_controls']['ssh'].update(running=True,enabled=False)
   data['software_controls']['bridge'].update(running=False,enabled=True)
   data['software_controls']['bed_debris']['enabled']=True
+  data['software_controls']['timelapse']={'available':True,'enabled':False,'pending':False}
   return data
 
  def test_first_run_feature_help_and_no_changes(self):
   data=self.feature_data()
   actions=['first_run:features']
-  steps=[(actions,{'webui_help','ssh_help','bridge_help'}),
+  steps=[(actions,{'webui_help','ssh_help','bridge_help','timelapse_help'}),
          (actions+['first_run:experimental'],{'foreign_object_help','failed_print_help'})]
   for step,help_actions in steps:
    items,_=self.render('first_run',step,data)
@@ -2175,7 +2176,7 @@ while True:
   data=self.feature_data()
   data['status']['motor_control']={'motor_ready':True}
   actions=['first_run:features','first_run:fluidd','first_run:ssh','ssh_help','close',
-           'first_run:bridge','first_run:experimental','first_run:debris','first_run:failed_print',
+           'first_run:bridge','first_run:timelapse','first_run:experimental','first_run:debris','first_run:failed_print',
            'first_run:features','first_run:experimental','first_run:hardware','hardware_preview:dxc2',
            'first_run:hardware_confirm']
   items,commands=self.render('first_run',actions,data)
@@ -2188,7 +2189,7 @@ while True:
   items,commands=self.render('first_run',actions,data)
   batch={'action':'hardware_apply','changes':{'dxc2':True},'cartographer_offsets':{},
          'confirm':True,'wizard_calibration':True,'software_changes':{
-          'webui':'fluidd','ssh':False,'bridge':False,'bed_debris':False,'failed_print':True}}
+          'webui':'fluidd','ssh':False,'bridge':False,'bed_debris':False,'failed_print':True,'timelapse':True}}
   self.assertEqual(commands,[{'action':'first_run_features_refresh'},batch])
   self.assertFalse(any(i['action'].startswith('first_run:') for i in items))
 
