@@ -2102,8 +2102,12 @@ static void creality_bridge_view(void) {
     bool available = B("software_controls.bridge.available");
     bool running = bridge_running();
     bool show_controls = running && bridge_switches();
-    setting_toggle(90, "Creality Bridge", B("software_controls.bridge.enabled"),
-                   available && !bridge_busy() ? "bridge_toggle" : NULL);
+    SettingsItem bridge = {.kind = SETTINGS_ITEM_TOGGLE,
+                           .label = "Creality Bridge",
+                           .enabled = B("software_controls.bridge.enabled"),
+                           .action = available && !bridge_busy() ? "bridge_toggle" : NULL,
+                           .help_action = "bridge_help"};
+    settings_item(app.content, 90, &bridge);
     if (show_controls)
         bridge_controls();
     const char *message = S("software_controls.bridge.error");
@@ -3425,8 +3429,11 @@ void views_action(const char *a) {
         return;
     }
     if (!strcmp(a, "bridge_help")) {
-        software_message("Creality Bridge", "Enables the Creality Bridge service. "
-                                            "You'll need to register it later in Features.");
+        software_message("Creality Bridge",
+                         "Creality Bridge connects your printer to Creality Print, Creality Cloud, "
+                         "or both.\n\nUse Creality Print to monitor and control your printer from "
+                         "a local computer, or use the Creality Cloud mobile app or website to "
+                         "do it remotely.");
         return;
     }
     if (!strcmp(a, "ssh_help")) {
