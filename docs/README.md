@@ -651,6 +651,10 @@ sh developer-tools/preview.sh --case software-notification
 In **software-available**, open **Package updates** and tap **Update** to preview the
 blocking screen. Close the simulator window to end this static preview.
 On a printer, K2 System handles package updates through its general socket.
+The refresh button checks packages and firmware together. The Software updates
+row shows a box when packages are available and an up arrow for firmware.
+Installed software and the update review use the same K2 service names.
+
 The touchscreen uses `packages.check` for the complete transaction and
 `packages.start` for the reviewed package ID. It reads `packages.status`
 every five seconds when idle and every second while updating. If the start

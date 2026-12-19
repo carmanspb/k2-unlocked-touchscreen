@@ -270,7 +270,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *label, int x, int y, 
         int target = app.keyboard_visible ? 52 : 60;
         bool header = parent == app.content && action &&
                       ((!strcmp(action, "back") && label && !strncmp(label, "icon:", 5)) ||
-                       !strcmp(action, "refresh_files"));
+                       !strcmp(action, "refresh_files") || !strcmp(action, "update_check"));
         if (header) {
             width = height = 56;
             y = 15;

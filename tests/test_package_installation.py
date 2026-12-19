@@ -71,6 +71,7 @@ class PackageChecks(unittest.TestCase):
             "assets/nav-house-56.png",
             "assets/printer-with-cfs-base.png",
             "assets/status-printer-base.png",
+            "assets/package-28.png",
             "assets/package-delivery-136.png",
             "assets/status-debris-overlay.png",
             "assets/status-connection-overlay.png",
