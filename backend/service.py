@@ -195,6 +195,7 @@ class Service:
         self.package_state = {}
         self.firmware_state = {}
         self.firmware_io = threading.Lock()
+        self.boot_firmware = {"id": "", "pending": False, "checking": False}
         self.software_controls = {
             "bridge": {"available": False, "enabled": False, "running": False, "pending": False},
             "webui": {"available": False, "id": "", "pending": False},
@@ -278,6 +279,8 @@ class Service:
         self.status_times = {}
         self.status_epoch = 0
         self.printer_generation = 0
+        self.klipper_restart_deadline = None
+        self.klipper_restart_seen = False
         self.bed_retry_restart_epoch = 0
         self.settings_refresh_needed = True
         self.timer_preferences_pending = True
@@ -333,6 +336,44 @@ class Service:
         with self.lock:
             self.hardware_stage = stage
             self.changed()
+
+    def request_klipper_restart(self, request, *args):
+        with self.lock:
+            deadline = time.monotonic() + self.timeouts.startup
+            self.klipper_restart_deadline = deadline
+            self.klipper_restart_seen = False
+            self.changed()
+        try:
+            return request(*args)
+        except Exception:
+            with self.lock:
+                if self.klipper_restart_deadline == deadline and not self.klipper_restart_seen:
+                    self.klipper_restart_deadline = None
+                    self.changed()
+            raise
+
+    def observe_klipper_restart(self, previous, current):
+        if self.klipper_restart_deadline is None:
+            return
+        state = current.get("state")
+        if state in ("error", "shutdown"):
+            # A recovery request can start while the previous fault is still visible.
+            if self.klipper_restart_seen or current != previous:
+                self.klipper_restart_deadline = None
+        elif state == "ready":
+            if self.klipper_restart_seen:
+                self.klipper_restart_deadline = None
+        elif state:
+            self.klipper_restart_seen = True
+
+    def expire_klipper_restart(self):
+        with self.lock:
+            deadline = self.klipper_restart_deadline
+            if deadline is not None and time.monotonic() >= deadline:
+                self.klipper_restart_deadline = None
+                self.event("Klipper restart timed out",
+                           f"Klipper did not reconnect within {self.timeouts.startup:g} seconds.",
+                           fault=True)
 
     def wait_hardware_ready(self, *, motors=False):
         deadline = time.monotonic() + self.timeouts.startup
@@ -457,7 +498,7 @@ class Service:
                 for hardware_id, key, value in edits:
                     result = self.system.patch_hardware(hardware_id, key, value, transaction)
                     transaction = result["transaction"]
-                self.system.restart_klipper_service(transaction)
+                self.request_klipper_restart(self.system.restart_klipper_service, transaction)
             except Exception:
                 if transaction:
                     try:
@@ -479,7 +520,7 @@ class Service:
                     self.micro_swiss_state = dict(self.micro_swiss_state, tuning=True)
                     self.changed()
                 try:
-                    hardware_overrides.tune_hotend(self.mr, self.mr.settings())
+                    self.tune_hotend(self.mr.settings())
                 except hardware_overrides.TuningCompletionUnknown:
                     self.mark_calibration_completion_unknown()
                     raise
@@ -556,14 +597,17 @@ class Service:
             tune_hotend = name == "micro_swiss" and state.get("enabled") is not desired
             if tune_hotend:
                 hardware_overrides.check_hotend_tune(self.mr, settings)
-            self.system.set_hardware(hardware_id, desired)
+            if state.get("enabled") is desired:
+                self.system.set_hardware(hardware_id, desired)
+            else:
+                self.request_klipper_restart(self.system.set_hardware, hardware_id, desired)
             _, settings = self.fresh(idle=True)
             if tune_hotend:
                 with self.lock:
                     setattr(self, state_name, dict(getattr(self, state_name), tuning=True))
                     self.changed()
                 try:
-                    hardware_overrides.tune_hotend(self.mr, settings)
+                    self.tune_hotend(settings)
                 except hardware_overrides.TuningCompletionUnknown as error:
                     self.mark_calibration_completion_unknown()
                     raise RuntimeError(
@@ -770,6 +814,12 @@ class Service:
         if action == "screw_wizard" and request.get("verb") != "start":
             self.bed_screws.command(request)
             return
+        if action == "boot_set":
+            selected = request.get("id")
+            if selected not in ("unlocked", "creality"):
+                raise ValueError("Choose K2 Unlocked or Creality.")
+            self.start_boot_request(selected)
+            return
         if action == "update_seen":
             with self.lock:
                 release = self.software_summary.get("release_id")
@@ -783,6 +833,14 @@ class Service:
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
             with self.lock:
+                if self.boot_firmware["pending"]:
+                    self.software_response = {
+                        "request_id": request_id,
+                        "action": action,
+                        "error": "Wait for boot firmware settings to finish saving.",
+                    }
+                    self.notify_state()
+                    return
                 if self.software_pending:
                     return
                 self.software_pending = True
@@ -855,6 +913,8 @@ class Service:
                 self.refresh_display_subscription(previous_subscription)
             if page == "installed":
                 threading.Thread(target=self.refresh_inventory, daemon=True).start()
+            if page == "system" and previous_page != page:
+                self.start_boot_request()
             if page in {"hardware", "cartographer", "first_run"}:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
@@ -1340,7 +1400,9 @@ class Service:
                 error = (
                     status.get("webhooks", {}).get("state_message") or "Printer stopped"
                 )
+            restarting = self.klipper_restart_deadline is not None
             return {
+                "klipper_restarting": restarting,
                 "cartographer": self.cartographer_state,
                 "cartographer_device_connected": cartographer_toggle.device_connected(),
                 "dxc2": self.dxc2_state,
@@ -1371,7 +1433,7 @@ class Service:
                 "events": self.events,
                 "notices": self.notices,
                 "gcode_prompt": self.gcode_prompts.current,
-                "messages": self.messages.model(status, self.connected),
+                "messages": self.messages.model(status, self.connected, restarting=restarting),
                 "operation": dict(self.operation) if self.operation else None,
                 "operations": [dict(op) for op in self.operations.values()],
                 "filament_activity": self.cached_presentation(
@@ -1389,6 +1451,7 @@ class Service:
                     "software_response": self.software_response,
                     "software_pending": self.software_pending,
                     "package_updating": self.package_updating,
+                    "boot_firmware": dict(self.boot_firmware),
                     "software_controls": {name: dict(state, checking=True) if name in self.features_loading else dict(state)
                                           for name, state in self.software_controls.items()},
                 }),
@@ -1421,7 +1484,12 @@ class Service:
             }
 
     def gcode(self, command):
+        if command.strip() == "SAVE_CONFIG":
+            return self.request_klipper_restart(self.integration.gcode, self.mr, command, self.settings)
         return self.integration.gcode(self.mr, command, self.settings)
+
+    def tune_hotend(self, settings):
+        hardware_overrides.tune_hotend(self.mr, settings, save_config=self.gcode)
 
     def run_gcode_prompt_button(self, prompt_id, script, token=None):
         success, failure = False, ""
@@ -1517,7 +1585,7 @@ class Service:
                 raise ValueError("Restart requires confirmation")
             if self.bed_screws.claimed:
                 self.bed_screws.abort()
-            self.action_request("printer." + action)
+            self.request_klipper_restart(self.action_request, "printer." + action)
             return
         spec = action_policy.describe(r)
         local_actions = {
@@ -2220,6 +2288,8 @@ class Service:
                 self.status_times.clear()
                 self.status.clear()
                 if remote_reboot or reset_clock:
+                    if self.klipper_restart_deadline is not None:
+                        self.klipper_restart_seen = True
                     self.timer_preferences_pending = True
                     self.timer_restore_token = None
                     self.settings = {}
@@ -2264,13 +2334,18 @@ class Service:
                 state_changed |= self.messages.restore_failed_print(
                     self.status["print_watch"])
             webhooks = self.status.get("webhooks", {})
+            if "webhooks" in delta:
+                restart_pending = self.klipper_restart_deadline is not None
+                self.observe_klipper_restart(previous_webhooks, webhooks)
+                state_changed |= restart_pending != (self.klipper_restart_deadline is not None)
             if webhooks.get("state") in ("shutdown", "error"):
                 self.clear_calibration_completion_unknown()
                 if previous_webhooks.get("state") != webhooks.get("state"):
                     self.bed_retry_restart_epoch += 1
                 self.clear_bed_retry_completion_unknown()
             fault = webhooks.get("state_message", "")
-            if webhooks.get("state") in ("error", "shutdown") and fault and fault != previous_fault:
+            if (self.klipper_restart_deadline is None and fault and fault != previous_fault
+                    and webhooks.get("state") in ("error", "shutdown")):
                 self.event("Klipper error", fault, fault=True, history_only=True)
             self.connected = True
             self.last_status_at = time.monotonic()
@@ -2395,21 +2470,23 @@ class Service:
         ):
             # A subscription from the previous Klipper instance must not stop
             # HTTP polling or retain the old instance's partial CFS schema.
-            self.timer_preferences_pending = True
-            self.timer_restore_token = None
-            self.settings_refresh_needed = True
-            if method == "notify_klippy_ready":
-                self.printer_generation += 1
-            if method in ("notify_klippy_shutdown", "notify_klippy_ready"):
-                self.clear_calibration_completion_unknown()
-                with self.lock:
+            with self.lock:
+                if self.klipper_restart_deadline is not None:
+                    self.klipper_restart_seen |= method != "notify_klippy_shutdown"
+                self.timer_preferences_pending = True
+                self.timer_restore_token = None
+                self.settings_refresh_needed = True
+                if method == "notify_klippy_ready":
+                    self.printer_generation += 1
+                if method in ("notify_klippy_shutdown", "notify_klippy_ready"):
+                    self.clear_calibration_completion_unknown()
                     self.bed_retry_restart_epoch += 1
-                self.clear_bed_retry_completion_unknown()
-            self.bed_screws.abort()
-            self.stream_connected = False
-            self.connected = False
-            self.reset_spool_tracking()
-            self.changed()
+                    self.clear_bed_retry_completion_unknown()
+                self.bed_screws.abort()
+                self.stream_connected = False
+                self.connected = False
+                self.reset_spool_tracking()
+                self.changed()
             raise EOFError("Klipper state changed; renew the subscription")
 
     def set_stream_connected(self, connected):
@@ -2534,7 +2611,8 @@ class Service:
                     self.stream_connected = False
                     self.status.pop("motion_report", None)
                     self.notify_state()
-                if time.monotonic() - last_warning >= 30:
+                    restarting = self.klipper_restart_deadline is not None
+                if not restarting and time.monotonic() - last_warning >= 30:
                     print("screen status stream: %s" % error, flush=True)
                     last_warning = time.monotonic()
                 time.sleep(2)
@@ -2931,7 +3009,7 @@ class Service:
         if now - self.static_platform_at >= 300:
             self.refresh_static_platform()
             self.refresh_identity()
-        elif self.visible_page == "machine":
+        elif self.visible_page in ("machine", "calibration"):
             self.refresh_identity()
         info.update(self.static_platform)
         with self.lock:
@@ -3059,6 +3137,7 @@ class Service:
     def poll(self):
         timelapse_at = platform_at = alerts_at = 0
         while True:
+            self.expire_klipper_restart()
             querying_status = False
             try:
                 now = time.monotonic()
@@ -3140,12 +3219,16 @@ class Service:
                     if querying_status and not live_stream:
                         self.connected = False
                         self.reset_spool_tracking()
-                        self.platform["connection_error"] = str(error)
+                        if self.klipper_restart_deadline is None:
+                            self.platform["connection_error"] = str(error)
+                        else:
+                            self.klipper_restart_seen = True
                     else:
                         self.platform["background_error"] = str(error)
+                    expected_disconnect = querying_status and self.klipper_restart_deadline is not None
                     self.changed()
                 now = time.monotonic()
-                if now - self.last_poll_warning >= 30:
+                if not expected_disconnect and now - self.last_poll_warning >= 30:
                     print(
                         "screen refresh (%s): %s"
                         % ("status" if querying_status else "background", error),
@@ -3167,6 +3250,41 @@ class Service:
         with self.lock:
             self.software_controls["bridge"] = dict(self.software_controls["bridge"],
                                                     **details, pending=False)
+            self.notify_state()
+
+    def start_boot_request(self, selected=None):
+        with self.lock:
+            state = self.boot_firmware
+            if state["pending"] or state["checking"]:
+                return
+            if selected is not None:
+                if not state["id"] or selected == state["id"]:
+                    return
+                if (self.software_pending or self.package_updating or self.software_summary.get("stage") or
+                        self.operations or model.active(self.status) or model.stopped(self.status)):
+                    raise ValueError("Wait for the printer to be idle.")
+            self.boot_firmware = dict(state, checking=selected is None,
+                                      pending=selected is not None, error="")
+            self.notify_state()
+        threading.Thread(target=self.resolve_boot_request, args=(selected,), daemon=True).start()
+
+    def resolve_boot_request(self, selected):
+        error = ""
+        try:
+            confirmed = self.system.boot_firmware(selected)
+        except (RuntimeError, ValueError):
+            confirmed = ""
+            if selected is not None:
+                error = "Save failed. Check printer readiness."
+                # A lost reply can follow a successful write. Read back before enabling retries.
+                try:
+                    confirmed = self.system.boot_firmware()
+                    if confirmed == selected:
+                        error = ""
+                except (RuntimeError, ValueError):
+                    error = "Unverified. Reopen System to check."
+        with self.lock:
+            self.boot_firmware = dict(id=confirmed, pending=False, checking=False, error=error)
             self.notify_state()
 
     def read_software_control(self, kind):

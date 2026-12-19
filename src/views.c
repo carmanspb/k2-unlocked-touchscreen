@@ -1257,8 +1257,8 @@ static void calibration_view(void) {
         return;
     if (bed_screw_wizard_enabled())
         button(app.content, "Bed Screw Adjust (Beta)", 0, 376, 330, 84, "screw:open", false);
-    const char *labels[] = {"Home all",          "Z tilt",       "Full bed mesh",
-                            "Input shaping",     "Belt tension", "Cutter calibration",
+    const char *labels[] = {"Home all",          "Z tilt Adjust", "Full bed mesh",
+                            "Input shaping",     "Belt tension",  "Cutter calibration",
                             "Save configuration"};
     const char *keys[] = {"home", "tilt", "mesh", "shaper", "belt", "cutter", "save"};
     const char *caps[] = {NULL,
@@ -1268,8 +1268,11 @@ static void calibration_view(void) {
                           "settings.k2_belt_tension",
                           "settings.motor_control",
                           NULL};
+    bool is_k2_plus = !strcmp(S("platform.model"), "K2 Plus");
     int visible = 0;
     for (int i = 0; i < 7; i++) {
+        if (!is_k2_plus && (!strcmp(keys[i], "tilt") || !strcmp(keys[i], "belt")))
+            continue;
         if (caps[i] && !has(caps[i]))
             continue;
         char action[80];
@@ -2123,11 +2126,17 @@ static void update_progress(lv_obj_t *list, int y) {
     row(list, y, S("software.stage"), percent, S("software.message"), NULL);
 }
 
+static bool updates_ready(void) {
+    return B("software.connected") && !B("software_pending") && !B("boot_firmware.pending") &&
+           !*S("software.stage");
+}
+
 static void update_view(void) {
-    bool ready = B("software.connected") && !B("software_pending") && !*S("software.stage");
-    const char *check = !B("software.connected") ? "Updater unavailable"
-                        : B("software_pending")  ? "Please wait…"
-                                                 : "Check for updates";
+    bool ready = updates_ready();
+    const char *check = !B("software.connected")     ? "Updater unavailable"
+                        : B("boot_firmware.pending") ? "Saving settings…"
+                        : B("software_pending")      ? "Please wait…"
+                                                     : "Check for updates";
     button(app.content, check, 442, 13, 232, 60, ready ? "update_check" : NULL, ready);
     lv_obj_t *list = scroll_area(88, 470);
     SettingsItem toggle = {.kind = SETTINGS_ITEM_TOGGLE,
@@ -2145,13 +2154,20 @@ static void update_view(void) {
         return;
     }
     if (*S("software.release_id")) {
-        row(list, y, "Firmware update available", "›", S("software.version"),
-            ready ? "update_details" : NULL);
+        SettingsItem firmware = {.kind = SETTINGS_ITEM_SUBMENU,
+                                 .label = "Firmware update available",
+                                 .subtitle = S("software.version"),
+                                 .action = ready ? "update_details" : NULL};
+        settings_item(list, y, &firmware);
         y += SETTINGS_ROW_PITCH;
     }
-    if (*S("software.package_id"))
-        row(list, y, "Package updates", "›", "Review changes", ready ? "update_review" : NULL);
-    else if (*S("software.message"))
+    if (*S("software.package_id")) {
+        SettingsItem packages = {.kind = SETTINGS_ITEM_SUBMENU,
+                                 .label = "Package updates",
+                                 .subtitle = "Review changes",
+                                 .action = ready ? "update_review" : NULL};
+        settings_item(list, y, &packages);
+    } else if (*S("software.message"))
         text(list, S("software.message"), 16, y + 16, 642, &font_ui_20, false);
     else if (*S("software.package_result"))
         text(list, S("software.package_result"), 16, y + 16, 642, &font_ui_20, false);
@@ -2363,8 +2379,7 @@ static bool software_action(const char *action) {
             "You choose when to install it.");
         return true;
     }
-    if (!B("software.connected") || B("software_pending") || app.software_waiting ||
-        *S("software.stage"))
+    if (!updates_ready() || app.software_waiting)
         return true;
     if (!strcmp(action, "update_review")) {
         review_packages();
@@ -2417,9 +2432,10 @@ static void software_overlay(void) {
     if (app.software_waiting && !B("software.connected") && !B("software_pending"))
         app.software_waiting = 0;
     if (app.update_install) {
-        const char *reason = !B("software.connected") ? "Updater unavailable"
-                             : !current_offer()       ? "This update is no longer available"
-                             : !software_idle()       ? "Installation requires an idle printer"
+        const char *reason = !B("software.connected")     ? "Updater unavailable"
+                             : B("boot_firmware.pending") ? "Saving boot firmware…"
+                             : !current_offer()           ? "This update is no longer available"
+                             : !software_idle()           ? "Installation requires an idle printer"
                              : B("software_pending") || *S("software.stage") ? "Update in progress"
                                                                              : "";
         if (*reason)
@@ -2446,10 +2462,9 @@ static void software_overlay(void) {
 
 static void firmware_notice(void) {
     const char *release = S("software.release_id");
-    if (app.overlay || app.software_waiting || B("software_pending") || !B("software.connected") ||
-        !software_idle() || !*release || !strcmp(release, software_notified) ||
-        !strcmp(release, S("prefs.firmware_notice")) || B("platform.asleep") ||
-        strcmp(app.route, "home") || B("first_run.required") || *S("software.stage") ||
+    if (app.overlay || app.software_waiting || !updates_ready() || !software_idle() || !*release ||
+        !strcmp(release, software_notified) || !strcmp(release, S("prefs.firmware_notice")) ||
+        B("platform.asleep") || strcmp(app.route, "home") || B("first_run.required") ||
         presentation_policy()->surface != NORMAL)
         return;
     mark_firmware_seen(release);
@@ -2464,15 +2479,39 @@ static void firmware_notice(void) {
     button(app.body, "View update", 300, 282, 236, 60, "update_details", true);
 }
 
+static bool boot_ready(void) {
+    return *S("boot_firmware.id") && !B("boot_firmware.pending") && !B("boot_firmware.checking") &&
+           !B("software_pending") && !*S("software.stage") && software_idle();
+}
+
+static void boot_selector(int y) {
+    const char *id = S("boot_firmware.id");
+    const char *value = !strcmp(id, "unlocked")   ? "K2 Unlocked"
+                        : !strcmp(id, "creality") ? "Creality"
+                                                  : NULL;
+    bool ready = boot_ready();
+    const char *detail = *S("boot_firmware.error")               ? S("boot_firmware.error")
+                         : B("boot_firmware.checking")           ? "Checking firmware…"
+                         : !value                                ? "Unavailable"
+                         : !ready && !B("boot_firmware.pending") ? "Wait for printer to be idle"
+                                                                 : NULL;
+    SettingsItem item = {.kind = SETTINGS_ITEM_SELECTOR,
+                         .label = "Boot firmware",
+                         .value = value,
+                         .subtitle = detail,
+                         .help_action = "boot_help",
+                         .choices = {"K2 Unlocked", "Creality"},
+                         .choice_actions = {ready ? "boot_select:unlocked" : NULL,
+                                            ready ? "boot_select:creality" : NULL}};
+    settings_item(app.content, y, &item);
+}
+
 static void system_view(void) {
     ui_tabs(true, "system");
-    SettingsItem update = {
-        .kind = SETTINGS_ITEM_SUBMENU,
-        .label = "Software updates",
-        .action = "route:update",
-        .accent_icon = (*S("software.release_id") || cJSON_GetArraySize(J("software.packages")))
-                           ? "circle-arrow-up"
-                           : NULL};
+    SettingsItem update = {.kind = SETTINGS_ITEM_SUBMENU,
+                           .label = "Software updates",
+                           .action = "route:update",
+                           .accent_icon = ui_update_available() ? "circle-arrow-up" : NULL};
     const SettingsItem links[] = {
         {.kind = SETTINGS_ITEM_SUBMENU, .label = "Machine information", .action = "route:machine"},
         {.kind = SETTINGS_ITEM_SUBMENU, .label = "Time zone", .action = "route:timezone"},
@@ -2480,8 +2519,9 @@ static void system_view(void) {
         {.kind = SETTINGS_ITEM_SUBMENU, .label = "Restart", .action = "route:restart"},
     };
     settings_item(app.content, 100, &update);
-    settings_submenu_pair(app.content, 100 + SETTINGS_ROW_PITCH, &links[0], &links[1]);
-    settings_submenu_pair(app.content, 100 + 2 * SETTINGS_ROW_PITCH, &links[2], &links[3]);
+    boot_selector(100 + SETTINGS_ROW_PITCH);
+    settings_submenu_pair(app.content, 100 + 2 * SETTINGS_ROW_PITCH, &links[0], &links[1]);
+    settings_submenu_pair(app.content, 100 + 3 * SETTINGS_ROW_PITCH, &links[2], &links[3]);
 }
 static void machine_view(void) {
     lv_obj_t *list = scroll_area(77, 462);
@@ -3214,11 +3254,10 @@ static void bridge_registration_action(const char *action) {
                          "You can print locally without a Creality Cloud account.");
         return;
     }
-    const char *instructions =
-        "In the Creality Cloud app, tap Add Device.\n"
-        "Choose Raspberry Pi and download the key.\n\n"
-        "Save one .tk file beside creality-bridge.cfg in\n"
-        "printer_data/config/k2-unlocked-services/\nReopen this page after copying the key.";
+    const char *instructions = "In the Creality Cloud app, tap Add Device.\n"
+                               "Choose Raspberry Pi and download the key.\n\n"
+                               "Save one .tk file beside creality-bridge.cfg in\n"
+                               "printer_data/config/k2-unlocked-services/";
     if (!strcmp(action, "bridge_registration_help")) {
         const char *saved = "This printer is registered. Turn on Creality Cloud for remote "
                             "access.\n\nTurning it off keeps your registration.";
@@ -3236,20 +3275,8 @@ static void bridge_registration_action(const char *action) {
                       request("bridge_delete"));
         return;
     }
-    if (strcmp(action, "bridge_register"))
-        return;
-    const char *key = S("software_controls.bridge.registration.key_status");
-    if (!strcmp(key, "available"))
+    if (!strcmp(action, "bridge_register"))
         simple("bridge_register");
-    else if (!strcmp(key, "missing"))
-        software_message("Registration key not found", instructions);
-    else if (!strcmp(key, "multiple"))
-        software_message(
-            "Multiple registration keys",
-            "Leave only one .tk file beside creality-bridge.cfg, then reopen this page.");
-    else
-        software_message("Registration unavailable",
-                         "Could not check the registration key. Try again.");
 }
 
 static void bridge_feature_toggle(bool cloud) {
@@ -3377,6 +3404,23 @@ void views_action(const char *a) {
                          "filament while printing. It may miss failures.\n\n"
                          "Help improve it: upload failed-print photos or time-lapses at "
                          "https://k2unlocked.org/");
+        return;
+    }
+    if (!strcmp(a, "boot_help")) {
+        software_message(
+            "Boot firmware",
+            "Choose which firmware starts the next time you turn on or restart the printer. "
+            "Saving this setting leaves the printer running.\n\n"
+            "Guides: k2unlocked.org");
+        return;
+    }
+    if (!strcmp(a, "boot_select:unlocked") || !strcmp(a, "boot_select:creality")) {
+        const char *id = a + strlen("boot_select:");
+        if (boot_ready() && strcmp(id, S("boot_firmware.id"))) {
+            cJSON *r = request("boot_set");
+            cJSON_AddStringToObject(r, "id", id);
+            ui_send(r);
+        }
         return;
     }
     if (!strncmp(a, "webui_select:", 13)) {
@@ -3884,13 +3928,15 @@ static bool show_gcode_prompt(PresentationSurface surface) {
 
 /* Long fault text remains available in place, without a duplicate Details page. */
 void views_overlay(void) {
-    PresentationSurface surface = presentation_policy()->surface;
+    const PresentationPolicy *policy = presentation_policy();
+    PresentationSurface surface = policy->surface;
     if (surface == EXCEPTION)
         return;
     if (show_gcode_prompt(surface))
         return;
-    if (surface != NORMAL) {
-        if (app.service_link && (surface == PROGRESS || surface == WARNING))
+    bool expected_restart = policy->stage == PRESENTATION_EXPECTED_RESTART;
+    if (surface != NORMAL || expected_restart) {
+        if (app.service_link && (surface == PROGRESS || surface == WARNING || expected_restart))
             software_overlay();
         return;
     }

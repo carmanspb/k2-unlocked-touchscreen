@@ -47,7 +47,7 @@ def prepare_hotend_tune(mr, settings):
     require_unloaded(mr)
 
 
-def tune_hotend(mr, settings):
+def tune_hotend(mr, settings, *, save_config=None):
     check_hotend_tune(mr, settings)
     require_unloaded(mr)
     try:
@@ -60,7 +60,7 @@ def tune_hotend(mr, settings):
     expected = pending.get("extruder") or {}
     if set(pending) != {"extruder"} or set(expected) != set(PID_FIELDS):
         raise RuntimeError("Review the pending calibration before saving it.")
-    mr.run_gcode("SAVE_CONFIG")
+    (save_config or mr.run_gcode)("SAVE_CONFIG")
 
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:

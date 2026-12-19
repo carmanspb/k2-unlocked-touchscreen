@@ -198,6 +198,10 @@ static bool recovery_action(const char *action) {
     cJSON_Delete(request);
     return allowed;
 }
+bool ui_update_available(void) {
+    return *S("software.release_id") || cJSON_GetArraySize(J("software.packages"));
+}
+
 const char *ui_control_reason(const char *action) {
     char key[160], path[200];
     if (!action)
@@ -439,7 +443,9 @@ static void settings_item_selector(lv_obj_t *card, const SettingsItem *item) {
         lv_obj_align(label, i ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, 0, 0);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
         if (item->choice_actions[i]) {
-            lv_obj_t *target = box(track, i * width / 2, 0, width / 2, height, false);
+            // Keep the visible track compact while giving each half a full touch target.
+            lv_obj_t *target = box(card, SETTINGS_ROW_WIDTH - 16 - width + i * width / 2,
+                                   (SETTINGS_ROW_HEIGHT - 52) / 2, width / 2, 52, false);
             lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_set_style_bg_opa(target, LV_OPA_TRANSP, 0);
             lv_obj_set_style_border_width(target, 0, 0);
@@ -456,8 +462,9 @@ static void settings_item_help(lv_obj_t *card, const SettingsItem *item) {
     lv_point_t size;
     lv_txt_get_size(&size, item->label, &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
     int x = 16 + size.x + 5;
-    lv_obj_t *help = button_fixed(card, "", x, 0, 48, 48, item->help_action, false);
-    lv_obj_align(help, LV_ALIGN_LEFT_MID, x, 0);
+    lv_obj_t *help = button_fixed(card, "", x, 0, 52, 52, item->help_action, false);
+    lv_obj_set_size(help, 52, 52);
+    lv_obj_align(help, LV_ALIGN_LEFT_MID, x, item->subtitle ? -12 : 0);
     lv_obj_set_style_bg_opa(help, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(help, 0, 0);
     lv_obj_t *mark = box(help, 0, 0, 24, 24, false);
@@ -1320,6 +1327,7 @@ void ui_data(cJSON *data) {
     static unsigned result_cursor;
     PresentationStage previous_stage = presentation_policy()->stage;
     bool previous_motors = presentation_motors_pending();
+    bool was_klipper_restarting = B("klipper_restarting");
     bool previous_link = app.service_link;
     bool was_faulted = klipper_fault();
     bool previous_error_warning = unread_printer_error();
@@ -1338,19 +1346,21 @@ void ui_data(cJSON *data) {
     bool old_asleep = B("platform.asleep");
     bool files_busy = B("files_refresh.busy");
     bool wifi_busy = B("wifi.busy");
+    bool boot_pending = B("boot_firmware.pending");
     bool webui_pending = B("software_controls.webui.pending");
     bool old_print = app.printing, old_pause = app.paused;
     char previous_file[1024];
     snprintf(previous_file, sizeof(previous_file), "%s", S("status.print_stats.filename"));
     int old_heaters = cJSON_GetArraySize(J("heaters"));
     bool old_fitted = B("status.k2_cfs.fitted");
-    bool had_update = *S("software.release_id") || cJSON_GetArraySize(J("software.packages"));
+    bool had_update = ui_update_available();
     bool was_bed_blocked = B("status.bed_inspection.blocked");
     bool had_failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
     app.data = json_update(app.data, data);
     data = app.data;
-    if (had_update != (*S("software.release_id") || cJSON_GetArraySize(J("software.packages"))) ||
-        activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
+    if (had_update != ui_update_available() || activity_changed ||
+        files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
+        boot_pending != B("boot_firmware.pending") ||
         webui_pending != B("software_controls.webui.pending") ||
         previous_error_warning != unread_printer_error())
         app.nav_dirty = true;
@@ -1402,14 +1412,17 @@ void ui_data(cJSON *data) {
     app.ever_service = true;
     ConnectionMode actual = presentation_connection_state();
     if (app.restart_waiting) {
-        if (actual != CONNECTION_READY)
-            app.restart_seen_disconnect = true;
-        else if (app.restart_seen_disconnect ||
-                 (uint64_t)N("printer_generation") != app.restart_generation) {
+        bool startup_fault =
+            !B("klipper_restarting") && klipper_fault() && (was_klipper_restarting || !was_faulted);
+        if (startup_fault || (actual == CONNECTION_READY &&
+                              (app.restart_seen_disconnect ||
+                               (uint64_t)N("printer_generation") != app.restart_generation))) {
             app.restart_waiting = false;
             app.restart_action[0] = 0;
             app.restart_expired = false;
             app.dirty = true;
+        } else if (actual != CONNECTION_READY) {
+            app.restart_seen_disconnect = true;
         }
     }
     ConnectionMode connection = ui_connection_mode();
@@ -1421,7 +1434,8 @@ void ui_data(cJSON *data) {
         app.restart_started = lv_tick_get();
         app.restart_expired = false;
     }
-    if (previous_stage != presentation_policy()->stage || !previous_link) {
+    const PresentationPolicy *policy = presentation_policy();
+    if (previous_stage != policy->stage || !previous_link) {
         app.nav_dirty = true;
         app.dirty = true;
         if (!previous_link || presentation_blocks_page(app.route) ||
@@ -1429,11 +1443,12 @@ void ui_data(cJSON *data) {
             platform_cancel_touch();
             close_modal();
         }
-        if (presentation_policy()->surface == WARNING && app.number_open)
+        if (policy->surface == WARNING && app.number_open)
             close_modal();
-        if (presentation_policy()->surface != NORMAL && !strcmp(modal_kind, "fault"))
+        if ((policy->surface != NORMAL || policy->stage == PRESENTATION_EXPECTED_RESTART) &&
+            !strcmp(modal_kind, "fault"))
             close_modal();
-        if (presentation_policy()->surface != NORMAL) {
+        if (policy->surface != NORMAL) {
             app.last_notice = 0;
             app.rendered = false;
         }
@@ -1661,6 +1676,10 @@ static const ActivitySpec *sidebar_activity(void) {
     const ActivitySpec *filament = activity_spec(S("filament_activity.action"));
     if (filament && (!selected || activity_priority(filament) >= activity_priority(selected)))
         selected = filament;
+    static const ActivitySpec boot = {"boot_set", "Saving\nsettings"};
+    if (B("boot_firmware.pending") &&
+        (!selected || activity_priority(&boot) >= activity_priority(selected)))
+        selected = &boot;
     static const ActivitySpec webui = {"webui_set", "Switching\nWeb UI"};
     if (B("software_controls.webui.pending") &&
         (!selected || activity_priority(&webui) >= activity_priority(selected)))
@@ -1710,7 +1729,7 @@ static void navigation(void) {
         char nav_icon[80];
         snprintf(nav_icon, sizeof(nav_icon), "nav-%s", names[i]);
         icon(b, nav_icon, 5, 6, 56, blocked ? muted : i == current ? app.accent : fg);
-        if (i == 3 && (*S("software.release_id") || cJSON_GetArraySize(J("software.packages")))) {
+        if (i == 3 && ui_update_available()) {
             lv_obj_t *badge = box(b, 49, 3, 14, 14, false);
             lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_set_style_radius(badge, 7, 0);
@@ -1805,7 +1824,11 @@ static void printer_status_view(const PresentationPolicy *policy) {
         }
     } else if (policy->surface == NORMAL) {
         text(app.content, "Printer status", 0, 23, 674, &font_heading_28, false);
-        status_message_panel("Printer ready", "Printer control is connected.", source);
+        if (policy->stage == PRESENTATION_EXPECTED_RESTART)
+            status_message_panel("Printer controls unavailable",
+                                 "Controls will become available shortly.", source);
+        else
+            status_message_panel("Printer ready", "Printer control is connected.", source);
         return;
     } else if (policy->surface == PROGRESS) {
         detail = "The touchscreen will update when initialization finishes.";

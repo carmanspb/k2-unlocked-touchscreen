@@ -15,6 +15,17 @@ class K2SystemAdapterTests(unittest.TestCase):
         self.api = mock.Mock()
         self.system = K2SystemAdapter(self.api)
 
+    def test_boot_firmware_validates_default_and_readback(self):
+        self.api.call.return_value = {"id": "creality", "running": "unlocked"}
+        self.assertEqual(self.system.boot_firmware(), "creality")
+        self.api.call.assert_called_once_with("boot.get", timeout=48)
+        with self.assertRaises(RuntimeError):
+            self.system.boot_firmware("unlocked")
+        self.api.call.assert_called_with("boot.set", {"id": "unlocked"}, timeout=48)
+        with self.assertRaises(ValueError):
+            self.system.boot_firmware("A")
+        self.assertEqual(self.api.call.call_count, 2)
+
     def test_factory_model_names(self):
         for model, label in (("K2Plus", "K2 Plus"), ("K2Pro", "K2 Pro"), ("K2", "K2")):
             self.api.call.return_value = {"model": model}
@@ -173,6 +184,58 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
     def immediate_thread(target, args=(), daemon=True):
         return mock.Mock(start=lambda: target(*args))
 
+    def test_boot_save_serializes_and_confirms_without_reboot(self):
+        self.s.system.boot_firmware = mock.Mock(side_effect=["unlocked", "creality"])
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "view", "page": "system"})
+        with mock.patch("service.threading.Thread") as thread:
+            for _ in range(2):
+                self.s.submit({"action": "boot_set", "id": "creality"})
+            thread.assert_called_once()
+            self.assertTrue(self.s.snapshot()["boot_firmware"]["pending"])
+            for number, action in enumerate(("update_check", "update_install", "update_packages"), 2):
+                self.s.submit({"action": action, "request_id": number})
+                snapshot = self.s.snapshot()
+                self.assertFalse(snapshot["software_pending"])
+                reply = snapshot["software_response"]
+                self.assertEqual((reply["request_id"], reply["action"]), (number, action))
+                self.assertIn("boot firmware", reply["error"])
+            thread.assert_called_once()
+            thread.call_args.kwargs["target"](*thread.call_args.kwargs["args"])
+        state = self.s.snapshot()["boot_firmware"]
+        self.assertFalse(state["pending"])
+        self.assertEqual(state["id"], "creality")
+        self.assertEqual(self.s.system.boot_firmware.call_args_list, [mock.call(None), mock.call("creality")])
+
+        self.s.software_summary["connected"] = True
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread), \
+                mock.patch("service.firmware_updates.command", return_value={}) as command, \
+                mock.patch("service.firmware_updates.firmware_command", return_value={}) as firmware:
+            self.s.submit({"action": "update_check", "request_id": 5})
+        firmware.assert_called_once_with("check")
+        command.assert_called_once_with("check")
+        self.assertEqual(self.s.snapshot()["software_response"], {"request_id": 5, "action": "update_check", "has_packages": False})
+
+    def test_boot_save_waits_for_detached_package_worker(self):
+        self.s.boot_firmware.update(id="unlocked")
+        self.s.software_summary["package_updating"] = True
+        with mock.patch("service.threading.Thread") as thread:
+            with self.assertRaisesRegex(ValueError, "idle"):
+                self.s.submit({"action": "boot_set", "id": "creality"})
+            thread.assert_not_called()
+        self.assertFalse(self.s.boot_firmware["pending"])
+
+    def test_boot_failure_recovers_actual_selection_or_disables_control(self):
+        for actual in ("unlocked", "creality", RuntimeError("offline")):
+            self.s.boot_firmware.update(id="unlocked")
+            self.s.system.boot_firmware = mock.Mock(side_effect=[RuntimeError("lost reply"), actual])
+            with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+                self.s.submit({"action": "boot_set", "id": "creality"})
+            state = self.s.snapshot()["boot_firmware"]
+            self.assertFalse(state["pending"])
+            self.assertEqual(state["id"], actual if isinstance(actual, str) else "")
+            self.assertEqual(bool(state["error"]), actual != "creality")
+
     def test_software_pages_read_live_controls_on_each_open(self):
         self.s.system.bridge_status = mock.Mock(return_value={"running": False, "enabled": False})
         self.s.system.ssh_status = mock.Mock(return_value={"running": False, "enabled": False})
@@ -279,6 +342,23 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 client.controls("bridge_print_set", True)
             exchange.assert_called_with("print.on")
+
+    def test_bridge_register_reports_current_key_error(self):
+        client = BridgeClient()
+        for status, message in (
+            ("missing", "Copy one .tk file beside creality-bridge.cfg, then try again."),
+            ("multiple", "Leave only one .tk file beside creality-bridge.cfg, then try again."),
+            ("unavailable", "Could not check the registration key. Try again."),
+            ("available", "Registration failed. Check the .tk file and internet connection."),
+        ):
+            with self.subTest(status=status), mock.patch.object(client, "_exchange") as exchange:
+                exchange.return_value = {
+                    "print_enabled": True, "cloud_enabled": False,
+                    "registration": {"registered": False, "key_status": status},
+                    "error": "registration_failed",
+                }
+                self.assertEqual(client.controls("bridge_register")["registration"]["error"], message)
+                exchange.assert_called_once_with("register")
 
     def test_bridge_and_webui_changes_confirm_state_from_k2_system(self):
         self.s.system.set_bridge_enabled = mock.Mock()

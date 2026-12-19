@@ -125,6 +125,7 @@ void ui_number(const char *, const char *, const char *, double, double, double)
 void ui_close(void);
 void ui_keyboard(const char *, const char *, const char *);
 bool ui_unavailable(const char *, const char *);
+bool ui_update_available(void);
 bool ui_view_changed(const cJSON *previous, const cJSON *current);
 bool json_equal(const cJSON *left, const cJSON *right);
 const cJSON *json_update_value(const cJSON *previous, const cJSON *update, const char *path);
