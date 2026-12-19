@@ -76,6 +76,12 @@ class BridgeClient:
         message = _MESSAGES.get(error, "Bridge command failed.") if error else ""
         if command == "register" and error == "registration_failed":
             message = _KEY_ERRORS.get(registration["key_status"], message)
+        if (command == "register" and error in ("", "cleanup_needed")
+                and registration["registered"] and not state["cloud_enabled"]):
+            activated = self.controls("bridge_cloud_set", True)
+            activation_error = activated["registration"]["error"]
+            activated["registration"]["error"] = "\n\n".join(filter(None, (message, activation_error)))
+            return activated
         return {"print_enabled": state["print_enabled"], "cloud_enabled": state["cloud_enabled"],
                 "registration": {"registered": registration["registered"],
                                  "key_status": registration["key_status"], "error": message}}
