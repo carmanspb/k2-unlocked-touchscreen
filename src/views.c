@@ -2012,7 +2012,7 @@ static void print_watch_view(void) {
     bool extrusion_ready = B("software_controls.no_extrusion.available") &&
                            !B("software_controls.no_extrusion.pending");
     SettingsItem no_extrusion = {.kind = SETTINGS_ITEM_TOGGLE,
-                                 .label = "Filament flow detection",
+                                 .label = "Extrusion failure detection",
                                  .enabled = B("software_controls.no_extrusion.enabled"),
                                  .action = extrusion_ready ? "no_extrusion_toggle" : NULL,
                                  .help_action = "no_extrusion_help"};
@@ -3482,10 +3482,12 @@ void views_action(const char *a) {
         return;
     }
     if (!strcmp(a, "no_extrusion_help")) {
-        software_message("Filament flow detection",
-                         "Reports when measured CFS filament travel falls short during a print. "
-                         "Requires a qualified CFS encoder. Print Watch pauses the print and asks "
-                         "you to check it.");
+        software_message(
+            "Extrusion failure detection",
+            "Looks for signs that the nozzle has stopped laying down filament. If the CFS "
+            "feeds less filament than expected for long enough, Print Watch "
+            "pauses the print so you can check the nozzle and extruder. "
+            "Requires a supported CFS encoder.");
         return;
     }
     if (!strcmp(a, "failed_print_help")) {

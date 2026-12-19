@@ -23,8 +23,8 @@ Tap **Continue** to review Print Watch. If you enable Creality Bridge, register 
 ## Print Watch
 
 Review **Foreign object detection**, **Failed print detection**, and
-**Filament flow detection**. The first two use the printer camera.
-Filament flow detection requires a qualified CFS encoder and pauses a print
+**Extrusion failure detection**. The first two use the printer camera.
+Extrusion failure detection requires a qualified CFS encoder and pauses a print
 when it detects a sustained shortfall. Tap **?** beside each feature for details.
 
 ![Experimental detection options during setup](images/first-run-experimental.png)

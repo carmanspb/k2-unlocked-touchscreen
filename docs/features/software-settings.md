@@ -7,8 +7,7 @@ Choose [Fluidd or Mainsail](fluidd-and-mainsail.md) for the printer’s default 
 ## Print Watch
 
 Open **Features → Print Watch** for **Foreign object detection**,
-**Failed print detection**, and **Filament flow detection**. Filament flow
-detection is available after the CFS encoder has been qualified for your
+**Failed print detection**, and **Extrusion failure detection**. This check is available after the CFS encoder has been qualified for your
 printer. It observes filament movement during deposition. A suspected
 shortfall pauses the job and opens **Filament may not be extruding**.
 Check the nozzle and extruder before choosing **Continue print** or

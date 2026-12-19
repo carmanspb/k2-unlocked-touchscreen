@@ -467,8 +467,10 @@ while True:
   self.assertTrue(any(item['action']=='foreign_object_help' for item in items))
   self.assertTrue(any(item['action']=='failed_print_help' for item in items))
   self.assertFalse(any(item['action']=='failed_print_toggle' for item in items))
-  for action in ('foreign_object_help','failed_print_help'):
-   _,commands=self.render('print_watch',actions=[action])
+  self.assertTrue(any(item['action']=='no_extrusion_help' for item in items))
+  for action in ('foreign_object_help','failed_print_help','no_extrusion_help'):
+   modal,commands=self.render('print_watch',actions=[action])
+   self.assertIn('close',[item['action'] for item in modal])
    self.assertEqual(commands,[])
 
  def test_creality_bridge_submenu_toggles_from_live_status(self):

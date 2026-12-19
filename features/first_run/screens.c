@@ -124,7 +124,7 @@ static Feature features[] = {
      .help = "failed_print_help",
      .experimental = true},
     {.key = "no_extrusion",
-     .label = "Filament flow detection",
+     .label = "Extrusion failure detection",
      .action = "first_run:no_extrusion",
      .help = "no_extrusion_help",
      .experimental = true},
@@ -240,7 +240,7 @@ static void feature_view(void) {
 
 static void experimental_view(void) {
     centered_label("Print Watch", 0, 14, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
-    label("Camera detection uses images from your K2. Filament flow detection uses a "
+    label("Camera detection uses images from your K2. Extrusion failure detection uses a "
           "qualified CFS encoder.",
           47, 72, 674, &font_ui_20, lv_color_hex(0xb5bfcb));
     label("Share photos or time-lapses of failed prints at k2unlocked.org.", 47, 142, 674,

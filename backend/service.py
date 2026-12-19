@@ -3391,7 +3391,7 @@ class Service:
             self.reserve_first_run_features(changes)
         labels = {"bridge": "Creality Bridge", "ssh": "SSH", "webui": "WebUI",
                   "bed_debris": "Foreign object detection", "failed_print": "Failed print detection",
-                  "no_extrusion": "Filament flow detection", "timelapse": "Time-lapse"}
+                  "no_extrusion": "Extrusion failure detection", "timelapse": "Time-lapse"}
         failed = []
         try:
             for kind, value in changes.items():
