@@ -3581,11 +3581,13 @@ class Service:
                     package_error = error
                 try:
                     release = self.check_firmware()
-                except (OSError, ValueError):
+                except (OSError, ValueError) as firmware_error:
                     if package_error:
-                        raise package_error
+                        if str(package_error) == str(firmware_error):
+                            raise package_error
+                        raise ValueError(f"{package_error}\n\n{firmware_error}") from firmware_error
                     if not response["has_packages"]:
-                        raise ValueError("K2 packages are up to date. Firmware could not be checked.")
+                        raise ValueError(f"K2 packages are up to date.\n\n{firmware_error}") from firmware_error
                     release = None
                 if release:
                     response.update(self.software_details(release["id"]))

@@ -35,9 +35,24 @@ def release_notes(notes):
     return {"sections": sections}
 
 
+PACKAGE_NAMES = {
+    "k2-bootsplash": "Boot Splash",
+    "k2-dev-wifi": "K2 Developer Wi-Fi",
+    "k2-print-watch": "K2 Print Watch",
+    "k2-print-watch-model-bed-debris": "Bed Debris Detection Model",
+    "k2-print-watch-model-failed-print": "Failed Print Detection Model",
+    "k2-timelapse": "K2 Time-lapse",
+    "k2-unlocked-config": "K2 Config",
+    "k2-unlocked-ngnix-config": "NGINX Config",
+    "k2-unlocked-nginx-config": "NGINX Config",
+}
+
+
 def package_name(package):
-    name = package.removeprefix("k2-").removeprefix("unlocked-")
-    return name.replace("-", " ").title()
+    if package in PACKAGE_NAMES:
+        return PACKAGE_NAMES[package]
+    # Keep the K2 prefix on native services and the product names of bundled apps.
+    return package.removeprefix("k2-unlocked-").replace("-", " ").title()
 
 
 def read_version(path):
