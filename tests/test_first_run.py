@@ -4,6 +4,7 @@ import copy
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -27,41 +28,30 @@ class FirstRunTests(unittest.TestCase):
             None,
         )
 
-    def test_save_config_waits_until_ready(self):
-        service = mock.Mock()
-        from moonraker_client import DEFAULT_TIMEOUTS
-        service.timeouts = DEFAULT_TIMEOUTS
-        service.lock = mock.MagicMock()
-        service.printer_generation = 3
-        service.mr.query.side_effect = [
-            {"webhooks": {"state": "startup"}},
-            {"webhooks": {"state": "ready"}},
-        ]
-        service.integration.status.side_effect = lambda status, _: status
-        with mock.patch.object(first_run.time, "sleep") as sleep:
-            first_run.wait_reconnected(service, 3)
-        self.assertEqual(service.mr.query.call_count, 2)
-        sleep.assert_called_once_with(0.5)
-
-    def test_save_config_accepts_ready_after_restart_notification(self):
-        service = mock.Mock()
-        service.lock = mock.MagicMock()
-        service.printer_generation = 4
-        service.mr.query.return_value = {"webhooks": {"state": "ready"}}
-        service.integration.status.side_effect = lambda status, _: status
-        with mock.patch.object(first_run.time, "sleep") as sleep:
-            first_run.wait_reconnected(service, 3, timeout=0)
-        service.mr.query.assert_called_once()
-        sleep.assert_not_called()
-
     def test_save_config_does_not_accept_unchanged_ready_state(self):
-        service = mock.Mock()
-        service.lock = mock.MagicMock()
-        service.printer_generation = 3
-        service.mr.query.return_value = {"webhooks": {"state": "ready"}}
-        service.integration.status.side_effect = lambda status, _: status
+        self.service.status = self.state
+        self.service.settings = self.configured
+        self.service.settings_refresh_needed = False
+        self.service.connected = True
         with self.assertRaisesRegex(RuntimeError, "did not reconnect"):
-            first_run.wait_reconnected(service, 3, timeout=0)
+            first_run.wait_reconnected(self.service, timeout=0)
+
+    def test_save_config_accepts_ready_printer_without_box(self):
+        self.service.status = self.state
+        self.service.settings = self.configured
+        self.service.settings_refresh_needed = False
+        self.service.connected = True
+        self.service.klipper_restart_seen = True
+        first_run.wait_reconnected(self.service, timeout=0)
+
+    def test_save_config_times_out_with_pending_cfs(self):
+        self.service.status = self.state
+        self.service.settings = dict(self.configured, box={})
+        self.service.settings_refresh_needed = False
+        self.service.connected = True
+        self.service.klipper_restart_seen = True
+        with self.assertRaisesRegex(RuntimeError, "CFS did not finish initializing"):
+            first_run.wait_reconnected(self.service, timeout=0)
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -277,25 +267,55 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(self.service.first_run_state["stage"], "complete")
         self.assertEqual(self.service.first_run_state["step"], 6)
         self.assertEqual(self.service.first_run_state["failed"], [])
-        wait.assert_called_once_with(self.service, 0)
+        wait.assert_called_once_with(self.service)
 
-    def test_save_waits_for_ready_after_expected_restart(self):
-        states = ["startup", "ready"]
-        original_query = self.mr.query.side_effect
+    def test_save_waits_for_settings_motors_and_cfs_after_expected_restart(self):
+        self.configured["box"] = {}
+        self.state.update(
+            box={"data_ready": False},
+            box_api={"backend_ready": False},
+        )
+        booting = copy.deepcopy(self.state)
+        booting["motor_control"]["motor_ready"] = False
 
-        def query():
-            snapshot = original_query()
-            if self.mr.run_gcode.call_args and self.mr.run_gcode.call_args.args[0] == "SAVE_CONFIG":
-                snapshot["webhooks"]["state"] = states.pop(0) if states else "ready"
-            return snapshot
+        def send(command):
+            if command == "SAVE_CONFIG":
+                with self.assertRaises(EOFError):
+                    self.service.stream_message({"method": "notify_klippy_disconnected"})
+                with self.assertRaises(EOFError):
+                    self.service.stream_message({"method": "notify_klippy_ready"})
+                self.service.merge_display_status(booting, full=True, new_epoch=True)
 
-        self.mr.query.side_effect = query
-        with mock.patch.object(first_run.time, "sleep") as sleep:
+        def publish_settings():
+            self.service.settings = copy.deepcopy(self.configured)
+            self.service.settings_refresh_needed = False
+            self.service.publish_settings()
+
+        updates = iter([
+            publish_settings,
+            lambda: self.service.merge_display_status({"motor_control": {"motor_ready": True}}),
+            lambda: self.service.merge_display_status({"box_api": {"backend_ready": True}}),
+            lambda: self.service.merge_display_status({"box": {"data_ready": True}}),
+        ])
+
+        def tick(_):
+            self.assertEqual(self.service.first_run_state["stage"], "reconnecting")
+            next(updates)()
+
+        self.mr.run_gcode.side_effect = send
+        with mock.patch.object(first_run.time, "sleep", side_effect=tick) as sleep:
             first_run.run(self.service)
-        self.assertEqual(states, [])
-        sleep.assert_called_once_with(0.5)
+        self.assertEqual(sleep.call_count, 4)
         self.assertEqual(self.service.first_run_state["stage"], "complete")
         self.assertEqual(self.service.first_run_state["failed"], [])
+
+    def test_save_initialization_timeout_publishes_distinct_failure(self):
+        self.service.timeouts = replace(self.service.timeouts, startup=0)
+        first_run.run(self.service)
+        self.assertEqual(self.service.first_run_state["stage"], "initialization_failed")
+        self.assertEqual(self.service.first_run_state["failed"], ["save"])
+        self.assertEqual(self.service.first_run_state["errors"]["save"],
+                         "Klipper did not reconnect after saving calibration")
 
     @mock.patch.object(first_run, "wait_reconnected")
     def test_failed_step_stops_before_later_calibrations(self, wait):
