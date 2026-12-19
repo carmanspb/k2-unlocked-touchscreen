@@ -69,7 +69,7 @@ class Profiles(unittest.TestCase):
             service.status["box"] = {"driver_ready": False}
             self.assertNotIn("cfs_startup_read", service.snapshot()["prefs"])
             mr.run_gcode.reset_mock()
-            with self.assertRaisesRegex(ValueError, "unavailable"):
+            with self.assertRaisesRegex(ValueError, "does not support changing that CFS setting"):
                 service.preference({"key": "cfs_startup_read", "value": True}, service.status, {})
             mr.run_gcode.assert_not_called()
 
@@ -159,7 +159,7 @@ class Profiles(unittest.TestCase):
             '_BOX_SLOT_SET SLOT=2 MATERIAL="PLA" COLOR=112233 NAME="PLA"')
         native.clear_slot(mr, status, "E")
         mr.run_gcode.assert_called_with("_BOX_SLOT_CLEAR SLOT=4")
-        with self.assertRaisesRegex(ValueError, "known native"):
+        with self.assertRaisesRegex(ValueError, "filament slot shown"):
             native.clear_slot(mr, status, "2A")
         self.assertEqual(mr.run_gcode.call_count, 2)
 
@@ -257,16 +257,22 @@ class Profiles(unittest.TestCase):
             "next_request_id": "session:1", "topology": "current",
             "capabilities": {"operations": ["rfid_refresh"]},
         }
-        for error, expected in (
-            (None, "Please check your CFS."),
-            ({"message": ""}, "Please check your CFS."),
-            ({"message": "Selected CFS must be idle for RFID"}, "Selected CFS must be idle for RFID"),
+        for outcome, error, expected in (
+            (None, None, "The CFS operation did not report success. Check the filament before trying again."),
+            ("invalid", {"message": ""}, "The CFS couldn’t use the filament details from the RFID tag. Try scanning the spool again."),
+            ("unmapped", None, "The CFS read the RFID tag, but its material code has no match in the printer’s filament list."),
+            (None, {"message": "Unload the filament and try again."}, "Unload the filament and try again."),
         ):
-            with self.subTest(error=error):
+            with self.subTest(outcome=outcome, error=error):
                 mr = mock.Mock()
                 mr.request.side_effect = [info, {
                     "ok": True, "api_version": 1,
-                    "operation": {"terminal": True, "state": "failed", "error": error},
+                    "operation": {
+                        "terminal": True,
+                        "state": "waiting_for_user" if outcome == "unmapped" else "failed",
+                        "error": error,
+                        "result": {"outcome": outcome},
+                    },
                 }]
                 with self.assertRaises(RuntimeError) as raised:
                     client.filament(mr, "rfid_refresh", {"slot": "1A"}, status=status)
