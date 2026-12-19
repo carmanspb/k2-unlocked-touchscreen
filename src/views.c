@@ -196,14 +196,12 @@ static void spool_widget(lv_obj_t *parent, int x, int y, int size, const char *h
 /* All CFS representations consume the same backend-owned transition state. */
 static const char *filament_activity_label(void) {
     const char *action = S("filament_activity.action");
+    if (!strcmp(action, "rfid_refresh"))
+        return "Reading RFID…";
     return !strcmp(action, "load") ? "Loading…" : !strcmp(action, "unload") ? "Unloading…" : "";
 }
 static bool filament_slot_busy(const char *slot) {
     return *slot && *filament_activity_label() && !strcmp(slot, S("filament_activity.slot"));
-}
-static bool filament_slot_scanning(const char *slot) {
-    return !strcmp(S("filament_activity.action"), "rfid_refresh") &&
-           !strcmp(slot, S("filament_activity.slot"));
 }
 static lv_obj_t *filament_spinner(lv_obj_t *parent, int x, int y, int size) {
     lv_obj_t *spinner = lv_spinner_create(parent, 1000, 60);
@@ -868,9 +866,10 @@ static void filament_view(void) {
             snprintf(groups[boxes++], 16, "%s", group);
     }
     const int top = boxes > 1 ? 162 : 88;
+    bool scanning = !strcmp(S("filament_activity.action"), "rfid_refresh");
     if (app.select_feeding_cfs) {
         const char *busy = S("filament_activity.slot");
-        if (*busy && strcmp(busy, "E")) {
+        if (*filament_activity_label() && *busy && strcmp(busy, "E")) {
             slot_unit(busy, app.cfs_unit, sizeof(app.cfs_unit));
             snprintf(app.selected_slot, sizeof(app.selected_slot), "%s", busy);
         } else
@@ -1028,11 +1027,10 @@ static void filament_view(void) {
             lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
         } else
             centered(text(tile, material, 4, content_y + 109, tile_width - 8, &font_ui_16, false));
-        bool moving = filament_slot_busy(slot);
-        if (moving || filament_slot_scanning(slot)) {
+        if (filament_slot_busy(slot)) {
             lv_obj_t *spinner = filament_spinner(tile, 0, 0, external ? 30 : 52);
             lv_obj_align_to(spinner, spool, LV_ALIGN_CENTER, 0, 0);
-            if (moving)
+            if (!scanning)
                 centered(text(tile, filament_activity_label(), 2, content_y + 140, tile_width - 4,
                               &font_ui_14, false));
         } else if (feeding_slot(slot))
@@ -1087,7 +1085,7 @@ static void filament_view(void) {
     bool can_load = external || jbool(selected, "loaded", false);
     bool can_unload = !*active || slot_record(active);
     bool identified = !external && jbool(selected, "rfid_identified", false);
-    bool scanning_selected = filament_slot_scanning(app.selected_slot);
+    bool scanning_selected = scanning && filament_slot_busy(app.selected_slot);
     button_fixed(app.content, identified ? "Details" : "Edit", 44, 398, 110, 68,
                  identified                                     ? "rfid_details"
                  : (selected || external) && !scanning_selected ? "edit_slot"

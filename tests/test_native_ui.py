@@ -1388,6 +1388,11 @@ while True:
   ring=(cx-27,cy-27,cx+27,cy+27)
   with Image.open(self.path/'screen.ppm') as screen:
    idle_ring=screen.crop(ring).tobytes()
+  home,_=self.render('home',data=data)
+  x,y,w,h=next(i['rect'] for i in home if i['action']=='home_filament_strip')
+  strip=(x,y,x+w,y+h)
+  with Image.open(self.path/'screen.ppm') as screen:
+   idle_strip=screen.crop(strip).tobytes()
   data['filament_activity']={'action':'rfid_refresh','slot':'C'}
   busy,commands=self.render('filament',data=data)
   self.assert_rect(busy,'route:history',[4,391,76,70])
@@ -1396,6 +1401,9 @@ while True:
   with Image.open(self.path/'screen.ppm') as screen:
    self.assertNotEqual(screen.crop(ring).tobytes(),idle_ring)
   self.assertEqual(commands,[])
+  self.render('home',data=data)
+  with Image.open(self.path/'screen.ppm') as screen:
+   self.assertNotEqual(screen.crop(strip).tobytes(),idle_strip)
 
  def test_home_cfs_loading_uses_ring_without_extra_caption_and_keeps_sidebar_status(self):
   import sys
