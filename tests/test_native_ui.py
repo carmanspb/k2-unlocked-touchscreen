@@ -89,6 +89,13 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('update',['route:installed'])
   self.assertIn('back',[item['action'] for item in items])
 
+ def test_firmware_controls_survive_package_status_failure(self):
+  self.data['software']={'connected':True,'packages_offline':True,'release_id':'fw','version':'2.0'}
+  items,_=self.render('update')
+  enabled={i['action'] for i in items if i['enabled']}
+  self.assertTrue({'update_details','update_check'} <= enabled)
+  self.assertNotIn('update_automatic',enabled)
+
  def test_update_controls_refresh_after_boot_save(self):
   self.data['boot_firmware']={'id':'unlocked','pending':True}
   self.data['software']={'connected':True,'release_id':'fw','version':'2.0','package_id':'pkg',

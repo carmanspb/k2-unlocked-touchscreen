@@ -2139,10 +2139,12 @@ static void update_view(void) {
                                                      : "Check for updates";
     button(app.content, check, 442, 13, 232, 60, ready ? "update_check" : NULL, ready);
     lv_obj_t *list = scroll_area(88, 470);
+    bool packages_offline = B("software.packages_offline");
     SettingsItem toggle = {.kind = SETTINGS_ITEM_TOGGLE,
                            .label = "Update packages automatically",
+                           .subtitle = packages_offline ? "Package updater unavailable" : NULL,
                            .enabled = B("software.automatic"),
-                           .action = ready ? "update_automatic" : NULL,
+                           .action = ready && !packages_offline ? "update_automatic" : NULL,
                            .help_action = "update_help"};
     settings_item(list, 0, &toggle);
     SettingsItem inventory = {

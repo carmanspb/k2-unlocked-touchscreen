@@ -48,6 +48,36 @@ class FirmwareUpdatesTests(unittest.TestCase):
             self.assertEqual(self.service.software_summary["package_result"], "Packages updated.")
             self.assertNotIn("package_id", self.service.software_summary)
 
+    def test_firmware_remains_available_without_package_status(self):
+        service = self.service
+        service.publish_packages(None)
+        self.assertFalse(service.software_summary["connected"])
+        release = {"id": "fw", "version": "2.0", "notes": "Updated kernel"}
+        with patch("firmware_updates.firmware_command", return_value={"release": release}):
+            service.check_firmware()
+            service.publish_packages(None)
+            self.assertEqual(service.software_summary["release_id"], "fw")
+            self.assertTrue(service.software_summary["packages_offline"])
+            with patch("firmware_updates.command", side_effect=OSError("offline")):
+                service.run_software_action({"action": "update_check", "request_id": 1})
+                self.assertEqual(service.software_response["release_id"], "fw")
+            service.run_software_action({"action": "update_details", "request_id": 2, "release_id": "fw"})
+            self.assertEqual(service.software_response["version"], "2.0")
+        service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
+        with patch("firmware_updates.SystemAPI") as api:
+            api.return_value.call.return_value = {"stage": "downloading"}
+            service.run_software_action({"action": "update_install", "confirmed": True,
+                                         "request_id": 3, "release_id": "fw"})
+            api.return_value.call.assert_called_once_with(
+                "firmware.install", {"release_id": "fw", "confirmed": True}, timeout=48)
+        self.assertEqual(service.software_summary["stage"], "Downloading firmware")
+        service.publish_packages({"package_updating": True})
+        service.publish_packages(None)
+        self.assertTrue(service.package_updating)
+        service.publish_packages({"automatic": True})
+        self.assertFalse(service.package_updating)
+        self.assertFalse(service.software_summary["packages_offline"])
+
     def test_subscription_does_not_read_details(self):
         with patch("firmware_updates.read_object") as read:
             self.service.publish_software({"release": {"id": "release-2", "version": "1.6.0"}})

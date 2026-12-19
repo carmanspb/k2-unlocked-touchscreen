@@ -192,7 +192,8 @@ class Service:
         self.software_pending = False
         self.package_request_pending = False
         self.package_io = threading.Lock()
-        self.package_state = {}
+        self.package_state = None
+        self.firmware_connected = False
         self.firmware_state = {}
         self.firmware_io = threading.Lock()
         self.boot_firmware = {"id": "", "pending": False, "checking": False}
@@ -3418,8 +3419,9 @@ class Service:
                 self.software_summary = dict(self.software_summary, components=components)
                 self.notify_state()
 
-    def publish_software(self, state):
-        summary = {"connected": True, **firmware_updates.package_update(state)}
+    def publish_software(self, state, *, packages_offline=False):
+        summary = {"connected": not packages_offline or self.firmware_connected,
+                   "packages_offline": packages_offline, **firmware_updates.package_update(state)}
         for field in ("automatic", "package_updating"):
             if type(state.get(field)) is bool:
                 summary[field] = state[field]
@@ -3448,10 +3450,18 @@ class Service:
         if summary.get("package_updating"):
             self.wake_screen()
 
+    def publish_update_state(self):
+        # A lost package connection must neither hide firmware nor release an active job.
+        state = self.package_state
+        if state is None:
+            state = {key: self.software_summary.get(key, False)
+                     for key in ("package_updating", "automatic")}
+        self.publish_software({**state, **self.firmware_state}, packages_offline=self.package_state is None)
+
     def publish_packages(self, state):
         with self.lock:
             self.package_state = state
-            self.publish_software({**state, **self.firmware_state})
+            self.publish_update_state()
 
     def check_firmware(self):
         with self.firmware_io:
@@ -3460,8 +3470,8 @@ class Service:
                 raise ValueError("Invalid firmware release")
             with self.lock:
                 self.firmware_state["release"] = release
-                if self.software_summary["connected"]:
-                    self.publish_packages(self.package_state)
+                self.firmware_connected = True
+                self.publish_update_state()
             return release
 
     def firmware_progress(self, result):
@@ -3478,38 +3488,36 @@ class Service:
             elif stage == "complete":
                 self.firmware_state.pop("release", None)
                 self.firmware_state["message"] = "Firmware updated."
-            if self.software_summary["connected"]:
-                self.publish_packages(self.package_state)
+            self.firmware_connected = True
+            self.publish_update_state()
 
     def follow_firmware(self):
         check_after = time.monotonic() + 30
         while True:
             try:
                 self.firmware_progress(firmware_updates.firmware_command("status"))
-                if time.monotonic() >= check_after and not self.firmware_state.get("stage"):
-                    check_after = time.monotonic() + 300
-                    self.check_firmware()
-                    check_after = time.monotonic() + 86400
             except (OSError, ValueError):
-                pass
+                with self.lock:
+                    self.firmware_connected = False
+                    self.publish_update_state()
+            if time.monotonic() >= check_after and not self.firmware_state.get("stage"):
+                try:
+                    self.check_firmware()
+                except (OSError, ValueError):
+                    check_after = time.monotonic() + 300
+                else:
+                    check_after = time.monotonic() + 86400
             time.sleep(1 if self.firmware_state.get("stage") else 5)
 
     def follow_software(self):
         while True:
-            try:
-                with self.package_io:
-                    self.publish_packages(firmware_updates.command("status"))
-                time.sleep(1 if self.package_updating else 5)
-            except (OSError, ValueError):
-                with self.lock:
-                    if self.software_summary["connected"]:
-                        self.software_summary = {
-                            "connected": False, "supported": True,
-                            "components": self.software_summary["components"],
-                            "package_updating": self.software_summary.get("package_updating", False),
-                        }
-                        self.notify_state()
-                time.sleep(1 if self.package_updating else 5)
+            with self.package_io:
+                try:
+                    state = firmware_updates.command("status")
+                except (OSError, ValueError):
+                    state = None
+                self.publish_packages(state)
+            time.sleep(1 if self.package_updating else 5)
 
     def install_software(self, request, release_id):
         if request.get("confirmed") is not True:
@@ -3541,7 +3549,7 @@ class Service:
                 except OSError:
                     # Keep controls locked until the independent status read resolves
                     # whether the request was accepted before K2 System restarted.
-                    self.publish_packages(dict(self.package_state, package_updating=True))
+                    self.publish_packages(dict(self.package_state or {}, package_updating=True))
                     return
                 self.publish_packages(state)
         else:
@@ -3552,8 +3560,10 @@ class Service:
         action = request["action"]
         response = {"request_id": request["request_id"], "action": action}
         try:
-            if not self.software_summary["connected"]:
+            if action != "update_check" and not self.software_summary["connected"]:
                 raise ValueError("Firmware updater is unavailable")
+            if action in {"update_packages", "update_automatic"} and self.software_summary.get("packages_offline"):
+                raise ValueError("Package updater is unavailable")
             if action == "update_automatic":
                 enabled = request.get("enabled")
                 if type(enabled) is not bool:
