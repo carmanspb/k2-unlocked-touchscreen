@@ -2018,9 +2018,9 @@ static void software_view(void) {
         B("software_controls.webui.available") && !B("software_controls.webui.pending");
     SettingsItem webui = {.kind = SETTINGS_ITEM_SELECTOR,
                           .label = "WebUI",
-                          .value = B("software_controls.webui.available")
-                                       ? !strcmp(selected, "mainsail") ? "Mainsail" : "Fluidd"
-                                       : NULL,
+                          .value = !strcmp(selected, "mainsail") ? "Mainsail"
+                                   : !strcmp(selected, "fluidd") ? "Fluidd"
+                                                                 : NULL,
                           .help_action = "webui_help",
                           .choices = {"Fluidd", "Mainsail"},
                           .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
@@ -2562,7 +2562,7 @@ static void system_view(void) {
     const SettingsItem links[] = {
         {.kind = SETTINGS_ITEM_SUBMENU, .label = "Machine information", .action = "route:machine"},
         {.kind = SETTINGS_ITEM_SUBMENU, .label = "Time zone", .action = "route:timezone"},
-        {.kind = SETTINGS_ITEM_SUBMENU, .label = "Help & logs", .action = "route:help"},
+        {.kind = SETTINGS_ITEM_SUBMENU, .label = "Logs", .action = "route:help"},
         {.kind = SETTINGS_ITEM_SUBMENU, .label = "Restart", .action = "route:restart"},
     };
     lv_obj_t *updates = settings_item(app.content, 100, &update);
@@ -2883,7 +2883,7 @@ void views_render(void) {
     else if (!strcmp(p, "errors"))
         title = "Recent errors";
     else if (!strcmp(p, "help"))
-        title = "Help & logs";
+        title = "Logs";
     else if (!strcmp(p, "objects"))
         title = "Print objects";
     else if (!strcmp(p, "language"))
