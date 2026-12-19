@@ -322,13 +322,25 @@ class UIReview(unittest.TestCase):
         items, _ = self.render("calibration", data=data)
         self.assertTrue(any(i["action"] == "notice_ack:1" for i in items))
 
-    def test_z_tilt_present_only_for_capable_printers(self):
-        items, _ = self.render("calibration")
-        self.assertTrue(any(i["action"] == "calibrate:tilt" for i in items))
-        data = copy.deepcopy(self.data)
-        data["settings"].pop("z_tilt")
-        items, _ = self.render("calibration", data=data)
-        self.assertFalse(any(i["action"] == "calibrate:tilt" for i in items))
+    def test_calibration_plus_controls_require_model_and_capability(self):
+        for model in ("K2 Plus", "K2 Pro", "K2", ""):
+            for capabilities in (True, False):
+                with self.subTest(model=model, capabilities=capabilities):
+                    data = copy.deepcopy(self.data)
+                    data["platform"]["model"] = model
+                    for capability in ("z_tilt", "k2_belt_tension"):
+                        if capabilities:
+                            data["settings"][capability] = {}
+                        else:
+                            data["settings"].pop(capability, None)
+                    items, _ = self.render("calibration", data=data)
+                    actions = {item["action"] for item in items}
+                    self.assertIn("calibrate:mesh", actions)
+                    for control in ("tilt", "belt"):
+                        self.assertEqual(
+                            f"calibrate:{control}" in actions,
+                            model == "K2 Plus" and capabilities,
+                        )
 
     def test_temperature_digit_hysteresis(self):
         data = copy.deepcopy(self.data)

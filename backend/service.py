@@ -2970,7 +2970,7 @@ class Service:
         if now - self.static_platform_at >= 300:
             self.refresh_static_platform()
             self.refresh_identity()
-        elif self.visible_page == "machine":
+        elif self.visible_page in ("machine", "calibration"):
             self.refresh_identity()
         info.update(self.static_platform)
         with self.lock:
