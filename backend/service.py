@@ -3250,6 +3250,11 @@ class Service:
                 details = {"print_enabled": None, "cloud_enabled": None, "registration": {}}
             details["error"] = str(failure)
         with self.lock:
+            if action == "bridge_register":
+                registration = details["registration"]
+                message = registration.pop("error", "") or details.pop("error", "")
+                if message:
+                    self.event("Creality Cloud registration", message, modal=True)
             self.software_controls["bridge"] = dict(self.software_controls["bridge"],
                                                     **details, pending=False)
             self.notify_state()

@@ -441,10 +441,11 @@ while True:
    bridge.update(enabled=enabled,running=running)
    items,commands=screen(register,'bridge_register','bridge_delete')
    self.assertEqual(commands,[])
-   self.assertEqual([i['action'] for i in items if i['action'].startswith('bridge_')],['bridge_toggle'])
+   self.assertEqual({i['action'] for i in items if i['action'].startswith('bridge_')},
+                    {'bridge_toggle','bridge_help'})
   bridge.update(enabled=True,running=True)
   items,_=screen()
-  for action in ('bridge_print_help','bridge_registration_help'):
+  for action in ('bridge_help','bridge_print_help','bridge_registration_help'):
    x,y,w,h=next(i['rect'] for i in items if i['action']==action)
    dialog,commands=screen({'tap':[x+w//2,y+h//2]})
    self.assertEqual(commands,[])
@@ -473,6 +474,26 @@ while True:
    pending['pending']=False
   registration.clear()
   self.assertEqual(screen(register)[1],[])
+
+ def test_bridge_missing_key_notice(self):
+  bridge=self.service.software_controls['bridge']
+  bridge.update(available=True,enabled=True,running=True,print_enabled=True,cloud_enabled=False,
+                registration={'registered':False,'key_status':'missing'})
+  self.service.bridge._exchange=mock.Mock(return_value={
+      'print_enabled':True,'cloud_enabled':False,'error':'registration_failed',
+      'registration':{'registered':False,'key_status':'missing'}})
+  self.data['software_controls']['bridge']=copy.deepcopy(bridge)
+  self.service.change_bridge_controls('bridge_register',None,False)
+  changed=self.service.snapshot()
+  changed['first_run']['required']=False
+  actions=['bridge_register',{'snapshot':changed}]
+  items,commands=self.render('creality_bridge',actions)
+  self.assertEqual(commands,[{'action':'bridge_register'}])
+  notice=next(i for i in items if i['action'].startswith('notice_ack:'))
+  x,y,w,h=notice['rect']
+  items,commands=self.render('creality_bridge',actions+[{'tap':[x+w//2,y+h//2]}])
+  self.assertFalse(any(i['action'].startswith('notice_ack:') for i in items))
+  self.assertEqual(commands[-1],{'action':'ack','id':changed['notices'][0]['id']})
 
  def test_bridge_independent_switches(self):
   data=copy.deepcopy(self.data)

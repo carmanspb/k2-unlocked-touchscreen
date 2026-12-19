@@ -307,7 +307,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.s.submit({"action": "bridge_delete"})
             self.s.submit({"action": "bridge_register"})
-            self.s.submit({"action": "bridge_cloud_set", "enabled": True})
+            self.assertTrue(self.s.software_controls["bridge"]["cloud_enabled"])
             self.s.submit({"action": "bridge_print_set", "enabled": False})
             state = self.s.snapshot()["software_controls"]["bridge"]
             self.assertTrue(state["cloud_enabled"])
@@ -325,6 +325,37 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.assertEqual(self.s.bridge._exchange.call_args_list, [
             mock.call("status"), mock.call("register"), mock.call("cloud.on"),
             mock.call("print.off"), mock.call("delete")])
+
+    def test_missing_bridge_key_publishes_a_dismissible_notice(self):
+        self.s.software_controls["bridge"].update(available=True, enabled=True, running=True)
+        self.s.bridge._exchange = mock.Mock(return_value={
+            "print_enabled": True, "cloud_enabled": False, "error": "registration_failed",
+            "registration": {"registered": False, "key_status": "missing"},
+        })
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "bridge_register"})
+        state = self.s.snapshot()
+        self.assertNotIn("error", state["software_controls"]["bridge"]["registration"])
+        notice, = state["notices"]
+        self.assertEqual(notice["title"], "Creality Cloud registration")
+        self.assertIn("Copy one .tk file", notice["detail"])
+        self.s.submit({"action": "ack", "id": notice["id"]})
+        self.assertEqual(self.s.snapshot()["notices"], [])
+        self.s.bridge._exchange.assert_called_once_with("register")
+
+    def test_cloud_start_failure_keeps_successful_registration(self):
+        client = BridgeClient()
+        registered = {"print_enabled": True, "cloud_enabled": False,
+                      "registration": {"registered": True, "key_status": "missing"}}
+        with mock.patch.object(client, "_exchange", side_effect=[
+            dict(registered, error="cleanup_needed"), dict(registered, error="cloud_start_failed"),
+        ]) as exchange:
+            state = client.controls("bridge_register")
+        self.assertTrue(state["registration"]["registered"])
+        self.assertFalse(state["cloud_enabled"])
+        self.assertIn("Remove the imported .tk file", state["registration"]["error"])
+        self.assertIn("Could not start Creality Cloud", state["registration"]["error"])
+        self.assertEqual(exchange.call_args_list, [mock.call("register"), mock.call("cloud.on")])
 
     def test_direct_bridge_filters_invalid_actions_and_responses(self):
         client = BridgeClient()
