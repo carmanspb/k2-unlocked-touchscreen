@@ -461,7 +461,7 @@ void cartographer_screen(void) {
         label =
             text(app.content,
                  batch_active && *stage ? stage
-                 : preview_apply ? "Restarting Klipper. Please wait for the printer to reconnect."
+                 : preview_apply ? "Restarting Klipper. Please wait for the printer to reconnect"
                  : tuning        ? "Heating the nozzle and saving PID settings. Please wait."
                                  : "Applying settings and restarting Klipper. Please wait.",
                  60, 282, 680, &font_ui_20, true);

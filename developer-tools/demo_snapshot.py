@@ -501,14 +501,14 @@ def preview_scenario(name="idle", printing=False):
         }
     elif name == "error":
         data["error"] = (
-            "No trigger on probe after full movement. Check the nozzle and bed before retrying."
+            "No trigger on probe after full movement. Check the nozzle and bed before retrying"
         )
         data["status"]["webhooks"]["state"] = "ready"
     elif name == "shutdown":
         data["status"]["webhooks"].update(
-            state="shutdown", state_message="Lost communication with the toolhead MCU."
+            state="shutdown", state_message="Lost communication with the toolhead MCU"
         )
-        data["error"] = "Lost communication with the toolhead MCU."
+        data["error"] = "Lost communication with the toolhead MCU"
     elif name == "notice":
         data["notices"] = [
             {

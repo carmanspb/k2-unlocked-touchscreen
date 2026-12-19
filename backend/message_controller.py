@@ -67,7 +67,7 @@ class MessageController:
             active.append({
                 "id": "bed_inspection", "source": "klipper", "severity": "action_required",
                 "title": "Bed debris detected",
-                "detail": "Remove the object from the bed before retrying homing.",
+                "detail": "Remove the object from the bed before retrying homing",
                 "actions": [{"label": "Retry homing", "command": "RETRY_BED_INSPECTION"}],
                 "clear_when": "bed_inspection.blocked=false", "surface": "bed_debris",
             })

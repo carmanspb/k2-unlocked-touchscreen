@@ -97,7 +97,7 @@ static void bed_debris_view(void) {
     bool busy = B("gcode_prompt.busy");
     const char *error = S("gcode_prompt.error");
     char detail[1200];
-    snprintf(detail, sizeof(detail), "Remove the object from the bed before retrying homing.%s%s",
+    snprintf(detail, sizeof(detail), "Remove the object from the bed before retrying homing%s%s",
              *error ? "\n\nRetry failed: " : "", error);
     StatusScreen screen = {
         .title = "Bed debris detected",
@@ -118,7 +118,7 @@ static void failed_print_view(void) {
     const char *error = jstr(prompt, "error", "");
     char detail[1200];
     snprintf(detail, sizeof(detail),
-             "Something appears to have gone wrong with the print. Check it before continuing.%s%s",
+             "Something appears to have gone wrong with the print. Check it before continuing%s%s",
              *error ? "\n\nAction failed: " : "", error);
     bool objects = false;
     cJSON *part;
