@@ -3123,11 +3123,10 @@ static void bridge_registration_action(const char *action) {
                          "You can print locally without a Creality Cloud account.");
         return;
     }
-    const char *instructions =
-        "In the Creality Cloud app, tap Add Device.\n"
-        "Choose Raspberry Pi and download the key.\n\n"
-        "Save one .tk file beside creality-bridge.cfg in\n"
-        "printer_data/config/k2-unlocked-services/\nReopen this page after copying the key.";
+    const char *instructions = "In the Creality Cloud app, tap Add Device.\n"
+                               "Choose Raspberry Pi and download the key.\n\n"
+                               "Save one .tk file beside creality-bridge.cfg in\n"
+                               "printer_data/config/k2-unlocked-services/";
     if (!strcmp(action, "bridge_registration_help")) {
         const char *saved = "This printer is registered. Turn on Creality Cloud for remote "
                             "access.\n\nTurning it off keeps your registration.";
@@ -3145,20 +3144,8 @@ static void bridge_registration_action(const char *action) {
                       request("bridge_delete"));
         return;
     }
-    if (strcmp(action, "bridge_register"))
-        return;
-    const char *key = S("software_controls.bridge.registration.key_status");
-    if (!strcmp(key, "available"))
+    if (!strcmp(action, "bridge_register"))
         simple("bridge_register");
-    else if (!strcmp(key, "missing"))
-        software_message("Registration key not found", instructions);
-    else if (!strcmp(key, "multiple"))
-        software_message(
-            "Multiple registration keys",
-            "Leave only one .tk file beside creality-bridge.cfg, then reopen this page.");
-    else
-        software_message("Registration unavailable",
-                         "Could not check the registration key. Try again.");
 }
 
 static void bridge_feature_toggle(bool cloud) {

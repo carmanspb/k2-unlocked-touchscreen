@@ -280,6 +280,23 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
                 client.controls("bridge_print_set", True)
             exchange.assert_called_with("print.on")
 
+    def test_bridge_register_reports_current_key_error(self):
+        client = BridgeClient()
+        for status, message in (
+            ("missing", "Copy one .tk file beside creality-bridge.cfg, then try again."),
+            ("multiple", "Leave only one .tk file beside creality-bridge.cfg, then try again."),
+            ("unavailable", "Could not check the registration key. Try again."),
+            ("available", "Registration failed. Check the .tk file and internet connection."),
+        ):
+            with self.subTest(status=status), mock.patch.object(client, "_exchange") as exchange:
+                exchange.return_value = {
+                    "print_enabled": True, "cloud_enabled": False,
+                    "registration": {"registered": False, "key_status": status},
+                    "error": "registration_failed",
+                }
+                self.assertEqual(client.controls("bridge_register")["registration"]["error"], message)
+                exchange.assert_called_once_with("register")
+
     def test_bridge_and_webui_changes_confirm_state_from_k2_system(self):
         self.s.system.set_bridge_enabled = mock.Mock()
         self.s.system.bridge_status = mock.Mock(return_value={"running": True, "enabled": True})
