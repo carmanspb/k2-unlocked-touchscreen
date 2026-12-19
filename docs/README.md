@@ -633,12 +633,13 @@ of each firmware. The question mark explains when the change takes effect and sh
 
 ### Preview firmware updates
 
-With a K2 Unlocked host build, open **System → Software → Update** or launch a
+With a K2 Unlocked host build, open **Settings → System → Software updates** or launch a
 fixture at the relevant state:
 
 ```sh
 sh developer-tools/preview.sh --case software-settings
 sh developer-tools/preview.sh --case software-manual
+sh developer-tools/preview.sh --case software-available
 sh developer-tools/preview.sh --case software-installed
 sh developer-tools/preview.sh --case software-current
 sh developer-tools/preview.sh --case software-check
@@ -647,8 +648,33 @@ sh developer-tools/preview.sh --case software-printing
 sh developer-tools/preview.sh --case software-notification
 ```
 
+In **software-available**, open **Package updates** and tap **Update** to preview the
+blocking screen. Close the simulator window to end this static preview.
+On a printer, K2 System handles package updates through its general socket.
+The touchscreen uses `packages.check` for the complete transaction and
+`packages.start` for the reviewed package ID. It reads `packages.status`
+every five seconds when idle and every second while updating. If the start
+reply is lost, it resumes watching status without repeating the request.
+The review lists version changes, new K2 packages from the configured feed
+and required dependencies together. Automatic updates include new K2 packages too.
+The automatic toggle calls `packages.automatic` and affects packages only.
+The separate firmware check uses `firmware.check` on the K2 System socket
+after startup, daily and on request. The touchscreen sends `firmware.install`
+once after confirmation and follows `firmware.status` through the restart.
+If a check fails, any offer from the other channel remains available.
+
+Deploy the matching K2 System package before this touchscreen build. On older
+K2 System versions the update controls show the updater as unavailable.
+The renderer retains the update screen for up to 15 seconds during a backend
+restart. While the renderer itself is stopped, the spinner cannot animate.
+The first active update snapshot can display before Klipper is ready.
+Open **Settings → System → Software updates** to read the last package result.
+
+The firmware dialog groups release notes by
+Markdown component headings such as `## Camera — v1.4.0`.
+
 Each fixture uses example versions and keeps its interactions local. On the
-printer, opening **System → Software** reads the Creality Bridge service status
+printer, opening **Settings → Features** reads the Creality Bridge service status
 and selected WebUI from K2 System. Opening **Creality Bridge** reads its status
 again. The Bridge switch controls the service's running and boot states; the
 WebUI selector changes the interface at the printer's default address. The

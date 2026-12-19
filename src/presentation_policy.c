@@ -107,6 +107,8 @@ const PresentationPolicy *presentation_policy(void) {
         return &policies[PRESENTATION_WIZARD];
     /* On first boot the splash owns the framebuffer until a backend snapshot
      * selects the wizard or normal screen. Reconnects use our own error view. */
+    if (app.update_reconnecting || (app.service_link && B("package_updating")))
+        return &policies[PRESENTATION_PACKAGE_UPDATE];
     if (!app.service_link && app.ever_service)
         return &policies[PRESENTATION_BACKEND_LOST];
     if (app.service_link && cartographer_screen_active())
@@ -156,7 +158,7 @@ bool presentation_allows_command(const char *name) {
                                         "usb_format",
                                         "ack",
                                         "ack_errors",
-                                        "update_inventory",
+                                        "update_seen",
                                         "update_check",
                                         "update_details",
                                         "update_automatic",

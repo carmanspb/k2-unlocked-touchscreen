@@ -58,6 +58,170 @@ class NativeUI(unittest.TestCase):
   actual=next(item['rect'] for item in items if item['action']==action)
   for got,want in zip(actual,expected):self.assertLessEqual(abs(got-want),1,(action,actual,expected))
 
+ def test_firmware_notice_is_independent_of_package_automation(self):
+  self.data['software']={'connected':True,'automatic':False,'release_id':'fw','version':'2.0'}
+  items,commands=self.render('home')
+  self.assertIn('update_details',[item['action'] for item in items])
+  self.assertNotIn('update_install',[item['action'] for item in items])
+  self.assertFalse(commands)
+  self.data['prefs']['firmware_notice']='fw'
+  items,_=self.render('home')
+  self.assertNotIn('update_details',[item['action'] for item in items])
+  self.data['software']['release_id']='next'
+  self.data['status']['print_stats']['state']='printing'
+  items,_=self.render('home')
+  self.assertNotIn('update_details',[item['action'] for item in items])
+
+ def test_update_navigation_and_grouped_package_review(self):
+  self.data['software']={'connected':True,'automatic':True,'package_id':'set-2','packages':[
+      {'name':'Camera','version':'2.0-r1','installed':'1.0-r0'},
+      {'name':'Camera Support','version':'2.0-r1','installed':''}]}
+  items,_=self.render('update')
+  self.assertTrue({'update_check','update_help','route:installed','update_review'} <=
+                  {item['action'] for item in items})
+  items,commands=self.render('update',['update_review'])
+  self.assertIn('update_install',[item['action'] for item in items])
+  self.assertFalse(commands)
+  changed=copy.deepcopy(self.data)
+  changed['software']['package_id']='set-3'
+  items,_=self.render('update',['update_review',{'snapshot':changed},'update_install'])
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_install'))
+  items,_=self.render('update',['route:installed'])
+  self.assertIn('back',[item['action'] for item in items])
+
+ def test_firmware_controls_survive_package_status_failure(self):
+  self.data['software']={'connected':True,'packages_offline':True,'release_id':'fw','version':'2.0'}
+  items,_=self.render('update')
+  enabled={i['action'] for i in items if i['enabled']}
+  self.assertTrue({'update_details','update_check'} <= enabled)
+  self.assertNotIn('update_automatic',enabled)
+
+ def test_update_controls_refresh_after_boot_save(self):
+  self.data['boot_firmware']={'id':'unlocked','pending':True}
+  self.data['software']={'connected':True,'release_id':'fw','version':'2.0','package_id':'pkg',
+                         'packages':[{'name':'Camera','version':'2.0'}]}
+  rows=['update_automatic','route:installed','update_details','update_review']
+  items,_=self.render('update')
+  self.assertFalse({'update_check','update_review','update_details','update_automatic'} &
+                   {i['action'] for i in items if i['enabled']})
+  saved=copy.deepcopy(self.data)
+  saved['boot_firmware']['pending']=False
+  items,_=self.render('update',[{'snapshot':saved}])
+  rects={i['action']:i['rect'] for i in items if i['enabled']}
+  self.assertIn('update_check',rects)
+  for index,action in enumerate(rows):
+   self.assertEqual(rects[action],[103,88+94*index,674,78])
+
+ def test_package_update_blocks_navigation_until_finished(self):
+  self.data['software']={'connected':True,'package_id':'set-1','packages':[
+      {'name':'Camera','version':'2.0','installed':'1.0'}]}
+  items,commands=self.render('update',['update_review','update_install','route:home'])
+  self.assertEqual((items,commands),([],[]))
+  busy=copy.deepcopy(self.data)
+  busy.update(package_updating=True,connected=False)
+  busy['status']['webhooks']['state']='shutdown'
+  items,commands=self.render('update',['route:home'],busy)
+  self.assertEqual((items,commands),([],[]))
+  items,_=self.render('update',[{'snapshot':self.data}],busy)
+  self.assertIn('update_review',[i['action'] for i in items])
+
+ def test_new_touchscreen_process_resumes_active_update_from_system_socket(self):
+  import socket
+  import sys
+  # Keep one updater alive while replacing both touchscreen processes.
+  client = """
+import json,sys
+from pathlib import Path
+from unittest.mock import Mock
+sys.path.insert(0,'backend')
+import firmware_updates
+from service import Service
+root = Path(sys.argv[1])
+from system_api import SystemAPI
+firmware_updates.SystemAPI = lambda: SystemAPI(str(root/'system.sock'))
+service = Service(root/'native.cfg', Mock())
+while True:
+    service.publish_packages(firmware_updates.command("status"))
+    print(json.dumps(service.snapshot()['package_updating']), flush=True)
+    if not service.package_updating:
+        break
+"""
+  with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as updater:
+   updater.bind(str(self.path/'system.sock'))
+   updater.listen()
+   updater.settimeout(5)
+   for generation in range(2):
+    with subprocess.Popen([sys.executable,'-c',client,str(self.path)],cwd=ROOT,
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE) as backend:
+     try:
+      conn,_=updater.accept()
+      with conn:
+       conn.settimeout(5)
+       with conn.makefile('rb') as reader:
+        self.assertEqual(json.loads(reader.readline()),{'version':1,'method':'packages.status'})
+       conn.sendall(b'{"result":{"package_updating":true}}\n')
+       pending,_=updater.accept()
+       self.addCleanup(pending.close)
+       import select
+       self.assertTrue(select.select([backend.stdout],[],[],5)[0])
+       busy=copy.deepcopy(self.data)
+       busy['package_updating']=json.loads(backend.stdout.readline())
+       busy['status']['webhooks']['state']='startup'
+       self.assertTrue(busy['package_updating'])
+       items,commands=self.render('home',[{'advance_ms':20}],busy,boot_splash=True)
+       self.assertEqual((items,commands),([],[]))
+       frame=(self.path/'screen.ppm').read_bytes()
+       if generation==0:
+        first_frame=frame
+        pending.close()
+       else:
+        self.assertEqual(frame,first_frame)
+        pending.settimeout(5)
+        with pending.makefile('rb') as reader:
+         self.assertEqual(json.loads(reader.readline())['method'],'packages.status')
+        pending.sendall(b'{"result":{"package_updating":false}}\n')
+        output,errors=backend.communicate(timeout=5)
+        self.assertEqual(backend.returncode,0,errors)
+        self.assertFalse(json.loads(output))
+     finally:
+      if backend.poll() is None:
+       backend.terminate()
+       backend.communicate(timeout=5)
+
+ def test_package_update_resumes_before_klipper_and_tolerates_backend_restart(self):
+  busy=copy.deepcopy(self.data)
+  busy['package_updating']=True
+  busy['status']['webhooks']['state']='startup'
+  busy['gcode_prompt']={'id':1,'title':'Transient prompt','buttons':[]}
+  def artwork(actions):
+   items,commands=self.render('home',actions,busy,boot_splash=True)
+   self.assertEqual((items,commands),([],[]))
+   from PIL import Image
+   return Image.open(self.path/'screen.ppm').crop((32,98,316,382)).tobytes()
+  initial=artwork([{'advance_ms':20}])
+  self.assertGreater(len(set(initial)),20)
+  loss=[{'advance_ms':20},{'transport_lost':True}]
+  self.assertEqual(artwork(loss),initial)
+  self.assertNotEqual(artwork(loss+[{'advance_ms':16000}]),initial)
+  self.assertEqual(artwork(loss+[{'snapshot':busy}]),initial)
+
+ def test_firmware_component_notes_and_restart_confirmation(self):
+  self.data['software']={'connected':True,'release_id':'fw','version':'2.0',
+                         'sections':[{'name':'Overview','text':'Highlights'},
+                                     {'name':'Camera','text':'Camera fixes'}]}
+  actions=['update_details','update_section:1','update_sections']
+  items,commands=self.render('update',actions)
+  self.assertIn('update_section:1',[i['action'] for i in items])
+  self.assertFalse(commands)
+  items,commands=self.render('update',actions+['update_install'])
+  self.assertIn('update_confirm',[i['action'] for i in items])
+  self.assertFalse(commands)
+  changed=copy.deepcopy(self.data)
+  changed['status']['motor_control']={'motor_ready':False}
+  items,commands=self.render('update',actions+['update_install',{'snapshot':changed},'update_confirm'])
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_confirm'))
+  self.assertFalse(commands)
+
  def test_boot_confirmation_does_not_replace_home(self):
   for state in ('pending','confirmed','failed'):
    with self.subTest(state=state):
@@ -592,11 +756,12 @@ class NativeUI(unittest.TestCase):
   data['software']['release_id']=''
   self.render('system',data=data)
   before=(self.path/'screen.ppm').read_bytes()
-  changed=copy.deepcopy(data)
-  changed['software']['release_id']='release-1'
-  _,commands=self.render('system',actions=[{'snapshot':changed}],data=data)
-  self.assertEqual(commands,[])
-  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),before)
+  for offer in ({'release_id':'release-1'},{'packages':[{'name':'Camera','version':'2'}]}):
+   changed=copy.deepcopy(data)
+   changed['software'].update(offer)
+   _,commands=self.render('system',actions=[{'snapshot':changed}],data=data)
+   self.assertEqual(commands,[])
+   self.assertNotEqual((self.path/'screen.ppm').read_bytes(),before)
 
  def test_cfs_preferences_are_first_on_hardware(self):
   general,_=self.render('settings')
@@ -916,14 +1081,16 @@ class NativeUI(unittest.TestCase):
   data['software']={'connected':True,'automatic':False}
   data['software_pending']=False
   publish()
-  tap(400,317)
+  tap(650,42)
   first=await_action('update_check')
+  self.assertIsInstance(first['request_id'],int)
+  self.assertLess(first['request_id'],10**15)
   data['software_response']={'request_id':first['request_id'],'action':'update_check'}
   publish()
   tap(400,372)
   await_action('activity')  # Touch press.
   await_action('activity')  # The response dialog's OK action.
-  tap(400,317)
+  tap(650,42)
   second=await_action('update_check')
   self.assertNotEqual(first['request_id'],second['request_id'])
   data['connected']=True
@@ -933,9 +1100,22 @@ class NativeUI(unittest.TestCase):
   tap(400,372)
   await_action('activity')
   await_action('activity')
-  tap(400,317)
+  tap(650,42)
   third=await_action('update_check')
   self.assertNotEqual(second['request_id'],third['request_id'])
+  # A replacement backend has current state but no reply to the last request.
+  reader.close()
+  connection.close()
+  connection,_=server.accept()
+  self.addCleanup(connection.close)
+  connection.settimeout(5)
+  reader=connection.makefile('rb')
+  self.addCleanup(reader.close)
+  data['software_response']={}
+  data['status']['webhooks']={'state':'ready'}
+  publish()
+  tap(650,42)
+  self.assertNotEqual(await_action('update_check')['request_id'],third['request_id'])
 
  def test_software_install_and_automatic_prompt_wait_for_motor_initialization(self):
   data=copy.deepcopy(self.data)
@@ -949,9 +1129,11 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
   ready=copy.deepcopy(data)
   ready['status']['motor_control']['motor_ready']=True
-  items,_=self.render('update',data=ready)
+  items,_=self.render('home',data=ready)
+  self.assertTrue(any(item['action']=='update_details' for item in items))
+  items,_=self.render('home',['update_details'],ready)
   self.assertTrue(next(item['enabled'] for item in items if item['action']=='update_install'))
-  items,commands=self.render('update',[{'snapshot':data},'update_install'],ready)
+  items,commands=self.render('home',['update_details',{'snapshot':data},'update_install'],ready)
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='update_install'))
   self.assertEqual(commands,[])
 

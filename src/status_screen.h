@@ -13,7 +13,7 @@ typedef struct {
     const char *tertiary_label, *tertiary_action;
 } StatusScreen;
 
-void status_screen_reconnecting(const char *title, const char *detail);
+void status_screen_wait(const char *title, const char *detail, bool packages);
 void status_screen_render(const StatusScreen *screen);
 
 #endif

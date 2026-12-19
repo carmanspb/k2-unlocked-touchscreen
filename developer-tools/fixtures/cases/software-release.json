@@ -12,41 +12,8 @@
     "automatic": false,
     "bridge_enabled": false,
     "fixture_has_update": false,
-    "fixture_notes": "Highlights\nFaster loading of file previews on the touchscreen.\n\nWhat changed\nImproved printer diagnostics.\n\nFixes\nRestores the selected file after a connection interruption.\n\nKnown issues\nNone reported for this release.",
-    "components": [
-      {
-        "name": "K2 Unlocked",
-        "version": "1.4.2"
-      },
-      {
-        "name": "Klipper",
-        "version": "0.13.0-k2.4"
-      },
-      {
-        "name": "Moonraker",
-        "version": "0.9.3"
-      },
-      {
-        "name": "Mainsail",
-        "version": "2.14.0"
-      },
-      {
-        "name": "Fluidd",
-        "version": "1.34.4"
-      },
-      {
-        "name": "Camera",
-        "version": "0.8.1"
-      },
-      {
-        "name": "Creality Bridge",
-        "version": "0.6.2"
-      },
-      {
-        "name": "Touchscreen",
-        "version": "0.9.0"
-      }
-    ],
+    "fixture_notes": "## K2 Unlocked\n\n### New Features\n\n- Check for package updates from the touchscreen.\n\n## Camera — v1.4.0\n\n### Improvements\n\n- Faster camera previews.\n\n## Touchscreen — v1.4.1\n\n### Bug Fixes\n\n- Show progress while services restart.",
+    "components": [],
     "release_id": "fixture-1.5.0",
     "version": "1.5.0"
   }

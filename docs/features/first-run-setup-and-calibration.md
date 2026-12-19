@@ -18,7 +18,7 @@ The wizard starts checking your settings on the welcome screen. You can use each
 
 ![Software features during setup](images/first-run-features.png)
 
-Tap **Continue** to review the experimental features. If you enable Creality Bridge, register it later in [Software settings](software-settings.md).
+Tap **Continue** to review the experimental features. If you enable Creality Bridge, register it later in [Features](software-settings.md).
 
 ## Experimental features
 

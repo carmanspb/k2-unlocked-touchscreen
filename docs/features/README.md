@@ -53,7 +53,7 @@ for CPU usage, tap response times, and test conditions.
 29. [Bed-debris detection](bed-debris-detection.md)
 30. [Failed-print detection](failed-print-detection.md)
 31. [Network settings](network-settings.md)
-32. [Software settings](software-settings.md)
+32. [Features](software-settings.md)
 33. [USB storage and recordings](usb-storage-and-recordings.md)
 34. [Display settings](display-settings.md)
 35. [System information](system-information.md)

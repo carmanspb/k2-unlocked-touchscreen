@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="136" height="78" viewBox="0 0 136 78" fill="none" stroke="#e4ebf6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="title">
+  <title id="title">A mover delivering a K2U package on a hand truck</title>
+  <circle cx="38" cy="11" r="7" fill="#e4ebf6" stroke="none"/>
+  <path stroke-width="13" d="M34 27L24 46"/>
+  <path stroke-width="8" d="M24 46L18 63L6 69M25 46L40 56L45 73"/>
+  <path stroke-width="6" d="M34 27L41 36L58 29"/>
+  <path stroke-width="4" d="M53 20L60 18L83 67L127 47"/>
+  <circle cx="81" cy="69" r="7" fill="#14223e" stroke-width="3"/>
+  <g transform="rotate(-24 83 62)">
+  <rect x="86" y="19" width="48" height="40" rx="3" fill="#3989ff" stroke="none"/>
+  <path d="M104 19H116V29L110 26L104 29Z" fill="#bad8ff" stroke="none"/>
+  <path stroke-width="3" d="M93 36V49M101 36L93 42L101 49M106 39C106 34 114 34 114 39C114 43 106 44 106 49H114M119 36V45C119 51 127 51 127 45V36"/>
+  </g>
+</svg>

@@ -182,17 +182,20 @@ class Service:
         self.first_run_state = {"required": self.first_run_required, "stage": "idle",
                                 "step": 0, "failed": []}
         self.lock = threading.RLock()
-        self.software_summary = {}
-        version = firmware_updates.read_version(firmware_updates.FIRMWARE)
         self.software_summary = {
-            "supported": bool(version),
+            "supported": firmware_updates.FIRMWARE.exists() or
+                         Path("/etc/apk/k2-unlocked.repositories").exists(),
             "connected": False,
-            "components": firmware_updates.installed_components(
-                version, Path(__file__).resolve().parents[1]
-            ),
+            "components": [],
         }
         self.software_response = {}
         self.software_pending = False
+        self.package_request_pending = False
+        self.package_io = threading.Lock()
+        self.package_state = None
+        self.firmware_connected = False
+        self.firmware_state = {}
+        self.firmware_io = threading.Lock()
         self.boot_firmware = {"id": "", "pending": False, "checking": False}
         self.software_controls = {
             "bridge": {"available": False, "enabled": False, "running": False, "pending": False},
@@ -691,9 +694,16 @@ class Service:
                 self.presentation_deadline = self.next_snapshot_deadline()
             return self.presentation
 
+    @property
+    def package_updating(self):
+        return self.package_request_pending or self.software_summary.get("package_updating", False)
+
     def event(self, title, detail="", fault=False, modal=False, filament_slot=None,
               history_only=False, silent=False):
         with self.lock:
+            # Do not replay transient service dialogs after an update.
+            if modal and not fault and filament_slot is None and self.package_updating:
+                history_only = True
             event = self.messages.event(
                 title, detail, fault=fault, modal=modal, filament_slot=filament_slot,
                 history_only=history_only, silent=silent)
@@ -811,7 +821,15 @@ class Service:
                 raise ValueError("Choose K2 Unlocked or Creality.")
             self.start_boot_request(selected)
             return
-        if action in {"update_automatic", "update_check", "update_details", "update_install"}:
+        if action == "update_seen":
+            with self.lock:
+                release = self.software_summary.get("release_id")
+                if release and request.get("release_id") == release and self.prefs.get("firmware_notice") != release:
+                    self.prefs["firmware_notice"] = release
+                    self.save_preferences()
+                    self.notify_state()
+            return
+        if action in {"update_automatic", "update_check", "update_details", "update_install", "update_packages"}:
             request_id = request.get("request_id")
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
@@ -827,6 +845,7 @@ class Service:
                 if self.software_pending:
                     return
                 self.software_pending = True
+                self.package_request_pending = action == "update_packages"
                 self.software_response = {}
                 self.notify_state()
             threading.Thread(target=self.run_software_action, args=(request,), daemon=True).start()
@@ -893,6 +912,8 @@ class Service:
                 if page != previous_page:
                     self.notify_state()
                 self.refresh_display_subscription(previous_subscription)
+            if page == "installed":
+                threading.Thread(target=self.refresh_inventory, daemon=True).start()
             if page == "system" and previous_page != page:
                 self.start_boot_request()
             if page in {"hardware", "cartographer", "first_run"}:
@@ -1430,6 +1451,7 @@ class Service:
                     "software": self.software_summary,
                     "software_response": self.software_response,
                     "software_pending": self.software_pending,
+                    "package_updating": self.package_updating,
                     "boot_firmware": dict(self.boot_firmware),
                     "software_controls": {name: dict(state, checking=True) if name in self.features_loading else dict(state)
                                           for name, state in self.software_controls.items()},
@@ -2686,7 +2708,7 @@ class Service:
             "error",
             "shutdown",
         )
-        if active or urgent or self.operation:
+        if active or urgent or self.operation or self.package_updating:
             self.wake_screen()
             return
         timeout = self.current_preferences()["sleep_after"]
@@ -3239,7 +3261,7 @@ class Service:
             if selected is not None:
                 if not state["id"] or selected == state["id"]:
                     return
-                if (self.software_pending or self.software_summary.get("stage") or
+                if (self.software_pending or self.package_updating or self.software_summary.get("stage") or
                         self.operations or model.active(self.status) or model.stopped(self.status)):
                     raise ValueError("Wait for the printer to be idle.")
             self.boot_firmware = dict(state, checking=selected is None,
@@ -3390,17 +3412,26 @@ class Service:
                 self.notify_state()
             return updated
 
-    def publish_software(self, state):
-        summary = {"connected": True}
-        for field in ("automatic",):
+    def refresh_inventory(self):
+        components = firmware_updates.installed_components()
+        with self.lock:
+            if components != self.software_summary["components"]:
+                self.software_summary = dict(self.software_summary, components=components)
+                self.notify_state()
+
+    def publish_software(self, state, *, packages_offline=False):
+        summary = {"connected": not packages_offline or self.firmware_connected,
+                   "packages_offline": packages_offline, **firmware_updates.package_update(state)}
+        for field in ("automatic", "package_updating"):
             if type(state.get(field)) is bool:
                 summary[field] = state[field]
         release = state.get("release")
         if isinstance(release, dict):
             release_id, version = release.get("id"), release.get("version")
-            if isinstance(release_id, str) and isinstance(version, str) and release_id and version:
+            if (isinstance(release_id, str) and 0 < len(release_id) <= 128
+                    and isinstance(version, str) and version):
                 summary["release_id"], summary["version"] = release_id[:128], version[:80]
-        for field in ("stage", "message"):
+        for field in ("stage", "message", "package_result"):
             if isinstance(state.get(field), str):
                 summary[field] = state[field][:512]
         percent = state.get("percent")
@@ -3410,44 +3441,156 @@ class Service:
             summary.update(
                 supported=True, components=self.software_summary["components"]
             )
+            if (self.visible_page == "installed" and
+                    self.software_summary.get("packages") != summary.get("packages")):
+                threading.Thread(target=self.refresh_inventory, daemon=True).start()
             if summary != self.software_summary:
                 self.software_summary = summary
                 self.notify_state()
+        if summary.get("package_updating"):
+            self.wake_screen()
+
+    def publish_update_state(self):
+        # A lost package connection must neither hide firmware nor release an active job.
+        state = self.package_state
+        if state is None:
+            state = {key: self.software_summary.get(key, False)
+                     for key in ("package_updating", "automatic")}
+        self.publish_software({**state, **self.firmware_state}, packages_offline=self.package_state is None)
+
+    def publish_packages(self, state):
+        with self.lock:
+            self.package_state = state
+            self.publish_update_state()
+
+    def check_firmware(self):
+        with self.firmware_io:
+            release = firmware_updates.firmware_command("check").get("release")
+            if release is not None and (not isinstance(release, dict) or not release.get("id")):
+                raise ValueError("Invalid firmware release")
+            with self.lock:
+                self.firmware_state["release"] = release
+                self.firmware_connected = True
+                self.publish_update_state()
+            return release
+
+    def firmware_progress(self, result):
+        stages = {"downloading": "Downloading firmware", "preparing": "Preparing firmware",
+                  "restarting": "Restarting printer", "confirming": "Checking firmware"}
+        stage = result.get("stage")
+        with self.lock:
+            self.firmware_state.pop("stage", None)
+            self.firmware_state.pop("message", None)
+            if stage in stages:
+                self.firmware_state.update(stage=stages[stage], message="Keep your printer on.")
+            elif stage == "failed":
+                self.firmware_state["message"] = "Firmware update stopped. Check the printer."
+            elif stage == "complete":
+                self.firmware_state.pop("release", None)
+                self.firmware_state["message"] = "Firmware updated."
+            self.firmware_connected = True
+            self.publish_update_state()
+
+    def follow_firmware(self):
+        check_after = time.monotonic() + 30
+        while True:
+            try:
+                self.firmware_progress(firmware_updates.firmware_command("status"))
+            except (OSError, ValueError):
+                with self.lock:
+                    self.firmware_connected = False
+                    self.publish_update_state()
+            if time.monotonic() >= check_after and not self.firmware_state.get("stage"):
+                try:
+                    self.check_firmware()
+                except (OSError, ValueError):
+                    check_after = time.monotonic() + 300
+                else:
+                    check_after = time.monotonic() + 86400
+            time.sleep(1 if self.firmware_state.get("stage") else 5)
 
     def follow_software(self):
         while True:
-            try:
-                for state in firmware_updates.exchange({"action": "subscribe"}, subscribe=True):
-                    if state.get("type") == "state":
-                        self.publish_software(state)
-            except (OSError, ValueError):
-                with self.lock:
-                    if self.software_summary["connected"]:
-                        self.software_summary = {
-                            "connected": False, "supported": True,
-                            "components": self.software_summary["components"],
-                        }
-                        self.notify_state()
-                time.sleep(10)
+            with self.package_io:
+                try:
+                    state = firmware_updates.command("status")
+                except (OSError, ValueError):
+                    state = None
+                self.publish_packages(state)
+            time.sleep(1 if self.package_updating else 5)
+
+    def install_software(self, request, release_id):
+        if request.get("confirmed") is not True:
+            raise ValueError("Installation requires confirmation")
+        with self.lock:
+            package = request["action"] == "update_packages"
+            if self.software_summary.get("stage") or self.software_summary.get("package_updating"):
+                raise ValueError("An update is in progress")
+            if package:
+                if release_id != self.software_summary.get("package_id"):
+                    raise ValueError("Package updates changed. Review them again.")
+            elif release_id != self.software_summary.get("release_id"):
+                raise ValueError("The available release changed. Review it again.")
+            if (
+                not self.connected
+                or self.status.get("webhooks", {}).get("state") != "ready"
+                or self.status.get("print_stats", {}).get("state")
+                not in {"standby", "complete", "cancelled"}
+                or self.status.get("idle_timeout", {}).get("state") == "Printing"
+                or self.operations
+                or self.busy(self.status)
+                or self.bed_screws.claimed
+            ):
+                raise ValueError("Wait until the printer is idle to install")
+        if package:
+            with self.package_io:
+                try:
+                    state = firmware_updates.command("update_packages", package_id=release_id)
+                except OSError:
+                    # Keep controls locked until the independent status read resolves
+                    # whether the request was accepted before K2 System restarted.
+                    self.publish_packages(dict(self.package_state or {}, package_updating=True))
+                    return
+                self.publish_packages(state)
+        else:
+            result = firmware_updates.command("install", release_id=release_id)
+            self.firmware_progress(result)
 
     def run_software_action(self, request):
         action = request["action"]
         response = {"request_id": request["request_id"], "action": action}
         try:
-            if not self.software_summary["connected"]:
+            if action != "update_check" and not self.software_summary["connected"]:
                 raise ValueError("Firmware updater is unavailable")
+            if action in {"update_packages", "update_automatic"} and self.software_summary.get("packages_offline"):
+                raise ValueError("Package updater is unavailable")
             if action == "update_automatic":
                 enabled = request.get("enabled")
                 if type(enabled) is not bool:
                     raise ValueError("Invalid automatic update setting")
-                firmware_updates.command("set_automatic", enabled=enabled)
+                with self.package_io:
+                    self.publish_packages(firmware_updates.command("set_automatic", enabled=enabled))
             elif action == "update_check":
-                result = firmware_updates.command("check")
-                release = result.get("release")
-                if release is not None:
-                    if not isinstance(release, dict) or not isinstance(release.get("id"), str):
-                        raise ValueError("Invalid update result")
+                package_error = None
+                try:
+                    with self.package_io:
+                        result = firmware_updates.command("check")
+                        self.publish_packages(result)
+                    response["has_packages"] = bool(firmware_updates.package_update(result))
+                except (OSError, ValueError) as error:
+                    package_error = error
+                try:
+                    release = self.check_firmware()
+                except (OSError, ValueError):
+                    if package_error:
+                        raise package_error
+                    if not response["has_packages"]:
+                        raise ValueError("K2 packages are up to date. Firmware could not be checked.")
+                    release = None
+                if release:
                     response.update(self.software_details(release["id"]))
+                elif package_error:
+                    raise package_error
             else:
                 release_id = request.get("release_id")
                 if not isinstance(release_id, str) or not release_id or len(release_id) > 128:
@@ -3455,41 +3598,29 @@ class Service:
                 if action == "update_details":
                     response.update(self.software_details(release_id))
                 else:
-                    if request.get("confirmed") is not True:
-                        raise ValueError("Firmware installation requires confirmation")
-                    with self.lock:
-                        if release_id != self.software_summary.get("release_id"):
-                            raise ValueError("The available release changed. Review it again.")
-                        if (
-                            not self.connected
-                            or self.status.get("webhooks", {}).get("state") != "ready"
-                            or self.status.get("print_stats", {}).get("state")
-                            not in {"standby", "complete", "cancelled"}
-                            or self.status.get("idle_timeout", {}).get("state") == "Printing"
-                            or self.operations
-                            or self.busy(self.status)
-                            or self.bed_screws.claimed
-                        ):
-                            raise ValueError("Wait until the printer is idle to install")
-                    firmware_updates.command("install", release_id=release_id)
+                    self.install_software(request, release_id)
         except (OSError, ValueError) as error:
             response["error"] = str(error)[:512]
         finally:
             with self.lock:
+                self.package_request_pending = False
                 self.software_response = response
                 self.software_pending = False
                 self.notify_state()
 
-    @staticmethod
-    def software_details(release_id):
-        document = firmware_updates.read_object(firmware_updates.RUNTIME / "available.json")
-        release = document.get("release")
+    def software_details(self, release_id):
+        release = self.firmware_state.get("release")
+        if not release:
+            document = firmware_updates.read_object(firmware_updates.RUNTIME / "available.json")
+            release = document.get("release")
+        elif not release.get("notes"):
+            release = dict(release, notes=f"Platform {release.get('platform', '')}\nKernel {release.get('kernel', '')}")
         if not isinstance(release, dict) or release.get("id") != release_id:
             raise ValueError("The available release changed. Review it again.")
         version, notes = release.get("version"), release.get("notes")
         if not isinstance(version, str) or not isinstance(notes, str) or not version:
             raise ValueError("Release details are unavailable")
-        return {"release_id": release_id, "version": version[:80], "notes": notes[:8192]}
+        return {"release_id": release_id, "version": version[:80], **firmware_updates.release_notes(notes)}
 
     def serve(self, path):
         target = Path(path)
@@ -3510,6 +3641,7 @@ class Service:
         server.listen(2)
         if self.software_summary.get("supported"):
             threading.Thread(target=self.follow_software, daemon=True).start()
+            threading.Thread(target=self.follow_firmware, daemon=True).start()
         for function in (self.poll, self.stream):
             threading.Thread(target=function, daemon=True).start()
         try:

@@ -32,7 +32,7 @@ links to historical compatibility builds.
 ## Platform controls
 
 The backend uses K2 System for USB, network, time-zone, backlight, optional
-hardware controls, and Print Watch feature switches. Software settings read
+hardware controls, and Print Watch feature switches. The Features tab reads
 `print_watch.get` when opened and send `print_watch.set` for bed debris. A
 failed-print switch remains unavailable until Print Watch reports that feature
 as available through K2 System. These switches leave the Print Watch OpenRC service running.

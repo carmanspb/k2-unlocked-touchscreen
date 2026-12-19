@@ -33,6 +33,8 @@ typedef struct {
     cJSON *data;
     lv_obj_t *screen, *nav, *content, *overlay, *title, *body, *footer;
     lv_obj_t *update_install, *update_install_status;
+    uint64_t software_waiting;
+    lv_obj_t *release_list, *release_pages, *release_back;
     lv_obj_t *current[3], *target[3], *temperature_arrow[3], *positions[3], *position_targets[3],
         *position_arrows[3], *extrusion_temp, *status_label, *time_label, *layer_label, *progress,
         *percent;
@@ -56,6 +58,8 @@ typedef struct {
     uint64_t last_notice, recovery_fault_id, filament_notice_id;
     uint64_t restart_generation, restart_result_after;
     uint32_t restart_started;
+    bool update_reconnecting;
+    uint32_t update_disconnect_at;
     uint32_t backend_started;
     bool restart_waiting, restart_seen_disconnect, restart_expired;
     char restart_action[24];
@@ -121,6 +125,7 @@ void ui_number(const char *, const char *, const char *, double, double, double)
 void ui_close(void);
 void ui_keyboard(const char *, const char *, const char *);
 bool ui_unavailable(const char *, const char *);
+bool ui_update_available(void);
 bool ui_view_changed(const cJSON *previous, const cJSON *current);
 bool json_equal(const cJSON *left, const cJSON *right);
 const cJSON *json_update_value(const cJSON *previous, const cJSON *update, const char *path);

@@ -193,7 +193,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
                 self.s.submit({"action": "boot_set", "id": "creality"})
             thread.assert_called_once()
             self.assertTrue(self.s.snapshot()["boot_firmware"]["pending"])
-            for number, action in enumerate(("update_check", "update_install"), 3):
+            for number, action in enumerate(("update_check", "update_install", "update_packages"), 2):
                 self.s.submit({"action": action, "request_id": number})
                 snapshot = self.s.snapshot()
                 self.assertFalse(snapshot["software_pending"])
@@ -209,10 +209,21 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
 
         self.s.software_summary["connected"] = True
         with mock.patch("service.threading.Thread", side_effect=self.immediate_thread), \
-                mock.patch("service.firmware_updates.command", return_value={}) as command:
+                mock.patch("service.firmware_updates.command", return_value={}) as command, \
+                mock.patch("service.firmware_updates.firmware_command", return_value={}) as firmware:
             self.s.submit({"action": "update_check", "request_id": 5})
+        firmware.assert_called_once_with("check")
         command.assert_called_once_with("check")
-        self.assertEqual(self.s.snapshot()["software_response"], {"request_id": 5, "action": "update_check"})
+        self.assertEqual(self.s.snapshot()["software_response"], {"request_id": 5, "action": "update_check", "has_packages": False})
+
+    def test_boot_save_waits_for_detached_package_worker(self):
+        self.s.boot_firmware.update(id="unlocked")
+        self.s.software_summary["package_updating"] = True
+        with mock.patch("service.threading.Thread") as thread:
+            with self.assertRaisesRegex(ValueError, "idle"):
+                self.s.submit({"action": "boot_set", "id": "creality"})
+            thread.assert_not_called()
+        self.assertFalse(self.s.boot_firmware["pending"])
 
     def test_boot_failure_recovers_actual_selection_or_disables_control(self):
         for actual in ("unlocked", "creality", RuntimeError("offline")):

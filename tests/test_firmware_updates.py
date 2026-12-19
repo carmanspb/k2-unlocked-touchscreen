@@ -25,12 +25,114 @@ class FirmwareUpdatesTests(unittest.TestCase):
         })
 
 
+    def test_system_accepts_a_reviewed_package_set_and_recovers_lost_reply(self):
+        plan = {"package_id": "set", "packages": [
+            {"name": "k2-system", "installed": "1", "version": "2"}]}
+        self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
+        with patch("firmware_updates.SystemAPI") as api:
+            call = api.return_value.call
+            call.return_value = plan
+            self.service.run_software_action({"action": "update_check", "request_id": 1})
+            self.assertEqual(call.call_count, 2)
+            call.assert_any_call("packages.check", None, timeout=48)
+            call.assert_any_call("firmware.check", None, timeout=48)
+            self.assertEqual(self.service.software_summary["packages"][0]["name"], "System")
+            call.reset_mock()
+            call.side_effect = ConnectionResetError()
+            self.service.run_software_action({"action": "update_packages", "confirmed": True,
+                                              "release_id": "set", "request_id": 2})
+            call.assert_called_once_with("packages.start", {"package_id": "set"}, timeout=6)
+            self.assertTrue(self.service.package_updating)
+            self.service.publish_packages({"package_result": "Packages updated."})
+            self.assertFalse(self.service.package_updating)
+            self.assertEqual(self.service.software_summary["package_result"], "Packages updated.")
+            self.assertNotIn("package_id", self.service.software_summary)
+
+    def test_firmware_remains_available_without_package_status(self):
+        service = self.service
+        service.publish_packages(None)
+        self.assertFalse(service.software_summary["connected"])
+        release = {"id": "fw", "version": "2.0", "notes": "Updated kernel"}
+        with patch("firmware_updates.firmware_command", return_value={"release": release}):
+            service.check_firmware()
+            service.publish_packages(None)
+            self.assertEqual(service.software_summary["release_id"], "fw")
+            self.assertTrue(service.software_summary["packages_offline"])
+            with patch("firmware_updates.command", side_effect=OSError("offline")):
+                service.run_software_action({"action": "update_check", "request_id": 1})
+                self.assertEqual(service.software_response["release_id"], "fw")
+            service.run_software_action({"action": "update_details", "request_id": 2, "release_id": "fw"})
+            self.assertEqual(service.software_response["version"], "2.0")
+        service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
+        with patch("firmware_updates.SystemAPI") as api:
+            api.return_value.call.return_value = {"stage": "downloading"}
+            service.run_software_action({"action": "update_install", "confirmed": True,
+                                         "request_id": 3, "release_id": "fw"})
+            api.return_value.call.assert_called_once_with(
+                "firmware.install", {"release_id": "fw", "confirmed": True}, timeout=48)
+        self.assertEqual(service.software_summary["stage"], "Downloading firmware")
+        service.publish_packages({"package_updating": True})
+        service.publish_packages(None)
+        self.assertTrue(service.package_updating)
+        service.publish_packages({"automatic": True})
+        self.assertFalse(service.package_updating)
+        self.assertFalse(service.software_summary["packages_offline"])
+
     def test_subscription_does_not_read_details(self):
         with patch("firmware_updates.read_object") as read:
             self.service.publish_software({"release": {"id": "release-2", "version": "1.6.0"}})
         read.assert_not_called()
         self.assertEqual(self.service.software_summary["release_id"], "release-2")
         self.assertNotIn("notes", self.service.software_summary)
+
+    def test_component_notes_reach_the_last_section(self):
+        notes = ("## K2 Unlocked\n\n### ✨ New Features\n\n- Printer’s camera\n" +
+                 "Example\n" * 1200 + "## Camera — v2\n\n### 🐛 Bug Fixes\n\n- Fixed focus")
+        (self.root / "available.json").write_text(json.dumps({
+            "release": {"id": "release-1", "version": "2", "notes": notes},
+        }))
+        with patch.object(firmware_updates, "RUNTIME", self.root):
+            sections = self.service.software_details("release-1")["sections"]
+        self.assertEqual([s["name"] for s in sections], ["Overview", "Camera"])
+        self.assertIn("Printer's camera", sections[0]["text"])
+        self.assertIn("Fixed focus", sections[1]["text"])
+
+    def test_package_update_state_survives_command_acknowledgement(self):
+        with patch("service.threading.Thread"):
+            self.service.submit({"action": "update_packages", "request_id": 1})
+        self.assertTrue(self.service.snapshot()["package_updating"])
+        self.service.publish_software({"package_updating": True})
+        with patch.object(self.service, "install_software"):
+            self.service.run_software_action({"action": "update_packages", "release_id": "set", "request_id": 1})
+        self.assertTrue(self.service.snapshot()["package_updating"])
+        self.service.publish_software({"package_updating": False})
+        self.assertFalse(self.service.snapshot()["package_updating"])
+
+    def test_restart_and_completion_with_inventory_open(self):
+        self.service.visible_page = "installed"
+        plan = {"package_id": "set", "package_updating": True,
+                "packages": [{"name": "Touchscreen", "installed": "1", "version": "2"}]}
+        with patch("service.threading.Thread") as worker:
+            self.service.publish_software(plan)
+            self.assertTrue(self.service.package_updating)
+            with self.assertRaisesRegex(ValueError, "in progress"):
+                self.service.install_software({"action": "update_packages", "confirmed": True}, "set")
+            worker.reset_mock()
+            self.service.publish_software({"package_updating": False})
+            worker.assert_called_once_with(target=self.service.refresh_inventory, daemon=True)
+            self.assertFalse(self.service.package_updating)
+            self.assertNotIn("packages", self.service.software_summary)
+
+    def test_package_restart_dialogs_stay_in_history(self):
+        self.service.publish_software({"package_updating": True})
+        self.service.event("Request failed", "Restarting", modal=True)
+        self.assertEqual(self.service.messages.events[-1]["detail"], "Restarting")
+        self.assertFalse(self.service.notices)
+        self.service.event("Printer fault", "Check heater", fault=True)
+        self.assertEqual(self.service.notices[-1]["detail"], "Check heater")
+        self.service.publish_software({"package_updating": False})
+        self.service.event("Request failed", "After update", modal=True)
+        self.assertEqual(self.service.notices[-1]["detail"], "After update")
 
     def test_details_require_matching_release(self):
         (self.root / "available.json").write_text(json.dumps({
@@ -82,8 +184,78 @@ class FirmwareUpdatesTests(unittest.TestCase):
 
     def test_automatic_toggle_is_available_during_printing(self):
         self.service.status = {"print_stats": {"state": "printing"}}
-        with patch("firmware_updates.command") as command:
+        with patch("firmware_updates.command", return_value={"automatic": False}) as command:
             self.service.run_software_action({
                 "action": "update_automatic", "request_id": 1, "enabled": False,
             })
         command.assert_called_once_with("set_automatic", enabled=False)
+
+    def test_running_apk_inventory_includes_new_packages_and_revisions(self):
+        database = self.root / "installed"
+        database.write_text("P:busybox\nV:1.0\n\nP:k2-new-tool\nV:2.0-r3\n\n"
+                            "P:k2-unlocked-camera\nV:1.3-r1\n")
+        with patch.object(firmware_updates, "APK_DB", database):
+            self.service.refresh_inventory()
+            items = self.service.software_summary["components"]
+            self.assertEqual([(i["name"], i["version"]) for i in items if not i.get("system")],
+                             [("Camera", "1.3-r1"), ("New Tool", "2.0-r3")])
+            database.write_text("P:k2-new-tool\nV:2.0-r4\n")
+            self.service.refresh_inventory()
+            self.assertEqual(self.service.software_summary["components"][-1]["version"], "2.0-r4")
+
+    def test_review_distinguishes_new_k2_packages_and_dependencies(self):
+        plan = firmware_updates.package_update({"package_id": "set", "packages": [
+            {"name": "k2-system", "installed": "1", "version": "2"},
+            {"name": "k2-unlocked-new-feature", "installed": "", "version": "1"},
+            {"name": "libdemo", "installed": "", "version": "1"},
+        ]})
+        system, feature, library = plan["packages"]
+        self.assertFalse(system["new"])
+        self.assertEqual(feature["name"], "New Feature")
+        self.assertTrue(feature["new"])
+        self.assertFalse(library.get("new"))
+        self.assertEqual(library["name"], "libdemo")
+
+    def test_grouped_install_requires_current_plan_confirmation_and_idle(self):
+        packages = [{"name": "Camera", "version": "2-r0", "installed": "1-r0"},
+                    {"name": "Library", "version": "1-r0", "installed": ""}]
+        with self.assertRaises(ValueError):
+            firmware_updates.package_update({"package_id": "set-1", "packages": packages + [{}]})
+        self.service.publish_software({"automatic": True, "package_id": "set-1", "packages": packages})
+        request = {"action": "update_packages", "request_id": 10, "release_id": "set-1"}
+        self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
+        with patch("firmware_updates.command", return_value={"package_updating": True}) as command:
+            self.service.run_software_action(request)
+            request["confirmed"] = True
+            self.service.run_software_action(dict(request, release_id="old"))
+            self.service.status["print_stats"]["state"] = "printing"
+            self.service.run_software_action(request)
+            command.assert_not_called()
+            self.service.status["print_stats"]["state"] = "standby"
+            self.service.run_software_action(request)
+            command.assert_called_once_with("update_packages", package_id="set-1")
+
+    def test_seen_notice_survives_restart_and_ignores_stale_ids(self):
+        self.service.submit({"action": "update_seen", "release_id": "release-1"})
+        self.service.submit({"action": "update_seen", "release_id": "old"})
+        restarted = Service(self.root / "touchscreen.cfg")
+        self.assertEqual(restarted.prefs["firmware_notice"], "release-1")
+
+
+    def test_firmware_available_with_broken_package_feed(self):
+        release = {"id": "new", "version": "2.0.0", "platform": "2.0.0", "kernel": "6.18.2"}
+        with patch("firmware_updates.command", side_effect=OSError("offline")), \
+                patch("firmware_updates.firmware_command", return_value={"release": release}):
+            self.service.run_software_action({"action": "update_check", "request_id": 8})
+        self.assertEqual(self.service.software_response["release_id"], "new")
+        self.assertIn("6.18.2", self.service.software_response["notes"])
+
+    def test_firmware_install_is_confirmed_once(self):
+        with patch("firmware_updates.SystemAPI") as api:
+            api.return_value.call.return_value = {"stage": "downloading"}
+            self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
+            self.service.run_software_action({"action": "update_install", "confirmed": True,
+                                              "request_id": 2, "release_id": "release-1"})
+            api.return_value.call.assert_called_once_with(
+                "firmware.install", {"release_id": "release-1", "confirmed": True}, timeout=48)
+            self.assertEqual(self.service.software_summary["stage"], "Downloading firmware")

@@ -174,6 +174,11 @@ void ui_transport_lost(void) {
         return;
     platform_cancel_touch();
     app.connected = false;
+    /* Keep the last update view while OpenRC restarts the backend. */
+    app.update_reconnecting = B("package_updating");
+    /* The replacement backend reports job status, but cannot reply to the old request. */
+    app.software_waiting = 0;
+    app.update_disconnect_at = lv_tick_get();
     app.service_link = false;
     app.initial_screen_pending = false;
     app.rendered = false;
@@ -193,6 +198,10 @@ static bool recovery_action(const char *action) {
     cJSON_Delete(request);
     return allowed;
 }
+bool ui_update_available(void) {
+    return *S("software.release_id") || cJSON_GetArraySize(J("software.packages"));
+}
+
 const char *ui_control_reason(const char *action) {
     char key[160], path[200];
     if (!action)
@@ -680,7 +689,7 @@ void ui_tabs(bool settings, const char *selected) {
         {"tune", "Tune", "gauge"}, {"calibration", "Calibrate", "activity"}};
     const char *options[][3] = {
         {"settings", "General", "monitor"},   {"network", "Network", "wifi"},
-        {"storage", "Storage", "hard-drive"}, {"software", "Software", "app-window"},
+        {"storage", "Storage", "hard-drive"}, {"software", "Features", "puzzle"},
         {"hardware", "Hardware", "nozzle"},   {"system", "System", "settings"}};
     tab_row(settings ? options : control, 6, selected, !settings);
 }
@@ -690,6 +699,7 @@ void ui_log_tabs(bool errors) {
     tab_row(logs, 2, errors ? "errors" : "history", false);
 }
 void close_modal(void) {
+    app.release_list = app.release_pages = app.release_back = NULL;
     app.update_install = NULL;
     app.update_install_status = NULL;
     app.filament_notice_id = 0;
@@ -1132,7 +1142,7 @@ void ui_action(const char *action) {
     if (app.fixture && !*ui_control_reason(action) && bed_screw_wizard_action(action))
         return;
     PresentationStage stage = presentation_policy()->stage;
-    if (stage == PRESENTATION_BACKEND_LOST)
+    if (stage == PRESENTATION_BACKEND_LOST || stage == PRESENTATION_PACKAGE_UPDATE)
         return;
     if (stage == PRESENTATION_HARDWARE_WORKFLOW && strcmp(action, "cartographer_dismiss"))
         return;
@@ -1343,11 +1353,13 @@ void ui_data(cJSON *data) {
     snprintf(previous_file, sizeof(previous_file), "%s", S("status.print_stats.filename"));
     int old_heaters = cJSON_GetArraySize(J("heaters"));
     bool old_fitted = B("status.k2_cfs.fitted");
+    bool had_update = ui_update_available();
     bool was_bed_blocked = B("status.bed_inspection.blocked");
     bool had_failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
     app.data = json_update(app.data, data);
     data = app.data;
-    if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
+    if (had_update != ui_update_available() || activity_changed ||
+        files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
         boot_pending != B("boot_firmware.pending") ||
         webui_pending != B("software_controls.webui.pending") ||
         previous_error_warning != unread_printer_error())
@@ -1365,6 +1377,7 @@ void ui_data(cJSON *data) {
         }
     }
     app.connected = B("connected");
+    app.update_reconnecting = false;
     app.service_link = true;
     bool bed_blocked = B("status.bed_inspection.blocked");
     bool failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
@@ -1716,6 +1729,13 @@ static void navigation(void) {
         char nav_icon[80];
         snprintf(nav_icon, sizeof(nav_icon), "nav-%s", names[i]);
         icon(b, nav_icon, 5, 6, 56, blocked ? muted : i == current ? app.accent : fg);
+        if (i == 3 && ui_update_available()) {
+            lv_obj_t *badge = box(b, 49, 3, 14, 14, false);
+            lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_radius(badge, 7, 0);
+            lv_obj_set_style_bg_color(badge, app.accent, 0);
+            lv_obj_set_style_border_width(badge, 0, 0);
+        }
     }
     const ActivitySpec *activity = sidebar_activity();
     bool warning = policy->surface == WARNING;
@@ -1870,7 +1890,8 @@ void ui_render(void) {
         navigation();
         lv_obj_set_pos(app.content, 0, 0);
         lv_obj_set_size(app.content, WIDTH, HEIGHT);
-        status_screen_reconnecting(policy->title, policy->detail);
+        status_screen_wait(policy->title, policy->detail,
+                           policy->stage == PRESENTATION_PACKAGE_UPDATE);
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;
@@ -1898,6 +1919,10 @@ void ui_update(void) {
         views_refresh();
 }
 void ui_tick(void) {
+    if (app.update_reconnecting && lv_tick_elaps(app.update_disconnect_at) >= 15000) {
+        app.update_reconnecting = false;
+        app.dirty = true;
+    }
     cartographer_tick();
     first_run_tick();
     if (!app.restart_expired &&
@@ -1921,7 +1946,8 @@ void ui_tick(void) {
         app.dirty = false;
     /* Keep the splash while the printer starts. A disconnect releases it in ui_transport_lost. */
     if (app.initial_screen_pending && app.service_link &&
-        (B("first_run.required") || presentation_connection_state() == CONNECTION_READY ||
+        (B("first_run.required") || B("package_updating") ||
+         presentation_connection_state() == CONNECTION_READY ||
          presentation_policy()->stage == PRESENTATION_PRINTER_LOST))
         app.initial_screen_pending = false;
     if ((app.dirty || rebuild) && !app.initial_screen_pending && !pressing && !app.overlay &&

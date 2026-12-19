@@ -1,43 +1,35 @@
-# Touchscreen firmware-updater interface
+# Touchscreen software updates
 
-This interface is enabled only in the K2 Unlocked integration.
+Open **Settings → System → Software updates**. The touchscreen displays offers from the local updater. The updater owns discovery, compatibility checks, package operations and firmware installation.
 
-The native backend reads `/etc/k2-unlocked/firmware-version` and
-`/etc/k2-unlocked/firmware-components.json` once at startup. Assembly writes
-the first file as plain text and the second as a JSON object mapping installed
-component IDs to versions. Older images can omit the component inventory.
-The screen provides the available local version information in that case.
+## Installed software
 
-The updater owns `/run/k2-unlocked/update/updater.sock`. It must grant access
-only to authorized local clients, including the touchscreen service account.
-Messages are UTF-8 JSON objects delimited by newlines, up to 64 KiB. Each
-connection starts with a request:
+Opening the submenu refreshes the running system's inventory. Read the K2 Unlocked image version from `/etc/k2-unlocked/firmware-version` when present, Platform and Alpine versions from OS release data, and the kernel from `uname`. List installed `k2-*` packages and their full versions from `/lib/apk/db/installed`. A missing image label appears as unavailable. Browsing the inventory works offline.
 
-| Action | Request fields | Reply |
-| --- | --- | --- |
-| `subscribe` | — | A complete `{"type":"state", ...}` object immediately and when state changes. The connection stays open. |
-| `set_automatic` | Boolean `enabled` | `{"ok":true}`; publish the new state after persisting the preference. |
-| `check` | — | `{"ok":true,"release":null}` when current, or `release` with `id` and `version`. |
-| `install` | String `release_id` | `{"ok":true}` on acceptance after checking the candidate and printer state. Report progress in subscription state. |
+## Discovery and notifications
 
-A rejected command returns `{"ok":false,"error":"..."}`. Command connections
-close after one reply. Subscription state supports `automatic`, optional
-`bridge_enabled`, `release` (null or `{id, version}`), and optional progress
-fields `stage`, `message` and `percent` (integer 0–100). Release IDs are
-stable strings of up to 128 characters.
+The updater checks after networking comes up at startup, every 24 hours and on manual request. Check the installed Platform's compatible feed and the latest published K2 Unlocked firmware for the selected channel independently.
 
-Before reporting a release through a check or subscription, publish
-`/run/k2-unlocked/update/available.json` atomically with
-`{"release":{"id":"...","version":"...","notes":"..."}}`. The notes contain
-plain-text, user-facing release details. The touchscreen reads the file on
-request and verifies the release ID. A successful check opens the requested
-result when there is a release. For an automatically discovered release, the
-screen requests the same details when it is ready to show the release dialog
-on an idle printer. The touchscreen handles its own idle gate;
-the updater must independently recheck printer state and reject a stale
-release ID before accepting installation.
+- **Update packages automatically** applies compatible updates while idle. APK resolves new and installed K2 packages and their required dependencies together. Tap **Update** to apply the whole transaction.
+- Offer full firmware only when a newer image changes Platform or kernel. Use its published versions for this decision. Supply the K2 Unlocked release notes as plain text for **View update**.
+- The idle Home screen shows the firmware notice once per release, even with the toggle off. The touchscreen saves the displayed release ID in its preferences. **Later** leaves the update available in Settings. Installation requires explicit confirmation.
 
-The screen's subscription has no periodic status-file reads. If the socket
-disconnects, the backend retries later and discards the stale availability.
-The updater decides when to perform scheduled checks; the touchscreen's
-automatic switch never authorizes installation.
+## K2 System socket
+
+The backend uses the local System API at `/run/k2-unlocked/system.sock`.
+The screen sends a reviewed ID. K2 System selects the feed and verifies the files.
+
+| Method | Purpose |
+| --- | --- |
+| `packages.check` | Refresh the signed feed and return the full package plan. |
+| `packages.automatic` | Save the package-only preference in `enabled`. |
+| `packages.start` | Apply the transaction identified by `package_id`. |
+| `packages.status` | Recover package progress and the result after a restart. |
+| `firmware.check` | Read the signed release for this channel and compare the Platform and kernel. |
+| `firmware.install` | Send the reviewed `release_id` and explicit confirmation. |
+| `firmware.status` | Follow the download, restart and boot confirmation. |
+
+An empty installed version marks a new package or dependency. If the plan
+changes, the user needs to review it again. If the connection drops during
+installation, check status before taking any further action. Never replay a
+start request automatically.
