@@ -192,7 +192,9 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
             for _ in range(2):
                 self.s.submit({"action": "boot_set", "id": "creality"})
             thread.assert_called_once()
-            self.assertTrue(self.s.snapshot()["boot_firmware"]["pending"])
+            pending = self.s.snapshot()["boot_firmware"]
+            self.assertTrue(pending["pending"])
+            self.assertEqual(pending["id"], "creality")
             for number, action in enumerate(("update_check", "update_install", "update_packages"), 2):
                 self.s.submit({"action": action, "request_id": number})
                 snapshot = self.s.snapshot()

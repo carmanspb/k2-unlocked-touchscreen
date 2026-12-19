@@ -127,7 +127,7 @@ print-start/pause/resume/stop/recovery feedback through the centered status row.
 The Wi-Fi join page and network scanner own their respective progress states;
 the history page already lists operations. Other pages can show the same task in
 the sidebar. Errors remain modal notices. History is always reachable through
-Help & logs and through the Home print status row, without a permanent idle badge.
+Logs and through the Home print status row, without a permanent idle badge.
 
 Moonraker file-delete API reference:
 https://moonraker.readthedocs.io/en/latest/external_api/file_manager/#file-delete

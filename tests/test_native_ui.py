@@ -386,6 +386,48 @@ while True:
   with Image.open(self.path/'screen.ppm') as picture:
    self.assertNotEqual(picture.crop((0,370,84,480)).tobytes(),ready_sidebar)
 
+ def test_switchers_show_the_tapped_choice_until_verification(self):
+  for page,prefix,command,key,previous,selected in (
+      ('system','boot_select','boot_set','boot_firmware','unlocked','creality'),
+      ('software','webui_select','webui_set','software_controls.webui','fluidd','mainsail')):
+   with self.subTest(page=page):
+    data=copy.deepcopy(self.data)
+    data['boot_firmware']={'id':'unlocked','pending':False}
+    data['software_controls']['webui']={'available':True,'id':'fluidd','pending':False}
+    def state(snapshot):
+     return snapshot['boot_firmware'] if key=='boot_firmware' else snapshot['software_controls']['webui']
+    ready,_=self.render(page,data=data)
+    rects={item['action']:item['rect'] for item in ready}
+    from PIL import Image
+    first=rects[f'{prefix}:{previous}']
+    second=rects[f'{prefix}:{selected}']
+    region=(min(first[0],second[0]),first[1],max(first[0],second[0])+first[2],first[1]+first[3])
+    def selector_image():
+     with Image.open(self.path/'screen.ppm') as image:
+      return image.crop(region).tobytes()
+    def tap(choice):
+     x,y,w,h=rects[f'{prefix}:{choice}']
+     return {'tap':[x+w//2,y+h//2]}
+    actions=[tap(selected),tap(previous)]
+    items,commands=self.render(page,actions,data=data)
+    self.assertEqual(commands,[{'action':command,'id':selected}])
+    self.assertFalse(any(item['action'].startswith(prefix+':') for item in items))
+    optimistic=selector_image()
+    for choice in (previous,selected):
+     pending=copy.deepcopy(data)
+     state(pending).update(id=choice,pending=True)
+     self.render(page,data=pending)
+     self.assertEqual(selector_image()==optimistic,choice==selected)
+    for choice in (previous,selected):
+     resolved=copy.deepcopy(data)
+     state(resolved)['id']=choice
+     self.render(page,data=resolved)
+     expected=selector_image()
+     items,commands=self.render(page,actions+[{'snapshot':resolved}],data=data)
+     self.assertEqual(commands,[{'action':command,'id':selected}])
+     self.assertIn(f'{prefix}:{previous}',[item['action'] for item in items])
+     self.assertEqual(selector_image(),expected)
+
  def test_software_control_update_redraws_selected_webui(self):
   data=copy.deepcopy(self.data)
   data['software_controls']['webui']={'available':True,'id':'mainsail','pending':False}

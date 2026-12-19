@@ -3276,7 +3276,7 @@ class Service:
                 if (self.software_pending or self.package_updating or self.software_summary.get("stage") or
                         self.operations or model.active(self.status) or model.stopped(self.status)):
                     raise ValueError("Wait for the printer to be idle.")
-            self.boot_firmware = dict(state, checking=selected is None,
+            self.boot_firmware = dict(state, id=selected or state["id"], checking=selected is None,
                                       pending=selected is not None, error="")
             self.notify_state()
         threading.Thread(target=self.resolve_boot_request, args=(selected,), daemon=True).start()
@@ -3733,6 +3733,7 @@ class Service:
                 command_received = connection in readable
                 if wake.reader in readable:
                     wake.drain()
+                selector_sections = set()
                 if command_received:
                     chunk = connection.recv(65536)
                     if not chunk:
@@ -3744,7 +3745,12 @@ class Service:
                         line, buffer = buffer.split(b"\n", 1)
                         try:
                             request = json.loads(line)
-                            if request.get("action") == "view":
+                            action = request.get("action")
+                            if action == "boot_set":
+                                selector_sections.add("boot_firmware")
+                            elif action == "webui_set":
+                                selector_sections.add("software_controls")
+                            if action == "view":
                                 with self.lock:
                                     self.view_client = connection
                             self.submit(request)
@@ -3761,7 +3767,7 @@ class Service:
                     now = time.monotonic()
                     deadline = self.next_snapshot_deadline()
                     expired = deadline is not None and now >= deadline
-                    if last_revision == self.state_revision and not expired:
+                    if last_revision == self.state_revision and not expired and not selector_sections:
                         continue
                     if not command_received and last_revision is not None and not expired and now - last_build < 0.2:
                         continue
@@ -3770,6 +3776,10 @@ class Service:
                     snapshot_at = time.monotonic()
                     # The paired renderer receives only changed sections after
                     # the initial full state on every connection.
+                    # A switcher has already moved locally. Echo the authoritative
+                    # state even if the request was rejected or completed before encoding.
+                    for section in selector_sections:
+                        encoder.values.pop(section, None)
                     encoded = encoder.encode(value, immutable=(
                         "heaters", "slots", "axes", "availability", "prefs", "bed_screws", "materials",
                         "filament_activity", "refill", "wifi", "cartographer", "dxc2", "micro_swiss",
@@ -3777,7 +3787,7 @@ class Service:
                 # Routine events coalesce within 200 ms; quiet clients block.
                 # Commands bypass coalescing and timers retain explicit deadlines.
                 encoded_at = time.monotonic()
-                if encoded is not None and encoded != previous:
+                if encoded is not None and (encoded != previous or selector_sections):
                     connection.sendall(encoded.encode() + b"\n")
                     previous = encoded
                 elapsed = time.monotonic() - started

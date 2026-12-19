@@ -161,12 +161,21 @@ static void restart_begin(const char *action) {
     platform_cancel_touch();
     app.dirty = true;
 }
-static void restart_sent(const char *command) {
+static void command_sent(const char *command) {
     cJSON *r = cJSON_Parse(command);
     cartographer_sent(r);
     const char *a = jstr(r, "action", "");
     if (!strcmp(a, "restart") || !strcmp(a, "firmware_restart"))
         restart_begin(a);
+    cJSON *selector = !strcmp(a, "boot_set")    ? J("boot_firmware")
+                      : !strcmp(a, "webui_set") ? J("software_controls.webui")
+                                                : NULL;
+    if (selector) {
+        cJSON_ReplaceItemInObjectCaseSensitive(selector, "id",
+                                               cJSON_CreateString(jstr(r, "id", "")));
+        cJSON_ReplaceItemInObjectCaseSensitive(selector, "pending", cJSON_CreateTrue());
+        app.dirty = app.nav_dirty = true;
+    }
     cJSON_Delete(r);
 }
 void ui_transport_lost(void) {
@@ -427,6 +436,7 @@ static void settings_item_selector(lv_obj_t *card, const SettingsItem *item) {
     lv_obj_set_style_radius(track, 14, 0);
     lv_obj_set_style_border_width(track, 0, 0);
     lv_obj_set_style_bg_color(track, lv_color_hex(0x252c36), 0);
+    bool available = item->choice_actions[0] || item->choice_actions[1];
     int chosen = item->value && !strcmp(item->value, item->choices[0])   ? 0
                  : item->value && !strcmp(item->value, item->choices[1]) ? 1
                                                                          : -1;
@@ -436,13 +446,15 @@ static void settings_item_selector(lv_obj_t *card, const SettingsItem *item) {
         lv_obj_clear_flag(selected, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_radius(selected, 10, 0);
         lv_obj_set_style_border_width(selected, 0, 0);
-        lv_obj_set_style_bg_color(selected, app.accent, 0);
+        lv_obj_set_style_bg_color(selected, available ? app.accent : lv_color_hex(0x596371), 0);
     }
     for (int i = 0; i < 2; i++) {
         lv_obj_t *label =
             text(track, item->choices[i], i * width / 2, 0, width / 2, &font_ui_20, false);
         lv_obj_align(label, i ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, 0, 0);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        if (!available)
+            lv_obj_set_style_text_color(label, muted, 0);
         if (item->choice_actions[i]) {
             // Keep the visible track compact while giving each half a full touch target.
             lv_obj_t *target = box(card, 0, 0, width / 2, 52, false);
@@ -887,13 +899,13 @@ void ui_command(const char *command) {
             }
         }
         fixture_action(command);
-        restart_sent(command);
+        command_sent(command);
         return;
     }
     if (!platform_send(command))
         ui_transport_lost();
     else
-        restart_sent(command);
+        command_sent(command);
 }
 static void number_draw(void) {
     modal_frame(app.number_title, 150, 22, 500, 436, false);
