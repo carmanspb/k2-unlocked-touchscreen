@@ -201,6 +201,10 @@ static const char *filament_activity_label(void) {
 static bool filament_slot_busy(const char *slot) {
     return *slot && *filament_activity_label() && !strcmp(slot, S("filament_activity.slot"));
 }
+static bool filament_slot_scanning(const char *slot) {
+    return !strcmp(S("filament_activity.action"), "rfid_refresh") &&
+           !strcmp(slot, S("filament_activity.slot"));
+}
 static lv_obj_t *filament_spinner(lv_obj_t *parent, int x, int y, int size) {
     lv_obj_t *spinner = lv_spinner_create(parent, 1000, 60);
     lv_obj_set_pos(spinner, x, y);
@@ -1024,11 +1028,13 @@ static void filament_view(void) {
             lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
         } else
             centered(text(tile, material, 4, content_y + 109, tile_width - 8, &font_ui_16, false));
-        if (filament_slot_busy(slot)) {
+        bool moving = filament_slot_busy(slot);
+        if (moving || filament_slot_scanning(slot)) {
             lv_obj_t *spinner = filament_spinner(tile, 0, 0, external ? 30 : 52);
             lv_obj_align_to(spinner, spool, LV_ALIGN_CENTER, 0, 0);
-            centered(text(tile, filament_activity_label(), 2, content_y + 140, tile_width - 4,
-                          &font_ui_14, false));
+            if (moving)
+                centered(text(tile, filament_activity_label(), 2, content_y + 140, tile_width - 4,
+                              &font_ui_14, false));
         } else if (feeding_slot(slot))
             icon(tile, "nozzle", (tile_width - 24) / 2, content_y + 134, 24, colour("f0f3f7"));
     }
@@ -1081,8 +1087,7 @@ static void filament_view(void) {
     bool can_load = external || jbool(selected, "loaded", false);
     bool can_unload = !*active || slot_record(active);
     bool identified = !external && jbool(selected, "rfid_identified", false);
-    bool scanning_selected = !strcmp(S("filament_activity.action"), "rfid_refresh") &&
-                             !strcmp(app.selected_slot, S("filament_activity.slot"));
+    bool scanning_selected = filament_slot_scanning(app.selected_slot);
     button_fixed(app.content, identified ? "Details" : "Edit", 44, 398, 110, 68,
                  identified                                     ? "rfid_details"
                  : (selected || external) && !scanning_selected ? "edit_slot"

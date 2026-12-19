@@ -1376,16 +1376,25 @@ while True:
      self.assertEqual(badge,page!='filament')
      self.assertEqual(commands,[])
 
- def test_rfid_reading_uses_sidebar_and_leaves_spool_refresh_control(self):
+ def test_rfid_reading_uses_sidebar_and_keeps_spool_spinner_and_refresh_control(self):
+  from PIL import Image
   data=copy.deepcopy(self.data)
   data['status']['k2_cfs']['rfid_supported']=True
   idle,_=self.render('filament',data=data)
   self.assertFalse(any(i['action']=='route:history' for i in idle))
+  x,y,w,h=next(i['rect'] for i in idle if i['action']=='slot:C')
+  cx=x+w//2
+  cy=y+(h-166)//2+68
+  ring=(cx-27,cy-27,cx+27,cy+27)
+  with Image.open(self.path/'screen.ppm') as screen:
+   idle_ring=screen.crop(ring).tobytes()
   data['filament_activity']={'action':'rfid_refresh','slot':'C'}
   busy,commands=self.render('filament',data=data)
   self.assert_rect(busy,'route:history',[4,391,76,70])
   refresh=next(i['rect'] for i in idle if i['action']=='rfid_refresh:C')
   self.assert_rect(busy,'rfid_refresh:C',refresh)
+  with Image.open(self.path/'screen.ppm') as screen:
+   self.assertNotEqual(screen.crop(ring).tobytes(),idle_ring)
   self.assertEqual(commands,[])
 
  def test_home_cfs_loading_uses_ring_without_extra_caption_and_keeps_sidebar_status(self):
