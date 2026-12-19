@@ -2527,6 +2527,27 @@ while True:
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
   self.assertFalse(any(command['action']=='first_run_finish' for command in commands))
 
+ def test_first_run_initialization_timeout_exits_to_home_after_acknowledgement(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  timed_out=copy.deepcopy(data)
+  timed_out['first_run'].update(stage='initialization_failed',step=6,failed=['save'])
+  timed_out['result']={'id':1,'action':'first_run_calibrate','success':True}
+  timed_out['results']=[timed_out['result']]
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm',
+           'close',{'snapshot':timed_out}]
+  items,commands=self.render('first_run',actions,data)
+  self.assertIn('close',[item['action'] for item in items])
+  self.assertFalse(any(command['action']=='first_run_finish' for command in commands))
+
+  finished=copy.deepcopy(timed_out)
+  finished['first_run']['required']=False
+  finished['result']={'id':2,'action':'first_run_finish','success':True}
+  finished['results'].append(finished['result'])
+  items,commands=self.render('first_run',actions+['close',{'snapshot':finished}],data)
+  self.assertEqual(sum(command['action']=='first_run_finish' for command in commands),1)
+  self.assertIn('open_files',[item['action'] for item in items])
+
  def test_first_run_debris_retry_returns_to_calibration(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
