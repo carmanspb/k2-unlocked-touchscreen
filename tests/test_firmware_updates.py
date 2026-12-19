@@ -231,12 +231,14 @@ class FirmwareUpdatesTests(unittest.TestCase):
 
     def test_review_distinguishes_new_k2_packages_and_dependencies(self):
         plan = firmware_updates.package_update({"package_id": "set", "packages": [
-            {"name": "k2-system", "installed": "1", "version": "2"},
+            {"name": "k2-system", "installed": "1", "version": "2", "notes": "Faster startup"},
             {"name": "k2-unlocked-new-feature", "installed": "", "version": "1"},
             {"name": "libdemo", "installed": "", "version": "1"},
         ]})
         system, feature, library = plan["packages"]
         self.assertFalse(system["new"])
+        self.assertEqual(system["notes"], "Faster startup")
+        self.assertNotIn("notes", library)
         self.assertEqual(feature["name"], "New Feature")
         self.assertTrue(feature["new"])
         self.assertFalse(library.get("new"))

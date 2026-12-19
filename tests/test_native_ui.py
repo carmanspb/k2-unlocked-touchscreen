@@ -90,6 +90,43 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('update',['route:installed'])
   self.assertIn('back',[item['action'] for item in items])
 
+ def test_package_notes_scroll_and_return_to_one_grouped_update(self):
+  from PIL import Image
+  self.data['software']={'connected':True,'package_id':'set-2','packages':[
+      {'name':'Camera Support','version':'2.0-r1','installed':''},
+      {'name':'Camera','version':'2.0-r1','installed':'1.0-r0','notes':'Camera details.\n'*28},
+      {'name':'K2 System','version':'1.2','installed':'1.1','notes':''}]}
+  review=['update_review']
+  items,_=self.render('update',review)
+  self.assertEqual([i['action'] for i in items if i['action'].startswith('update_section:')],
+                   ['update_section:0'])
+  image=self.path/'screen.ppm'
+  original=image.read_bytes()
+  detail=review+['update_section:0']
+  self.render('update',detail)
+  region=(70,100,740,425)
+  top=Image.open(image).crop(region).tobytes()
+  drag=[{'queue_touch':[400,y,True]} for y in range(375,175,-20)]
+  self.render('update',detail+drag+[{'queue_touch':[400,195,False]}])
+  self.assertNotEqual(Image.open(image).crop(region).tobytes(),top)
+  back=detail+['update_sections']
+  self.render('update',back)
+  self.assertEqual(image.read_bytes(),original)
+  self.assertEqual(self.render('update',back+['update_install']),([],[]))
+
+ def test_package_notes_cannot_install_a_single_package_or_a_replaced_plan(self):
+  self.data['software']={'connected':True,'package_id':'set-1','packages':[
+      {'name':'Camera','version':'2.0','installed':'1.0','notes':'Improved snapshots'}]}
+  detail=['update_review','update_section:0']
+  self.render('update',detail)
+  original=(self.path/'screen.ppm').read_bytes()
+  self.render('update',detail+['update_install'])
+  self.assertEqual((self.path/'screen.ppm').read_bytes(),original)
+  changed=copy.deepcopy(self.data)
+  changed['software']['package_id']='set-2'
+  items,_=self.render('update',detail+[{'snapshot':changed},'update_sections','update_install'])
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_install'))
+
  def test_firmware_controls_survive_package_status_failure(self):
   self.data['software']={'connected':True,'packages_offline':True,'release_id':'fw','version':'2.0'}
   items,_=self.render('update')
