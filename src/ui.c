@@ -176,6 +176,7 @@ void ui_transport_lost(void) {
     app.connected = false;
     /* Keep the last update view while OpenRC restarts the backend. */
     app.update_reconnecting = B("package_updating");
+    app.firmware_reconnecting = app.firmware_reconnecting || B("firmware_updating");
     /* The replacement backend reports job status, but cannot reply to the old request. */
     app.software_waiting = 0;
     app.update_disconnect_at = lv_tick_get();
@@ -701,6 +702,7 @@ void ui_log_tabs(bool errors) {
 void close_modal(void) {
     app.release_list = app.release_pages = app.release_back = NULL;
     app.update_install = NULL;
+    app.update_filament = false;
     app.update_install_status = NULL;
     app.filament_notice_id = 0;
     if (app.overlay) {
@@ -1132,6 +1134,8 @@ void ui_route(const char *route, bool back) {
     app.dirty = true;
 }
 void ui_action(const char *action) {
+    if (presentation_policy()->surface == EXCEPTION)
+        return;
     if (first_run_action(action))
         return;
     if (B("first_run.required") && !strcmp(app.route, "bed_debris") &&
@@ -1142,8 +1146,6 @@ void ui_action(const char *action) {
     if (app.fixture && !*ui_control_reason(action) && bed_screw_wizard_action(action))
         return;
     PresentationStage stage = presentation_policy()->stage;
-    if (stage == PRESENTATION_BACKEND_LOST || stage == PRESENTATION_PACKAGE_UPDATE)
-        return;
     if (stage == PRESENTATION_HARDWARE_WORKFLOW && strcmp(action, "cartographer_dismiss"))
         return;
     bool navigating = !strncmp(action, "route:", 6) || !strcmp(action, "back");
@@ -1354,6 +1356,8 @@ void ui_data(cJSON *data) {
     int old_heaters = cJSON_GetArraySize(J("heaters"));
     bool old_fitted = B("status.k2_cfs.fitted");
     bool had_update = ui_update_available();
+    if (!json_equal(J("software.stage"), json_update_value(app.data, data, "software.stage")))
+        app.dirty = true;
     bool was_bed_blocked = B("status.bed_inspection.blocked");
     bool had_failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
     app.data = json_update(app.data, data);
@@ -1378,6 +1382,9 @@ void ui_data(cJSON *data) {
     }
     app.connected = B("connected");
     app.update_reconnecting = false;
+    /* A fresh backend snapshot can arrive before its first firmware.status reply. */
+    if (!B("firmware_status_pending") || B("firmware_updating"))
+        app.firmware_reconnecting = false;
     app.service_link = true;
     bool bed_blocked = B("status.bed_inspection.blocked");
     bool failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
@@ -1890,8 +1897,10 @@ void ui_render(void) {
         navigation();
         lv_obj_set_pos(app.content, 0, 0);
         lv_obj_set_size(app.content, WIDTH, HEIGHT);
-        status_screen_wait(policy->title, policy->detail,
-                           policy->stage == PRESENTATION_PACKAGE_UPDATE);
+        bool firmware = policy->stage == PRESENTATION_FIRMWARE_UPDATE;
+        const char *title = firmware && *S("software.stage") ? S("software.stage") : policy->title;
+        status_screen_wait(title, policy->detail,
+                           firmware || policy->stage == PRESENTATION_PACKAGE_UPDATE);
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;
@@ -1946,7 +1955,7 @@ void ui_tick(void) {
         app.dirty = false;
     /* Keep the splash while the printer starts. A disconnect releases it in ui_transport_lost. */
     if (app.initial_screen_pending && app.service_link &&
-        (B("first_run.required") || B("package_updating") ||
+        (B("first_run.required") || B("package_updating") || B("firmware_updating") ||
          presentation_connection_state() == CONNECTION_READY ||
          presentation_policy()->stage == PRESENTATION_PRINTER_LOST))
         app.initial_screen_pending = false;

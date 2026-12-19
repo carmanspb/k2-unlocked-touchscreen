@@ -665,6 +665,14 @@ The automatic toggle calls `packages.automatic` and affects packages only.
 The separate firmware check uses `firmware.check` on the K2 System socket
 after startup, daily and on request. The touchscreen sends `firmware.install`
 once after confirmation and follows `firmware.status` through the restart.
+If the extruder sensor detects filament, **Go to Filament** opens the unload
+controls. Confirmation waits for the sensor to report an empty path and any
+filament change to finish. The full-screen update view blocks controls from
+confirmation through download and restart. Run **software-release** to preview
+the [confirmation](features/images/firmware-confirmation.png) with an empty extruder.
+It warns that a full update removes extra software and local system changes.
+See the [filament prompt](features/images/firmware-filament.png) and
+[download screen](features/images/firmware-download.png).
 If a check fails, any offer from the other channel remains available.
 
 Deploy the matching K2 System package before this touchscreen build. On older

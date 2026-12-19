@@ -2371,6 +2371,36 @@ static bool current_offer(void) {
                              : (app.fixture || !strcmp(software_release, S("software.release_id")));
 }
 
+static const char *firmware_filament_prompt(void) {
+    const cJSON *sensor = J("status.filament_switch_sensor filament_sensor.filament_detected");
+    const char *action = S("filament_activity.action");
+    if (!strcmp(action, "load") || !strcmp(action, "unload") || B("status.k2_cfs.change_pending"))
+        return "Wait for the filament change to finish";
+    if (!cJSON_IsBool(sensor))
+        return "Waiting for the filament sensor";
+    return cJSON_IsTrue(sensor) ? "Unload the filament, then come back here\nto update the firmware"
+                                : NULL;
+}
+
+static void firmware_confirmation(void) {
+    const char *prompt = firmware_filament_prompt();
+    modal_frame(prompt ? "Check filament" : "Update firmware?", 120, 60, 560, 360, false);
+    button(app.body, "Cancel", 24, 282, 230, 60, "close", false);
+    if (prompt) {
+        app.update_filament = true;
+        app.update_install_status = text(app.body, prompt, 30, 134, 500, &font_ui_20, false);
+        centered(app.update_install_status);
+        button(app.body, "Go to Filament", 306, 282, 230, 60, "route:filament", true);
+        return;
+    }
+    modal_message(
+        "This update removes extra software you installed\nand any local system changes.\n\n"
+        "Your printer will restart. Keep it on until\nthe update finishes.");
+    app.update_install_status = text(app.body, "", 24, 252, 512, &font_ui_16, true);
+    app.update_install = button(app.body, "Update", 306, 282, 230, 60, "update_confirm", true);
+    lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
+}
+
 static bool software_action(const char *action) {
     if (strncmp(action, "update_", 7))
         return false;
@@ -2414,25 +2444,19 @@ static bool software_action(const char *action) {
             software_message("Package updates", "Your K2 packages are up to date.");
     } else if (!strcmp(action, "update_install") && !reviewing_package && app.release_pages &&
                software_idle() && current_offer()) {
-        modal_frame("Update firmware?", 120, 60, 560, 360, false);
-        modal_message("Your printer will restart to finish the update.\n\nKeep it on until the "
-                      "update is complete.");
-        app.update_install_status = text(app.body, "", 24, 252, 512, &font_ui_16, true);
-        button(app.body, "Cancel", 24, 282, 230, 60, "close", false);
-        app.update_install = button(app.body, "Update", 306, 282, 230, 60, "update_confirm", true);
-        lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
+        firmware_confirmation();
         software_overlay();
     } else if (app.update_install && software_idle() && current_offer() &&
                (reviewing_package ? !strcmp(action, "update_install")
-                                  : (!app.release_pages && !strcmp(action, "update_confirm")))) {
+                                  : (!app.release_pages && !firmware_filament_prompt() &&
+                                     !strcmp(action, "update_confirm")))) {
         close_modal();
-        if (app.fixture && reviewing_package) {
-            cJSON_DeleteItemFromObjectCaseSensitive(app.data, "package_updating");
-            cJSON_AddTrueToObject(app.data, "package_updating");
+        if (app.fixture) {
+            const char *key = reviewing_package ? "package_updating" : "firmware_updating";
+            cJSON_DeleteItemFromObjectCaseSensitive(app.data, key);
+            cJSON_AddTrueToObject(app.data, key);
             app.dirty = true;
-        } else if (app.fixture)
-            software_message("Installing update", "Preparing firmware");
-        else
+        } else
             software_send(reviewing_package ? "update_packages" : "update_install",
                           software_release);
     }
@@ -2442,6 +2466,14 @@ static bool software_action(const char *action) {
 static void software_overlay(void) {
     if (app.software_waiting && !B("software.connected") && !B("software_pending"))
         app.software_waiting = 0;
+    if (app.update_filament || (app.update_install && !reviewing_package && !app.release_pages)) {
+        const char *prompt = firmware_filament_prompt();
+        if (app.update_filament != (prompt != NULL)) {
+            platform_cancel_touch();
+            firmware_confirmation();
+        } else if (prompt)
+            label_update(app.update_install_status, prompt);
+    }
     if (app.update_install) {
         const char *reason = !B("software.connected")     ? "Updater unavailable"
                              : B("boot_firmware.pending") ? "Saving boot firmware…"
