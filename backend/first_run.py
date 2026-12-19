@@ -160,17 +160,15 @@ def run(service):
         publish(service, "calibrating", index + 1, failed, errors, steps)
 
     publish(service, "saving", completed_steps, failed, errors, steps)
+    final_stage = "complete"
     if save_needed:
         try:
             run_command(service, service.action_command("config.save"))
             publish(service, "reconnecting", completed_steps, failed, errors, steps)
             wait_reconnected(service)
-        except InitializationTimeout as error:
-            failed.append("save")
-            errors["save"] = str(error)
-            publish(service, "initialization_failed", completed_steps, failed, errors, steps)
-            return
         except Exception as error:
+            if not failed and isinstance(error, InitializationTimeout):
+                final_stage = "initialization_failed"
             failed.append("save")
             errors["save"] = str(error)
-    publish(service, "complete", completed_steps, failed, errors, steps)
+    publish(service, final_stage, completed_steps, failed, errors, steps)

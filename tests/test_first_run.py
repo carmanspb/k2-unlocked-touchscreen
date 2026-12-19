@@ -317,6 +317,17 @@ class FirstRunTests(unittest.TestCase):
         self.assertEqual(self.service.first_run_state["errors"]["save"],
                          "Klipper did not reconnect after saving calibration")
 
+    def test_initialization_timeout_preserves_an_earlier_calibration_failure(self):
+        def run(command):
+            if command == "CALIBRATE_CUT_POS":
+                raise RuntimeError("Cutter probe failed")
+
+        self.mr.run_gcode.side_effect = run
+        self.service.timeouts = replace(self.service.timeouts, startup=0)
+        first_run.run(self.service)
+        self.assertEqual(self.service.first_run_state["stage"], "complete")
+        self.assertEqual(self.service.first_run_state["failed"], ["cutter", "save"])
+
     @mock.patch.object(first_run, "wait_reconnected")
     def test_failed_step_stops_before_later_calibrations(self, wait):
         def run(command):
