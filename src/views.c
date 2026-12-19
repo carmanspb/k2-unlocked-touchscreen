@@ -3484,7 +3484,7 @@ void views_action(const char *a) {
     if (!strcmp(a, "no_extrusion_help")) {
         software_message(
             "Extrusion failure detection",
-            "Works only with a supported CFS. If the CFS feeds less filament than expected "
+            "Works only with CFS. If the CFS feeds less filament than expected "
             "for long enough, Print Watch pauses the print so you can check whether the "
             "nozzle or extruder is clogged.");
         return;

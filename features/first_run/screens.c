@@ -240,10 +240,10 @@ static void feature_view(void) {
 
 static void experimental_view(void) {
     centered_label("Experimental features", 0, 14, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
-    label("The camera models were trained on images from K2 printers. They're still in beta "
-          "testing, so they may miss some cases.",
+    label("The models were trained on images from K2 printers. They are still in beta testing, "
+          "so they may miss some cases.",
           47, 69, 674, &font_ui_20, lv_color_hex(0xb5bfcb));
-    label("Share photos or time-lapses of failed prints at k2unlocked.org.", 47, 129, 674,
+    label("Want to improve it? Share photos or time-lapses at k2unlock.org.", 47, 129, 674,
           &font_ui_20, lv_color_hex(0xb5bfcb));
     feature_rows(true, 174);
     button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:features", false);
