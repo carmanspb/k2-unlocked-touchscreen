@@ -2384,8 +2384,9 @@ static void firmware_confirmation(void) {
         button(app.body, "Go to Filament", 306, 282, 230, 60, "route:filament", true);
         return;
     }
-    modal_message("Your printer will restart to finish the update.\n\nKeep it on until the "
-                  "update is complete.");
+    modal_message(
+        "This update removes extra software you installed\nand any local system changes.\n\n"
+        "Your printer will restart. Keep it on until\nthe update finishes.");
     app.update_install_status = text(app.body, "", 24, 252, 512, &font_ui_16, true);
     app.update_install = button(app.body, "Update", 306, 282, 230, 60, "update_confirm", true);
     lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
