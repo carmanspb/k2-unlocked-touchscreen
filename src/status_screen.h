@@ -7,6 +7,7 @@ typedef struct {
     const char *detail;
     bool align_title_to_printer;
     const char *overlay;
+    const char *toolhead_overlay;
     int overlay_x, overlay_y, overlay_width, overlay_height;
     const char *primary_label, *primary_action;
     const char *secondary_label, *secondary_action;

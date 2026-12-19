@@ -246,10 +246,16 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
             self.s.submit({"action": "view", "page": "software"})
             self.s.submit({"action": "view", "page": "software"})
             self.s.submit({"action": "view", "page": "creality_bridge"})
+            self.s.print_watch.state.assert_not_called()
+            self.s.submit({"action": "view", "page": "print_watch"})
+            self.s.submit({"action": "view", "page": "print_watch"})
         self.assertEqual(self.s.system.bridge_status.call_count, 3)
         self.assertEqual(self.s.system.web_selection.call_count, 2)
         self.assertEqual(self.s.system.ssh_status.call_count, 2)
-        self.assertEqual(self.s.print_watch.state.call_count, 4)
+        self.assertEqual(self.s.print_watch.state.call_args_list, [
+            mock.call(feature) for _ in range(2)
+            for feature in ("bed_debris", "failed_print", "no_extrusion")
+        ])
         controls = self.s.snapshot()["software_controls"]
         self.assertFalse(controls["bridge"]["enabled"])
         self.assertEqual(controls["webui"]["id"], "mainsail")

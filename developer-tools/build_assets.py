@@ -198,15 +198,24 @@ build_printer_layers()
 
 # Status screens combine device illustrations with separate overlays.
 from PIL import Image
+# Keep the flat-top figurine registered to the failed-print sprite canvas.
+with Image.open(root / "assets" / "status-failed-print-overlay.png") as original:
+    failed_print_bounds = original.convert("RGBA").getchannel("A").point(
+        lambda value: 255 if value > 128 else 0
+    ).getbbox()
 for name, size in (("status-printer-base", (264, 264)),
                    ("status-touchscreen-base", (282, 166)),
                    ("status-debris-overlay", (36, 30)),
                    ("status-failed-print-overlay", (125, 110)),
+                   ("status-no-extrusion-overlay", (125, 110)),
+                   ("status-no-extrusion-toolhead", (30, 30)),
                    ("status-connection-overlay", (116, 66))):
     with Image.open(root / "assets" / f"{name}.png") as illustration:
         illustration = illustration.convert("RGBA")
         alpha = illustration.getchannel("A")
         bounds = alpha.point(lambda value: 255 if value > 128 else 0).getbbox()
+        if name == "status-no-extrusion-overlay":
+            bounds = failed_print_bounds
         if bounds:
             illustration = illustration.crop(bounds)
         illustration.thumbnail(size, Image.Resampling.LANCZOS)

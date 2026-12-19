@@ -18,11 +18,14 @@ The wizard starts checking your settings on the welcome screen. You can use each
 
 ![Software features during setup](images/first-run-features.png)
 
-Tap **Continue** to review the experimental features. If you enable Creality Bridge, register it later in [Features](software-settings.md).
+Tap **Continue** to review Print Watch. If you enable Creality Bridge, register it later in [Features](software-settings.md).
 
-## Experimental features
+## Print Watch
 
-Review Foreign object detection and Failed print detection. Both models run on the K2. Tap **?** for details about each model.
+Review **Foreign object detection**, **Failed print detection**, and
+**Filament flow detection**. The first two use the printer camera.
+Filament flow detection requires a qualified CFS encoder and pauses a print
+when it detects a sustained shortfall. Tap **?** beside each feature for details.
 
 ![Experimental detection options during setup](images/first-run-experimental.png)
 

@@ -426,32 +426,49 @@ while True:
   data=copy.deepcopy(self.data)
   data['software_controls']['bed_debris']={'available':True,'enabled':False,'pending':False}
   data['software_controls']['failed_print']={'available':False,'enabled':False,'pending':False}
-  items,_=self.render('software',data=data)
+  settings,_=self.render('software',data=data)
+  self.assertTrue(any(item['action']=='route:print_watch' for item in settings))
+  self.assertFalse(any(item['action']=='bed_debris_toggle' for item in settings))
+  items,_=self.render('print_watch',data=data)
   self.assertTrue(any(item['action']=='bed_debris_toggle' for item in items))
   self.assertFalse(any(item['action']=='failed_print_toggle' for item in items))
   self.assertTrue(any(item['action']=='failed_print_help' for item in items))
-  _,commands=self.render('software',actions=['bed_debris_toggle'],data=data)
+  _,commands=self.render('print_watch',actions=['bed_debris_toggle'],data=data)
   self.assertIn({'action':'print_watch_set','feature':'bed_debris','enabled':True},commands)
   data['software_controls']['bed_debris']['pending']=True
-  items,_=self.render('software',data=data)
+  items,_=self.render('print_watch',data=data)
   self.assertFalse(any(item['action']=='bed_debris_toggle' for item in items))
   data['software_controls']['failed_print']['available']=True
-  items,_=self.render('software',data=data)
+  items,_=self.render('print_watch',data=data)
   self.assertTrue(any(item['action']=='failed_print_toggle' for item in items))
-  _,commands=self.render('software',actions=['failed_print_toggle'],data=data)
+  _,commands=self.render('print_watch',actions=['failed_print_toggle'],data=data)
   self.assertIn({'action':'print_watch_set','feature':'failed_print','enabled':True},commands)
   data['software_controls']['failed_print']['pending']=True
-  items,_=self.render('software',data=data)
+  items,_=self.render('print_watch',data=data)
   self.assertFalse(any(item['action']=='failed_print_toggle' for item in items))
 
+ def test_no_extrusion_uses_print_watch_toggle(self):
+  data=copy.deepcopy(self.data)
+  feature={'available':True,'enabled':False,'pending':False}
+  data['software_controls']['no_extrusion']=feature
+  items,commands=self.render('print_watch',actions=['no_extrusion_toggle'],data=data)
+  self.assertTrue(any(item['action']=='no_extrusion_toggle' for item in items))
+  self.assertIn({'action':'print_watch_set','feature':'no_extrusion','enabled':True},commands)
+  feature['enabled']=True
+  _,commands=self.render('print_watch',actions=['no_extrusion_toggle'],data=data)
+  self.assertIn({'action':'print_watch_set','feature':'no_extrusion','enabled':False},commands)
+  feature['available']=False
+  items,_=self.render('print_watch',data=data)
+  self.assertFalse(any(item['action']=='no_extrusion_toggle' for item in items))
+
  def test_detection_help_is_available_when_detection_is_unavailable(self):
-  items,commands=self.render('software')
+  items,commands=self.render('print_watch')
   self.assertEqual(commands,[])
   self.assertTrue(any(item['action']=='foreign_object_help' for item in items))
   self.assertTrue(any(item['action']=='failed_print_help' for item in items))
   self.assertFalse(any(item['action']=='failed_print_toggle' for item in items))
   for action in ('foreign_object_help','failed_print_help'):
-   _,commands=self.render('software',actions=[action])
+   _,commands=self.render('print_watch',actions=[action])
    self.assertEqual(commands,[])
 
  def test_creality_bridge_submenu_toggles_from_live_status(self):
@@ -1786,6 +1803,31 @@ while True:
   _,commands=self.render('bed_debris',data=data,actions=['gcode_prompt_button:0'])
   self.assertEqual(commands,[{'action':'gcode_prompt_button','id':7,'index':0}])
 
+ def test_no_extrusion_prompt_opens_its_screen_and_uses_klipper_buttons(self):
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats']={'state':'paused','filename':'part.gcode'}
+  data['status']['print_watch']={'print_active':True,'no_extrusion_prompt_active':True}
+  data['gcode_prompt']={'id':9,'title':'Filament may not be extruding',
+   "detail":"Oh-oh… It looks like filament isn't extruding as expected. "
+            'Check whether the nozzle or extruder is blocked.',
+   'buttons':[{'label':'Continue print','script':'RESUME','style':'primary'},
+              {'label':'Cancel print','script':'CANCEL_PRINT','style':'error'}]}
+  items,_=self.render('home',actions=[{'snapshot':data}])
+  actions={item['action'] for item in items}
+  self.assertIn('route:no_extrusion',actions)
+  self.assertIn('failed_print_continue',actions)
+  self.assertNotIn('route:objects',actions)
+  _,commands=self.render('no_extrusion',actions=['failed_print_continue'],data=data)
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':9,'index':0}])
+  _,commands=self.render('no_extrusion',actions=['failed_print_cancel','confirmed'],data=data)
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':9,'index':1}])
+  resumed=copy.deepcopy(data)
+  resumed['status']['print_watch']['no_extrusion_prompt_active']=False
+  resumed['status']['print_stats']['state']='printing'
+  resumed['gcode_prompt']=None
+  items,_=self.render('no_extrusion',actions=[{'snapshot':resumed}],data=data)
+  self.assertFalse(any(item['action']=='failed_print_continue' for item in items))
+
  def test_failed_print_actions_and_object_picker(self):
   data=copy.deepcopy(self.data)
   data['status']['print_stats']={'state':'paused','filename':'part.gcode'}
@@ -2213,7 +2255,7 @@ while True:
   data=self.feature_data()
   actions=['first_run:features']
   steps=[(actions,{'webui_help','ssh_help','bridge_help','timelapse_help'}),
-         (actions+['first_run:experimental'],{'foreign_object_help','failed_print_help'})]
+         (actions+['first_run:experimental'],{'foreign_object_help','failed_print_help','no_extrusion_help'})]
   for step,help_actions in steps:
    items,_=self.render('first_run',step,data)
    self.assertEqual({i['action'] for i in items if i['action'].endswith('_help')},help_actions)
@@ -2249,6 +2291,7 @@ while True:
   data['status']['motor_control']={'motor_ready':True}
   actions=['first_run:features','first_run:fluidd','first_run:ssh','ssh_help','close',
            'first_run:bridge','first_run:timelapse','first_run:experimental','first_run:debris','first_run:failed_print',
+           'first_run:no_extrusion',
            'first_run:features','first_run:experimental','first_run:hardware','hardware_preview:dxc2',
            'first_run:hardware_confirm']
   items,commands=self.render('first_run',actions,data)
@@ -2261,7 +2304,7 @@ while True:
   items,commands=self.render('first_run',actions,data)
   batch={'action':'hardware_apply','changes':{'dxc2':True},'cartographer_offsets':{},
          'confirm':True,'wizard_calibration':True,'software_changes':{
-          'webui':'fluidd','ssh':False,'bridge':False,'bed_debris':False,'failed_print':True,'timelapse':True}}
+          'webui':'fluidd','ssh':False,'bridge':False,'bed_debris':False,'failed_print':True,'no_extrusion':True,'timelapse':True}}
   self.assertEqual(commands,[{'action':'first_run_features_refresh'},batch])
   self.assertFalse(any(i['action'].startswith('first_run:') for i in items))
 

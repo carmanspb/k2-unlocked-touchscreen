@@ -67,7 +67,7 @@ from static_resources import ResourceFile
 from state_updates import WakeChannel
 import platform_services as platform
 from bridge_client import BridgeClient
-from print_watch_client import PrintWatchClient
+from print_watch_client import PrintWatchClient, FEATURES as PRINT_WATCH_FEATURES
 from k2_system_adapter import K2SystemAdapter, Wifi, Network
 import firmware_updates
 import first_run
@@ -84,7 +84,8 @@ hardware_overrides = action_policy.hardware_overrides
 LIVE_FIELDS = {
     "webhooks": ("state", "state_message"),
     "bed_inspection": ("blocked", "reason"),
-    "print_watch": ("blocked", "reason", "print_active", "pause_requested", "failed_prompt_active"),
+    "print_watch": ("blocked", "reason", "print_active", "pause_requested",
+                    "failed_prompt_active", "no_extrusion_prompt_active"),
     "toolhead": ("homed_axes", "position"),
     "gcode_move": ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin"),
     "extruder": ("temperature", "target", "can_extrude"),
@@ -205,6 +206,7 @@ class Service:
             "ssh": {"available": False, "enabled": False, "running": False, "pending": False},
             "bed_debris": {"available": False, "enabled": False, "pending": False},
             "failed_print": {"available": False, "enabled": False, "pending": False},
+            "no_extrusion": {"available": False, "enabled": False, "pending": False},
             "timelapse": {"available": False, "enabled": False, "pending": False},
         }
         self.features_loading = set()
@@ -880,10 +882,10 @@ class Service:
         if action in {"bridge_set", "webui_set", "ssh_set", "print_watch_set"}:
             kind = (request.get("feature") if action == "print_watch_set" else
                     {"bridge_set": "bridge", "webui_set": "webui", "ssh_set": "ssh"}[action])
-            if action == "print_watch_set" and kind not in ("bed_debris", "failed_print"):
+            if action == "print_watch_set" and kind not in PRINT_WATCH_FEATURES:
                 raise ValueError("Unsupported Print Watch feature")
             value = request.get("id") if kind == "webui" else request.get("enabled")
-            if kind in {"bridge", "ssh", "bed_debris", "failed_print"} and type(value) is not bool:
+            if kind in ("bridge", "ssh", *PRINT_WATCH_FEATURES) and type(value) is not bool:
                 raise ValueError("Invalid SSH setting" if kind == "ssh"
                                  else "Invalid Creality Bridge setting")
             if kind == "webui" and value not in ("fluidd", "mainsail"):
@@ -891,7 +893,7 @@ class Service:
             with self.lock:
                 if self.software_controls[kind]["pending"]:
                     return
-                if kind in ("bed_debris", "failed_print") and not self.software_controls[kind]["available"]:
+                if kind in PRINT_WATCH_FEATURES and not self.software_controls[kind]["available"]:
                     return
                 self.software_control_generation[kind] += 1
                 previous_id = self.software_controls[kind].get("id", "")
@@ -928,10 +930,14 @@ class Service:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
-            if page in {"software", "creality_bridge"}:
-                names = ("bridge", "webui", "ssh", "bed_debris", "failed_print") if page == "software" else ("bridge",)
+            software_page_controls = {
+                "software": ("bridge", "webui", "ssh"),
+                "creality_bridge": ("bridge",),
+                "print_watch": PRINT_WATCH_FEATURES,
+            }
+            if page in software_page_controls:
                 threading.Thread(target=self.refresh_software_controls,
-                                 args=(names,), daemon=True).start()
+                                 args=(software_page_controls[page],), daemon=True).start()
             if page == "files":
                 self.request_file_thumbnails(*self.file_window)
             return
@@ -3308,7 +3314,7 @@ class Service:
             pass
 
     def read_software_control(self, kind):
-        if kind in ("bed_debris", "failed_print"):
+        if kind in PRINT_WATCH_FEATURES:
             return self.print_watch.state(kind)
         if kind == "bridge":
             state = dict(self.system.bridge_status(), available=True, print_enabled=None,
@@ -3348,7 +3354,7 @@ class Service:
 
     def load_first_run_features(self):
         try:
-            for name in ("webui", "bed_debris", "failed_print", "ssh", "bridge", "timelapse"):
+            for name in ("webui", *PRINT_WATCH_FEATURES, "ssh", "bridge", "timelapse"):
                 self.refresh_software_controls((name,))
                 with self.lock:
                     self.features_loading.discard(name)
@@ -3385,7 +3391,7 @@ class Service:
             self.reserve_first_run_features(changes)
         labels = {"bridge": "Creality Bridge", "ssh": "SSH", "webui": "WebUI",
                   "bed_debris": "Foreign object detection", "failed_print": "Failed print detection",
-                  "timelapse": "Time-lapse"}
+                  "no_extrusion": "Filament flow detection", "timelapse": "Time-lapse"}
         failed = []
         try:
             for kind, value in changes.items():
@@ -3410,7 +3416,7 @@ class Service:
                 self.system.set_bridge_enabled(value)
             elif kind == "ssh":
                 self.system.set_ssh_enabled(value)
-            elif kind in ("bed_debris", "failed_print"):
+            elif kind in PRINT_WATCH_FEATURES:
                 self.print_watch.set_enabled(kind, value)
             elif kind == "timelapse":
                 self.request_timelapse(value)

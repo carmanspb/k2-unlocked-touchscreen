@@ -41,10 +41,12 @@ void status_screen_render(const StatusScreen *screen) {
     if (screen->overlay)
         status_image(screen->overlay, screen->overlay_x, screen->overlay_y - 12,
                      screen->overlay_width, screen->overlay_height);
+    if (screen->toolhead_overlay)
+        status_image(screen->toolhead_overlay, 119, 108, 28, 30);
 
     /* The first visible pixels of font_ui_36 sit 10 px below the label top. */
     const int title_y = screen->align_title_to_printer ? 71 - 10 : 132;
-    const int detail_y = title_y + 64;
+    const int detail_y = title_y + (screen->toolhead_overlay ? 91 : 64);
     lv_obj_t *heading = text(app.content, screen->title, 282, title_y, 418, &font_ui_36, false);
     lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(heading, lv_color_hex(0xf2f4f7), 0);

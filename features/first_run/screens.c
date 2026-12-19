@@ -123,6 +123,11 @@ static Feature features[] = {
      .action = "first_run:failed_print",
      .help = "failed_print_help",
      .experimental = true},
+    {.key = "no_extrusion",
+     .label = "Filament flow detection",
+     .action = "first_run:no_extrusion",
+     .help = "no_extrusion_help",
+     .experimental = true},
 };
 static const size_t feature_count = sizeof(features) / sizeof(features[0]);
 static uint64_t feature_result_after;
@@ -234,15 +239,13 @@ static void feature_view(void) {
 }
 
 static void experimental_view(void) {
-    centered_label("Experimental features", 0, 14, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
-    label("These detection models run directly on your K2. They were trained on images from "
-          "K2 printers and work great in many cases. They're still in beta testing, so they may "
-          "miss some cases.",
+    centered_label("Print Watch", 0, 14, 768, &font_ui_36, lv_color_hex(0xf2f4f7));
+    label("Camera detection uses images from your K2. Filament flow detection uses a "
+          "qualified CFS encoder.",
           47, 72, 674, &font_ui_20, lv_color_hex(0xb5bfcb));
-    label("If you'd like to help improve detection, share photos or time-lapses of failed prints "
-          "at k2unlocked.org.",
-          47, 158, 674, &font_ui_20, lv_color_hex(0xb5bfcb));
-    feature_rows(true, 227);
+    label("Share photos or time-lapses of failed prints at k2unlocked.org.", 47, 142, 674,
+          &font_ui_20, lv_color_hex(0xb5bfcb));
+    feature_rows(true, 203);
     button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:features", false);
     button_fixed(app.content, "Continue", 517, 402, 251, 64, "first_run:hardware", true);
 }
