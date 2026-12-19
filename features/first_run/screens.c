@@ -689,6 +689,7 @@ void first_run_data(bool session_changed) {
         bool previous_failed[7];
         memcpy(previous_failed, calibration_failed, sizeof(previous_failed));
         const char *stage = S("first_run.stage");
+        bool initialization_failed = !strcmp(stage, "initialization_failed");
         int step = (int)N("first_run.step");
         if (step >= 0 && step <= 6)
             calibration_step = step;
@@ -706,14 +707,17 @@ void first_run_data(bool session_changed) {
             screen = CALIBRATION_RECONNECTING;
         else if (!strcmp(stage, "calibrating"))
             screen = CALIBRATION;
-        else if (!strcmp(stage, "complete") && !calibration_reported &&
+        else if ((!strcmp(stage, "complete") || initialization_failed) && !calibration_reported &&
                  new_result("first_run_calibrate", calibration_result_after)) {
             calibration_reported = true;
             calibration_started = false;
             bool failed = false;
             for (int i = 0; i < 7; i++)
                 failed |= calibration_failed[i];
-            if (failed) {
+            if (initialization_failed) {
+                calibration_failure_notice_pending = true;
+                ui_notice("Initialization failed", "Check Klipper logs");
+            } else if (failed) {
                 calibration_failure_notice_pending = true;
                 calibration_failure_modal();
             } else
@@ -777,7 +781,9 @@ bool first_run_action(const char *action) {
         bool finished = calibration_failure_notice_pending;
         chamber_notice_pending = calibration_failure_notice_pending = false;
         ui_action("close");
-        if (finished) {
+        if (finished && !strcmp(S("first_run.stage"), "initialization_failed"))
+            finish_setup();
+        else if (finished) {
             screen = HARDWARE_SETUP;
             app.dirty = true;
         } else
@@ -1082,7 +1088,7 @@ void first_run_view(void) {
     } else if (screen == CALIBRATION_SAVING) {
         setup_wait("Saving calibration", "Saving measured settings to Klipper");
     } else if (screen == CALIBRATION_RECONNECTING) {
-        setup_wait("Restarting Klipper", "Waiting for the printer to reconnect");
+        setup_wait("Restarting Klipper", "Waiting for motors and filament status");
     }
     /* Match the full-width layout used by the bed screw wizard. */
     lv_obj_update_layout(app.content);

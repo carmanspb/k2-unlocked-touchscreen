@@ -3224,6 +3224,7 @@ class Service:
                             self.platform["connection_error"] = str(error)
                         else:
                             self.klipper_restart_seen = True
+                            self.settings_refresh_needed = True
                     else:
                         self.platform["background_error"] = str(error)
                     expected_disconnect = querying_status and self.klipper_restart_deadline is not None
