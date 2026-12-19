@@ -126,6 +126,24 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('update',[{'snapshot':self.data}],busy)
   self.assertIn('update_review',[i['action'] for i in items])
 
+ def test_package_completion_waits_for_ok_then_returns_home_once(self):
+  busy=copy.deepcopy(self.data)
+  busy['package_updating']=True
+  done=copy.deepcopy(self.data)
+  done['software']={'package_success':'job-one'}
+  actions=[{'snapshot':done},{'snapshot':self.data},'route:files']
+  items,commands=self.render('update',actions,busy)
+  self.assertEqual([i['action'] for i in items if i['enabled']],['packages_ok'])
+  self.assertFalse(commands)
+  items,_=self.render('update',actions+['packages_ok',{'snapshot':done}],busy)
+  home,_=self.render('home')
+  self.assertEqual([i['action'] for i in items],[i['action'] for i in home])
+  items,_=self.render('home',[],done)
+  self.assertIn('packages_ok',[i['action'] for i in items])
+  done['software']={'package_result':'Package update failed.'}
+  items,_=self.render('update',[{'snapshot':done}],busy)
+  self.assertNotIn('packages_ok',[i['action'] for i in items])
+
  def test_new_touchscreen_process_resumes_active_update_from_system_socket(self):
   import socket
   import sys

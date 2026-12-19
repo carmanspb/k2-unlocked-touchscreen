@@ -8,11 +8,22 @@ static void status_image(const char *name, int x, int y, int width, int height) 
     ui_image_fit(app.content, path, x, y, width, height);
 }
 
+static void package_artwork(void) {
+    status_image("status-printer-base", 32, HEIGHT / 2 - 142, 284, 284);
+    status_image("package-delivery-136", 106, HEIGHT / 2 - 10, 136, 78);
+}
+
+void status_screen_complete(const char *title, const char *label) {
+    package_artwork();
+    lv_obj_t *heading = text(app.content, title, 334, 166, 460, &font_ui_28, false);
+    lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_CENTER, 0);
+    button_fixed(app.content, label, 439, 248, 250, 66, "packages_ok", true);
+}
+
 void status_screen_wait(const char *title, const char *detail, bool packages) {
     const int center_x = 564, center_y = HEIGHT / 2;
     if (packages) {
-        status_image("status-printer-base", 32, center_y - 142, 284, 284);
-        status_image("package-delivery-136", 106, center_y - 10, 136, 78);
+        package_artwork();
     } else {
         status_image("status-touchscreen-base", 44, center_y - 83, 282, 166);
         status_image("status-connection-overlay", 185 - 58, center_y - 33, 116, 66);
