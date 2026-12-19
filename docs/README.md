@@ -680,8 +680,9 @@ K2 System versions the update controls show the updater as unavailable.
 The renderer retains the update screen for up to 15 seconds during a backend
 restart. While the renderer itself is stopped, the spinner cannot animate.
 The first active update snapshot can display before Klipper is ready.
-After a successful update, the [Packages updated screen](features/images/packages-updated.png)
-keeps the printer illustration in place. Tap **OK** to return to Home.
+After a successful update, the [confirmation screen](features/images/packages-updated.png)
+says **You are all set!** and **Packages have been updated**.
+Tap **OK** to return to Home.
 If a restart or a service check is needed, read the instructions in
 **Settings → System → Software updates**.
 

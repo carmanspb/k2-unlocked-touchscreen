@@ -1,5 +1,6 @@
 #ifndef STATUS_SCREEN_H
 #define STATUS_SCREEN_H
+#include "presentation_policy.h"
 #include <stdbool.h>
 
 typedef struct {
@@ -13,8 +14,7 @@ typedef struct {
     const char *tertiary_label, *tertiary_action;
 } StatusScreen;
 
-void status_screen_complete(const char *title, const char *label);
-void status_screen_wait(const char *title, const char *detail, bool packages);
+void status_screen_progress(const char *title, const PresentationPolicy *policy);
 void status_screen_render(const StatusScreen *screen);
 
 #endif

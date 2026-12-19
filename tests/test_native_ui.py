@@ -134,6 +134,7 @@ class NativeUI(unittest.TestCase):
   actions=[{'snapshot':done},{'snapshot':self.data},'route:files']
   items,commands=self.render('update',actions,busy)
   self.assertEqual([i['action'] for i in items if i['enabled']],['packages_ok'])
+  self.assert_rect(items,'packages_ok',[439,316,250,66])
   self.assertFalse(commands)
   items,_=self.render('update',actions+['packages_ok',{'snapshot':done}],busy)
   home,_=self.render('home')

@@ -1915,11 +1915,7 @@ void ui_render(void) {
         lv_obj_set_size(app.content, WIDTH, HEIGHT);
         bool firmware = policy->stage == PRESENTATION_FIRMWARE_UPDATE;
         const char *title = firmware && *S("software.stage") ? S("software.stage") : policy->title;
-        if (policy->stage == PRESENTATION_PACKAGE_COMPLETE)
-            status_screen_complete(title, policy->detail);
-        else
-            status_screen_wait(title, policy->detail,
-                               firmware || policy->stage == PRESENTATION_PACKAGE_UPDATE);
+        status_screen_progress(title, policy);
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;
