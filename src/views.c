@@ -2382,6 +2382,33 @@ static void software_overlay(void) {
     }
 }
 
+static bool boot_ready(void) {
+    return *S("boot_firmware.id") && !B("boot_firmware.pending") && !B("boot_firmware.checking") &&
+           !B("software_pending") && !*S("software.stage") && software_idle();
+}
+
+static void boot_selector(int y) {
+    const char *id = S("boot_firmware.id");
+    const char *value = !strcmp(id, "unlocked")   ? "K2 Unlocked"
+                        : !strcmp(id, "creality") ? "Creality"
+                                                  : NULL;
+    bool ready = boot_ready();
+    const char *detail = *S("boot_firmware.error")               ? S("boot_firmware.error")
+                         : B("boot_firmware.checking")           ? "Checking firmware…"
+                         : !value                                ? "Unavailable"
+                         : !ready && !B("boot_firmware.pending") ? "Wait for printer to be idle"
+                                                                 : NULL;
+    SettingsItem item = {.kind = SETTINGS_ITEM_SELECTOR,
+                         .label = "Boot firmware",
+                         .value = value,
+                         .subtitle = detail,
+                         .help_action = "boot_help",
+                         .choices = {"K2 Unlocked", "Creality"},
+                         .choice_actions = {ready ? "boot_select:unlocked" : NULL,
+                                            ready ? "boot_select:creality" : NULL}};
+    settings_item(app.content, y, &item);
+}
+
 static void system_view(void) {
     ui_tabs(true, "system");
     SettingsItem update = {.kind = SETTINGS_ITEM_SUBMENU,
@@ -2395,8 +2422,9 @@ static void system_view(void) {
         {.kind = SETTINGS_ITEM_SUBMENU, .label = "Restart", .action = "route:restart"},
     };
     settings_item(app.content, 100, &update);
-    settings_submenu_pair(app.content, 100 + SETTINGS_ROW_PITCH, &links[0], &links[1]);
-    settings_submenu_pair(app.content, 100 + 2 * SETTINGS_ROW_PITCH, &links[2], &links[3]);
+    boot_selector(100 + SETTINGS_ROW_PITCH);
+    settings_submenu_pair(app.content, 100 + 2 * SETTINGS_ROW_PITCH, &links[0], &links[1]);
+    settings_submenu_pair(app.content, 100 + 3 * SETTINGS_ROW_PITCH, &links[2], &links[3]);
 }
 static void machine_view(void) {
     lv_obj_t *list = scroll_area(77, 462);
@@ -3274,6 +3302,23 @@ void views_action(const char *a) {
                          "filament while printing. It may miss failures.\n\n"
                          "Help improve it: upload failed-print photos or time-lapses at "
                          "https://k2unlocked.org/");
+        return;
+    }
+    if (!strcmp(a, "boot_help")) {
+        software_message(
+            "Boot firmware",
+            "Choose which firmware starts the next time you turn on or restart the printer. "
+            "Saving this setting leaves the printer running.\n\n"
+            "Guides: k2unlocked.org");
+        return;
+    }
+    if (!strcmp(a, "boot_select:unlocked") || !strcmp(a, "boot_select:creality")) {
+        const char *id = a + strlen("boot_select:");
+        if (boot_ready() && strcmp(id, S("boot_firmware.id"))) {
+            cJSON *r = request("boot_set");
+            cJSON_AddStringToObject(r, "id", id);
+            ui_send(r);
+        }
         return;
     }
     if (!strncmp(a, "webui_select:", 13)) {

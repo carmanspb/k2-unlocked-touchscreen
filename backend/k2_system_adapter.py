@@ -115,6 +115,19 @@ class K2SystemAdapter:
                     ) from rollback_error
             raise error
 
+    def boot_firmware(self, selected=None):
+        choices = ("unlocked", "creality")
+        if selected is None:
+            result = self._call("boot.get", timeout=48)
+        elif selected in choices:
+            result = self._call("boot.set", {"id": selected}, timeout=48)
+        else:
+            raise ValueError("Choose K2 Unlocked or Creality.")
+        if (result.get("id") not in choices or result.get("running") not in choices
+                or (selected is not None and result["id"] != selected)):
+            raise RuntimeError("K2 System could not verify the boot firmware.")
+        return result["id"]
+
     def web_selection(self):
         selected = self._call("web.get", timeout=3).get("id")
         if selected not in ("fluidd", "mainsail"):

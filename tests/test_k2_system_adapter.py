@@ -15,6 +15,17 @@ class K2SystemAdapterTests(unittest.TestCase):
         self.api = mock.Mock()
         self.system = K2SystemAdapter(self.api)
 
+    def test_boot_firmware_validates_default_and_readback(self):
+        self.api.call.return_value = {"id": "creality", "running": "unlocked"}
+        self.assertEqual(self.system.boot_firmware(), "creality")
+        self.api.call.assert_called_once_with("boot.get", timeout=48)
+        with self.assertRaises(RuntimeError):
+            self.system.boot_firmware("unlocked")
+        self.api.call.assert_called_with("boot.set", {"id": "unlocked"}, timeout=48)
+        with self.assertRaises(ValueError):
+            self.system.boot_firmware("A")
+        self.assertEqual(self.api.call.call_count, 2)
+
     def test_factory_model_names(self):
         for model, label in (("K2Plus", "K2 Plus"), ("K2Pro", "K2 Pro"), ("K2", "K2")):
             self.api.call.return_value = {"model": model}
@@ -172,6 +183,47 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
     @staticmethod
     def immediate_thread(target, args=(), daemon=True):
         return mock.Mock(start=lambda: target(*args))
+
+    def test_boot_save_serializes_and_confirms_without_reboot(self):
+        self.s.system.boot_firmware = mock.Mock(side_effect=["unlocked", "creality"])
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "view", "page": "system"})
+        with mock.patch("service.threading.Thread") as thread:
+            for _ in range(2):
+                self.s.submit({"action": "boot_set", "id": "creality"})
+            thread.assert_called_once()
+            self.assertTrue(self.s.snapshot()["boot_firmware"]["pending"])
+            for number, action in enumerate(("update_check", "update_install"), 3):
+                self.s.submit({"action": action, "request_id": number})
+                snapshot = self.s.snapshot()
+                self.assertFalse(snapshot["software_pending"])
+                reply = snapshot["software_response"]
+                self.assertEqual((reply["request_id"], reply["action"]), (number, action))
+                self.assertIn("boot firmware", reply["error"])
+            thread.assert_called_once()
+            thread.call_args.kwargs["target"](*thread.call_args.kwargs["args"])
+        state = self.s.snapshot()["boot_firmware"]
+        self.assertFalse(state["pending"])
+        self.assertEqual(state["id"], "creality")
+        self.assertEqual(self.s.system.boot_firmware.call_args_list, [mock.call(None), mock.call("creality")])
+
+        self.s.software_summary["connected"] = True
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread), \
+                mock.patch("service.firmware_updates.command", return_value={}) as command:
+            self.s.submit({"action": "update_check", "request_id": 5})
+        command.assert_called_once_with("check")
+        self.assertEqual(self.s.snapshot()["software_response"], {"request_id": 5, "action": "update_check"})
+
+    def test_boot_failure_recovers_actual_selection_or_disables_control(self):
+        for actual in ("unlocked", "creality", RuntimeError("offline")):
+            self.s.boot_firmware.update(id="unlocked")
+            self.s.system.boot_firmware = mock.Mock(side_effect=[RuntimeError("lost reply"), actual])
+            with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+                self.s.submit({"action": "boot_set", "id": "creality"})
+            state = self.s.snapshot()["boot_firmware"]
+            self.assertFalse(state["pending"])
+            self.assertEqual(state["id"], actual if isinstance(actual, str) else "")
+            self.assertEqual(bool(state["error"]), actual != "creality")
 
     def test_software_pages_read_live_controls_on_each_open(self):
         self.s.system.bridge_status = mock.Mock(return_value={"running": False, "enabled": False})
