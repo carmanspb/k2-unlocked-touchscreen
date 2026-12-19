@@ -191,9 +191,11 @@ class Service:
         self.software_response = {}
         self.software_pending = False
         self.package_request_pending = False
+        self.firmware_request_pending = False
         self.package_io = threading.Lock()
         self.package_state = None
         self.firmware_connected = False
+        self.firmware_status_pending = True
         self.firmware_state = {}
         self.firmware_io = threading.Lock()
         self.boot_firmware = {"id": "", "pending": False, "checking": False}
@@ -698,11 +700,15 @@ class Service:
     def package_updating(self):
         return self.package_request_pending or self.software_summary.get("package_updating", False)
 
+    @property
+    def firmware_updating(self):
+        return self.firmware_request_pending or bool(self.software_summary.get("stage"))
+
     def event(self, title, detail="", fault=False, modal=False, filament_slot=None,
               history_only=False, silent=False):
         with self.lock:
             # Do not replay transient service dialogs after an update.
-            if modal and not fault and filament_slot is None and self.package_updating:
+            if modal and not fault and filament_slot is None and (self.package_updating or self.firmware_updating):
                 history_only = True
             event = self.messages.event(
                 title, detail, fault=fault, modal=modal, filament_slot=filament_slot,
@@ -846,6 +852,7 @@ class Service:
                     return
                 self.software_pending = True
                 self.package_request_pending = action == "update_packages"
+                self.firmware_request_pending = action == "update_install"
                 self.software_response = {}
                 self.notify_state()
             threading.Thread(target=self.run_software_action, args=(request,), daemon=True).start()
@@ -1452,6 +1459,8 @@ class Service:
                     "software_response": self.software_response,
                     "software_pending": self.software_pending,
                     "package_updating": self.package_updating,
+                    "firmware_updating": self.firmware_updating,
+                    "firmware_status_pending": self.firmware_status_pending,
                     "boot_firmware": dict(self.boot_firmware),
                     "software_controls": {name: dict(state, checking=True) if name in self.features_loading else dict(state)
                                           for name, state in self.software_controls.items()},
@@ -2708,7 +2717,7 @@ class Service:
             "error",
             "shutdown",
         )
-        if active or urgent or self.operation or self.package_updating:
+        if active or urgent or self.operation or self.package_updating or self.firmware_updating:
             self.wake_screen()
             return
         timeout = self.current_preferences()["sleep_after"]
@@ -3447,7 +3456,7 @@ class Service:
             if summary != self.software_summary:
                 self.software_summary = summary
                 self.notify_state()
-        if summary.get("package_updating"):
+        if summary.get("package_updating") or summary.get("stage"):
             self.wake_screen()
 
     def publish_update_state(self):
@@ -3479,6 +3488,9 @@ class Service:
                   "restarting": "Restarting printer", "confirming": "Checking firmware"}
         stage = result.get("stage")
         with self.lock:
+            if self.firmware_status_pending:
+                self.firmware_status_pending = False
+                self.notify_state()
             self.firmware_state.pop("stage", None)
             self.firmware_state.pop("message", None)
             if stage in stages:
@@ -3495,7 +3507,8 @@ class Service:
         check_after = time.monotonic() + 30
         while True:
             try:
-                self.firmware_progress(firmware_updates.firmware_command("status"))
+                with self.firmware_io:
+                    self.firmware_progress(firmware_updates.firmware_command("status"))
             except (OSError, ValueError):
                 with self.lock:
                     self.firmware_connected = False
@@ -3542,6 +3555,15 @@ class Service:
                 or self.bed_screws.claimed
             ):
                 raise ValueError("Wait until the printer is idle to install")
+            if not package:
+                sensor = self.status.get("filament_switch_sensor filament_sensor") or {}
+                if sensor.get("filament_detected") is True:
+                    raise ValueError("Unload the filament before updating the firmware.")
+                if sensor.get("filament_detected") is not False:
+                    raise ValueError("Wait for the filament sensor before updating the firmware.")
+                activity = model.filament_activity(self.status)
+                if activity and activity["action"] in ("load", "unload"):
+                    raise ValueError("Wait for the filament change to finish.")
         if package:
             with self.package_io:
                 try:
@@ -3553,7 +3575,20 @@ class Service:
                     return
                 self.publish_packages(state)
         else:
-            result = firmware_updates.command("install", release_id=release_id)
+            self.start_firmware(release_id)
+
+    def start_firmware(self, release_id):
+        with self.firmware_io:
+            try:
+                result = firmware_updates.command("install", release_id=release_id)
+            except OSError as error:
+                if isinstance(error.__cause__, (FileNotFoundError, ConnectionRefusedError, PermissionError)):
+                    raise
+                # A lost reply may mean the download already started. Poll, never retry.
+                with self.lock:
+                    self.firmware_state["stage"] = "Checking update status"
+                    self.publish_update_state()
+                return
             self.firmware_progress(result)
 
     def run_software_action(self, request):
@@ -3604,6 +3639,7 @@ class Service:
         finally:
             with self.lock:
                 self.package_request_pending = False
+                self.firmware_request_pending = False
                 self.software_response = response
                 self.software_pending = False
                 self.notify_state()

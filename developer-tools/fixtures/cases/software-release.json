@@ -1,6 +1,6 @@
 {
   "description": "Firmware update flow with sample version data.",
-  "scenario": "idle",
+  "scenario": "empty-extruder",
   "page": "update",
   "printer_image": "assets/demo-printer-combo.png",
   "actions": [

@@ -64,6 +64,7 @@ class FirmwareUpdatesTests(unittest.TestCase):
             service.run_software_action({"action": "update_details", "request_id": 2, "release_id": "fw"})
             self.assertEqual(service.software_response["version"], "2.0")
         service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
+        service.status["filament_switch_sensor filament_sensor"] = {"filament_detected": False}
         with patch("firmware_updates.SystemAPI") as api:
             api.return_value.call.return_value = {"stage": "downloading"}
             service.run_software_action({"action": "update_install", "confirmed": True,
@@ -166,6 +167,7 @@ class FirmwareUpdatesTests(unittest.TestCase):
         def install(state, confirmed=True):
             self.service.status = {
                 "webhooks": {"state": "ready"}, "print_stats": {"state": state},
+                "filament_switch_sensor filament_sensor": {"filament_detected": False},
             }
             self.service.run_software_action({
                 "action": "update_install", "request_id": 1,
@@ -250,10 +252,58 @@ class FirmwareUpdatesTests(unittest.TestCase):
         self.assertEqual(self.service.software_response["release_id"], "new")
         self.assertIn("6.18.2", self.service.software_response["notes"])
 
+    def test_firmware_waits_for_an_empty_sensor_and_finished_unload(self):
+        request = {"action": "update_install", "confirmed": True, "request_id": 2, "release_id": "release-1"}
+        status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
+        self.service.status = status
+        with patch("firmware_updates.command") as command:
+            for detected, action in ((True, ""), (None, ""), (False, "unload"), (False, "load")):
+                with self.subTest(detected=detected, action=action):
+                    status["filament_switch_sensor filament_sensor"] = {"filament_detected": detected}
+                    status["k2_cfs"] = {"filament_activity": {"action": action}}
+                    self.service.run_software_action(request)
+                    self.assertIn("filament", self.service.software_response["error"])
+                    self.assertFalse(self.service.snapshot()["firmware_updating"])
+            command.assert_not_called()
+
+    def test_firmware_blocks_from_confirmation_and_releases_on_rejection(self):
+        request = {"action": "update_install", "confirmed": True, "request_id": 2, "release_id": "release-1"}
+        self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},
+                               "filament_switch_sensor filament_sensor": {"filament_detected": False}}
+        with patch("service.threading.Thread"), patch("firmware_updates.command", side_effect=ValueError("busy")):
+            self.service.submit(request)
+            self.assertTrue(self.service.snapshot()["firmware_updating"])
+            self.service.run_software_action(request)
+            self.assertEqual(self.service.software_response["error"], "busy")
+            self.assertFalse(self.service.snapshot()["firmware_updating"])
+
+    def test_firmware_lost_reply_waits_for_status_and_does_not_retry(self):
+        self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},
+                               "filament_switch_sensor filament_sensor": {"filament_detected": False}}
+        with patch("firmware_updates.SystemAPI") as api:
+            api.return_value.call.side_effect = ConnectionRefusedError()
+            self.service.run_software_action({"action": "update_install", "confirmed": True,
+                                              "request_id": 1, "release_id": "release-1"})
+            self.assertIn("error", self.service.software_response)
+            self.assertFalse(self.service.snapshot()["firmware_updating"])
+        with patch("firmware_updates.command", side_effect=OSError("lost")) as command:
+            self.service.run_software_action({"action": "update_install", "confirmed": True,
+                                              "request_id": 2, "release_id": "release-1"})
+            command.assert_called_once()
+            self.assertTrue(self.service.snapshot()["firmware_updating"])
+        for end in ("failed", "complete"):
+            for stage in ("downloading", "preparing", "restarting", "confirming"):
+                self.service.firmware_progress({"stage": stage})
+                self.service.publish_packages(None)
+                self.assertTrue(self.service.snapshot()["firmware_updating"])
+            self.service.firmware_progress({"stage": end})
+            self.assertFalse(self.service.snapshot()["firmware_updating"])
+
     def test_firmware_install_is_confirmed_once(self):
         with patch("firmware_updates.SystemAPI") as api:
             api.return_value.call.return_value = {"stage": "downloading"}
             self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}}
+            self.service.status["filament_switch_sensor filament_sensor"] = {"filament_detected": False}
             self.service.run_software_action({"action": "update_install", "confirmed": True,
                                               "request_id": 2, "release_id": "release-1"})
             api.return_value.call.assert_called_once_with(

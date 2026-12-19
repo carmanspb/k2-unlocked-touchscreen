@@ -205,7 +205,53 @@ while True:
   self.assertNotEqual(artwork(loss+[{'advance_ms':16000}]),initial)
   self.assertEqual(artwork(loss+[{'snapshot':busy}]),initial)
 
+ def test_firmware_waits_for_filament_and_keeps_unload_accessible(self):
+  self.data['software']={'connected':True,'release_id':'fw','version':'2.0'}
+  sensor='filament_switch_sensor filament_sensor'
+  self.data['status'][sensor]={'filament_detected':True}
+  actions=['update_details','update_install']
+  items,_=self.render('update',actions+['route:filament'])
+  self.assertIn('unload',[i['action'] for i in items])
+  clear=copy.deepcopy(self.data)
+  clear['status'][sensor]['filament_detected']=False
+  unloading=copy.deepcopy(clear)
+  unloading['filament_activity']={'action':'unload','slot':'E'}
+  unknown=copy.deepcopy(self.data)
+  del unknown['status'][sensor]
+  for data in (self.data,unknown,unloading):
+   items,commands=self.render('update',actions+[{'snapshot':data},'update_confirm'])
+   self.assertIn('route:filament',[i['action'] for i in items])
+   self.assertNotIn('update_confirm',[i['action'] for i in items])
+   self.assertFalse(commands)
+  items,_=self.render('update',actions+[{'snapshot':clear}])
+  self.assertIn('update_confirm',[i['action'] for i in items])
+  items,_=self.render('update',actions+[{'snapshot':clear},{'snapshot':self.data}])
+  self.assertNotIn('update_confirm',[i['action'] for i in items])
+  self.assertEqual(self.render('update',actions+[{'snapshot':clear},'update_confirm','route:home']),([],[]))
+
+ def test_firmware_blocks_through_restart_until_terminal_status(self):
+  from PIL import Image
+  busy=copy.deepcopy(self.data)
+  busy.update(firmware_updating=True,software={'stage':'Downloading firmware'},connected=False)
+  busy['first_run']['required']=True
+  def title(actions):
+   self.assertEqual(self.render('home',actions,busy,boot_splash=True),([],[]))
+   return Image.open(self.path/'screen.ppm').crop((340,155,788,205)).tobytes()
+  initial=title(['route:files'])
+  self.assertGreater(len(set(initial)),20)
+  self.assertEqual(title([{'transport_lost':True}]),initial)
+  restarting=copy.deepcopy(self.data)
+  restarting['firmware_status_pending']=True
+  self.assertEqual(self.render('home',[{'transport_lost':True},{'advance_ms':16000},
+                                       {'snapshot':restarting},'route:home'],busy),([],[]))
+  confirming=copy.deepcopy(busy)
+  confirming['software']['stage']='Checking firmware'
+  self.assertNotEqual(title([{'transport_lost':True},{'snapshot':confirming}]),initial)
+  items,_=self.render('home',[{'snapshot':self.data},'route:files'],busy)
+  self.assertIn('route:files',[i['action'] for i in items])
+
  def test_firmware_component_notes_and_restart_confirmation(self):
+  self.data['status']['filament_switch_sensor filament_sensor']={'filament_detected':False}
   self.data['software']={'connected':True,'release_id':'fw','version':'2.0',
                          'sections':[{'name':'Overview','text':'Highlights'},
                                      {'name':'Camera','text':'Camera fixes'}]}
