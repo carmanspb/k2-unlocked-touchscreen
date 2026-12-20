@@ -2232,11 +2232,11 @@ static void mark_firmware_seen(const char *release) {
     }
 }
 
-static lv_obj_t *release_area(void) {
-    lv_obj_t *area = lv_obj_create(app.body);
+static lv_obj_t *release_area(lv_obj_t *parent, int height) {
+    lv_obj_t *area = lv_obj_create(parent);
     lv_obj_remove_style_all(area);
     lv_obj_set_pos(area, 16, 72);
-    lv_obj_set_size(area, 680, 252);
+    lv_obj_set_size(area, 680, height);
     lv_obj_set_scroll_dir(area, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(area, LV_SCROLLBAR_MODE_AUTO);
     lv_obj_set_style_width(area, 3, LV_PART_SCROLLBAR);
@@ -2267,6 +2267,19 @@ static void release_select(int index) {
     lv_obj_scroll_to_y(app.release_pages, 0, LV_ANIM_OFF);
 }
 
+static void release_page(const char *name, const char *version, const char *body) {
+    char title[264];
+    snprintf(title, sizeof(title), "%.128s  %.128s", name, version);
+    lv_obj_t *page = lv_obj_create(app.release_pages);
+    lv_obj_remove_style_all(page);
+    lv_obj_set_size(page, 668, LV_SIZE_CONTENT);
+    lv_obj_clear_flag(page, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *heading = text(page, title, 14, 0, 646, &font_ui_20, true);
+    lv_obj_set_height(heading, 28);
+    lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
+    text(page, body, 14, 40, 646, &font_ui_20, false);
+}
+
 static void software_details(const char *id, const char *version, const char *notes,
                              cJSON *sections) {
     char caption[120];
@@ -2274,9 +2287,9 @@ static void software_details(const char *id, const char *version, const char *no
     snprintf(caption, sizeof(caption), "K2 Unlocked %.80s", version);
     reviewing_package = false;
     modal_frame(caption, 44, 20, 712, 440, false);
-    app.release_pages = release_area();
+    app.release_pages = release_area(app.body, 252);
     if (cJSON_GetArraySize(sections) > 1) {
-        app.release_list = release_area();
+        app.release_list = release_area(app.body, 252);
         app.release_back =
             button(app.body, "icon:arrow-left", 16, 6, 60, 60, "update_sections", false);
         int index = 0, y = 0;
@@ -2296,14 +2309,7 @@ static void software_details(const char *id, const char *version, const char *no
                 row(app.release_list, y, name, "›", component_version, action);
                 y += SETTINGS_ROW_HEIGHT + 8;
             }
-            char title[256];
-            snprintf(title, sizeof(title), "%.110s  %.110s", name, component_version);
-            lv_obj_t *page = lv_obj_create(app.release_pages);
-            lv_obj_remove_style_all(page);
-            lv_obj_set_size(page, 668, LV_SIZE_CONTENT);
-            lv_obj_clear_flag(page, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-            text(page, title, 14, 0, 646, &font_ui_20, true);
-            text(page, body, 14, 40, 646, &font_ui_20, false);
+            release_page(name, component_version, body);
             index++;
         }
         release_select(-1);
@@ -2340,13 +2346,15 @@ static void review_packages(void) {
         return;
     reviewing_package = true;
     snprintf(software_release, sizeof(software_release), "%s", S("software.package_id"));
-    modal_frame("Package updates", 48, 24, 704, 432, false);
-    lv_obj_t *list = lv_obj_create(app.body);
-    lv_obj_remove_style_all(list);
-    lv_obj_set_pos(list, 15, 70);
-    lv_obj_set_size(list, 674, 240);
-    lv_obj_set_scroll_dir(list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
+    modal_frame("Package updates", 44, 20, 712, 440, false);
+    app.release_pages = release_area(app.body, 346);
+    app.release_back = button(app.body, "icon:arrow-left", 16, 6, 60, 60, "update_sections", false);
+    /* Keep the transaction controls with the list, never on an individual package page. */
+    app.release_list = lv_obj_create(app.body);
+    lv_obj_remove_style_all(app.release_list);
+    lv_obj_set_size(app.release_list, 708, 436);
+    lv_obj_clear_flag(app.release_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *list = release_area(app.release_list, 252);
     int y = 0;
     cJSON *item;
     cJSON_ArrayForEach(item, J("software.packages")) {
@@ -2356,12 +2364,23 @@ static void review_packages(void) {
                             : jbool(item, "new", false) ? "New package  ·  "
                                                         : "Required for this update  ·  ";
         snprintf(version, sizeof(version), "%s%s%s", old, label, jstr(item, "version", ""));
-        row(list, y, jstr(item, "name", ""), "", version, NULL);
+        const char *name = jstr(item, "name", "");
+        const char *notes = jstr(item, "notes", "");
+        if (*notes) {
+            char action[40];
+            snprintf(action, sizeof(action), "update_section:%u",
+                     (unsigned)lv_obj_get_child_cnt(app.release_pages));
+            release_page(name, jstr(item, "version", ""), notes);
+            row(list, y, name, "›", version, action);
+        } else
+            row(list, y, name, "", version, NULL);
         y += SETTINGS_ROW_HEIGHT + 3;
     }
-    app.update_install_status = text(app.body, "", 24, 320, 650, &font_ui_16, true);
-    button(app.body, "Cancel", 24, 353, 300, 60, "close", false);
-    app.update_install = button(app.body, "Update", 380, 353, 300, 60, "update_install", true);
+    release_select(-1);
+    app.update_install_status = text(app.release_list, "", 24, 328, 664, &font_ui_16, true);
+    button(app.release_list, "Cancel", 24, 358, 300, 60, "close", false);
+    app.update_install =
+        button(app.release_list, "Update", 388, 358, 300, 60, "update_install", true);
     lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
     software_overlay();
 }
@@ -2447,7 +2466,8 @@ static bool software_action(const char *action) {
         firmware_confirmation();
         software_overlay();
     } else if (app.update_install && software_idle() && current_offer() &&
-               (reviewing_package ? !strcmp(action, "update_install")
+               (reviewing_package ? !lv_obj_has_flag(app.release_list, LV_OBJ_FLAG_HIDDEN) &&
+                                        !strcmp(action, "update_install")
                                   : (!app.release_pages && !firmware_filament_prompt() &&
                                      !strcmp(action, "update_confirm")))) {
         close_modal();
