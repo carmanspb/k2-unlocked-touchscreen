@@ -2559,6 +2559,21 @@ while True:
     art.append(picture.crop((50,75,250,350)).tobytes())
   self.assertTrue(all(pixels==art[0] for pixels in art[1:]))
 
+ def test_first_run_defers_filament_notice_in_cartographer_editor(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  actions=['first_run:start','first_run:hardware','first_run:cartographer']
+  inserted=copy.deepcopy(data)
+  inserted['notices']=[{'id':1,'title':'New filament in slot 1A','filament_slot':'A'}]
+  items,commands=self.render('first_run',actions+[{'snapshot':inserted}],data)
+  self.assertTrue(any(item['action']=='hardware_preview:apply' for item in items))
+  self.assertFalse(any(item['action'].startswith('filament_notice:') for item in items))
+  self.assertFalse(any(command['action']=='ack' for command in commands))
+  completed=copy.deepcopy(inserted)
+  completed['first_run']['required']=False
+  items,_=self.render('first_run',actions+[{'snapshot':inserted},{'snapshot':completed}],data)
+  self.assertTrue(any(item['action'].startswith('filament_notice:') for item in items))
+
  def test_first_run_cartographer_done_applies_only_after_wizard_confirm(self):
   data=copy.deepcopy(self.data)
   data['cartographer_device_connected']=True
