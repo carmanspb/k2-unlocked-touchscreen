@@ -2625,7 +2625,7 @@ static void machine_view(void) {
     row(list, 2 * SETTINGS_ROW_PITCH, "Serial number", *serial ? serial : "Unavailable", "", NULL);
 }
 static void timezone_view(void) {
-    const char *current = *S("prefs.timezone") ? S("prefs.timezone") : S("platform.timezone");
+    const char *current = S("platform.timezone");
     const char *name = *current ? current : "Not available", *detail = "";
     cJSON *zone;
     cJSON_ArrayForEach(zone, J("timezone_presets")) {
@@ -2643,9 +2643,10 @@ static void timezone_view(void) {
     lv_label_set_long_mode(summary, LV_LABEL_LONG_DOT);
     lv_obj_t *list = scroll_area(114, 470);
     int y = 0, selected_y = -1;
+    const char *selection = *app.timezone_draft ? app.timezone_draft : current;
     cJSON_ArrayForEach(zone, J("timezone_presets")) {
         const char *id = jstr(zone, "id", "");
-        bool selected = !strcmp(id, app.timezone_draft);
+        bool selected = !strcmp(id, selection);
         if (selected)
             selected_y = y;
         char action[160], description[200];
@@ -3565,7 +3566,7 @@ void views_action(const char *a) {
             }
         }
     } else if (!strcmp(a, "timezone_apply")) {
-        const char *current = *S("prefs.timezone") ? S("prefs.timezone") : S("platform.timezone");
+        const char *current = S("platform.timezone");
         if (*app.timezone_draft && strcmp(app.timezone_draft, current)) {
             cJSON *r = request("timezone");
             cJSON_AddStringToObject(r, "name", app.timezone_draft);

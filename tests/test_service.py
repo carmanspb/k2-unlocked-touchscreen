@@ -873,22 +873,30 @@ class ServiceTests(unittest.TestCase):
                         self.s.poll()
                 self.assertEqual(self.s.connected, live)
 
-    def test_timezone_auto_uses_live_system_zone_without_rewriting_preference(self):
-        self.s.prefs["timezone"] = "auto"
-        for zone in ("EET", "EST"):
-            self.s.platform["timezone"] = zone
-            self.assertEqual(self.s.current_preferences()["timezone"], zone)
-            self.assertEqual(self.s.prefs["timezone"], "auto")
-        self.s.prefs["timezone"] = "America/Detroit"
-        self.assertEqual(self.s.current_preferences()["timezone"], "America/Detroit")
+    def test_timezone_view_requests_a_refresh_when_opened(self):
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.submit({"action": "view", "page": "timezone"})
+            thread.assert_called_once_with(target=self.s.refresh_timezone, daemon=True)
+            thread.return_value.start.assert_called_once_with()
+            self.s.submit({"action": "view", "page": "timezone"})
+            self.assertEqual(thread.call_count, 1)
 
-    def test_timezone_setting_uses_system_service(self):
+    def test_timezone_refresh_publishes_the_system_zone(self):
+        self.s.system.timezone = mock.Mock(return_value="America/Detroit")
+        self.s.refresh_timezone()
+        self.assertEqual(self.s.platform["timezone"], "America/Detroit")
+        self.assertNotIn("timezone", self.s.current_preferences())
+
+    def test_timezone_setting_uses_system_service_without_saving_a_preference(self):
         self.s.system.api.call = mock.Mock(return_value={"zone": "America/Detroit"})
-        self.s.execute({"action": "timezone", "name": "America/Detroit"})
-        self.s.system.api.call.assert_called_with(
+        with mock.patch.object(self.s, "save_preferences") as save:
+            self.s.execute({"action": "timezone", "name": "America/Detroit"})
+        self.s.system.api.call.assert_called_once_with(
             "timezone.set", {"zone": "America/Detroit"}
         )
-        self.assertEqual(self.s.prefs["timezone"], "America/Detroit")
+        self.assertEqual(self.s.platform["timezone"], "America/Detroit")
+        self.assertNotIn("timezone", self.s.prefs)
+        save.assert_not_called()
 
     def test_timezone_presets_read_retained_firmware_mapping(self):
         import storage

@@ -56,7 +56,7 @@ static const ViewSpec views[] = {
      {"software", "software_controls", "software_pending", "boot_firmware.pending", "operations",
       "status.print_stats.state", "status.k2_cfs.change_pending", "status.idle_timeout.state",
       "bed_screws.active"}},
-    {"timezone", {"prefs.timezone", "platform.timezone", "timezone_presets"}},
+    {"timezone", {"platform.timezone", "timezone_presets"}},
     {"calibration", {"settings", "bed_screws.enabled", "platform.model"}},
     {"history|errors", {"events", "operations"}},
     {"tune",

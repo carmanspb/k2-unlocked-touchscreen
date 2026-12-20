@@ -263,6 +263,7 @@ class Service:
         self.network_at = None
         self.network_lock = threading.Lock()
         self.static_platform = {}
+        self.timezone_lock = threading.Lock()
         self.static_platform_at = float("-inf")
         self.thumbnail_running = False
         self.thumbnail_pending = None
@@ -922,6 +923,8 @@ class Service:
                 if page != previous_page:
                     self.notify_state()
                 self.refresh_display_subscription(previous_subscription)
+            if page == "timezone" and page != previous_page:
+                threading.Thread(target=self.refresh_timezone, daemon=True).start()
             if page == "installed":
                 threading.Thread(target=self.refresh_inventory, daemon=True).start()
             if page == "system" and previous_page != page:
@@ -2021,10 +2024,8 @@ class Service:
             name = r["name"]
             if name not in storage.timezones():
                 raise ValueError("Unknown time zone")
-            self.system.set_timezone(name)
-            self.static_platform_at = float("-inf")
-            self.prefs["timezone"] = name
-            self.save_preferences()
+            with self.timezone_lock:
+                self.publish_timezone(self.system.set_timezone(name))
         elif action in ("usb_format", "usb_eject"):
             disk = self.system.usb_drive()
             if not disk:
@@ -2681,9 +2682,6 @@ class Service:
 
     def current_preferences(self):
         prefs = dict(self.prefs)
-        # Resolve the system time zone for display.
-        if prefs.get("timezone") == "auto":
-            prefs["timezone"] = self.platform.get("timezone", "")
         prefs.setdefault("accent", "#3d8bfd")
         prefs["sleep_after"] = int(
             prefs.get(
@@ -3024,8 +3022,8 @@ class Service:
             self.refresh_identity()
         elif self.visible_page in ("machine", "calibration"):
             self.refresh_identity()
-        info.update(self.static_platform)
         with self.lock:
+            info.update(self.static_platform)
             self.merge_platform(info, disk)
         try:
             self.prepare_artwork()
@@ -3036,11 +3034,22 @@ class Service:
             if not same_value(previous, self.platform):
                 self.notify_state()
 
+    def publish_timezone(self, zone):
+        with self.lock:
+            self.static_platform["timezone"] = zone
+            if self.platform.get("timezone") != zone:
+                self.platform["timezone"] = zone
+                self.notify_state()
+
+    def refresh_timezone(self):
+        with self.timezone_lock:
+            try:
+                self.publish_timezone(self.system.timezone())
+            except RuntimeError:
+                pass
+
     def refresh_static_platform(self):
-        try:
-            self.static_platform["timezone"] = self.system.timezone()
-        except RuntimeError:
-            pass
+        self.refresh_timezone()
         version = Path(__file__).resolve().parents[1] / "VERSION"
         if version.exists():
             self.static_platform["screen_version"] = version.read_text().strip()
