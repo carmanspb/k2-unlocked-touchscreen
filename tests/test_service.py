@@ -873,14 +873,6 @@ class ServiceTests(unittest.TestCase):
                         self.s.poll()
                 self.assertEqual(self.s.connected, live)
 
-    def test_legacy_timezone_is_dropped_from_touchscreen_preferences(self):
-        self.s.prefs_path.write_text("[preferences]\ntimezone = Etc/UTC\nbrightness = 75\n")
-        service = Service(self.s.config_path, self.mr)
-        self.assertNotIn("timezone", service.current_preferences())
-        service.save_preferences()
-        self.assertNotIn("timezone", service.prefs_path.read_text())
-        self.assertEqual(service.prefs["brightness"], 75)
-
     def test_timezone_view_requests_a_refresh_when_opened(self):
         with mock.patch("service.threading.Thread") as thread:
             self.s.submit({"action": "view", "page": "timezone"})

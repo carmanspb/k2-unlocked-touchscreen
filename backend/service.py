@@ -178,7 +178,6 @@ class Service:
             self.mr.timeouts = self.timeouts
         self.prefs_path = self.config_path.with_name("touchscreen-preferences.cfg")
         self.prefs = preferences.load(self.prefs_path)
-        self.prefs.pop("timezone", None)
         self.first_run_required = not self.prefs.get("first_run_complete", False)
         self.first_run_state = {"required": self.first_run_required, "stage": "idle",
                                 "step": 0, "failed": []}
