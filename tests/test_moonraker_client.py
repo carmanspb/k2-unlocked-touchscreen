@@ -36,6 +36,8 @@ class MoonrakerClientTests(unittest.TestCase):
             self.assertEqual(open_url.call_args.kwargs["timeout"], DEFAULT_TIMEOUTS.restart)
             self.client.run_gcode("SAVE_CONFIG")
             self.assertEqual(open_url.call_args.kwargs["timeout"], DEFAULT_TIMEOUTS.restart)
+            self.client.request("/printer/print/cancel", {})
+            self.assertIsNone(open_url.call_args.kwargs["timeout"])
             self.client.run_gcode("PID_CALIBRATE HEATER=extruder TARGET=200")
             self.assertIsNone(open_url.call_args.kwargs["timeout"])
 

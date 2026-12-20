@@ -85,6 +85,18 @@ class ServiceTests(unittest.TestCase):
         self.s.connected = True
         self.s.materials = [{"name": "PLA", "type": "PLA", "nozzle_temp": 220}]
 
+    def test_confirmed_cancel_uses_moonraker_interrupt(self):
+        for state in ("printing", "paused"):
+            with self.subTest(state=state):
+                self.state["print_stats"] = {"state": state}
+                self.mr.reset_mock()
+                with self.assertRaisesRegex(ValueError, "confirmation"):
+                    self.s.execute({"action": "cancel"})
+                self.mr.request.assert_not_called()
+                self.s.execute({"action": "cancel", "confirm": True})
+                self.mr.request.assert_called_once_with("/printer/print/cancel", {})
+                self.mr.run_gcode.assert_not_called()
+
     def test_screen_restart_ignores_expected_disconnect_until_klipper_is_ready(self):
         for action in ("restart", "firmware_restart", "save_config"):
             with self.subTest(action=action):

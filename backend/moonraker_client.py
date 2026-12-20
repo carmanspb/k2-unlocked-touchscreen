@@ -58,7 +58,7 @@ def response_timeout(path, timeout, timeouts, *, mutation=False):
         return timeout
     if path in RESTART_PATHS:
         return timeouts.restart
-    if path == "/printer/gcode/script":
+    if path in ("/printer/gcode/script", "/printer/print/cancel"):
         return timeouts.long_command or None
     return timeouts.quick_setting if mutation else timeouts.read
 

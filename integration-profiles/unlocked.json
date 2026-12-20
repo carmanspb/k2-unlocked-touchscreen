@@ -53,7 +53,8 @@
       "gcode": "RESUME"
     },
     "print.cancel": {
-      "gcode": "CANCEL_PRINT"
+      "path": "/printer/print/cancel",
+      "method": "POST"
     },
     "print.speed": {
       "gcode": "M220 S{value:g}"

@@ -1760,7 +1760,10 @@ class Service:
                 action == "resume" and state != "paused"
             ):
                 raise ValueError("No matching print operation")
-            self.gcode(self.action_command("print." + action))
+            if action == "cancel":
+                self.action_request("print.cancel")
+            else:
+                self.gcode(self.action_command("print." + action))
         elif action == "tune":
             if not model.active(status):
                 raise ValueError("No print in progress")
