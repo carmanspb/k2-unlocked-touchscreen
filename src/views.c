@@ -98,8 +98,13 @@ static void bed_debris_view(void) {
     bool busy = B("gcode_prompt.busy");
     const char *error = S("gcode_prompt.error");
     char detail[1200];
-    snprintf(detail, sizeof(detail), "Remove the object from the bed before retrying homing%s%s",
-             *error ? "\n\nRetry failed: " : "", error);
+    bool startup = B("status.print_watch.startup_retry_pending") &&
+                   !strcmp(S("status.print_stats.state"), "paused");
+    const char *instruction = startup ? "Clear the bed. Retrying homing will restart setup "
+                                        "and continue this print."
+                                      : "Remove the object from the bed before retrying homing.";
+    snprintf(detail, sizeof(detail), "%s%s%s", instruction, *error ? "\n\nRetry failed: " : "",
+             error);
     StatusScreen screen = {
         .title = "Bed debris detected",
         .detail = detail,
@@ -108,7 +113,11 @@ static void bed_debris_view(void) {
         .overlay_y = 244,
         .overlay_width = 38,
         .overlay_height = 28,
-        .primary_label = busy ? "Retrying homing…" : "Retry homing",
+        .primary_label = busy      ? "Retrying homing…"
+                         : startup ? "Retry and continue"
+                                   : "Retry homing",
+        .secondary_label = startup ? "Cancel print" : NULL,
+        .secondary_action = startup && !busy ? "cancel_print" : NULL,
         .primary_action = busy ? NULL : "gcode_prompt_button:0",
     };
     status_screen_render(&screen);
@@ -3510,9 +3519,9 @@ void views_action(const char *a) {
     }
     if (!strcmp(a, "foreign_object_help")) {
         software_message("Foreign object detection",
-                         "Experimental beta. Checks the bed for debris or leftover prints "
-                         "before Z homing and print start. Use good lighting; reflective "
-                         "plates can reduce accuracy.\n\n"
+                         "Checks the bed during Z homing. Already-homed prints can skip this "
+                         "check. Clear the bed before every print. Use good lighting. "
+                         "Reflective plates can reduce accuracy.\n\n"
                          "Help improve it by uploading photos of debris or leftover prints "
                          "on the bed at https://k2unlocked.org/");
         return;

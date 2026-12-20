@@ -117,6 +117,27 @@ class PromptServiceTests(unittest.TestCase):
         self.assertTrue(self.s.result["success"])
         self.assertIsNone(self.s.snapshot()["gcode_prompt"])
 
+    def test_web_close_keeps_blocked_retry_until_status_clears(self):
+        self.s.merge_display_status({
+            "print_watch": {"blocked": True, "startup_retry_pending": True},
+            "print_stats": {"state": "paused"}}, 10)
+        close = {"method": "notify_gcode_response",
+                 "params": ["// action:prompt_end"]}
+        self.s.stream_message(close)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        self.assertEqual(prompt["buttons"][0]["script"], "RETRY_BED_INSPECTION")
+        request = {"action": "gcode_prompt_button", "id": prompt["id"], "index": 0}
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.submit(request)
+            self.s.stream_message(close)
+            self.assertTrue(self.s.snapshot()["gcode_prompt"]["busy"])
+            self.s.submit(request)
+            thread.assert_called_once()
+        self.s.run_gcode_prompt_button(*thread.call_args.kwargs["args"])
+        self.mr.run_gcode.assert_called_once_with("RETRY_BED_INSPECTION")
+        self.s.merge_display_status({"print_watch": {"blocked": False}}, 11)
+        self.assertIsNone(self.s.snapshot()["gcode_prompt"])
+
     def test_retry_prompt_allows_startup_pause_and_keeps_normal_homing_blocked(self):
         self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]},
                              "print_stats": {"state": "paused"}}, 10)
