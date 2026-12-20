@@ -1146,6 +1146,14 @@ void ui_route(const char *route, bool back) {
     app.dirty = true;
 }
 void ui_action(const char *action) {
+    if (presentation_policy()->stage == PRESENTATION_PACKAGE_COMPLETE &&
+        !strcmp(action, "packages_ok")) {
+        app.packages_complete = false;
+        app.history_count = 0;
+        app.nav_dirty = true;
+        ui_route("home", true);
+        return;
+    }
     if (presentation_policy()->surface == EXCEPTION)
         return;
     if (first_run_action(action))
@@ -1394,6 +1402,14 @@ void ui_data(cJSON *data) {
     }
     app.connected = B("connected");
     app.update_reconnecting = false;
+    /* Keep the result through refreshes, including a restarted touchscreen's first status. */
+    const char *job = S("software.package_success");
+    if (B("package_updating"))
+        app.packages_complete = false;
+    else if (*job && strcmp(job, app.completed_package_job)) {
+        snprintf(app.completed_package_job, sizeof(app.completed_package_job), "%s", job);
+        app.packages_complete = true;
+    }
     /* A fresh backend snapshot can arrive before its first firmware.status reply. */
     if (!B("firmware_status_pending") || B("firmware_updating"))
         app.firmware_reconnecting = false;
@@ -1911,8 +1927,7 @@ void ui_render(void) {
         lv_obj_set_size(app.content, WIDTH, HEIGHT);
         bool firmware = policy->stage == PRESENTATION_FIRMWARE_UPDATE;
         const char *title = firmware && *S("software.stage") ? S("software.stage") : policy->title;
-        status_screen_wait(title, policy->detail,
-                           firmware || policy->stage == PRESENTATION_PACKAGE_UPDATE);
+        status_screen_progress(title, policy);
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;

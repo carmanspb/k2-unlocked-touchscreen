@@ -117,7 +117,10 @@ const PresentationPolicy *presentation_policy(void) {
         return &policies[PRESENTATION_HARDWARE_WORKFLOW];
     if (bed_screw_navigation_locked())
         return &policies[PRESENTATION_WIZARD];
-    return &policies[printer_stage()];
+    PresentationStage stage = printer_stage();
+    if (app.packages_complete && stage == PRESENTATION_READY && !presentation_failed_print_active())
+        return &policies[PRESENTATION_PACKAGE_COMPLETE];
+    return &policies[stage];
 }
 
 static bool listed(const char *value, const char *const *entries, size_t count) {

@@ -3461,6 +3461,11 @@ class Service:
         for field in ("stage", "message", "package_result"):
             if isinstance(state.get(field), str):
                 summary[field] = state[field][:512]
+        if summary.get("package_result") == "Packages updated.":
+            del summary["package_result"]
+            job = state.get("package_job")
+            if not summary.get("package_updating") and isinstance(job, str) and 0 < len(job) <= 128:
+                summary["package_success"] = job
         percent = state.get("percent")
         if type(percent) is int and 0 <= percent <= 100:
             summary["percent"] = percent

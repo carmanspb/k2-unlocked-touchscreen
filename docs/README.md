@@ -680,7 +680,11 @@ K2 System versions the update controls show the updater as unavailable.
 The renderer retains the update screen for up to 15 seconds during a backend
 restart. While the renderer itself is stopped, the spinner cannot animate.
 The first active update snapshot can display before Klipper is ready.
-Open **Settings → System → Software updates** to read the last package result.
+After a successful update, the [confirmation screen](features/images/packages-updated.png)
+says **You are all set!** and **Packages have been updated**.
+Tap **OK** to return to Home.
+If a restart or a service check is needed, read the instructions in
+**Settings → System → Software updates**.
 
 The firmware dialog groups release notes by
 Markdown component headings such as `## Camera — v1.4.0`.

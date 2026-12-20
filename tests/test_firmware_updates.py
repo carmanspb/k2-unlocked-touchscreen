@@ -43,10 +43,17 @@ class FirmwareUpdatesTests(unittest.TestCase):
                                               "release_id": "set", "request_id": 2})
             call.assert_called_once_with("packages.start", {"package_id": "set"}, timeout=6)
             self.assertTrue(self.service.package_updating)
-            self.service.publish_packages({"package_result": "Packages updated."})
+            self.service.publish_packages({"package_result": "Packages updated.", "package_job": "job-1"})
             self.assertFalse(self.service.package_updating)
-            self.assertEqual(self.service.software_summary["package_result"], "Packages updated.")
+            self.assertNotIn("package_result", self.service.software_summary)
+            self.assertEqual(self.service.software_summary["package_success"], "job-1")
             self.assertNotIn("package_id", self.service.software_summary)
+
+    def test_package_restart_and_failure_keep_their_instructions(self):
+        for result in ("Packages updated. Restart your printer to finish.", "Package update failed."):
+            self.service.publish_packages({"package_result": result, "package_job": "job-2"})
+            self.assertNotIn("package_success", self.service.software_summary)
+            self.assertEqual(self.service.software_summary["package_result"], result)
 
     def test_firmware_remains_available_without_package_status(self):
         service = self.service
