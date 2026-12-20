@@ -1111,10 +1111,8 @@ void ui_route(const char *route, bool back) {
     close_modal();
     if (!back && strcmp(route, app.route) && app.history_count < 80)
         snprintf(app.history[app.history_count++], 48, "%s", app.route);
-    if (!strcmp(route, "timezone") && strcmp(app.route, "timezone")) {
-        const char *current = *S("prefs.timezone") ? S("prefs.timezone") : S("platform.timezone");
-        snprintf(app.timezone_draft, sizeof(app.timezone_draft), "%s", current);
-    }
+    if (!strcmp(route, "timezone") && strcmp(app.route, "timezone"))
+        app.timezone_draft[0] = '\0';
     bool enter_files = !back && !strcmp(route, "files") && strcmp(app.route, "files") &&
                        strcmp(app.route, "file") && strncmp(app.route, "mapping", 7);
     tune_entry_pending = app.rendered && !strcmp(route, "tune") && strcmp(app.route, "tune") &&

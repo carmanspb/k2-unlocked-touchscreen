@@ -93,8 +93,10 @@ status JSON string for each telemetry patch. Both components must be installed
 from the same runtime package.
 
 Hardware serial and successfully read firmware version are cached for the service
-lifetime. Timezone and package version are checked every five minutes, and a
-screen timezone change invalidates that cache immediately. Network, USB and free
+lifetime. The touchscreen reads the time zone from K2 System every five minutes
+and when the Time zone screen opens. Applying a time zone updates K2 System and
+refreshes the display from its response. Package version is checked every five
+minutes. Network, USB and free
 space remain live background reads. Failed print previews back off up to one
 minute; a new print retries immediately.
 
