@@ -1940,6 +1940,21 @@ while True:
   self.assertFalse(any(item['action']=='close' for item in items))
   self.assertEqual(commands,[])
 
+ def test_suspended_start_has_retry_and_confirmed_cancel_after_web_close(self):
+  self.service.merge_display_status({'print_watch':{'blocked':True,'startup_retry_pending':True},
+                                     'print_stats':{'state':'paused'}},10)
+  self.service.stream_message({'method':'notify_gcode_response','params':['// action:prompt_end']})
+  data=self.service.snapshot()
+  data['first_run']['required']=False
+  items,commands=self.render('bed_debris',data=data,actions=['gcode_prompt_button:0'])
+  self.assertTrue(any(item['action']=='cancel_print' for item in items))
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':data['gcode_prompt']['id'],'index':0}])
+  _,commands=self.render('bed_debris',data=data,actions=['cancel_print','confirmed'])
+  self.assertEqual(commands,[{'action':'cancel','confirm':True}])
+  data['status']['print_stats']['state']='cancelled'
+  items,_=self.render('bed_debris',data=data)
+  self.assertFalse(any(item['action']=='cancel_print' for item in items))
+
  def test_gcode_prompt_has_retry_without_close(self):
   data=copy.deepcopy(self.data)
   data['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}

@@ -84,7 +84,8 @@ hardware_overrides = action_policy.hardware_overrides
 LIVE_FIELDS = {
     "webhooks": ("state", "state_message"),
     "bed_inspection": ("blocked", "reason"),
-    "print_watch": ("blocked", "reason", "print_active", "pause_requested",
+    "print_watch": ("blocked", "reason", "startup_retry_pending",
+                    "print_active", "pause_requested",
                     "failed_prompt_active", "no_extrusion_prompt_active"),
     "toolhead": ("homed_axes", "position"),
     "gcode_move": ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin"),
@@ -2463,7 +2464,18 @@ class Service:
             params = message.get("params") or []
             line = params[0] if params else ""
             with self.lock:
+                # A web client can dismiss its dialog while homing is still
+                # blocked. Only Klipper status releases the panel interlock.
+                inspection = self.status.get("bed_inspection", {})
+                previous = self.gcode_prompts.current
                 prompt_response = self.messages.response_line(line)
+                if line == "// action:prompt_end" and inspection.get("blocked"):
+                    if (previous and previous.get("busy") and any(
+                            button["script"] == "RETRY_BED_INSPECTION"
+                            for button in previous["buttons"])):
+                        self.gcode_prompts.current = previous
+                    else:
+                        self.messages.restore_bed_inspection(inspection)
                 if prompt_response:
                     self.changed()
                     if self.gcode_prompts.current:
