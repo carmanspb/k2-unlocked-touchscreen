@@ -8,23 +8,40 @@ static void status_image(const char *name, int x, int y, int width, int height) 
     ui_image_fit(app.content, path, x, y, width, height);
 }
 
-void status_screen_wait(const char *title, const char *detail, bool packages) {
+enum { PRINTER_SIZE = 284, PRINTER_TOP = (HEIGHT - PRINTER_SIZE) / 2 };
+
+static void package_artwork(void) {
+    status_image("status-printer-base", 32, PRINTER_TOP, PRINTER_SIZE, PRINTER_SIZE);
+    status_image("package-delivery-136", 106, HEIGHT / 2 - 10, 136, 78);
+}
+
+void status_screen_progress(const char *title, const PresentationPolicy *policy) {
     const int center_x = 564, center_y = HEIGHT / 2;
+    bool complete = policy->stage == PRESENTATION_PACKAGE_COMPLETE;
+    bool packages = complete || policy->stage == PRESENTATION_PACKAGE_UPDATE ||
+                    policy->stage == PRESENTATION_FIRMWARE_UPDATE;
     if (packages) {
-        status_image("status-printer-base", 32, center_y - 142, 284, 284);
-        status_image("package-delivery-136", 106, center_y - 10, 136, 78);
+        package_artwork();
     } else {
         status_image("status-touchscreen-base", 44, center_y - 83, 282, 166);
         status_image("status-connection-overlay", 185 - 58, center_y - 33, 116, 66);
     }
 
-    /* Center the two lines and the spinner together beside the display. */
+    /* Keep the artwork and text aligned when the spinner gives way to OK. */
     lv_obj_t *heading =
         text(app.content, title, center_x - 230, center_y - 81, 460, &font_ui_28, false);
     lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_t *message =
-        text(app.content, detail, center_x - 230, center_y - 26, 460, &font_ui_20, true);
+        text(app.content, policy->detail, center_x - 230, center_y - 26, 460, &font_ui_20, true);
     lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
+
+    if (complete) {
+        const int button_height = 66;
+        const int button_y = PRINTER_TOP + PRINTER_SIZE - button_height;
+        button_fixed(app.content, "OK", center_x - 125, button_y, 250, button_height, "packages_ok",
+                     true);
+        return;
+    }
 
     lv_obj_t *spinner = lv_spinner_create(app.content, 1200, 150);
     lv_obj_set_pos(spinner, center_x - 21, center_y + (packages ? 66 : 31));

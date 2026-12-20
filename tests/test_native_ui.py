@@ -90,6 +90,43 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('update',['route:installed'])
   self.assertIn('back',[item['action'] for item in items])
 
+ def test_package_notes_scroll_and_return_to_one_grouped_update(self):
+  from PIL import Image
+  self.data['software']={'connected':True,'package_id':'set-2','packages':[
+      {'name':'Camera Support','version':'2.0-r1','installed':''},
+      {'name':'Camera','version':'2.0-r1','installed':'1.0-r0','notes':'Camera details.\n'*28},
+      {'name':'K2 System','version':'1.2','installed':'1.1','notes':''}]}
+  review=['update_review']
+  items,_=self.render('update',review)
+  self.assertEqual([i['action'] for i in items if i['action'].startswith('update_section:')],
+                   ['update_section:0'])
+  image=self.path/'screen.ppm'
+  original=image.read_bytes()
+  detail=review+['update_section:0']
+  self.render('update',detail)
+  region=(70,100,740,425)
+  top=Image.open(image).crop(region).tobytes()
+  drag=[{'queue_touch':[400,y,True]} for y in range(375,175,-20)]
+  self.render('update',detail+drag+[{'queue_touch':[400,195,False]}])
+  self.assertNotEqual(Image.open(image).crop(region).tobytes(),top)
+  back=detail+['update_sections']
+  self.render('update',back)
+  self.assertEqual(image.read_bytes(),original)
+  self.assertEqual(self.render('update',back+['update_install']),([],[]))
+
+ def test_package_notes_cannot_install_a_single_package_or_a_replaced_plan(self):
+  self.data['software']={'connected':True,'package_id':'set-1','packages':[
+      {'name':'Camera','version':'2.0','installed':'1.0','notes':'Improved snapshots'}]}
+  detail=['update_review','update_section:0']
+  self.render('update',detail)
+  original=(self.path/'screen.ppm').read_bytes()
+  self.render('update',detail+['update_install'])
+  self.assertEqual((self.path/'screen.ppm').read_bytes(),original)
+  changed=copy.deepcopy(self.data)
+  changed['software']['package_id']='set-2'
+  items,_=self.render('update',detail+[{'snapshot':changed},'update_sections','update_install'])
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_install'))
+
  def test_firmware_controls_survive_package_status_failure(self):
   self.data['software']={'connected':True,'packages_offline':True,'release_id':'fw','version':'2.0'}
   items,_=self.render('update')
@@ -125,6 +162,31 @@ class NativeUI(unittest.TestCase):
   self.assertEqual((items,commands),([],[]))
   items,_=self.render('update',[{'snapshot':self.data}],busy)
   self.assertIn('update_review',[i['action'] for i in items])
+
+ def test_package_completion_waits_for_ok_then_returns_home_once(self):
+  busy=copy.deepcopy(self.data)
+  busy['package_updating']=True
+  done=copy.deepcopy(self.data)
+  done['software']={'package_success':'job-one'}
+  actions=[{'snapshot':done},{'snapshot':self.data},'route:files']
+  items,commands=self.render('update',actions,busy)
+  self.assertEqual([i['action'] for i in items if i['enabled']],['packages_ok'])
+  self.assert_rect(items,'packages_ok',[439,316,250,66])
+  from PIL import Image, ImageChops
+  with Image.open(self.path/'screen.ppm') as screen:
+   ink=ImageChops.difference(screen,Image.new(screen.mode,screen.size,screen.getpixel((0,0))))
+   printer_bottom=ink.crop((0,0,330,480)).getbbox()[3]
+   button_bottom=ink.crop((400,0,720,480)).getbbox()[3]
+   self.assertEqual(button_bottom,printer_bottom)
+  self.assertFalse(commands)
+  items,_=self.render('update',actions+['packages_ok',{'snapshot':done}],busy)
+  home,_=self.render('home')
+  self.assertEqual([i['action'] for i in items],[i['action'] for i in home])
+  items,_=self.render('home',[],done)
+  self.assertIn('packages_ok',[i['action'] for i in items])
+  done['software']={'package_result':'Package update failed.'}
+  items,_=self.render('update',[{'snapshot':done}],busy)
+  self.assertNotIn('packages_ok',[i['action'] for i in items])
 
  def test_new_touchscreen_process_resumes_active_update_from_system_socket(self):
   import socket
@@ -1417,6 +1479,35 @@ while True:
      badge=any(i['action']=='route:history' and i['rect'][0]<10 for i in items)
      self.assertEqual(badge,page!='filament')
      self.assertEqual(commands,[])
+
+ def test_rfid_reading_uses_sidebar_and_keeps_spool_spinner_and_refresh_control(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['k2_cfs']['rfid_supported']=True
+  idle,_=self.render('filament',data=data)
+  self.assertFalse(any(i['action']=='route:history' for i in idle))
+  x,y,w,h=next(i['rect'] for i in idle if i['action']=='slot:C')
+  cx=x+w//2
+  cy=y+(h-166)//2+68
+  ring=(cx-27,cy-27,cx+27,cy+27)
+  with Image.open(self.path/'screen.ppm') as screen:
+   idle_ring=screen.crop(ring).tobytes()
+  home,_=self.render('home',data=data)
+  x,y,w,h=next(i['rect'] for i in home if i['action']=='home_filament_strip')
+  strip=(x,y,x+w,y+h)
+  with Image.open(self.path/'screen.ppm') as screen:
+   idle_strip=screen.crop(strip).tobytes()
+  data['filament_activity']={'action':'rfid_refresh','slot':'C'}
+  busy,commands=self.render('filament',data=data)
+  self.assert_rect(busy,'route:history',[4,391,76,70])
+  refresh=next(i['rect'] for i in idle if i['action']=='rfid_refresh:C')
+  self.assert_rect(busy,'rfid_refresh:C',refresh)
+  with Image.open(self.path/'screen.ppm') as screen:
+   self.assertNotEqual(screen.crop(ring).tobytes(),idle_ring)
+  self.assertEqual(commands,[])
+  self.render('home',data=data)
+  with Image.open(self.path/'screen.ppm') as screen:
+   self.assertNotEqual(screen.crop(strip).tobytes(),idle_strip)
 
  def test_home_cfs_loading_uses_ring_without_extra_caption_and_keeps_sidebar_status(self):
   import sys

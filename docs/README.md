@@ -650,8 +650,10 @@ sh developer-tools/preview.sh --case software-printing
 sh developer-tools/preview.sh --case software-notification
 ```
 
-In **software-available**, open **Package updates** and tap **Update** to preview the
-blocking screen. Close the simulator window to end this static preview.
+In **software-available**, open [Package updates](features/images/package-review.png).
+Tap a row with an arrow to read its [release notes](features/images/package-notes.png).
+Use the back arrow to return to the same list. **Update** installs the whole set,
+including required dependencies. Close the simulator window to end the static preview.
 On a printer, K2 System handles package updates through its general socket.
 The refresh button checks packages and firmware together. The Software updates
 row shows a box when packages are available and an up arrow for firmware.
@@ -682,7 +684,11 @@ K2 System versions the update controls show the updater as unavailable.
 The renderer retains the update screen for up to 15 seconds during a backend
 restart. While the renderer itself is stopped, the spinner cannot animate.
 The first active update snapshot can display before Klipper is ready.
-Open **Settings → System → Software updates** to read the last package result.
+After a successful update, the [confirmation screen](features/images/packages-updated.png)
+says **You are all set!** and **Packages have been updated**.
+Tap **OK** to return to Home.
+If a restart or a service check is needed, read the instructions in
+**Settings → System → Software updates**.
 
 The firmware dialog groups release notes by
 Markdown component headings such as `## Camera — v1.4.0`.

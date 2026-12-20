@@ -59,6 +59,8 @@ typedef struct {
     uint64_t restart_generation, restart_result_after;
     uint32_t restart_started;
     bool update_reconnecting, firmware_reconnecting, update_filament;
+    bool packages_complete;
+    char completed_package_job[129];
     uint32_t update_disconnect_at;
     uint32_t backend_started;
     bool restart_waiting, restart_seen_disconnect, restart_expired;
