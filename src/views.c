@@ -2290,7 +2290,7 @@ static void release_select(int index) {
     lv_obj_scroll_to_y(app.release_pages, 0, LV_ANIM_OFF);
 }
 
-static void release_page(const char *name, const char *version, const char *body) {
+static void release_page(const char *name, const char *version, const char *body, cJSON *members) {
     char title[264];
     snprintf(title, sizeof(title), "%.128s  %.128s", name, version);
     lv_obj_t *page = lv_obj_create(app.release_pages);
@@ -2300,7 +2300,17 @@ static void release_page(const char *name, const char *version, const char *body
     lv_obj_t *heading = text(page, title, 14, 0, 646, &font_ui_20, true);
     lv_obj_set_height(heading, 28);
     lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
-    text(page, body, 14, 40, 646, &font_ui_20, false);
+    int y = 40;
+    cJSON *member;
+    cJSON_ArrayForEach(member, members) {
+        lv_obj_t *label = text(page, jstr(member, "name", ""), 14, y, 208, &font_ui_18, false);
+        lv_obj_t *change = text(page, jstr(member, "change", ""), 236, y, 424, &font_ui_18, true);
+        lv_obj_update_layout(page);
+        y += LV_MAX(lv_obj_get_height(label), lv_obj_get_height(change)) + 6;
+    }
+    if (members)
+        y += 16;
+    text(page, body, 14, y, 646, &font_ui_20, false);
 }
 
 static void software_details(const char *id, const char *version, const char *notes,
@@ -2332,7 +2342,7 @@ static void software_details(const char *id, const char *version, const char *no
                 row(app.release_list, y, name, "›", component_version, action);
                 y += SETTINGS_ROW_HEIGHT + 8;
             }
-            release_page(name, component_version, body);
+            release_page(name, component_version, body, NULL);
             index++;
         }
         release_select(-1);
@@ -2389,11 +2399,15 @@ static void review_packages(void) {
         snprintf(version, sizeof(version), "%s%s%s", old, label, jstr(item, "version", ""));
         const char *name = jstr(item, "name", "");
         const char *notes = jstr(item, "notes", "");
-        if (*notes) {
+        cJSON *members = cJSON_GetObjectItemCaseSensitive(item, "members");
+        if (members)
+            snprintf(version, sizeof(version), "%d packages  ·  %s", cJSON_GetArraySize(members),
+                     jstr(item, "version", ""));
+        if (*notes || members) {
             char action[40];
             snprintf(action, sizeof(action), "update_section:%u",
                      (unsigned)lv_obj_get_child_cnt(app.release_pages));
-            release_page(name, jstr(item, "version", ""), notes);
+            release_page(name, jstr(item, "version", ""), notes, members);
             row(list, y, name, "›", version, action);
         } else
             row(list, y, name, "", version, NULL);
