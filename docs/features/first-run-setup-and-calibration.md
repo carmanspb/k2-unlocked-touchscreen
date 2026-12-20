@@ -24,7 +24,7 @@ Tap **Continue** to review the experimental features. If you enable Creality Bri
 
 Review **Foreign object detection**, **Failed print detection**, and
 **Extrusion failure detection**. The first two use the printer camera.
-Extrusion failure detection requires a qualified CFS encoder and pauses a print
+Extrusion failure detection works with CFS and pauses a print
 when it detects a sustained shortfall. Tap **?** beside each feature for details.
 
 ![Experimental detection options during setup](images/first-run-experimental.png)
