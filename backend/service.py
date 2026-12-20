@@ -993,10 +993,9 @@ class Service:
                 if retry_homing:
                     # Klipper clears the prompt before its G28 finishes. Hold
                     # the normal homing resources until Moonraker returns.
-                    unblocked = dict(self.status, bed_inspection={"blocked": False})
                     blocked = action_policy.reason(
-                        {"action": "home"}, unblocked, self.connected,
-                        self.operations.values())
+                        {"action": "home"}, self.status, self.connected,
+                        self.operations.values(), bed_inspection_retry=True)
                     if blocked:
                         raise action_policy.ActionBusy(blocked)
                     spec = action_policy.ACTIONS["home"]
