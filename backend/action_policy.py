@@ -160,10 +160,12 @@ def motor_interlock(request, status):
     return ""
 
 
-def reason(request, status, connected, operations):
+def reason(request, status, connected, operations, *, bed_inspection_retry=False):
     spec = describe(request)
     operations = tuple(operations)
-    if status.get("bed_inspection", {}).get("blocked") and spec.requires_ready and request.get("action") != "cancel":
+    if (status.get("bed_inspection", {}).get("blocked")
+            and spec.requires_ready and request.get("action") != "cancel"
+            and not bed_inspection_retry):
         return "Clear the bed and retry homing"
     if any(op.get("action") == "calibration_completion_unknown" for op in operations):
         if request.get("action") in ("first_run_finish", "ack", "ack_errors"):
@@ -251,7 +253,8 @@ def reason(request, status, connected, operations):
     ):
         return "Cannot delete the file being printed"
     if spec.idle_only:
-        if status.get("print_stats", {}).get("state") in ("printing", "paused"):
+        state = status.get("print_stats", {}).get("state")
+        if state == "printing" or (state == "paused" and not bed_inspection_retry):
             return "Unavailable during printing"
     move = status.get("gcode_move", {})
     if request.get("action") in ("jog", "position") and request.get("axis"):

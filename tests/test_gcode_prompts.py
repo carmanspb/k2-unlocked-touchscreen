@@ -117,6 +117,29 @@ class PromptServiceTests(unittest.TestCase):
         self.assertTrue(self.s.result["success"])
         self.assertIsNone(self.s.snapshot()["gcode_prompt"])
 
+    def test_retry_prompt_allows_startup_pause_and_keeps_normal_homing_blocked(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]},
+                             "print_stats": {"state": "paused"}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        request = {"action": "gcode_prompt_button", "id": prompt["id"], "index": 0}
+        with self.assertRaises(test_service.action_policy.ActionBusy):
+            self.s.submit({"action": "home"})
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.submit(request)
+        args = thread.call_args.kwargs["args"]
+        self.s.run_gcode_prompt_button(*args)
+        self.mr.run_gcode.assert_called_once_with("RETRY_BED_INSPECTION")
+
+    def test_retry_prompt_still_blocks_while_print_is_running(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]},
+                             "print_stats": {"state": "printing"}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        with self.assertRaisesRegex(test_service.action_policy.ActionBusy,
+                                    "Unavailable during printing"):
+            self.s.submit({"action": "gcode_prompt_button",
+                           "id": prompt["id"], "index": 0})
+        self.mr.run_gcode.assert_not_called()
+
     def test_reconnect_restores_prompt_and_rejects_stale_button(self):
         self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]}}, 10)
         prompt = self.s.snapshot()["gcode_prompt"]
