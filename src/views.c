@@ -27,7 +27,8 @@ static bool bed_debris_prompt(const cJSON *prompt) {
     return false;
 }
 static int failed_print_button(const cJSON *prompt, const char *script) {
-    if (strcmp(jstr(prompt, "title", ""), "Print needs attention"))
+    const char *title = jstr(prompt, "title", "");
+    if (strcmp(title, "Print needs attention") && strcmp(title, "Filament may not be extruding"))
         return -1;
     cJSON *button;
     int index = 0;
@@ -112,13 +113,17 @@ static void bed_debris_view(void) {
     };
     status_screen_render(&screen);
 }
-static void failed_print_view(void) {
+static void failed_print_view(bool no_extrusion) {
     cJSON *prompt = J("gcode_prompt");
     bool busy = jbool(prompt, "busy", false);
     const char *error = jstr(prompt, "error", "");
     char detail[1200];
-    snprintf(detail, sizeof(detail),
-             "Something appears to have gone wrong with the print. Check it before continuing%s%s",
+    const char *fallback = no_extrusion
+                               ? "Oh-oh… It looks like filament isn't extruding as expected. "
+                                 "Check whether the nozzle or extruder is blocked."
+                               : "Something appears to have gone wrong with the print. "
+                                 "Check it before continuing";
+    snprintf(detail, sizeof(detail), "%s%s%s", jstr(prompt, "detail", fallback),
              *error ? "\n\nAction failed: " : "", error);
     bool objects = false;
     cJSON *part;
@@ -131,10 +136,11 @@ static void failed_print_view(void) {
         objects |= *name && !excluded;
     }
     StatusScreen screen = {
-        .title = "Print needs attention",
+        .title = no_extrusion ? "Filament may not be extruding" : "Print needs attention",
         .detail = detail,
-        .overlay = "status-failed-print-overlay",
-        .overlay_x = 100,
+        .overlay = no_extrusion ? "status-no-extrusion-overlay" : "status-failed-print-overlay",
+        .toolhead_overlay = no_extrusion ? "status-no-extrusion-toolhead" : NULL,
+        .overlay_x = no_extrusion ? 105 : 100,
         .overlay_y = 222,
         .overlay_width = 85,
         .overlay_height = 75,
@@ -142,7 +148,7 @@ static void failed_print_view(void) {
         .primary_action = busy ? NULL : "failed_print_continue",
         .secondary_label = "Cancel print",
         .secondary_action = busy ? NULL : "failed_print_cancel",
-        .tertiary_label = objects ? "Exclude object" : NULL,
+        .tertiary_label = objects && !no_extrusion ? "Exclude object" : NULL,
         .tertiary_action = busy ? NULL : "route:objects",
     };
     status_screen_render(&screen);
@@ -1983,7 +1989,9 @@ static bool software_idle(void) {
            !cJSON_GetArraySize(J("operations"));
 }
 
-static int software_detection_rows(lv_obj_t *list, int y) {
+static void print_watch_view(void) {
+    lv_obj_t *list = scroll_area(90, 470);
+    int y = 0;
     bool debris_ready =
         B("software_controls.bed_debris.available") && !B("software_controls.bed_debris.pending");
     SettingsItem foreign_object = {.kind = SETTINGS_ITEM_TOGGLE,
@@ -2002,7 +2010,22 @@ static int software_detection_rows(lv_obj_t *list, int y) {
                                  .help_action = "failed_print_help"};
     settings_item(list, y, &failed_print);
     y += SETTINGS_ROW_PITCH;
-    return y;
+    bool extrusion_ready = B("software_controls.no_extrusion.available") &&
+                           !B("software_controls.no_extrusion.pending");
+    SettingsItem no_extrusion = {.kind = SETTINGS_ITEM_TOGGLE,
+                                 .label = "Extrusion failure detection",
+                                 .enabled = B("software_controls.no_extrusion.enabled"),
+                                 .action = extrusion_ready ? "no_extrusion_toggle" : NULL,
+                                 .help_action = "no_extrusion_help"};
+    settings_item(list, y, &no_extrusion);
+    y += SETTINGS_ROW_PITCH;
+    const char *error = S("software_controls.bed_debris.error");
+    if (!*error)
+        error = S("software_controls.failed_print.error");
+    if (!*error)
+        error = S("software_controls.no_extrusion.error");
+    if (*error)
+        text(list, error, 16, y, 642, &font_ui_16, true);
 }
 
 static void software_view(void) {
@@ -2027,7 +2050,10 @@ static void software_view(void) {
                           .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
                                              webui_ready ? "webui_select:mainsail" : NULL}};
     settings_item(list, webui_y, &webui);
-    int ssh_y = software_detection_rows(list, webui_y + SETTINGS_ROW_PITCH);
+    SettingsItem print_watch = {
+        .kind = SETTINGS_ITEM_SUBMENU, .label = "Print Watch", .action = "route:print_watch"};
+    settings_item(list, webui_y + SETTINGS_ROW_PITCH, &print_watch);
+    int ssh_y = webui_y + 2 * SETTINGS_ROW_PITCH;
     bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
     bool ssh_running = B("software_controls.ssh.running");
     SettingsItem ssh = {.kind = SETTINGS_ITEM_TOGGLE,
@@ -2043,10 +2069,6 @@ static void software_view(void) {
                            .action = "route:creality_bridge"};
     settings_item(list, bridge_y, &bridge);
     const char *error = S("software_controls.ssh.error");
-    if (!*error)
-        error = S("software_controls.bed_debris.error");
-    if (!*error)
-        error = S("software_controls.failed_print.error");
     if (!*error)
         error = S("software_controls.webui.error");
     if (!*error)
@@ -2886,6 +2908,8 @@ void views_render(void) {
         title = "Machine information";
     else if (!strcmp(p, "software"))
         title = software_title;
+    else if (!strcmp(p, "print_watch"))
+        title = "Print Watch";
     else if (!strcmp(p, "creality_bridge"))
         title = "Creality Bridge";
     else if (!strcmp(p, "update"))
@@ -2926,12 +2950,13 @@ void views_render(void) {
     }
     if (strcmp(p, "objects") && strcmp(p, "file") && strcmp(p, "mapping") &&
         strcmp(p, "bed_screw") && strcmp(p, "first_run") && strcmp(p, "bed_debris") &&
-        strcmp(p, "failed_print") && strcmp(p, "history") && strcmp(p, "errors"))
+        strcmp(p, "failed_print") && strcmp(p, "no_extrusion") && strcmp(p, "history") &&
+        strcmp(p, "errors"))
         ui_header(title);
     if (!strcmp(p, "bed_debris"))
         bed_debris_view();
-    else if (!strcmp(p, "failed_print"))
-        failed_print_view();
+    else if (!strcmp(p, "failed_print") || !strcmp(p, "no_extrusion"))
+        failed_print_view(!strcmp(p, "no_extrusion"));
     else if (!strcmp(p, "first_run"))
         first_run_view();
     else if (!strcmp(p, "bed_screw"))
@@ -3009,6 +3034,8 @@ void views_render(void) {
         setting_action(90 + SETTINGS_ROW_PITCH, "Firmware restart", "restart:firmware");
     } else if (!strcmp(p, "software")) {
         software_view();
+    } else if (!strcmp(p, "print_watch")) {
+        print_watch_view();
     } else if (!strcmp(p, "creality_bridge")) {
         creality_bridge_view();
     } else if (!strcmp(p, "update")) {
@@ -3430,17 +3457,15 @@ void views_action(const char *a) {
         }
         return;
     }
-    if (!strcmp(a, "bed_debris_toggle") || !strcmp(a, "failed_print_toggle")) {
-        const char *feature = !strcmp(a, "bed_debris_toggle") ? "bed_debris" : "failed_print";
-        const char *available = !strcmp(a, "bed_debris_toggle")
-                                    ? "software_controls.bed_debris.available"
-                                    : "software_controls.failed_print.available";
-        const char *pending = !strcmp(a, "bed_debris_toggle")
-                                  ? "software_controls.bed_debris.pending"
-                                  : "software_controls.failed_print.pending";
-        const char *enabled = !strcmp(a, "bed_debris_toggle")
-                                  ? "software_controls.bed_debris.enabled"
-                                  : "software_controls.failed_print.enabled";
+    if (!strcmp(a, "bed_debris_toggle") || !strcmp(a, "failed_print_toggle") ||
+        !strcmp(a, "no_extrusion_toggle")) {
+        const char *feature = !strcmp(a, "bed_debris_toggle")     ? "bed_debris"
+                              : !strcmp(a, "failed_print_toggle") ? "failed_print"
+                                                                  : "no_extrusion";
+        char available[64], pending[64], enabled[64];
+        snprintf(available, sizeof(available), "software_controls.%s.available", feature);
+        snprintf(pending, sizeof(pending), "software_controls.%s.pending", feature);
+        snprintf(enabled, sizeof(enabled), "software_controls.%s.enabled", feature);
         if (B(available) && !B(pending)) {
             cJSON *r = request("print_watch_set");
             cJSON_AddStringToObject(r, "feature", feature);
@@ -3475,6 +3500,14 @@ void views_action(const char *a) {
                          "plates can reduce accuracy.\n\n"
                          "Help improve it by uploading photos of debris or leftover prints "
                          "on the bed at https://k2unlocked.org/");
+        return;
+    }
+    if (!strcmp(a, "no_extrusion_help")) {
+        software_message(
+            "Extrusion failure detection",
+            "Works only with CFS. If the CFS feeds less filament than expected "
+            "for long enough, Print Watch pauses the print so you can check whether the "
+            "nozzle or extruder is clogged.");
         return;
     }
     if (!strcmp(a, "failed_print_help")) {

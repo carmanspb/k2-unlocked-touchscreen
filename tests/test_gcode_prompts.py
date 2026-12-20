@@ -37,6 +37,16 @@ class PromptParserTests(unittest.TestCase):
         prompts.restore_bed_inspection({"blocked": False, "reason": None})
         self.assertIsNone(prompts.current)
 
+    def test_no_extrusion_dialog_restores_and_clears(self):
+        prompts = GcodePrompts()
+        prompts.restore_failed_print({"print_active": True, "no_extrusion_prompt_active": True})
+        self.assertEqual(prompts.current["title"], "Filament may not be extruding")
+        self.assertTrue(prompts.current["detail"].endswith("nozzle or extruder is blocked."))
+        self.assertEqual([button["script"] for button in prompts.current["buttons"]],
+                         ["RESUME", "CANCEL_PRINT"])
+        prompts.restore_failed_print({"print_active": True, "no_extrusion_prompt_active": False})
+        self.assertIsNone(prompts.current)
+
     def test_reconnect_restores_and_ends_failed_print_prompt(self):
         prompts = GcodePrompts()
         prompts.restore_failed_print({"print_active": True, "failed_prompt_active": True})

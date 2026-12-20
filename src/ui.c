@@ -1379,7 +1379,7 @@ void ui_data(cJSON *data) {
     if (!json_equal(J("software.stage"), json_update_value(app.data, data, "software.stage")))
         app.dirty = true;
     bool was_bed_blocked = B("status.bed_inspection.blocked");
-    bool had_failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
+    const char *previous_alert = presentation_print_alert_route();
     app.data = json_update(app.data, data);
     data = app.data;
     if (had_update != ui_update_available() || activity_changed ||
@@ -1415,20 +1415,21 @@ void ui_data(cJSON *data) {
         app.firmware_reconnecting = false;
     app.service_link = true;
     bool bed_blocked = B("status.bed_inspection.blocked");
-    bool failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
-    if (failed_prompt != had_failed_prompt || (session_changed && failed_prompt))
+    const char *alert = presentation_print_alert_route();
+    bool alert_changed = strcmp(previous_alert, alert) != 0;
+    if (alert_changed || (session_changed && *alert))
         app.nav_dirty = true;
-    if (failed_prompt && (!had_failed_prompt || session_changed)) {
-        ui_route("failed_print", false);
-    } else if (!failed_prompt && had_failed_prompt) {
-        bool from_failed_print = !strcmp(app.route, "failed_print");
+    if (*alert && (alert_changed || session_changed)) {
+        ui_route(alert, false);
+    } else if (!*alert && *previous_alert) {
+        bool from_alert = !strcmp(app.route, previous_alert);
         if (!strcmp(app.route, "objects"))
             for (int i = 0; i < app.history_count; i++)
-                from_failed_print |= !strcmp(app.history[i], "failed_print");
-        if (from_failed_print)
+                from_alert |= !strcmp(app.history[i], previous_alert);
+        if (from_alert)
             ui_route("home", true);
         for (int i = 0; i < app.history_count;)
-            if (!strcmp(app.history[i], "failed_print")) {
+            if (!strcmp(app.history[i], previous_alert)) {
                 memmove(app.history[i], app.history[i + 1],
                         (app.history_count - i - 1) * sizeof(app.history[0]));
                 app.history_count--;
@@ -1584,7 +1585,8 @@ void ui_data(cJSON *data) {
         }
         if (jbool(result, "success", false)) {
             const char *action = result_action;
-            if (!strcmp(action, "exclude") && presentation_failed_print_active()) {
+            if (!strcmp(action, "exclude") &&
+                !strcmp(presentation_print_alert_route(), "failed_print")) {
                 cJSON_Delete(app.object_selection);
                 app.object_selection = cJSON_CreateArray();
                 if (!strcmp(app.route, "objects")) {
@@ -1752,7 +1754,8 @@ static void navigation(void) {
                      !strcmp(app.route, "bed_screw"))
                       ? 1
                       : 3;
-    if (!strcmp(app.route, "printer_status") || !strcmp(app.route, "failed_print"))
+    if (!strcmp(app.route, "printer_status") || !strcmp(app.route, "failed_print") ||
+        !strcmp(app.route, "no_extrusion"))
         current = -1;
     for (int i = 0; i < 4; i++) {
         char action[70];
@@ -1788,14 +1791,17 @@ static void navigation(void) {
                           : error_warning ? "Printer\nerror"
                           : progress      ? policy->caption
                                           : activity->caption;
-    lv_obj_t *control = button_fixed(app.nav, "", 4, 391, 76, 70,
-                                     warning         ? "route:printer_status"
-                                     : bed_blocked   ? "route:bed_debris"
-                                     : failed_print  ? "route:failed_print"
-                                     : error_warning ? "route:errors"
-                                     : progress      ? NULL
-                                                     : "route:history",
-                                     false);
+    lv_obj_t *control =
+        button_fixed(app.nav, "", 4, 391, 76, 70,
+                     warning         ? "route:printer_status"
+                     : bed_blocked   ? "route:bed_debris"
+                     : failed_print  ? (!strcmp(presentation_print_alert_route(), "no_extrusion")
+                                            ? "route:no_extrusion"
+                                            : "route:failed_print")
+                     : error_warning ? "route:errors"
+                     : progress      ? NULL
+                                     : "route:history",
+                     false);
     lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(control, 0, 0);
     if (progress)

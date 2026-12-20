@@ -96,9 +96,18 @@ bool presentation_firmware_recovery(void) {
     return app.service_link && printer_stage() == PRESENTATION_PRINTER_LOST;
 }
 
+const char *presentation_print_alert_route(void) {
+    if (B("status.print_watch.no_extrusion_prompt_active") ||
+        !strcmp(S("gcode_prompt.title"), "Filament may not be extruding"))
+        return "no_extrusion";
+    if (B("status.print_watch.failed_prompt_active") ||
+        !strcmp(S("gcode_prompt.title"), "Print needs attention"))
+        return "failed_print";
+    return "";
+}
+
 bool presentation_failed_print_active(void) {
-    return B("status.print_watch.failed_prompt_active") ||
-           !strcmp(S("gcode_prompt.title"), "Print needs attention");
+    return *presentation_print_alert_route() != 0;
 }
 
 const PresentationPolicy *presentation_policy(void) {

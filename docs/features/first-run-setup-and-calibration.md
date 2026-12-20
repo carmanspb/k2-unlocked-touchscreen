@@ -22,7 +22,10 @@ Tap **Continue** to review the experimental features. If you enable Creality Bri
 
 ## Experimental features
 
-Review Foreign object detection and Failed print detection. Both models run on the K2. Tap **?** for details about each model.
+Review **Foreign object detection**, **Failed print detection**, and
+**Extrusion failure detection**. The first two use the printer camera.
+Extrusion failure detection requires a qualified CFS encoder and pauses a print
+when it detects a sustained shortfall. Tap **?** beside each feature for details.
 
 ![Experimental detection options during setup](images/first-run-experimental.png)
 
