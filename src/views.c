@@ -4098,12 +4098,12 @@ void views_overlay(void) {
         uint64_t id = (uint64_t)jnum(notice, "id", 0);
         if (jbool(notice, "fault", false) && id <= app.recovery_fault_id)
             continue;
-        if (id > app.last_notice) {
-            const char *slot = jstr(notice, "filament_slot", "");
-            /* Leave the queued notice unread until setup finishes, including on subpages. */
-            if (*slot && B("first_run.required"))
-                break;
-            app.last_notice = id;
+        const char *slot = jstr(notice, "filament_slot", "");
+        if (*slot && B("first_run.required"))
+            continue;
+        uint64_t *last_notice = *slot ? &app.last_filament_notice : &app.last_notice;
+        if (id > *last_notice) {
+            *last_notice = id;
             const char *title = jstr(notice, "title", "Notice"),
                        *detail = jstr(notice, "detail", "");
             modal_frame(title, 120, 60, 560, 360, true);

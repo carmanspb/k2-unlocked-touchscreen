@@ -2569,9 +2569,16 @@ while True:
   self.assertTrue(any(item['action']=='hardware_preview:apply' for item in items))
   self.assertFalse(any(item['action'].startswith('filament_notice:') for item in items))
   self.assertFalse(any(command['action']=='ack' for command in commands))
+
+  with_error=copy.deepcopy(inserted)
+  with_error['notices'].append({'id':2,'title':'Request failed'})
+  items,_=self.render('first_run',actions+[{'snapshot':with_error}],data)
+  self.assertTrue(any(item['action']=='notice_ack:2' for item in items))
+
   completed=copy.deepcopy(inserted)
   completed['first_run']['required']=False
-  items,_=self.render('first_run',actions+[{'snapshot':inserted},{'snapshot':completed}],data)
+  items,_=self.render('first_run',actions+[{'snapshot':with_error},'notice_ack:2',
+                                          {'snapshot':completed}],data)
   self.assertTrue(any(item['action'].startswith('filament_notice:') for item in items))
 
  def test_first_run_cartographer_done_applies_only_after_wizard_confirm(self):
