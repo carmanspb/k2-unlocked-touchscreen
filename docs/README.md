@@ -652,6 +652,9 @@ sh developer-tools/preview.sh --case software-notification
 
 In **software-available**, open [Package updates](features/images/package-review.png).
 Tap a row with an arrow to read its [release notes](features/images/package-notes.png).
+Packages from one repository release share a row. Tap it to see each
+affected service, its version change and the shared release notes. Different
+release tags stay separate. A single update keeps its individual row.
 Use the back arrow to return to the same list. **Update** installs the whole set,
 including required dependencies. Close the simulator window to end the static preview.
 On a printer, K2 System handles package updates through its general socket.

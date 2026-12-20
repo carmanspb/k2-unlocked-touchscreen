@@ -251,6 +251,29 @@ class FirmwareUpdatesTests(unittest.TestCase):
         self.assertFalse(library.get("new"))
         self.assertEqual(library["name"], "libdemo")
 
+    def test_shared_release_keeps_service_versions_and_one_transaction(self):
+        system = dict(name="k2-system", installed="1", version="2")
+        network = dict(name="k2-network", installed="", version="3")
+        boot = dict(name="k2-bootsplash", installed="1", version="4")
+        other = dict(name="libdemo", installed="", version="1")
+        release = dict(repository="carmanspb/k2-unlocked-platform-services",
+                       tag="v2.0.0", packages=[system, network], notes="What’s new")
+        single = dict(release, tag="v1.0.0", packages=[boot], notes="Boot changes")
+        state = dict(package_id="complete", packages=[system, other, boot, network], releases=[release, single])
+        plan = firmware_updates.package_update(state)
+        group, dependency, standalone = plan["packages"]
+        self.assertEqual(plan["package_id"], "complete")
+        self.assertEqual(group["name"], "K2 Platform Services")
+        self.assertEqual(group["version"], "v2.0.0")
+        self.assertEqual(group["notes"], "What's new")
+        self.assertEqual(group["members"], [
+            {"name": "K2 System", "change": "1 → 2"},
+            {"name": "K2 Network", "change": "New package  ·  3"}])
+        self.assertEqual(dependency, other)
+        self.assertEqual(standalone["notes"], "Boot changes")
+        self.assertEqual(standalone["name"], "Boot Splash")
+        self.assertEqual(state["packages"], [system, other, boot, network])
+
     def test_grouped_install_requires_current_plan_confirmation_and_idle(self):
         packages = [{"name": "Camera", "version": "2-r0", "installed": "1-r0"},
                     {"name": "Library", "version": "1-r0", "installed": ""}]

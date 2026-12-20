@@ -14,9 +14,12 @@ RUNTIME = Path("/run/k2-unlocked/update")
 MAX_MESSAGE = 65536
 
 
+QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
+
+
 def release_notes(notes):
     """Split the release's Markdown component headings into touchscreen sections."""
-    notes = notes.translate(str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'}))
+    notes = notes.translate(QUOTES)
     notes = notes.replace("\r\n", "\n")
     parts = re.split(r"(?m)^##[ \t]+(.+)$", notes)
     if len(parts) == 1 or len(parts) > 1 + 2 * 64:  # Bound the number of native rows.
@@ -116,11 +119,43 @@ def package_update(state):
             and (item[key] or key == "installed") for key in ("name", "version", "installed")
         ):
             raise ValueError("Incomplete package update")
-    return {"package_id": plan, "packages": [
-        dict(item, name=package_name(item["name"]), new=not item["installed"])
-        if item["name"].startswith("k2-") else item
-        for item in items
-    ]}
+    return {"package_id": plan, "packages": review_rows(items, state.get("releases", []))}
+
+
+def review_rows(items, releases):
+    """Collapse display rows only. Installation still uses the original plan ID."""
+    rows = {}
+    for item in items:
+        name = item["name"]
+        row = dict(item)
+        if name.startswith("k2-"):
+            row.update(name=package_name(name), new=not item["installed"])
+        if row.get("notes"):
+            row["notes"] = row["notes"].translate(QUOTES)
+        rows[(name, item["version"])] = row
+    for release in releases:
+        members = [(item["name"], item["version"]) for item in release["packages"]]
+        if not members or any(key not in rows or rows[key] is None for key in members):
+            continue
+        notes = release["notes"].translate(QUOTES)
+        if len(members) == 1:
+            rows[members[0]]["notes"] = notes
+            continue
+        repo = release["repository"].split("/")[-1]
+        name = "K2 Platform Services" if repo == "k2-unlocked-platform-services" else package_name(repo)
+        details = []
+        for key in members:
+            item = rows[key]
+            before = item["installed"]
+            label = before + " → " if before else "New package  ·  "
+            details.append({"name": item["name"], "change": label + item["version"]})
+        # Keep the group at the first member's position in the original review.
+        first = next(key for key in rows if key in members)
+        for key in members:
+            rows[key] = None
+        rows[first] = {"name": name, "version": release["tag"], "members": details,
+                       "notes": notes}
+    return [row for row in rows.values() if row is not None]
 
 
 def command(action, **fields):

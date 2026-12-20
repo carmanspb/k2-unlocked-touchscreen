@@ -114,6 +114,25 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(image.read_bytes(),original)
   self.assertEqual(self.render('update',back+['update_install']),([],[]))
 
+ def test_shared_notes_show_members_even_when_description_is_empty(self):
+  fixture=json.loads((ROOT/'developer-tools/fixtures/cases/software-available.json').read_text())
+  self.data['software']=fixture['software']
+  group=self.data['software']['packages'][0]
+  group['notes']=''
+  review=['update_review']
+  items,_=self.render('update',review)
+  self.assertEqual([i['action'] for i in items if i['action'].startswith('update_section:')],
+                   ['update_section:0','update_section:1'])
+  detail=review+['update_section:0']
+  self.render('update',detail)
+  image=self.path/'screen.ppm'
+  first=image.read_bytes()
+  group['members'][0]['name']='Changed'
+  self.render('update',detail)
+  self.assertNotEqual(image.read_bytes(),first)
+  items,_=self.render('update',detail+['update_sections'])
+  self.assertEqual(sum(i['action']=='update_install' for i in items),1)
+
  def test_package_notes_cannot_install_a_single_package_or_a_replaced_plan(self):
   self.data['software']={'connected':True,'package_id':'set-1','packages':[
       {'name':'Camera','version':'2.0','installed':'1.0','notes':'Improved snapshots'}]}
