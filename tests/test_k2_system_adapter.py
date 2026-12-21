@@ -180,9 +180,44 @@ class K2SystemAdapterTests(unittest.TestCase):
 class TouchscreenSystemRoutingTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
+    def test_system_reboot_requires_confirmation_and_uses_k2_system(self):
+        api = mock.Mock()
+        self.s.system = K2SystemAdapter(api)
+        with self.assertRaisesRegex(ValueError, "requires confirmation"):
+            self.s.execute({"action": "system_reboot"})
+        api.call.assert_not_called()
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "system_reboot", "confirm": True})
+        api.call.assert_called_once_with("system.reboot", {"confirm": True}, timeout=15)
+        self.assertTrue(self.s.result["success"])
+
+        self.s.status["print_stats"]["state"] = "paused"
+        with self.assertRaisesRegex(RuntimeError, "Unavailable during printing"):
+            self.s.submit({"action": "system_reboot", "confirm": True})
+        api.call.assert_called_once()
+
+    def test_system_reboot_rechecks_live_print_state(self):
+        self.s.system.reboot = mock.Mock()
+        for state in ("printing", "paused"):
+            with self.subTest(state=state):
+                self.state["print_stats"]["state"] = state
+                self.s.status["print_stats"]["state"] = "standby"
+                with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+                    self.s.submit({"action": "system_reboot", "confirm": True})
+                self.assertFalse(self.s.result["success"])
+                self.assertIn("Unavailable during printing", self.s.result["error"])
+                self.s.system.reboot.assert_not_called()
+
     @staticmethod
     def immediate_thread(target, args=(), daemon=True):
         return mock.Mock(start=lambda: target(*args))
+
+    def test_opening_restart_uses_boot_firmware_from_system(self):
+        self.s.system.boot_firmware = mock.Mock(return_value="creality")
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "view", "page": "restart"})
+        self.s.system.boot_firmware.assert_called_once_with(None)
+        self.assertEqual(self.s.snapshot()["boot_firmware"]["id"], "creality")
 
     def test_boot_save_serializes_and_confirms_without_reboot(self):
         self.s.system.boot_firmware = mock.Mock(side_effect=["unlocked", "creality"])

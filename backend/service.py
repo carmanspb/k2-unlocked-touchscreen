@@ -928,7 +928,8 @@ class Service:
                 threading.Thread(target=self.refresh_timezone, daemon=True).start()
             if page == "installed":
                 threading.Thread(target=self.refresh_inventory, daemon=True).start()
-            if page == "system" and previous_page != page:
+            if page != previous_page and (page == "system" or
+                                           (page == "restart" and previous_page != "system")):
                 self.start_boot_request()
             if page in {"hardware", "cartographer", "first_run"}:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
@@ -1606,6 +1607,12 @@ class Service:
             if self.bed_screws.claimed:
                 self.bed_screws.abort()
             self.request_klipper_restart(self.action_request, "printer." + action)
+            return
+        if action == "system_reboot":
+            if r.get("confirm") is not True:
+                raise ValueError("System reboot requires confirmation")
+            self.fresh(idle=True)
+            self.system.reboot()
             return
         spec = action_policy.describe(r)
         local_actions = {

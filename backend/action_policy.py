@@ -107,6 +107,7 @@ ACTIONS = {
     "firmware_restart": rule(
         "Restarting controller firmware", {"interrupt"}, ready=False, interrupt=True
     ),
+    "system_reboot": rule("Rebooting system", {"*"}, idle=True),
     "plr": rule("Recovering print", MACHINE | {"bed", "chamber"}, report=True),
 }
 
@@ -188,7 +189,8 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
         return (
             "Restart in progress"
             if any(
-                op.get("action") in ("restart", "firmware_restart") for op in operations
+                op.get("action") in ("restart", "firmware_restart", "system_reboot")
+                for op in operations
             )
             else ""
         )

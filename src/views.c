@@ -2593,11 +2593,13 @@ static bool boot_ready(void) {
            !B("software_pending") && !*S("software.stage") && software_idle();
 }
 
-static void boot_selector(int y) {
+static const char *boot_firmware_name(void) {
     const char *id = S("boot_firmware.id");
-    const char *value = !strcmp(id, "unlocked")   ? "K2 Unlocked"
-                        : !strcmp(id, "creality") ? "Creality"
-                                                  : NULL;
+    return !strcmp(id, "unlocked") ? "K2 Unlocked" : !strcmp(id, "creality") ? "Creality" : NULL;
+}
+
+static void boot_selector(int y) {
+    const char *value = boot_firmware_name();
     bool ready = boot_ready();
     const char *detail = *S("boot_firmware.error")               ? S("boot_firmware.error")
                          : B("boot_firmware.checking")           ? "Checking firmware…"
@@ -3056,6 +3058,7 @@ void views_render(void) {
     else if (!strcmp(p, "restart")) {
         setting_action(90, "Restart Klipper", "restart:klipper");
         setting_action(90 + SETTINGS_ROW_PITCH, "Firmware restart", "restart:firmware");
+        setting_action(90 + 2 * SETTINGS_ROW_PITCH, "Reboot system", "system_reboot");
     } else if (!strcmp(p, "software")) {
         software_view();
     } else if (!strcmp(p, "print_watch")) {
@@ -3351,6 +3354,7 @@ bool views_control_key(const char *action, char *key, size_t size) {
                               {"delete_file", "delete_file"},
                               {"cancel_print", "cancel"},
                               {"save_config", "save_config"},
+                              {"system_reboot", "system_reboot"},
                               {"exclude", "exclude"},
                               {"scan_wifi", "wifi_scan"},
                               {"timezone_apply", "timezone"},
@@ -3795,7 +3799,19 @@ void views_action(const char *a) {
                   r);
     } else if (!strcmp(a, "save_config"))
         confirmed("Save pending calibration changes and restart Klipper?", request("save_config"));
-    else if (!strncmp(a, "restart:", 8)) {
+    else if (!strcmp(a, "system_reboot")) {
+        const char *firmware = boot_firmware_name();
+        char message[160];
+        if (firmware)
+            snprintf(message, sizeof(message),
+                     "The entire printer will reboot.\n\nThe default boot firmware is %s.",
+                     firmware);
+        else
+            snprintf(message, sizeof(message),
+                     "The entire printer will reboot.\n\nThe default boot firmware could not be "
+                     "verified.");
+        confirmed(message, request("system_reboot"));
+    } else if (!strncmp(a, "restart:", 8)) {
         bool firmware = !strcmp(a + 8, "firmware");
         confirmed(firmware
                       ? "Klipper and the connected controllers will restart. Any current print "
