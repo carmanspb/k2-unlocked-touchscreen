@@ -1483,7 +1483,7 @@ void ui_data(cJSON *data) {
             !strcmp(modal_kind, "fault"))
             close_modal();
         if (policy->surface != NORMAL) {
-            app.last_notice = 0;
+            app.last_notice = app.last_filament_notice = 0;
             app.rendered = false;
         }
     }
@@ -1538,7 +1538,7 @@ void ui_data(cJSON *data) {
         app.dirty = true;
         memset(result_ids, 0, sizeof(result_ids));
         result_cursor = 0;
-        app.last_notice = 0;
+        app.last_notice = app.last_filament_notice = 0;
         app.recovery_fault_id = 0;
         app.last_fault[0] = 0;
         memset(app.temperature_shown, 0, sizeof(app.temperature_shown));

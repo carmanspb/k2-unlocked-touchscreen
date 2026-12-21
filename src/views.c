@@ -3996,6 +3996,8 @@ void views_action(const char *a) {
         cJSON_AddItemToObject(r, "names", cJSON_Duplicate(app.object_selection, true));
         confirmed("Skip the selected objects for the rest of this print?", r);
     } else if (!strncmp(a, "filament_notice:", 16)) {
+        if (B("first_run.required"))
+            return;
         cJSON *payload = cJSON_Parse(a + 16);
         const char *slot = jstr(payload, "slot", "");
         cJSON *r = request("ack");
@@ -4096,14 +4098,17 @@ void views_overlay(void) {
         uint64_t id = (uint64_t)jnum(notice, "id", 0);
         if (jbool(notice, "fault", false) && id <= app.recovery_fault_id)
             continue;
-        if (id > app.last_notice) {
-            app.last_notice = id;
+        const char *slot = jstr(notice, "filament_slot", "");
+        if (*slot && B("first_run.required"))
+            continue;
+        uint64_t *last_notice = *slot ? &app.last_filament_notice : &app.last_notice;
+        if (id > *last_notice) {
+            *last_notice = id;
             const char *title = jstr(notice, "title", "Notice"),
                        *detail = jstr(notice, "detail", "");
             modal_frame(title, 120, 60, 560, 360, true);
             modal_message(detail);
             char action[180];
-            const char *slot = jstr(notice, "filament_slot", "");
             if (*slot) {
                 app.filament_notice_id = id;
                 cJSON *payload = cJSON_CreateObject();
