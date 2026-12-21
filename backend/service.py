@@ -1607,6 +1607,11 @@ class Service:
                 self.bed_screws.abort()
             self.request_klipper_restart(self.action_request, "printer." + action)
             return
+        if action == "system_reboot":
+            if r.get("confirm") is not True:
+                raise ValueError("System reboot requires confirmation")
+            self.system.reboot()
+            return
         spec = action_policy.describe(r)
         local_actions = {
             "wifi_scan",

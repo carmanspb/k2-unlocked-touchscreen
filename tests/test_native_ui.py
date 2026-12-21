@@ -2346,6 +2346,22 @@ while True:
    _,commands=self.render('restart',['restart:'+choice,'confirmed'],data)
    self.assertEqual(commands,[{'action':action,'confirm':True}])
 
+ def test_system_reboot_is_a_confirmed_idle_restart_option(self):
+  items,commands=self.render('restart')
+  self.assertTrue(next(i['enabled'] for i in items if i['action']=='system_reboot'))
+  self.assertEqual(commands,[])
+  _,commands=self.render('restart',['system_reboot','close'])
+  self.assertEqual(commands,[])
+  _,commands=self.render('restart',['system_reboot','confirmed'])
+  self.assertEqual(commands,[{'action':'system_reboot','confirm':True}])
+
+  self.service.status['print_stats']['state']='printing'
+  data=self.service.snapshot()
+  data['first_run']['required']=False
+  items,commands=self.render('restart',['system_reboot','confirmed'],data)
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='system_reboot'))
+  self.assertEqual(commands,[])
+
  def test_unacknowledged_notice_reappears_after_connection_recovery(self):
   for filament in (False,True):
    with self.subTest(filament=filament):

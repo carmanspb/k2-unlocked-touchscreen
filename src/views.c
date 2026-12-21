@@ -3056,6 +3056,7 @@ void views_render(void) {
     else if (!strcmp(p, "restart")) {
         setting_action(90, "Restart Klipper", "restart:klipper");
         setting_action(90 + SETTINGS_ROW_PITCH, "Firmware restart", "restart:firmware");
+        setting_action(90 + 2 * SETTINGS_ROW_PITCH, "Reboot system", "system_reboot");
     } else if (!strcmp(p, "software")) {
         software_view();
     } else if (!strcmp(p, "print_watch")) {
@@ -3351,6 +3352,7 @@ bool views_control_key(const char *action, char *key, size_t size) {
                               {"delete_file", "delete_file"},
                               {"cancel_print", "cancel"},
                               {"save_config", "save_config"},
+                              {"system_reboot", "system_reboot"},
                               {"exclude", "exclude"},
                               {"scan_wifi", "wifi_scan"},
                               {"timezone_apply", "timezone"},
@@ -3795,6 +3797,9 @@ void views_action(const char *a) {
                   r);
     } else if (!strcmp(a, "save_config"))
         confirmed("Save pending calibration changes and restart Klipper?", request("save_config"));
+    else if (!strcmp(a, "system_reboot"))
+        confirmed("The entire printer will reboot using the selected boot firmware.",
+                  request("system_reboot"));
     else if (!strncmp(a, "restart:", 8)) {
         bool firmware = !strcmp(a + 8, "firmware");
         confirmed(firmware

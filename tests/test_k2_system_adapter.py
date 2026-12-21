@@ -180,6 +180,22 @@ class K2SystemAdapterTests(unittest.TestCase):
 class TouchscreenSystemRoutingTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
+    def test_system_reboot_requires_confirmation_and_uses_k2_system(self):
+        api = mock.Mock()
+        self.s.system = K2SystemAdapter(api)
+        with self.assertRaisesRegex(ValueError, "requires confirmation"):
+            self.s.execute({"action": "system_reboot"})
+        api.call.assert_not_called()
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "system_reboot", "confirm": True})
+        api.call.assert_called_once_with("system.reboot", {"confirm": True}, timeout=15)
+        self.assertTrue(self.s.result["success"])
+
+        self.s.status["print_stats"]["state"] = "paused"
+        with self.assertRaisesRegex(RuntimeError, "Unavailable during printing"):
+            self.s.submit({"action": "system_reboot", "confirm": True})
+        api.call.assert_called_once()
+
     @staticmethod
     def immediate_thread(target, args=(), daemon=True):
         return mock.Mock(start=lambda: target(*args))

@@ -795,6 +795,7 @@ void ui_confirm(const char *message, const char *command) {
         : !strcmp(kind, "hardware_apply")     ? "Apply hardware settings?"
         : !strcmp(command, "hardware_unload") ? "Unload filament"
         : !strcmp(kind, "firmware_restart")   ? "Restart controller firmware?"
+        : !strcmp(kind, "system_reboot")      ? "Reboot system?"
                                               : "Confirm";
     modal_frame(title, 120, 60, 560, 360, false);
     modal_message(message);
@@ -823,6 +824,8 @@ void ui_confirm(const char *message, const char *command) {
         label = "Restart Klipper";
     else if (!strcmp(kind, "firmware_restart"))
         label = "Firmware restart";
+    else if (!strcmp(kind, "system_reboot"))
+        label = "Reboot system";
     else if (!strcmp(kind, "usb_format"))
         label = "Format USB";
     else if (!strcmp(kind, "micro_swiss"))
