@@ -1611,6 +1611,7 @@ class Service:
         if action == "system_reboot":
             if r.get("confirm") is not True:
                 raise ValueError("System reboot requires confirmation")
+            self.fresh(idle=True)
             self.system.reboot()
             return
         spec = action_policy.describe(r)

@@ -196,6 +196,18 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
             self.s.submit({"action": "system_reboot", "confirm": True})
         api.call.assert_called_once()
 
+    def test_system_reboot_rechecks_live_print_state(self):
+        self.s.system.reboot = mock.Mock()
+        for state in ("printing", "paused"):
+            with self.subTest(state=state):
+                self.state["print_stats"]["state"] = state
+                self.s.status["print_stats"]["state"] = "standby"
+                with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+                    self.s.submit({"action": "system_reboot", "confirm": True})
+                self.assertFalse(self.s.result["success"])
+                self.assertIn("Unavailable during printing", self.s.result["error"])
+                self.s.system.reboot.assert_not_called()
+
     @staticmethod
     def immediate_thread(target, args=(), daemon=True):
         return mock.Mock(start=lambda: target(*args))
