@@ -928,7 +928,8 @@ class Service:
                 threading.Thread(target=self.refresh_timezone, daemon=True).start()
             if page == "installed":
                 threading.Thread(target=self.refresh_inventory, daemon=True).start()
-            if page == "system" and previous_page != page:
+            if page != previous_page and (page == "system" or
+                                           (page == "restart" and previous_page != "system")):
                 self.start_boot_request()
             if page in {"hardware", "cartographer", "first_run"}:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()

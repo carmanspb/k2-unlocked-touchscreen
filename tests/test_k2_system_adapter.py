@@ -200,6 +200,13 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
     def immediate_thread(target, args=(), daemon=True):
         return mock.Mock(start=lambda: target(*args))
 
+    def test_opening_restart_uses_boot_firmware_from_system(self):
+        self.s.system.boot_firmware = mock.Mock(return_value="creality")
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "view", "page": "restart"})
+        self.s.system.boot_firmware.assert_called_once_with(None)
+        self.assertEqual(self.s.snapshot()["boot_firmware"]["id"], "creality")
+
     def test_boot_save_serializes_and_confirms_without_reboot(self):
         self.s.system.boot_firmware = mock.Mock(side_effect=["unlocked", "creality"])
         with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):

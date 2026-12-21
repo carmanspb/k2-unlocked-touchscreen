@@ -2362,6 +2362,26 @@ while True:
   self.assertFalse(next(i['enabled'] for i in items if i['action']=='system_reboot'))
   self.assertEqual(commands,[])
 
+ def test_system_reboot_confirmation_uses_verified_boot_firmware(self):
+  data=copy.deepcopy(self.data)
+  frames=[]
+  for firmware in ('unlocked','creality',''):
+   data['boot_firmware']={'id':firmware,'checking':False,'pending':False}
+   items,commands=self.render('restart',['system_reboot'],data)
+   self.assertTrue(any(i['action']=='confirmed' for i in items))
+   self.assertEqual(commands,[])
+   frames.append((self.path/'screen.ppm').read_bytes())
+  self.assertEqual(len(set(frames)),3)
+
+  data['boot_firmware']={'id':'unlocked','checking':True,'pending':False}
+  items,commands=self.render('restart',['system_reboot','confirmed'],data)
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='system_reboot'))
+  self.assertEqual(commands,[])
+  ready=copy.deepcopy(data)
+  ready['boot_firmware']['checking']=False
+  items,_=self.render('restart',[{'snapshot':ready}],data)
+  self.assertTrue(next(i['enabled'] for i in items if i['action']=='system_reboot'))
+
  def test_unacknowledged_notice_reappears_after_connection_recovery(self):
   for filament in (False,True):
    with self.subTest(filament=filament):

@@ -236,6 +236,9 @@ const char *ui_control_reason(const char *action) {
         return "Check the print before continuing";
     if (!views_control_key(action, key, sizeof(key)))
         return "";
+    if (!strcmp(key, "system_reboot") &&
+        (B("boot_firmware.checking") || B("boot_firmware.pending")))
+        return "Wait for the boot firmware selection";
     if (presentation_failed_print_active()) {
         char command[sizeof(key)];
         snprintf(command, sizeof(command), "%s", key);

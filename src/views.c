@@ -2593,11 +2593,13 @@ static bool boot_ready(void) {
            !B("software_pending") && !*S("software.stage") && software_idle();
 }
 
-static void boot_selector(int y) {
+static const char *boot_firmware_name(void) {
     const char *id = S("boot_firmware.id");
-    const char *value = !strcmp(id, "unlocked")   ? "K2 Unlocked"
-                        : !strcmp(id, "creality") ? "Creality"
-                                                  : NULL;
+    return !strcmp(id, "unlocked") ? "K2 Unlocked" : !strcmp(id, "creality") ? "Creality" : NULL;
+}
+
+static void boot_selector(int y) {
+    const char *value = boot_firmware_name();
     bool ready = boot_ready();
     const char *detail = *S("boot_firmware.error")               ? S("boot_firmware.error")
                          : B("boot_firmware.checking")           ? "Checking firmware…"
@@ -3797,10 +3799,19 @@ void views_action(const char *a) {
                   r);
     } else if (!strcmp(a, "save_config"))
         confirmed("Save pending calibration changes and restart Klipper?", request("save_config"));
-    else if (!strcmp(a, "system_reboot"))
-        confirmed("The entire printer will reboot using the selected boot firmware.",
-                  request("system_reboot"));
-    else if (!strncmp(a, "restart:", 8)) {
+    else if (!strcmp(a, "system_reboot")) {
+        const char *firmware = boot_firmware_name();
+        char message[160];
+        if (firmware)
+            snprintf(message, sizeof(message),
+                     "The entire printer will reboot.\n\nThe default boot firmware is %s.",
+                     firmware);
+        else
+            snprintf(message, sizeof(message),
+                     "The entire printer will reboot.\n\nThe default boot firmware could not be "
+                     "verified.");
+        confirmed(message, request("system_reboot"));
+    } else if (!strncmp(a, "restart:", 8)) {
         bool firmware = !strcmp(a + 8, "firmware");
         confirmed(firmware
                       ? "Klipper and the connected controllers will restart. Any current print "
