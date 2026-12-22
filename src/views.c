@@ -432,7 +432,14 @@ void view_home(void) {
             snprintf(fallback, sizeof(fallback), "%s/printer-without-cfs-display.png", app.assets);
             art = fallback;
         }
-        home_image(art, 19, 362);
+        home_image(art, 19, 306);
+        lv_obj_t *status = box(app.content, 0, 325, HOME_MAIN, 56, false);
+        lv_obj_clear_flag(status, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_opa(status, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(status, 0, 0);
+        app.status_label = text(status, "", 0, 0, HOME_MAIN, &font_ui_20, false);
+        lv_label_set_long_mode(app.status_label, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_max_height(app.status_label, 56, 0);
         const char *blocked = ui_control_reason("open_files");
         const char *caption = strstr(blocked, "Calibration") ? blocked : "Print a file";
         button_with_icon(app.content, "folder-open", caption, 0, 391, HOME_MAIN, 70, "open_files",
@@ -573,10 +580,14 @@ void views_refresh(void) {
         }
     }
     if (app.status_label) {
-        const char *state = *S("platform.starting_file") ? "Starting print…"
-                            : app.paused                 ? "Paused"
-                            : app.printing ? (*S("print_stage") ? S("print_stage") : "Printing")
-                                           : "Stopped";
+        const char *activity = S("print_stage");
+        bool failed = !strcmp(S("status.print_stats.state"), "error");
+        const char *state = failed                         ? "Print stopped"
+                            : *activity                    ? activity
+                            : *S("platform.starting_file") ? "Starting print…"
+                            : app.paused                   ? "Paused"
+                            : app.printing                 ? "Printing"
+                                                           : "";
         lv_point_t size;
         lv_txt_get_size(&size, state, &font_ui_20, 0, 0, HOME_MAIN - 52, LV_TEXT_FLAG_NONE);
         lv_obj_set_height(app.status_label, size.y > 56 ? 56 : size.y);

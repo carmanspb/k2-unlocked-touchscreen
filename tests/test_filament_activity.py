@@ -11,6 +11,19 @@ import model
 import test_service
 
 
+class PrinterActivityTests(unittest.TestCase):
+    def test_configured_hold_duration_and_clear(self):
+        status = {"webhooks": {"state": "ready"},
+                  "display_status": {"activity": {"phase": "soaking_bed", "duration": 90}}}
+        self.assertEqual(model.printer_activity(status),
+                         "Holding the bed at temperature for 90 seconds")
+        status["display_status"]["activity"]["duration"] = 300
+        self.assertEqual(model.printer_activity(status),
+                         "Holding the bed at temperature for 5 minutes")
+        status["display_status"]["activity"] = None
+        self.assertEqual(model.printer_activity(status), "")
+
+
 class ActivityTests(unittest.TestCase):
     def test_explicit_load_slot_takes_priority_over_old_active_slot(self):
         status = test_service.status()

@@ -303,7 +303,6 @@ class Service:
         self.file_signatures = {}
         self.selected_file = ""
         self.last_state = ""
-        self.print_stage = ""
         self.config_stamp = 0
         self.last_activity = time.monotonic()
         self.asleep = False
@@ -1437,7 +1436,7 @@ class Service:
                 "printer_startup_timeout_ms": int(self.timeouts.startup * 1000),
                 "sequence": self.sequence,
                 "connected": self.connected,
-                "print_stage": self.print_stage,
+                "print_stage": model.printer_activity(status),
                 "stream": self.stream_connected,
                 "status": status,
                 "settings": settings,
@@ -2338,6 +2337,9 @@ class Service:
                               if previous_webhooks.get("state") in ("error", "shutdown") else "")
             previous_file = self.status.get("print_stats", {}).get("filename", "")
             previous_state = self.status.get("print_stats", {}).get("state", "")
+            previous_activity = (
+                self.status.get("display_status", {}).get("activity") or {}
+            ).get("phase")
             for name, values in delta.items():
                 if eventtime is not None:
                     if eventtime < self.status_times.get(name, float("-inf")):
@@ -2389,6 +2391,12 @@ class Service:
                 self.reset_spool_tracking()
             elif "k2_cfs" in delta:
                 self.cfs_slot_notices()
+            if "display_status" in changed_objects:
+                activity = (self.status.get("display_status", {}).get("activity") or {})
+                phase = activity.get("phase")
+                if (webhooks.get("state") == "ready" and phase != previous_activity
+                        and phase in ("idle_shutdown", "idle_paused", "idle_custom")):
+                    self.event(model.printer_activity(self.status), history_only=True)
             filename = self.status.get("print_stats", {}).get("filename", "")
             if filename != previous_file and filename != self.platform.get(
                 "preview_file"
@@ -2407,7 +2415,6 @@ class Service:
             if state == "printing" and previous_state not in ("printing", "paused"):
                 self.print_file = ""
             if state != self.last_state:
-                self.print_stage = ""
                 self.last_state = state
                 self.event(state.title() or "Connected")
             if state_changed:
