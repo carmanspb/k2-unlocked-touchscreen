@@ -1147,6 +1147,18 @@ while True:
   self.render('printer_status',drag+[{'snapshot':refreshed}],data)
   self.assertEqual(Image.open(self.path/'screen.ppm').crop(region).tobytes(),scrolled)
 
+ def test_status_log_distinguishes_events_in_the_same_minute(self):
+  from PIL import Image
+  event={'id':1,'title':'Homing','detail':'','time':1700000000,'fault':False}
+  self.data['events']=[event]
+  timestamps=[]
+  for stamp in (1700000000,1700000005):
+   event['time']=stamp
+   self.render('history')
+   with Image.open(self.path/'screen.ppm') as image:
+    timestamps.append(hashlib.sha256(image.crop((119,120,205,150)).tobytes()).digest())
+  self.assertNotEqual(*timestamps)
+
  def test_status_log_shows_the_full_bed_soak_duration(self):
   from PIL import Image
   self.service.merge_display_status({})

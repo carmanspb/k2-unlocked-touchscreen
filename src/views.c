@@ -2743,7 +2743,7 @@ static void history_view(bool errors) {
         struct tm tm;
         localtime_r(&stamp, &tm);
         char title[260], when[30];
-        strftime(when, sizeof(when), "%H:%M", &tm);
+        strftime(when, sizeof(when), errors ? "%H:%M" : "%H:%M:%S", &tm);
         snprintf(title, sizeof(title), "%s  %s", when, jstr(e, "title", ""));
         if (errors) {
             const char *detail = jstr(e, "detail", "");
