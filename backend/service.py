@@ -1046,7 +1046,7 @@ class Service:
             if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply" and not getattr(self, action + "_state").get("available"):
                 blocked = "Compatible hardware override is unavailable"
             if blocked:
-                if action in action_policy.HARDWARE_ACTIONS or action in ("first_run_calibrate", "first_run_features"):
+                if action in action_policy.HARDWARE_ACTIONS or action in ("first_run_calibrate", "first_run_features", "system_reboot"):
                     # The renderer already shows pending progress after send.
                     # A rejected request never gets a worker/completion, so
                     # acknowledge it here instead of leaving that screen waiting.
@@ -1059,6 +1059,8 @@ class Service:
                     if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply":
                         state_name = action + "_state"
                         setattr(self, state_name, dict(getattr(self, state_name), error=blocked))
+                    if action == "system_reboot":
+                        self.event("Reboot unavailable", blocked, modal=True)
                     self.changed()
                 raise action_policy.ActionBusy(blocked)
             if action == "file":
@@ -1237,6 +1239,8 @@ class Service:
             self.event(
                 "Wi-Fi connection failed"
                 if action == "wifi_join"
+                else "Reboot failed"
+                if action == "system_reboot"
                 else "Calibration completion unconfirmed"
                 if isinstance(error, first_run.CalibrationCompletionUnknown)
                 else spec.label + " failed",

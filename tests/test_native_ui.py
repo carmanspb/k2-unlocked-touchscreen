@@ -2382,6 +2382,44 @@ while True:
   items,_=self.render('restart',[{'snapshot':ready}],data)
   self.assertTrue(next(i['enabled'] for i in items if i['action']=='system_reboot'))
 
+ def test_system_reboot_progress_waits_through_backend_disconnect(self):
+  from PIL import Image
+  steps=['system_reboot','confirmed']
+  items,commands=self.render('restart',steps+['route:home','confirmed'])
+  self.assertEqual(items,[])
+  self.assertEqual(commands,[{'action':'system_reboot','confirm':True}])
+  accepted=copy.deepcopy(self.data)
+  accepted['results']=[{'id':1,'action':'system_reboot','success':True}]
+  klipper_stopped=copy.deepcopy(accepted)
+  klipper_stopped['status']['webhooks']['state']='shutdown'
+  waiting=steps+[{'snapshot':accepted},{'snapshot':klipper_stopped},{'transport_lost':True}]
+  items,_=self.render('restart',waiting)
+  self.assertEqual(items,[])
+  spinner_region=(375,268,425,315)
+  first=Image.open(self.path/'screen.ppm').crop(spinner_region).tobytes()
+  items,_=self.render('restart',waiting+[{'advance_ms':300}])
+  self.assertEqual(items,[])
+  self.assertNotEqual(Image.open(self.path/'screen.ppm').crop(spinner_region).tobytes(),first)
+  booted=copy.deepcopy(self.data)
+  booted['session']='new-backend'
+  starting=copy.deepcopy(booted)
+  starting['status']['motor_control']['motor_ready']=False
+  items,_=self.render('restart',waiting+[{'snapshot':starting}])
+  self.assertEqual(items,[])
+  items,_=self.render('restart',waiting+[{'snapshot':starting},{'snapshot':booted}])
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='system_reboot'))
+
+ def test_system_reboot_failure_replaces_progress_with_notice(self):
+  failed=copy.deepcopy(self.data)
+  message='Unsaved changes. Open Calibration and tap Save configuration.'
+  failed['results']=[{'id':1,'action':'system_reboot','success':False,'error':message}]
+  failed['notices']=[{'id':4,'title':'Reboot failed','detail':message,'fault':False}]
+  steps=['system_reboot','confirmed']
+  items,_=self.render('restart',steps+[{'snapshot':failed}])
+  self.assertIn('notice_ack:4',{item['action'] for item in items})
+  items,_=self.render('restart',steps+[{'advance_ms':120001}])
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='system_reboot'))
+
  def test_unacknowledged_notice_reappears_after_connection_recovery(self):
   for filament in (False,True):
    with self.subTest(filament=filament):

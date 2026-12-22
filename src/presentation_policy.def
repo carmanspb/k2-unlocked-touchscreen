@@ -6,6 +6,7 @@ POLICY(PRINTING, NORMAL, "", "unavailable during printing", "Finish or stop the 
 POLICY(STARTING, PROGRESS, "Starting\nprinter…", "Printer is starting", "Please wait while the printer gets ready.")
 POLICY(MOTORS, PROGRESS, "Initializing\nmotors…", "Waiting for initialization", "Please wait while the printer prepares for movement.")
 POLICY(RESTARTING, PROGRESS, "Restarting\nprinter…", "Printer is restarting", "Please wait while the printer gets ready.")
+POLICY(SYSTEM_REBOOT, EXCEPTION, "", "Rebooting printer…", "The screen may go dark.")
 POLICY(EXPECTED_RESTART, NORMAL, "", "", "")
 POLICY(PRINTER_LOST, WARNING, "Printer\nunavailable", "Printer unavailable", "Printer controls are unavailable. You can try restarting the printer control software.")
 POLICY(FIRMWARE_UPDATE, EXCEPTION, "", "Updating firmware", "The screen may go dark during the update\nKeep your printer on until it finishes")

@@ -111,6 +111,8 @@ bool presentation_failed_print_active(void) {
 }
 
 const PresentationPolicy *presentation_policy(void) {
+    if (app.restart_waiting && !strcmp(app.restart_action, "system_reboot"))
+        return &policies[PRESENTATION_SYSTEM_REBOOT];
     if (app.firmware_reconnecting || (app.service_link && B("firmware_updating")))
         return &policies[PRESENTATION_FIRMWARE_UPDATE];
     if (app.service_link && (!strcmp(app.route, "first_run") ||
