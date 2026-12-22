@@ -152,7 +152,8 @@ void icon(lv_obj_t *parent, const char *name, int x, int y, int size, lv_color_t
 /* Connection handling owns the whole screen, independently of page layout. */
 static void restart_begin(const char *action) {
     app.restart_waiting = true;
-    app.restart_seen_disconnect = presentation_connection_state() != CONNECTION_READY;
+    app.restart_seen_disconnect =
+        strcmp(action, "system_reboot") && presentation_connection_state() != CONNECTION_READY;
     app.restart_expired = false;
     app.restart_started = lv_tick_get();
     app.restart_generation = (uint64_t)N("printer_generation");
@@ -161,11 +162,19 @@ static void restart_begin(const char *action) {
     platform_cancel_touch();
     app.dirty = true;
 }
+static void restart_end(bool expired) {
+    if (!strcmp(app.restart_action, "system_reboot"))
+        app.rendered = false;
+    app.restart_waiting = false;
+    app.restart_action[0] = 0;
+    app.restart_expired = expired;
+    app.dirty = true;
+}
 static void command_sent(const char *command) {
     cJSON *r = cJSON_Parse(command);
     cartographer_sent(r);
     const char *a = jstr(r, "action", "");
-    if (!strcmp(a, "restart") || !strcmp(a, "firmware_restart"))
+    if (!strcmp(a, "restart") || !strcmp(a, "firmware_restart") || !strcmp(a, "system_reboot"))
         restart_begin(a);
     cJSON *selector = !strcmp(a, "boot_set")    ? J("boot_firmware")
                       : !strcmp(a, "webui_set") ? J("software_controls.webui")
@@ -1454,13 +1463,16 @@ void ui_data(cJSON *data) {
     if (app.restart_waiting) {
         bool startup_fault =
             !B("klipper_restarting") && klipper_fault() && (was_klipper_restarting || !was_faulted);
-        if (startup_fault || (actual == CONNECTION_READY &&
-                              (app.restart_seen_disconnect ||
-                               (uint64_t)N("printer_generation") != app.restart_generation))) {
-            app.restart_waiting = false;
-            app.restart_action[0] = 0;
-            app.restart_expired = false;
-            app.dirty = true;
+        if (!strcmp(app.restart_action, "system_reboot")) {
+            /* The backend session changes after reboot. Klipper can stop first. */
+            app.restart_seen_disconnect |= session_changed;
+            if (app.restart_seen_disconnect && (actual == CONNECTION_READY || klipper_fault()))
+                restart_end(false);
+        } else if (startup_fault ||
+                   (actual == CONNECTION_READY &&
+                    (app.restart_seen_disconnect ||
+                     (uint64_t)N("printer_generation") != app.restart_generation))) {
+            restart_end(false);
         } else if (actual != CONNECTION_READY) {
             app.restart_seen_disconnect = true;
         }
@@ -1572,13 +1584,8 @@ void ui_data(cJSON *data) {
         if (ui_connection_mode() != CONNECTION_READY)
             app.dirty = true;
         if (app.restart_waiting && id > app.restart_result_after &&
-            (!strcmp(result_action, "restart") || !strcmp(result_action, "firmware_restart")) &&
-            !jbool(result, "success", false)) {
-            app.restart_waiting = false;
-            app.restart_expired = true;
-            app.restart_action[0] = 0;
-            app.dirty = true;
-        }
+            !strcmp(result_action, app.restart_action) && !jbool(result, "success", false))
+            restart_end(true);
         if (!strcmp(result_action, "file") && !strcmp(jstr(result, "path", ""), app.file)) {
             app.file_waiting = false;
             app.dirty = true;
@@ -1976,6 +1983,8 @@ void ui_tick(void) {
         (app.restart_waiting || presentation_motors_pending() ||
          presentation_connection_state() == CONNECTION_STARTING) &&
         (uint32_t)(lv_tick_get() - app.restart_started) >= printer_startup_timeout_ms()) {
+        if (!strcmp(app.restart_action, "system_reboot"))
+            restart_end(true);
         app.restart_expired = true;
         app.nav_dirty = true;
         app.dirty = true;

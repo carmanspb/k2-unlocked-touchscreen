@@ -195,6 +195,9 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Unavailable during printing"):
             self.s.submit({"action": "system_reboot", "confirm": True})
         api.call.assert_called_once()
+        self.assertEqual(self.s.result["action"], "system_reboot")
+        self.assertTrue(self.s.result["rejected"])
+        self.assertEqual(self.s.notices[-1]["title"], "Reboot unavailable")
 
     def test_system_reboot_rechecks_live_print_state(self):
         self.s.system.reboot = mock.Mock()
