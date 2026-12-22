@@ -1171,7 +1171,7 @@ while True:
    data['first_run']['required']=False
    self.render('history',data=data)
    with Image.open(self.path/'screen.ppm') as screen:
-    endings.append(screen.crop((530,105,700,166)).tobytes())
+    endings.append(hashlib.sha256(screen.crop((440,105,560,166)).tobytes()).digest())
   self.assertNotEqual(*endings)
 
  def test_status_log_shows_only_messages_and_scrolls_long_entries_while_held(self):

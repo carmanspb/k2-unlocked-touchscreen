@@ -12,14 +12,14 @@ import test_service
 
 
 class PrinterActivityTests(unittest.TestCase):
-    def test_configured_hold_duration_and_clear(self):
+    def test_configured_heat_soak_duration_and_clear(self):
         status = {"webhooks": {"state": "ready"},
                   "display_status": {"activity": {"phase": "soaking_bed", "duration": 90}}}
         self.assertEqual(model.printer_activity(status),
-                         "Holding the bed at temperature for 90 seconds")
+                         "Heat soaking the bed for 90 seconds")
         status["display_status"]["activity"]["duration"] = 300
         self.assertEqual(model.printer_activity(status),
-                         "Holding the bed at temperature for 5 minutes")
+                         "Heat soaking the bed for 5 minutes")
         status["display_status"]["activity"] = None
         self.assertEqual(model.printer_activity(status), "")
 
@@ -50,7 +50,7 @@ class PrinterActivityLogTests(unittest.TestCase):
         self.assertEqual(snapshot["print_stage"], "")
         self.assertEqual(
             [event["title"] for event in snapshot["events"]],
-            ["Homing", "Standby", "Holding the bed at temperature for 5 minutes",
+            ["Homing", "Standby", "Heat soaking the bed for 5 minutes",
              "Homing", "Idle timeout. Motors and heaters are off."],
         )
         self.assertFalse(any(event["fault"] for event in snapshot["events"]))
