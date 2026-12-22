@@ -352,8 +352,8 @@ lv_obj_t *button_with_icon(lv_obj_t *parent, const char *name, const char *capti
     (void)label;
     return b;
 }
-void row(lv_obj_t *parent, int y, const char *label, const char *value, const char *detail,
-         const char *action) {
+lv_obj_t *row(lv_obj_t *parent, int y, const char *label, const char *value, const char *detail,
+              const char *action) {
     /* List rows use a consistent touch-sized pitch, including scrolled lists.
      * Their callers own the spacing so adjacent rows cannot overlap. */
     int x = 0, w = 673, h = ui_section_root() && parent == app.content ? 96 : SETTINGS_ROW_HEIGHT;
@@ -375,8 +375,7 @@ void row(lv_obj_t *parent, int y, const char *label, const char *value, const ch
     lv_obj_t *title = text(o, label, 16, top, 430, &font_ui_20, false);
     lv_obj_set_height(title, 26);
     lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-    if (two)
-        text(o, detail, 16, top + 28, 584, &font_ui_14, true);
+    lv_obj_t *subtitle = two ? text(o, detail, 16, top + 28, 584, &font_ui_14, true) : NULL;
     if (value && !strcmp(value, "›"))
         icon(o, "chevron-right", w - 34, (h - 28) / 2, 28, fg);
     else {
@@ -389,6 +388,7 @@ void row(lv_obj_t *parent, int y, const char *label, const char *value, const ch
     lv_obj_set_style_radius(o, 12, 0);
     lv_obj_set_style_border_width(o, 0, 0);
     lv_obj_set_style_bg_color(o, lv_color_mix(app.accent, panel, 55), LV_STATE_PRESSED);
+    return subtitle;
 }
 
 static lv_obj_t *settings_item_base(lv_obj_t *parent, int x, int y, int width,
