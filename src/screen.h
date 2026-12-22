@@ -47,7 +47,6 @@ typedef struct {
     bool temperature_shown[3], wifi_joining, preview_waiting, nav_dirty;
     char wifi_ssid[100], notice_slot[16];
     char assets[1024], socket[108], selected_slot[16], cfs_unit[16], file[1024], mapping_file[1024];
-    char recording[1024];
     unsigned preview_id;
     char timezone_draft[128];
     char filter[20], number_text[32], number_title[100], number_kind[24], number_key[64];

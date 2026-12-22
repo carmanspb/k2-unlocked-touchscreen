@@ -1,8 +1,9 @@
-"""Finalized recording reads, file selection, and storage permissions."""
+"""Finalized recording reads, inline covers, and storage permissions."""
 
 import copy
 import io
 import unittest
+import urllib.error
 from unittest import mock
 
 from PIL import Image, ImageChops
@@ -46,46 +47,50 @@ class RecordingServiceTests(unittest.TestCase):
             thread.call_args.kwargs["target"](*thread.call_args.kwargs["args"])
         self.assertEqual(self.s.platform["recordings"], [{"path": "new.mp4"}])
 
-    def test_cover_read_preserves_print_selection_and_ignores_late_result(self):
-        first, second = "subfolder/first clip.mp4", "second.mp4"
-        self.s.platform["recordings"] = [{"path": first}, {"path": second}]
+    def test_only_visible_covers_are_fetched_through_the_shared_thumbnail_worker(self):
+        rows = [{"path": f"folder/clip {i}.mp4"} for i in range(20)]
+        self.s.platform["recordings"] = rows
+        self.s.visible_page = "recordings"
         self.s.selected_file = "part.gcode"
         self.s.platform["file_thumbnail"] = "print.png"
         jpeg = io.BytesIO()
         Image.new("RGB", (160, 90), "#337799").save(jpeg, format="JPEG")
-        with mock.patch("service.threading.Thread") as thread:
-            self.s.submit({"action": "recording", "path": first, "preview_id": 1})
-            first_request = thread.call_args.kwargs["args"]
-            self.s.submit({"action": "recording", "path": second, "preview_id": 2})
-            second_request = thread.call_args.kwargs["args"]
         self.mr.read_bytes.return_value = (jpeg.getvalue(), 200)
-        self.s.run_operation(*second_request)
-        self.s.run_operation(*first_request)
-        self.mr.read_bytes.assert_called_once()
-        self.assertEqual(self.mr.read_bytes.call_args.args[0], "/server/files/timelapse/second.jpg")
-        self.assertEqual(self.s.recording_read["preview_id"], 2)
-        self.assertEqual(self.s.recording_read["path"], second)
-        self.assertFalse(self.s.recording_read["busy"])
-        self.assertTrue(self.s.platform["recording_thumbnail"].endswith(".png"))
+        with mock.patch("service.threading.Thread"):
+            self.s.submit({"action": "file_window", "first": 5, "count": 2})
+        self.s.thumbnail_worker()
+        self.assertEqual(
+            [call.args[0] for call in self.mr.read_bytes.call_args_list],
+            ["/server/files/timelapse/folder/clip%205.jpg", "/server/files/timelapse/folder/clip%206.jpg"],
+        )
+        previews = self.s.platform["recording_thumbnails"]
+        self.assertEqual(set(previews), {rows[5]["path"], rows[6]["path"]})
+        with Image.open(previews[rows[5]["path"]]) as image:
+            self.assertEqual(image.size, (96, 60))
         self.assertEqual(self.s.selected_file, "part.gcode")
         self.assertEqual(self.s.platform["file_thumbnail"], "print.png")
 
+    def test_missing_sidecar_falls_back_without_repeated_reads(self):
+        rows = [{"path": "old.mp4"}]
+        self.mr.read_bytes.side_effect = urllib.error.HTTPError("url", 404, "", {}, None)
+        self.s.file_thumbnails(rows, recording=True)
+        self.s.file_thumbnails(rows, recording=True)
+        self.mr.read_bytes.assert_called_once()
+        self.assertEqual(self.s.platform["recording_thumbnails"], {})
+
     def test_deleted_recording_invalidates_preview_during_read(self):
-        self.s.platform["recordings"] = [{"path": "done.mp4"}]
-        with mock.patch("service.threading.Thread") as thread:
-            self.s.submit({"action": "recording", "path": "done.mp4", "preview_id": 1})
-            request = thread.call_args.kwargs["args"]
+        rows = [{"path": "done.mp4"}]
+        self.s.platform["recordings"] = rows
 
         def delete_during_read(*args):
             self.mr.request.return_value = []
             self.s.execute({"action": "recordings"})
             return "stale.png"
 
-        with mock.patch.object(self.s, "browser_thumbnail", side_effect=delete_during_read):
-            self.s.run_operation(*request)
+        with mock.patch.object(self.s, "list_thumbnail", side_effect=delete_during_read):
+            self.s.file_thumbnails(rows, self.s.recording_generation, recording=True)
         self.assertEqual(self.s.platform["recordings"], [])
-        self.assertEqual(self.s.recording_read["path"], "")
-        self.assertNotIn("recording_thumbnail", self.s.platform)
+        self.assertEqual(self.s.platform.get("recording_thumbnails", {}), {})
 
     def test_export_rechecks_mounted_drive_and_recording(self):
         self.mr.request.return_value = [{"path": "done.mp4"}]
@@ -118,29 +123,35 @@ class RecordingUITests(unittest.TestCase):
             with self.subTest(state=state, operations=operations):
                 data["status"]["print_stats"]["state"] = state
                 data["availability"] = action_policy.availability(data["status"], True, operations)
-                items, _ = self.render("recordings", data=data)
-                row = next(i for i in items if i["action"].startswith("file_open:"))
-                self.assertTrue(row["enabled"])
+                items, commands = self.render("recordings", [{"tap": [290, 120]}], data=data)
+                actions = [i["action"] for i in items]
+                self.assertFalse(any(action.startswith("file_open:") for action in actions))
+                self.assertIn("route:recordings", actions)
+                self.assertEqual(commands, [])
                 delete = next(i for i in items if i["action"].startswith("file_delete:"))
+                export = next(i for i in items if "export_recording" in i["action"])
                 self.assertEqual(delete["enabled"], not operations)
-                detail, commands = self.render("recordings", [row["action"]], data=data)
-                export = next(i for i in detail if 'export_recording' in i["action"])
                 self.assertEqual(export["enabled"], not operations)
-                self.assertEqual(commands, [{"action": "recording", "path": "done.mp4"}])
-                self.assertFalse(any(i["action"] == "review_mapping" for i in detail))
 
-    def test_refresh_and_return_from_detail_use_same_recording_list(self):
+    def test_new_row_displays_cover_and_exports_directly_after_list_refresh(self):
         data = copy.deepcopy(self.data)
-        data["platform"]["recordings"] = [{"path": "old.mp4"}]
+        data["platform"].update(recordings=[{"path": "old.mp4"}], usb={"mounted": True})
         newer = copy.deepcopy(data)
-        newer["platform"]["recordings"].append({"path": "new.mp4"})
-        row = 'file_open:{"action":"recording","path":"new.mp4"}'
+        newer["platform"]["recordings"].insert(0, {"path": "new.mp4"})
+        self.render("recordings", data=newer)
+        bounds = (110, 95, 213, 160)
+        fallback = Image.open(self.path / "screen.ppm").crop(bounds)
+        newer["platform"]["recording_thumbnails"] = {
+            "new.mp4": str(test_native_ui.ROOT / "developer-tools/fixtures/assets/demo-part.png"),
+        }
         items, commands = self.render(
-            "recordings", pull() + [{"snapshot": newer}, row, "back"], data=data
+            "recordings", pull() + [{"snapshot": newer}, {"tap": [650, 127]}], data=data
         )
-        self.assertIn(row, {i["action"] for i in items})
+        thumbnail = Image.open(self.path / "screen.ppm").crop(bounds)
+        self.assertIsNotNone(ImageChops.difference(fallback, thumbnail).getbbox())
+        self.assertFalse(any(i["action"].startswith("file_open:") for i in items))
         self.assertEqual(commands, [
-            {"action": "recordings"}, {"action": "recording", "path": "new.mp4"}
+            {"action": "recordings"}, {"action": "export_recording", "path": "new.mp4"}
         ])
 
 

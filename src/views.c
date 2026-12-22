@@ -1321,7 +1321,8 @@ static lv_obj_t *list_action(lv_obj_t *list, const char *name, int x, int y, con
     return control;
 }
 void files_window_report(lv_obj_t *list) {
-    if (app.fixture || !app.service_link || strcmp(app.route, "files"))
+    if (app.fixture || !app.service_link ||
+        (strcmp(app.route, "files") && strcmp(app.route, "recordings")))
         return;
     int first = lv_obj_get_scroll_y(list) / 88;
     if (first < 0)
@@ -1363,15 +1364,9 @@ static void browser_scroll_event(lv_event_t *event) {
         ui_browser_pull(BROWSER_PULL_NONE);
         if (refresh)
             ui_refresh_browser(recording, false);
-    } else if (code == LV_EVENT_SCROLL_END && !recording) {
+    } else if (code == LV_EVENT_SCROLL_END) {
         files_window_report(list);
     }
-}
-
-static const char *browser_path(bool recording) {
-    if (recording)
-        return app.preview_waiting ? app.recording : S("recording_read.path");
-    return app.preview_waiting ? app.file : S("file");
 }
 
 static void browser_modified(lv_obj_t *parent, const cJSON *item, int x, int y, int width) {
@@ -1399,14 +1394,18 @@ static void browser_row(lv_obj_t *list, const cJSON *item, int y, bool recording
     lv_obj_t *card = box(list, 0, y, 673, 78, false);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_border_width(card, 0, 0);
-    char *action = browser_action("file_open:", recording ? "recording" : "file", path);
-    lv_obj_t *b = button(list, "", 0, y, width, 78, action, false);
-    lv_obj_add_flag(b, LV_OBJ_FLAG_EVENT_BUBBLE);
-    free(action);
-    lv_obj_set_style_bg_opa(b, 0, 0);
-    lv_obj_set_style_border_width(b, 0, 0);
-    cJSON *thumb = cJSON_GetObjectItemCaseSensitive(J("platform.file_thumbnails"), path);
-    if (!recording && cJSON_IsString(thumb) && ui_image_fit(b, thumb->valuestring, 12, 9, 96, 60)) {
+    lv_obj_t *b = card;
+    if (!recording) {
+        char *open = browser_action("file_open:", "file", path);
+        b = button(list, "", 0, y, width, 78, open, false);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_set_style_bg_opa(b, 0, 0);
+        lv_obj_set_style_border_width(b, 0, 0);
+        free(open);
+    }
+    cJSON *thumbs = J(recording ? "platform.recording_thumbnails" : "platform.file_thumbnails");
+    cJSON *thumb = cJSON_GetObjectItemCaseSensitive(thumbs, path);
+    if (cJSON_IsString(thumb) && ui_image_fit(b, thumb->valuestring, 12, 9, 96, 60)) {
         lv_obj_t *image = lv_obj_get_child(b, -1);
         lv_obj_t *well = box(b, 12, 9, 96, 60, false);
         lv_obj_clear_flag(well, LV_OBJ_FLAG_CLICKABLE);
@@ -1422,11 +1421,11 @@ static void browser_row(lv_obj_t *list, const cJSON *item, int y, bool recording
     lv_obj_set_height(filename, 26);
     browser_modified(b, item, 120, 44, width - 136);
     if (recording) {
-        action = browser_action("", "export_recording", path);
+        char *action = browser_action("", "export_recording", path);
         list_action(list, "save", 516, y + 7, action);
         free(action);
     }
-    action = browser_action("file_delete:", recording ? "delete_recording" : "file", path);
+    char *action = browser_action("file_delete:", recording ? "delete_recording" : "file", path);
     list_action(list, "trash-2", 600, y + 7, action);
     free(action);
 }
@@ -1466,48 +1465,18 @@ static void browser_preview(const char *thumbnail, bool reading) {
         preview_placeholder(app.content, 12, 31, 328, 337, reading);
 }
 
-static void recording_view(const char *path, bool reading) {
-    const char *name = strrchr(path, '/');
-    lv_obj_t *title = text(app.content, name ? name + 1 : path, 384, 39, 274, &font_ui_24, false);
-    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-    lv_obj_set_height(title, 66);
-    cJSON *item;
-    cJSON_ArrayForEach(item, J("platform.recordings")) if (!strcmp(jstr(item, "path", ""), path)) {
-        browser_modified(app.content, item, 384, 125, 274);
-        break;
-    }
-    if (!reading && !*S("platform.recording_thumbnail"))
-        text(app.content, "No still preview available", 384, 175, 274, &font_ui_16, true);
-    if (!B("platform.usb.mounted"))
-        text(app.content, "Mount a USB drive to export", 384, 220, 274, &font_ui_16, true);
-    char *action = browser_action("", "export_recording", path);
-    button_fixed(app.content, "Back", 0, 402, 352, 64, "back", false);
-    button_fixed(app.content, "Export to USB", 368, 402, 306, 64, action, true);
-    free(action);
-}
-
-static void file_view(bool recording) {
-    if (!recording && ui_unavailable("Starting a print", "starting another print"))
+static void file_view(void) {
+    if (ui_unavailable("Starting a print", "starting another print"))
         return;
-    const char *path = browser_path(recording);
+    const char *path = app.preview_waiting ? app.file : S("file");
     if (!*path) {
-        if (recording)
-            center_message("Recording unavailable", "Choose a finalized timelapse.", "Timelapses",
-                           "route:recordings");
-        else
-            center_message("Select a file", "Choose a sliced G-code file.", "Files", "open_files");
+        center_message("Select a file", "Choose a sliced G-code file.", "Files", "open_files");
         return;
     }
-    bool reading = app.preview_waiting || B(recording ? "recording_read.busy" : "file_read.busy");
-    const char *thumbnail =
-        S(recording ? "platform.recording_thumbnail" : "platform.file_thumbnail");
-    browser_preview(thumbnail, reading);
+    bool reading = app.preview_waiting || B("file_read.busy");
+    browser_preview(S("platform.file_thumbnail"), reading);
     lv_obj_t *details = box(app.content, 368, 19, 306, 361, false);
     lv_obj_set_style_border_width(details, 0, 0);
-    if (recording) {
-        recording_view(path, reading);
-        return;
-    }
     if (path != app.file)
         snprintf(app.file, sizeof(app.file), "%s", path);
     char title[1024];
@@ -3052,10 +3021,10 @@ void views_render(void) {
                  slot_label(app.selected_slot));
         title = edit_title;
     }
-    if (strcmp(p, "objects") && strcmp(p, "file") && strcmp(p, "recording") &&
-        strcmp(p, "mapping") && strcmp(p, "bed_screw") && strcmp(p, "first_run") &&
-        strcmp(p, "bed_debris") && strcmp(p, "failed_print") && strcmp(p, "no_extrusion") &&
-        strcmp(p, "history") && strcmp(p, "errors"))
+    if (strcmp(p, "objects") && strcmp(p, "file") && strcmp(p, "mapping") &&
+        strcmp(p, "bed_screw") && strcmp(p, "first_run") && strcmp(p, "bed_debris") &&
+        strcmp(p, "failed_print") && strcmp(p, "no_extrusion") && strcmp(p, "history") &&
+        strcmp(p, "errors"))
         ui_header(title);
     if (!strcmp(p, "bed_debris"))
         bed_debris_view();
@@ -3087,8 +3056,8 @@ void views_render(void) {
         calibration_view();
     else if (!strcmp(p, "files") || !strcmp(p, "recordings"))
         files_view(!strcmp(p, "recordings"));
-    else if (!strcmp(p, "file") || !strcmp(p, "recording"))
-        file_view(!strcmp(p, "recording"));
+    else if (!strcmp(p, "file"))
+        file_view();
     else if (!strcmp(p, "mapping"))
         mapping_view();
     else if (!strcmp(p, "mapping_pick"))
@@ -3897,19 +3866,16 @@ void views_action(const char *a) {
     } else if (!strncmp(a, "file_open:", 10)) {
         cJSON *request = cJSON_Parse(a + 10);
         const char *selected = jstr(request, "path", "");
-        bool recording = !strcmp(jstr(request, "action", ""), "recording");
-        const char *route = recording ? "recording" : "file";
-        char *path = recording ? app.recording : app.file;
-        snprintf(path, sizeof(app.file), "%s", selected);
-        app.preview_waiting = !app.fixture || !recording;
+        snprintf(app.file, sizeof(app.file), "%s", selected);
+        app.preview_waiting = true;
         if (!app.fixture) {
-            unsigned previous = N(recording ? "recording_read.preview_id" : "file_read.preview_id");
+            unsigned previous = N("file_read.preview_id");
             if (previous > app.preview_id)
                 app.preview_id = previous;
             cJSON_AddNumberToObject(request, "preview_id", ++app.preview_id);
         }
         ui_send(request);
-        ui_route(route, false);
+        ui_route("file", false);
     } else if (!strncmp(a, "file_delete:", 12)) {
         cJSON *r = cJSON_Parse(a + 12);
         if (r) {

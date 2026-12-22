@@ -144,8 +144,6 @@ def main():
             ("wifi-connected", "wifi", "wifi-connected", []),
             ("wifi-failed", "wifi", "wifi-failed", []),
             ("recordings", "recordings", "idle", []),
-            ("recording", "recordings", "idle",
-             ['file_open:{"action":"recording","path":"Storage tray.mp4"}']),
             ("usb", "usb", "idle", []),
             ("machine", "machine", "idle", []),
             ("software", "software", "idle", []),

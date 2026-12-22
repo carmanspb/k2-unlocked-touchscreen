@@ -1,14 +1,12 @@
 # USB storage and recordings
 
-Use **Files → Timelapses** to browse completed recordings and open a still
-preview when the recorder provides one. Mount a USB drive to export a recording.
-Deleting a recording asks for confirmation.
+Use **Files → Timelapses** to browse completed recordings. Each row shows the
+recording name and a still thumbnail when available. Use the save icon to export
+directly to a mounted USB drive. Deleting a recording asks for confirmation.
 
 Pull down from the top of the list and release to refresh.
 
 ![Timelapses browser](images/recordings.png)
-
-![Timelapse still preview](images/recording.png)
 
 Use **Settings → Storage** to check available space or eject or format a USB
 drive. Formatting asks for confirmation.

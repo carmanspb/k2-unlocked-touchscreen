@@ -267,7 +267,7 @@ def preview_scenario(name="idle", printing=False):
         printer_spools=True,
         thumbnail=str(ROOT / "developer-tools/fixtures/assets/demo-part.png"),
         file_thumbnail=str(ROOT / "developer-tools/fixtures/assets/demo-part.png"),
-        demo_recording_covers={"Storage tray.mp4": str(FIXTURES / "assets/demo-part.png")},
+        recording_thumbnails={"Storage tray.mp4": str(FIXTURES / "assets/demo-part.png")},
         file_thumbnails={
             row["path"]: str(ROOT / "developer-tools/fixtures/assets/demo-part.png")
             for row in data["files"][:3]

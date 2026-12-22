@@ -151,8 +151,9 @@ before sending any G-code. There is no override dialog or silent material fallba
 Files has separate Print Files and Timelapses tabs. Timelapses lists finalized
 MP4/MKV files from Moonraker’s published timelapse root. The recorder writes
 scratch data outside that root and publishes recordings when rendering finishes.
-Preview reads a matching JPEG sidecar on selection and uses the same bounded
-image preparation and stale-selection handling as a print-file preview.
+Visible rows use the matching JPEG sidecar for their thumbnail when available.
+The shared thumbnail worker bounds reads to the visible window and discards
+thumbnails for changed or deleted files.
 
 Completed recordings can be browsed, exported and deleted during a print or
 pause. Export requires a mounted USB drive. Export and deletion recheck the

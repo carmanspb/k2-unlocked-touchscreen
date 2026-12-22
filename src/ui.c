@@ -868,18 +868,7 @@ static void fixture_action(const char *command) {
         return;
     }
     bool recording = !strcmp(action, "delete_recording");
-    if (!strcmp(action, "recording")) {
-        const char *path = jstr(request, "path", "");
-        cJSON_DeleteItemFromObject(app.data, "recording_read");
-        cJSON *state = cJSON_AddObjectToObject(app.data, "recording_read");
-        cJSON_AddStringToObject(state, "path", path);
-        const cJSON *cover =
-            cJSON_GetObjectItemCaseSensitive(J("platform.demo_recording_covers"), path);
-        cJSON *platform = J("platform");
-        cJSON_DeleteItemFromObject(platform, "recording_thumbnail");
-        if (cJSON_IsString(cover))
-            cJSON_AddStringToObject(platform, "recording_thumbnail", cover->valuestring);
-    } else if ((recording || !strcmp(action, "delete_file")) && jbool(request, "confirm", false)) {
+    if ((recording || !strcmp(action, "delete_file")) && jbool(request, "confirm", false)) {
         cJSON *rows = J(recording ? "platform.recordings" : "files");
         const char *path = jstr(request, "path", "");
         for (int i = cJSON_GetArraySize(rows) - 1; i >= 0; i--)
@@ -1156,9 +1145,9 @@ void ui_route(const char *route, bool back) {
         app.timezone_draft[0] = '\0';
     bool enter_files = !back && !strcmp(route, "files") && strcmp(app.route, "files") &&
                        strcmp(app.route, "file") && strncmp(app.route, "mapping", 7);
-    bool enter_recordings = !back && !strcmp(route, "recordings") &&
-                            strcmp(app.route, "recordings") && strcmp(app.route, "recording");
-    if (strcmp(route, "file") && strcmp(route, "recording"))
+    bool enter_recordings =
+        !back && !strcmp(route, "recordings") && strcmp(app.route, "recordings");
+    if (strcmp(route, "file"))
         app.preview_waiting = false;
     tune_entry_pending = app.rendered && !strcmp(route, "tune") && strcmp(app.route, "tune") &&
                          (app.printing || app.paused) && !tune_values_ready();
@@ -1428,12 +1417,8 @@ void ui_data(cJSON *data) {
         webui_pending != B("software_controls.webui.pending") ||
         previous_error_warning != unread_printer_error())
         app.nav_dirty = true;
-    if (app.preview_waiting) {
-        bool recording = !strcmp(app.route, "recording");
-        if (session_changed ||
-            N(recording ? "recording_read.preview_id" : "file_read.preview_id") == app.preview_id)
-            app.preview_waiting = false;
-    }
+    if (app.preview_waiting && (session_changed || N("file_read.preview_id") == app.preview_id))
+        app.preview_waiting = false;
     if (app.filament_notice_id) {
         bool pending = false;
         cJSON *notice;
@@ -1685,7 +1670,6 @@ static const ActivitySpec activities[] = {{"home", "Homing"},
                                           {"files", "Refreshing\nfiles"},
                                           {"file", "Reading\nfile"},
                                           {"recordings", "Refreshing\nvideos"},
-                                          {"recording", "Reading\nvideo"},
                                           {"export_recording", "Exporting"},
                                           {"delete_file", "Deleting\nfile"},
                                           {"delete_recording", "Deleting\nvideo"},
@@ -1721,14 +1705,13 @@ static const ActivitySpec *activity_spec(const char *action) {
 static int activity_priority(const ActivitySpec *spec) {
     bool files = !strcmp(app.route, "files") || !strcmp(app.route, "file") ||
                  !strncmp(app.route, "mapping", 7);
-    bool recordings = !strcmp(app.route, "recordings") || !strcmp(app.route, "recording");
+    bool recordings = !strcmp(app.route, "recordings");
     bool storage = !strcmp(app.route, "storage") || !strcmp(app.route, "usb");
     const char *action = spec->action;
     if ((files &&
          (!strcmp(action, "files") || !strcmp(action, "file") || !strcmp(action, "delete_file"))) ||
-        (recordings &&
-         (!strcmp(action, "recordings") || !strcmp(action, "recording") ||
-          !strcmp(action, "delete_recording") || !strcmp(action, "export_recording"))) ||
+        (recordings && (!strcmp(action, "recordings") || !strcmp(action, "delete_recording") ||
+                        !strcmp(action, "export_recording"))) ||
         (storage && (!strcmp(action, "export") || !strncmp(action, "usb_", 4))))
         return 3;
     return !strcmp(action, "files") || !strcmp(action, "recordings") ? 1 : 2;
@@ -1793,8 +1776,7 @@ static void navigation(void) {
                             "files", app.settings_tab};
     int current = (!strcmp(app.route, "home") || !strcmp(app.route, "objects")) ? 0
                   : (!strcmp(app.route, "files") || !strcmp(app.route, "file") ||
-                     !strcmp(app.route, "recordings") || !strcmp(app.route, "recording") ||
-                     !strncmp(app.route, "mapping", 7))
+                     !strcmp(app.route, "recordings") || !strncmp(app.route, "mapping", 7))
                       ? 2
                   : (!strcmp(app.route, "bed_debris") || !strcmp(app.route, app.control_tab) ||
                      !strcmp(app.route, "edit") || !strcmp(app.route, "materials") ||
@@ -2015,7 +1997,7 @@ void ui_render(void) {
     else
         views_render();
     restore_scroll();
-    if (current_scroll && !strcmp(app.route, "files"))
+    if (current_scroll && (!strcmp(app.route, "files") || !strcmp(app.route, "recordings")))
         files_window_report(current_scroll);
     ui_update();
     app.rendered = true;

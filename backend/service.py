@@ -22,6 +22,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import uuid
 from collections import deque
@@ -246,7 +247,6 @@ class Service:
         self.pending_spool = None
         self.spool_deadline = None
         self.file_read = {"busy": False, "path": ""}
-        self.recording_read = {"busy": False, "path": ""}
         self.recordings_refresh = {"busy": False, "error": ""}
         self.recordings_changed = False
         self.files_preloaded = False
@@ -272,6 +272,9 @@ class Service:
         self.thumbnail_running = False
         self.thumbnail_pending = None
         self.file_window = (0, 7)
+        self.recording_window = (0, 7)
+        self.recording_generation = 0
+        self.recording_signatures = {}
         self.file_events = []
         self.files_need_refresh = False
         self.sequence = 0
@@ -947,12 +950,14 @@ class Service:
                                  args=(software_page_controls[page],), daemon=True).start()
             if page == "files":
                 self.request_file_thumbnails(*self.file_window)
+            elif page == "recordings":
+                self.request_file_thumbnails(*self.recording_window, recording=True)
             return
         if action == "file_window":
             first, count = request.get("first", 0), request.get("count", 7)
             if type(first) is not int or type(count) is not int or first < 0 or not 1 <= count <= 16:
                 raise ValueError("Invalid file window")
-            self.request_file_thumbnails(first, count)
+            self.request_file_thumbnails(first, count, recording=self.visible_page == "recordings")
             return
         if action in ("files", "recordings"):
             self.request_browser_refresh(action, request.get("automatic") is True)
@@ -1032,11 +1037,9 @@ class Service:
             )
             if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply" and not getattr(self, action + "_state").get("available"):
                 blocked = "Compatible hardware override is unavailable"
-            if action == "recording" and not self.find_recording(request.get("path")):
-                blocked = blocked or "Recording is no longer available"
             if blocked:
                 if action in action_policy.HARDWARE_ACTIONS or action in (
-                    "first_run_calibrate", "first_run_features", "system_reboot", "file", "recording"
+                    "first_run_calibrate", "first_run_features", "system_reboot", "file"
                 ):
                     # The renderer already shows pending progress after send.
                     # A rejected request never gets a worker/completion, so
@@ -1046,7 +1049,7 @@ class Service:
                         "id": self.operation_id, "action": action,
                         "success": False, "rejected": True, "error": blocked,
                     }
-                    if action in ("file", "recording"):
+                    if action == "file":
                         self.result["preview_id"] = request.get("preview_id")
                     self.results.append(self.result)
                     if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply":
@@ -1056,7 +1059,7 @@ class Service:
                         self.event("Reboot unavailable", blocked, modal=True)
                     self.changed()
                 raise action_policy.ActionBusy(blocked)
-            if action in ("file", "recording"):
+            if action == "file":
                 request = self.begin_preview(request)
             if action in ("temperature", "fan"):
                 channel = (
@@ -1142,7 +1145,7 @@ class Service:
                 if action == "screw_wizard":
                     self.bed_screws.claimed = False
                     self.bed_screws.publish(active=False)
-                if action in ("file", "recording"):
+                if action == "file":
                     self.finish_preview(request)
                 if action in ("temperature", "fan"):
                     self.requested_values.pop(
@@ -1223,7 +1226,7 @@ class Service:
             retry = False
             if action == "recordings":
                 self.recordings_refresh = {"busy": False, "error": error}
-                retry = self.recordings_changed and self.visible_page in ("recordings", "recording")
+                retry = self.recordings_changed and self.visible_page == "recordings"
             else:
                 self.files_refreshing = False
                 if error:
@@ -1292,7 +1295,7 @@ class Service:
                 self.results.append(result)
                 self.operations.pop(token, None)
                 self.changed()
-                if action in ("file", "recording"):
+                if action == "file":
                     self.finish_preview(request)
                 channel = (
                     request.get("heater")
@@ -1519,7 +1522,6 @@ class Service:
                 },
                 "file": self.selected_file,
                 "file_read": dict(self.file_read),
-                "recording_read": dict(self.recording_read),
                 "recordings_refresh": dict(self.recordings_refresh),
                 "metadata": self.metadata.get(self.selected_file, {}),
                 "source": self.files_source,
@@ -1650,7 +1652,6 @@ class Service:
             "files",
             "file",
             "recordings",
-            "recording",
             "delete_recording",
             "export_recording",
             "export",
@@ -1943,12 +1944,7 @@ class Service:
                     self.file_events = []
                     files = self.files
                     self.file_generation += 1
-                    live = {f["path"]: (f.get("modified"), f.get("size")) for f in files}
-                    previews = self.platform.get("file_thumbnails", {})
-                    for path in list(self.file_signatures):
-                        if live.get(path) != self.file_signatures[path]:
-                            self.file_signatures.pop(path, None)
-                            previews.pop(path, None)
+                    self.prune_thumbnails(files, self.file_signatures, "file_thumbnails")
                     self.changed()
                 if self.visible_page == "files":
                     self.request_file_thumbnails(*self.file_window)
@@ -1984,13 +1980,12 @@ class Service:
                 )
                 if recording:
                     with self.lock:
-                        self.platform["recordings"] = [
-                            row
-                            for row in self.platform.get("recordings", [])
-                            if row.get("path") != path
-                        ]
-                        if self.recording_read["path"] == path:
-                            self.invalidate_recording_preview()
+                        self.set_recordings([
+                            row for row in self.platform.get("recordings", [])
+                            if row["path"] != path
+                        ])
+                    if self.visible_page == "recordings":
+                        self.request_file_thumbnails(*self.recording_window, recording=True)
                 else:
                     with self.lock:
                         self.files = [f for f in self.files if f.get("path") != path]
@@ -2001,7 +1996,7 @@ class Service:
                         if self.selected_file == path:
                             self.selected_file = ""
                             self.platform.pop("file_thumbnail", None)
-        elif action in ("file", "recording"):
+        elif action == "file":
             self.load_preview(r)
         elif action == "start":
             self.start_print(r, status, settings)
@@ -2050,12 +2045,9 @@ class Service:
             with self.file_lock:
                 rows = storage.list_recordings(self.mr)
                 with self.lock:
-                    path = self.recording_read["path"]
-                    old = self.find_recording(path)
-                    new = self.find_recording(path, rows)
-                    if path and (not new or old != new):
-                        self.invalidate_recording_preview()
-                    self.platform["recordings"] = rows
+                    self.set_recordings(rows)
+                if self.visible_page == "recordings":
+                    self.request_file_thumbnails(*self.recording_window, recording=True)
         elif action in ("export", "export_recording"):
             self.export_to_usb(r)
         elif action == "timelapse":
@@ -2421,7 +2413,7 @@ class Service:
         if "timelapse" in roots:
             with self.lock:
                 self.recordings_changed = True
-                visible = self.visible_page in ("recordings", "recording")
+                visible = self.visible_page == "recordings"
             if visible:
                 self.request_browser_refresh("recordings")
         if "gcodes" not in roots:
@@ -2904,12 +2896,33 @@ class Service:
                     raise
         return meta, embedded
 
-    def request_file_thumbnails(self, first, count):
+    def set_recordings(self, rows):
+        self.platform["recordings"] = rows
+        self.recording_generation += 1
+        self.prune_thumbnails(rows, self.recording_signatures, "recording_thumbnails")
+        self.changed()
+
+    def prune_thumbnails(self, rows, signatures, cache):
+        live = {row["path"]: (row.get("modified"), row.get("size")) for row in rows}
+        previews = self.platform.get(cache, {})
+        for path in list(signatures):
+            if live.get(path) != signatures[path]:
+                signatures.pop(path, None)
+                previews.pop(path, None)
+
+    def request_file_thumbnails(self, first, count, recording=False):
         with self.lock:
-            self.file_window = (first, count)
-            if self.visible_page != "files":
+            if recording:
+                self.recording_window = (first, count)
+                rows = self.platform.get("recordings", [])
+            else:
+                self.file_window = (first, count)
+                rows = self.files
+            page = "recordings" if recording else "files"
+            if self.visible_page != page:
                 return
-            self.thumbnail_pending = (list(self.files[first:first + count]), self.file_generation)
+            generation = self.recording_generation if recording else self.file_generation
+            self.thumbnail_pending = (list(rows[first:first + count]), generation, recording)
             if self.thumbnail_running:
                 return
             self.thumbnail_running = True
@@ -2929,55 +2942,63 @@ class Service:
                     if pending is None:
                         self.thumbnail_running = False
                         return
-                files, generation = pending
+                files, generation, recording = pending
+                page = "recordings" if recording else "files"
                 for item in files:
                     with self.lock:
-                        if self.visible_page != "files" or self.thumbnail_pending is not None:
+                        if self.visible_page != page or self.thumbnail_pending is not None:
                             break
-                    self.file_thumbnails([item], generation)
+                    self.file_thumbnails([item], generation, recording)
         except Exception:
             with self.lock:
                 self.thumbnail_running = False
             raise
 
-    def file_thumbnails(self, files, generation=None):
+    def file_thumbnails(self, files, generation=None, recording=False):
+        epoch = "recording_generation" if recording else "file_generation"
+        signatures = self.recording_signatures if recording else self.file_signatures
+        cache = "recording_thumbnails" if recording else "file_thumbnails"
         for item in files:
-            if generation is not None and generation != self.file_generation:
+            if generation is not None and generation != getattr(self, epoch):
                 return
             path = item["path"]
             signature = (item.get("modified"), item.get("size"))
-            if self.file_signatures.get(path) == signature:
+            if signatures.get(path) == signature:
                 continue
             try:
-                meta, embedded = self.read_metadata(path)
-                key = "file-list-" + hashlib.sha256(path.encode()).hexdigest()[:12]
-                ready = self.browser_thumbnail("file", path, meta, embedded, key, (96, 60))
-                with self.lock:
-                    if generation is not None and generation != self.file_generation:
-                        return
-                    previews = self.platform.setdefault("file_thumbnails", {})
-                    if ready:
-                        previews[path] = ready
-                    else:
-                        previews.pop(path, None)
-                    self.file_signatures[path] = signature
-                    self.changed()
+                ready = self.list_thumbnail(path, recording)
             except Exception:
                 with self.lock:
-                    if generation is not None and generation != self.file_generation:
+                    if generation is not None and generation != getattr(self, epoch):
                         return
-                    self.platform.setdefault("file_thumbnails", {}).pop(path, None)
+                    self.platform.setdefault(cache, {}).pop(path, None)
                     self.changed()
                 continue
+            with self.lock:
+                if generation is not None and generation != getattr(self, epoch):
+                    return
+                previews = self.platform.setdefault(cache, {})
+                if ready:
+                    previews[path] = ready
+                else:
+                    previews.pop(path, None)
+                signatures[path] = signature
+                self.changed()
 
-    def find_recording(self, path, rows=None):
-        if rows is None:
-            rows = self.platform.get("recordings", [])
-        return next((row for row in rows if row["path"] == path), None)
-
-    def invalidate_recording_preview(self):
-        self.recording_read = dict(self.recording_read, busy=False, path="")
-        self.platform.pop("recording_thumbnail", None)
+    def list_thumbnail(self, path, recording):
+        digest = hashlib.sha256(path.encode()).hexdigest()[:12]
+        if recording:
+            # Finalized recordings may have an existing JPEG sidecar.
+            cover = str(PurePosixPath(path).with_suffix(".jpg"))
+            try:
+                return self.prepare_remote_thumbnail("timelapse", cover, "recording-" + digest, (96, 60))
+            except urllib.error.HTTPError as error:
+                error.close()
+                if error.code != 404:
+                    raise
+                return None
+        meta, embedded = self.read_metadata(path)
+        return self.browser_thumbnail(path, meta, embedded, "file-list-" + digest, (96, 60))
 
     def export_to_usb(self, request):
         disk = self.system.usb_drive()
@@ -2991,78 +3012,59 @@ class Service:
                 self.system.export_usb(disk["id"], "logs", path)
         else:
             path = request["path"]
-            if not self.find_recording(path, storage.list_recordings(self.mr)):
+            if not any(row["path"] == path for row in storage.list_recordings(self.mr)):
                 raise ValueError("Recording is no longer available")
             self.system.export_usb(disk["id"], "timelapse", path)
 
     def begin_preview(self, request):
-        action = request["action"]
         path = str(request["path"])
         self.selection_id += 1
-        self.platform.pop(action + "_thumbnail", None)
-        state = {
+        self.platform.pop("file_thumbnail", None)
+        self.file_read = {
             "busy": True, "path": path, "selection_id": self.selection_id,
             "preview_id": request.get("preview_id"),
         }
-        setattr(self, action + "_read", state)
-        if action == "file":
-            self.selected_file = path
-            self.metadata.pop(path, None)
+        self.selected_file = path
+        self.metadata.pop(path, None)
         return dict(request, selection_id=self.selection_id)
 
     def finish_preview(self, request):
-        state = getattr(self, request["action"] + "_read")
-        if state.get("selection_id") == request.get("selection_id"):
-            state["busy"] = False
+        if self.file_read.get("selection_id") == request.get("selection_id"):
+            self.file_read["busy"] = False
 
     def load_preview(self, request):
-        action = request["action"]
         path = str(request["path"])
+        selection = request.get("selection_id")
         with self.lock:
-            state = getattr(self, action + "_read")
-            selection = request.get("selection_id")
+            state = self.file_read
             if selection is not None and state.get("selection_id") != selection:
                 return
-        if action == "file":
-            if self.files_source == "usb":
-                path = storage.import_usb_file(self.mr, path)
-            with self.lock:
-                if selection is None or state.get("selection_id") == selection:
-                    self.selected_file = path
-                    self.platform.pop("file_thumbnail", None)
-            meta, embedded = self.read_metadata(path)
-            meta["filaments"] = platform.file_filaments(meta)
-            meta["suggested_mapping"] = model.suggest_mapping(
-                meta["filaments"] or [{"tool": 0}], self.status
-            )
-        else:
-            meta, embedded = {}, None
+        if self.files_source == "usb":
+            path = storage.import_usb_file(self.mr, path)
+        with self.lock:
+            if self.file_read is not state:
+                return
+            self.selected_file = path
+            self.platform.pop("file_thumbnail", None)
+        meta, embedded = self.read_metadata(path)
+        meta["filaments"] = platform.file_filaments(meta)
+        meta["suggested_mapping"] = model.suggest_mapping(
+            meta["filaments"] or [{"tool": 0}], self.status
+        )
         try:
-            preview = self.browser_thumbnail(
-                action, path, meta, embedded, f"selected-{selection}", (328, 337)
-            )
+            preview = self.browser_thumbnail(path, meta, embedded, f"selected-{selection}", (328, 337))
         except (OSError, ValueError):
             preview = None
         with self.lock:
-            current = getattr(self, action + "_read")
-            if current is not state or (selection is not None and state.get("selection_id") != selection):
+            if self.file_read is not state or self.selected_file != path:
                 return
-            if action == "file":
-                if self.selected_file != path:
-                    return
-                self.metadata[path] = meta
+            self.metadata[path] = meta
             state.update(busy=False, path=path)
-            self.platform.pop(action + "_thumbnail", None)
             if preview:
-                self.platform[action + "_thumbnail"] = preview
+                self.platform["file_thumbnail"] = preview
             self.changed()
 
-    def browser_thumbnail(self, action, path, meta, embedded, key, bounds):
-        if action == "recording":
-            # The recorder publishes a JPEG sidecar at finalization. Never
-            # open or decode the video to render a still on the touchscreen.
-            cover = str(PurePosixPath(path).with_suffix(".jpg"))
-            return self.prepare_remote_thumbnail("timelapse", cover, key, bounds)
+    def browser_thumbnail(self, path, meta, embedded, key, bounds):
         if embedded:
             return storage.prepare_image(
                 io.BytesIO(embedded), self.thumbnail_cache_path, key, bounds, trim=True
@@ -3194,7 +3196,7 @@ class Service:
             "printer_spools",
             "thumbnail",
             "file_thumbnail",
-            "recording_thumbnail",
+            "recording_thumbnails",
             "estimated_time",
             "screen_version",
             "version",
