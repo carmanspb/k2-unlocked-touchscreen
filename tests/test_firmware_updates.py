@@ -24,6 +24,58 @@ class FirmwareUpdatesTests(unittest.TestCase):
             "release": {"id": "release-1", "version": "1.5.0", "notes": "Do not push notes"},
         })
 
+    def test_firmware_schedule_is_seeded_and_preserves_printer_settings(self):
+        config = self.root / "updater.cfg"
+        self.assertEqual(firmware_updates.load_check_timing(config), {
+            "startup_delay_seconds": 30,
+            "check_interval_seconds": 43200,
+            "retry_interval_seconds": 300,
+        })
+        self.assertTrue(config.is_file())
+
+        edited = "[firmware]\nstartup_delay_seconds = 0\ncheck_interval_seconds = 7200\nretry_interval_seconds = -1\n"
+        config.write_text(edited)
+        with self.assertLogs(level="WARNING"):
+            self.assertEqual(firmware_updates.load_check_timing(config), {
+                "startup_delay_seconds": 0,
+                "check_interval_seconds": 7200,
+                "retry_interval_seconds": 300,
+            })
+        self.assertEqual(config.read_text(), edited)
+
+    def test_firmware_check_loop_uses_persistent_schedule_during_print(self):
+        self.service.status = {
+            "webhooks": {"state": "ready"},
+            "print_stats": {"state": "printing"},
+            "idle_timeout": {"state": "Printing"},
+        }
+        (self.root / "updater.cfg").write_text(
+            "[firmware]\nstartup_delay_seconds = 10\ncheck_interval_seconds = 20\nretry_interval_seconds = 5\n"
+        )
+        now = 0
+        checked_at = []
+
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+            if now > 35:
+                raise StopIteration
+
+        def command(action):
+            if action == "status":
+                return {}
+            self.assertEqual(action, "check")
+            checked_at.append(now)
+            if len(checked_at) == 1:
+                raise OSError("temporarily offline")
+            return {}
+
+        with patch("service.time.monotonic", side_effect=lambda: now), \
+                patch("service.time.sleep", side_effect=sleep), \
+                patch("firmware_updates.firmware_command", side_effect=command), \
+                self.assertRaises(StopIteration):
+            self.service.follow_firmware()
+        self.assertEqual(checked_at, [10, 15, 35])
 
     def test_system_accepts_a_reviewed_package_set_and_recovers_lost_reply(self):
         plan = {"package_id": "set", "packages": [

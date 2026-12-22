@@ -1,6 +1,8 @@
 """Read installed versions and communicate with the local firmware updater."""
 
+import configparser
 import json
+import logging
 import os
 import platform
 import re
@@ -12,6 +14,46 @@ FIRMWARE = Path("/etc/k2-unlocked/firmware-version")
 APK_DB = Path("/lib/apk/db/installed")
 RUNTIME = Path("/run/k2-unlocked/update")
 MAX_MESSAGE = 65536
+
+CHECK_TIMING_DEFAULTS = {
+    "startup_delay_seconds": 30,
+    "check_interval_seconds": 43200,
+    "retry_interval_seconds": 300,
+}
+
+
+def load_check_timing(path):
+    """Seed the printer-local updater config once and read its timing."""
+    config = configparser.ConfigParser(interpolation=None)
+    config["firmware"] = {key: str(value) for key, value in CHECK_TIMING_DEFAULTS.items()}
+    try:
+        with path.open("x", encoding="utf-8") as stream:
+            config.write(stream)
+    except FileExistsError:
+        pass
+    except OSError as error:
+        logging.warning("Could not create updater config %s: %s", path, error)
+
+    config.clear()
+    try:
+        with path.open(encoding="utf-8") as stream:
+            config.read_file(stream)
+    except (OSError, ValueError, configparser.Error) as error:
+        logging.warning("Could not read updater config %s: %s", path, error)
+        return CHECK_TIMING_DEFAULTS.copy()
+
+    timing = {}
+    for key, default in CHECK_TIMING_DEFAULTS.items():
+        try:
+            seconds = config.getint("firmware", key, fallback=default)
+            minimum = 0 if key == "startup_delay_seconds" else 1
+            if not minimum <= seconds <= 2**31 - 1:
+                raise ValueError("delay out of range")
+        except ValueError:
+            logging.warning("Invalid %s in %s, using %d seconds", key, path, default)
+            seconds = default
+        timing[key] = seconds
+    return timing
 
 
 QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
