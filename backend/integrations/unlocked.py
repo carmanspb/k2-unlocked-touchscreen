@@ -240,10 +240,15 @@ class Unlocked:
 
     def start_print(self, mr, path, mapping, status, calibrate=False):
         box = status.get('box') or {}
-        if calibrate:
-            raise ValueError('Native pre-print calibration is not available through this screen yet')
+        if calibrate and type(status.get('virtual_sdcard', {}).get('calibrate')) is not bool:
+            raise ValueError('Update the printer software to calibrate before printing.')
         if not box.get('boxes') and set(mapping.values()) == {'E'}:
-            return self.profile.request(mr, 'print.start', {'filename': path})
+            if not calibrate:
+                return self.profile.request(mr, 'print.start', {'filename': path})
+            if not path or any(char in path for char in '\n\r\0'):
+                raise ValueError('Filename cannot be passed to native print startup')
+            filename = path.replace('\\', '\\\\').replace('"', '\\"')
+            return self.gcode(mr, f'SDCARD_PRINT_FILE FILENAME="{filename}" CALIBRATE=1', {})
         if box.get('print_mapping_version') != 1:
             raise ValueError('This printer software does not support assigning CFS slots to the print. Update the printer software to use this feature.')
         if not path or any(char in path for char in '\n\r"\\'):
@@ -258,8 +263,10 @@ class Unlocked:
         pairs = ','.join('%d:%d' % (tool, targets[slot]) for tool, slot in sorted(mapping.items()))
         # Native handler checks fresh slots and file metadata, installs the mapping
         # on that exact file, and starts it atomically.
-        return self.gcode(mr, self.profile.command(
-            "print.start_cfs", path=path, mapping=pairs), {})
+        command = self.profile.command("print.start_cfs", path=path, mapping=pairs)
+        if calibrate:
+            command += " CALIBRATE=1"
+        return self.gcode(mr, command, {})
 
     def fan(self, name, value):
         setting = round(value * 2.55) if name == 'part' else value / 100

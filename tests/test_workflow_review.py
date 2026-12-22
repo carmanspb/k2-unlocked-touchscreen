@@ -155,11 +155,12 @@ class BackendReview(unittest.TestCase):
         self.run_action("calibrate", kind="home", confirm=True)
         self.mr.run_gcode.assert_called_with("G28")
 
-    def test_lowercase_macro_settings_advertise_print_calibration(self):
-        self.s.settings["gcode_macro start_print"] = self.s.settings.pop(
-            "gcode_macro START_PRINT"
-        )
+    def test_print_calibration_needs_firmware_and_macro_support(self):
+        self.assertFalse(self.s.snapshot()["calibrate_before_print"])
+        self.s.status["virtual_sdcard"] = {"calibrate": False}
         self.assertTrue(self.s.snapshot()["calibrate_before_print"])
+        self.s.settings.pop("gcode_macro _prepare_print_mesh")
+        self.assertFalse(self.s.snapshot()["calibrate_before_print"])
 
     def test_preload_runs_once_after_ready_connection(self):
         with mock.patch.object(self.s, "submit") as submit:
@@ -363,15 +364,15 @@ class UIReview(unittest.TestCase):
             != Image.open(self.path / "screen.ppm").crop((635, 200, 780, 278)).tobytes()
         )
 
-    def test_lowercase_print_macro_shows_calibration_checkbox(self):
-        data = copy.deepcopy(self.data)
-        data["settings"]["gcode_macro start_print"] = data["settings"].pop(
-            "gcode_macro START_PRINT"
-        )
-        _items, commands = self.render(
-            "file", ["calibrate_before", "review_mapping", "start_print"], data
-        )
-        self.assertTrue(commands[-1]["calibrate"])
+    def test_print_calibration_request_depends_on_advertised_support(self):
+        for supported in (False, True):
+            with self.subTest(supported=supported):
+                data = copy.deepcopy(self.data)
+                data["calibrate_before_print"] = supported
+                _items, commands = self.render(
+                    "file", ["calibrate_before", "review_mapping", "start_print"], data
+                )
+                self.assertIs(commands[-1]["calibrate"], supported)
 
     def test_filament_picker_does_not_expose_a_partial_fourth_row(self):
         items, _ = self.render(

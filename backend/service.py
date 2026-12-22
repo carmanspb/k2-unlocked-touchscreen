@@ -1548,8 +1548,10 @@ class Service:
                 "files": self.files,
                 "files_ready": self.files_ready,
                 "tune_limits": model.TUNE_LIMITS,
-                "calibrate_before_print": "variable_screen_full_mesh"
-                in model.macro_options(settings, "START_PRINT"),
+                "calibrate_before_print": (
+                    type(status.get("virtual_sdcard", {}).get("calibrate")) is bool
+                    and any(key.lower() == "gcode_macro _prepare_print_mesh" for key in settings)
+                ),
                 "files_refresh": {
                     "busy": self.files_refreshing,
                     "error": self.files_error,
@@ -2600,7 +2602,7 @@ class Service:
         else:
             objects.pop("gcode_move", None)
         objects["print_stats"] = ["state", "filename", "message", "info", "print_duration"]
-        objects["virtual_sdcard"] = ["progress"]
+        objects["virtual_sdcard"] = ["progress", "calibrate"]
         if motion:
             objects["motion_report"] = ["live_position"]
         self.display_subscriptions[demand] = objects
