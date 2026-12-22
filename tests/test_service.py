@@ -426,8 +426,6 @@ class ServiceTests(unittest.TestCase):
                 ("home", {}),
                 ("motors", {}),
                 ("extrude", {"value": 1}),
-                ("load", {"slot": "A"}),
-                ("unload", {}),
                 ("heaters_off", {}),
                 ("calibrate", {"kind": "home", "confirm": True}),
             ]:

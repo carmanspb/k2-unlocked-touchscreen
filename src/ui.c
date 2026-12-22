@@ -264,6 +264,12 @@ const char *ui_control_reason(const char *action) {
         return "Printer unavailable";
     snprintf(path, sizeof(path), "availability.%s", key);
     cJSON *value = J(path);
+    if ((!strcmp(key, "slot_save") || !strcmp(key, "slot_clear")) && *app.selected_slot) {
+        snprintf(path, sizeof(path), "availability.%s:%s", key, app.selected_slot);
+        cJSON *selected = J(path);
+        if (selected)
+            value = selected;
+    }
     return cJSON_IsObject(value) && !jbool(value, "enabled", true)
                ? jstr(value, "reason", "Unavailable")
                : "";
@@ -366,8 +372,8 @@ void ui_hold_label_scroll(lv_obj_t *target, lv_obj_t *label) {
     lv_obj_add_event_cb(target, hold_scroll_event, LV_EVENT_ALL, label);
 }
 
-void row(lv_obj_t *parent, int y, const char *label, const char *value, const char *detail,
-         const char *action) {
+lv_obj_t *row(lv_obj_t *parent, int y, const char *label, const char *value, const char *detail,
+              const char *action) {
     /* List rows use a consistent touch-sized pitch, including scrolled lists.
      * Their callers own the spacing so adjacent rows cannot overlap. */
     int x = 0, w = 673, h = ui_section_root() && parent == app.content ? 96 : SETTINGS_ROW_HEIGHT;
@@ -394,8 +400,7 @@ void row(lv_obj_t *parent, int y, const char *label, const char *value, const ch
     if (!has_value && !two &&
         lv_txt_get_width(label, strlen(label), &font_ui_20, 0, LV_TEXT_FLAG_NONE) > title_width)
         ui_hold_label_scroll(o, title);
-    if (two)
-        text(o, detail, 16, top + 28, 584, &font_ui_14, true);
+    lv_obj_t *subtitle = two ? text(o, detail, 16, top + 28, 584, &font_ui_14, true) : NULL;
     if (has_value && !strcmp(value, "›"))
         icon(o, "chevron-right", w - 34, (h - 28) / 2, 28, fg);
     else if (has_value) {
@@ -408,6 +413,7 @@ void row(lv_obj_t *parent, int y, const char *label, const char *value, const ch
     lv_obj_set_style_radius(o, 12, 0);
     lv_obj_set_style_border_width(o, 0, 0);
     lv_obj_set_style_bg_color(o, lv_color_mix(app.accent, panel, 55), LV_STATE_PRESSED);
+    return subtitle;
 }
 
 static lv_obj_t *settings_item_base(lv_obj_t *parent, int x, int y, int width,

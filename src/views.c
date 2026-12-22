@@ -406,10 +406,11 @@ void view_home(void) {
         lv_label_set_long_mode(app.status_label, LV_LABEL_LONG_DOT);
         lv_obj_set_style_max_height(app.status_label, 56, 0);
         icon(status, "history", HOME_MAIN - 36, 26, 28, colour("a4aebb"));
-        app.percent = text(app.content, "", 0, 416, 46, &font_ui_20, false);
+        app.percent = text(app.content, "", 0, 416, 60, &font_ui_20, false);
+        lv_label_set_long_mode(app.percent, LV_LABEL_LONG_CLIP);
         app.progress = lv_bar_create(app.content);
-        lv_obj_set_pos(app.progress, 58, 426);
-        lv_obj_set_size(app.progress, 224, 7);
+        lv_obj_set_pos(app.progress, 66, 426);
+        lv_obj_set_size(app.progress, 216, 7);
         lv_obj_set_style_bg_color(app.progress, colour("29313d"), LV_PART_MAIN);
         lv_obj_set_style_bg_color(app.progress, app.accent, LV_PART_INDICATOR);
         lv_obj_set_style_bg_opa(app.progress, LV_OPA_COVER, LV_PART_MAIN);
@@ -595,11 +596,16 @@ void views_refresh(void) {
         lv_obj_update_layout(app.status_label);
         lv_obj_align(app.status_label, LV_ALIGN_LEFT_MID, 0, 0);
     }
+    bool starting = *S("platform.starting_file") != 0;
+    double progress = starting ? 0 : N("status.virtual_sdcard.progress");
     if (app.time_label) {
         double estimated = N("platform.estimated_time"),
                elapsed = N("status.print_stats.print_duration");
-        if (estimated > 0 && !*S("platform.starting_file")) {
-            int minutes = (int)ceil(fmax(0, estimated - elapsed) / 60);
+        double remaining = estimated - elapsed;
+        if (elapsed > 0 && progress >= 0.01 && progress < 1)
+            remaining = elapsed * (1 - progress) / progress;
+        if (!starting && (app.printing || app.paused) && progress < 1 && remaining > 0) {
+            int minutes = (int)ceil(remaining / 60);
             if (minutes >= 60)
                 snprintf(value, sizeof(value), "%d h %d min remaining", minutes / 60, minutes % 60);
             else
@@ -624,9 +630,9 @@ void views_refresh(void) {
         label_update(app.layer_label, value);
     }
     if (app.progress) {
-        double p = *S("platform.starting_file") ? 0 : N("status.virtual_sdcard.progress") * 100;
-        lv_bar_set_value(app.progress, (int)p, LV_ANIM_OFF);
-        snprintf(value, sizeof(value), "%.0f%%", p);
+        int percent = (int)(100 * fmin(1, fmax(0, progress)));
+        lv_bar_set_value(app.progress, percent, LV_ANIM_OFF);
+        snprintf(value, sizeof(value), "%d%%", percent);
         label_update(app.percent, value);
     }
 }
@@ -840,6 +846,20 @@ static void fans_view(void) {
         lv_obj_add_event_cb(slider, slider_event, LV_EVENT_ALL, control);
     }
 }
+static bool slot_locked_for_print(const char *slot) {
+    if (!app.printing && !app.paused)
+        return false;
+    cJSON *locked = J("status.k2_cfs.print_locked_slots");
+    if (!cJSON_IsArray(locked))
+        return true;
+    cJSON *entry;
+    cJSON_ArrayForEach(entry, locked) {
+        if (cJSON_IsString(entry) && !strcmp(entry->valuestring, slot))
+            return true;
+    }
+    return false;
+}
+
 static void filament_view(void) {
     ui_tabs(false, "filament");
     if ((!app.connected || strcmp(S("status.webhooks.state"), "ready")) &&
@@ -854,7 +874,9 @@ static void filament_view(void) {
     if (!fitted()) {
         snprintf(app.selected_slot, sizeof(app.selected_slot), "E");
         cJSON *record = slot_record("E");
-        lv_obj_t *tile = button(app.content, "", 0, 110, 673, 247, "edit_slot", false);
+        bool read_only = slot_locked_for_print("E");
+        lv_obj_t *tile = button(app.content, "", 0, 110, 673, 247,
+                                read_only ? "rfid_details" : "edit_slot", false);
         const char *name = jstr(record, "name", "Spool holder");
         lv_point_t metrics;
         lv_txt_get_size(&metrics, name, &font_ui_24, 0, 0, 250, LV_TEXT_FLAG_NONE);
@@ -863,7 +885,8 @@ static void filament_view(void) {
         spool_widget(tile, start, 92, 62, jstr(record, "color", "828b98"));
         text(tile, name, start + 90, 93, metrics.x + 2, &font_ui_24, false);
         centered(text(tile, "Spool holder", start + 90, 135, metrics.x + 2, &font_ui_14, true));
-        icon(tile, "pencil", 673 - 24 - 20, 247 - 24 - 20, 24, colour("a4aebb"));
+        icon(tile, read_only ? "chevron-right" : "pencil", 673 - 24 - 20, 247 - 24 - 20, 24,
+             colour("a4aebb"));
         if (filament_slot_busy("E")) {
             filament_spinner(tile, (673 - 28) / 2, 181, 28);
             centered(text(tile, filament_activity_label(), 0, 218, 673, &font_ui_16, false));
@@ -1111,9 +1134,10 @@ static void filament_view(void) {
     bool can_load = external || jbool(selected, "loaded", false);
     bool can_unload = !*active || slot_record(active);
     bool identified = !external && jbool(selected, "rfid_identified", false);
+    bool read_only = identified || slot_locked_for_print(app.selected_slot);
     bool scanning_selected = scanning && filament_slot_busy(app.selected_slot);
-    button_fixed(app.content, identified ? "Details" : "Edit", 44, 398, 110, 68,
-                 identified                                     ? "rfid_details"
+    button_fixed(app.content, read_only ? "Details" : "Edit", 44, 398, 110, 68,
+                 (selected || external) && read_only            ? "rfid_details"
                  : (selected || external) && !scanning_selected ? "edit_slot"
                                                                 : NULL,
                  false);
@@ -1126,8 +1150,8 @@ static void filament_view(void) {
 static void edit_view(void) {
     cJSON *slot = slot_record(app.selected_slot);
     bool identified = jbool(slot, "rfid_identified", false);
-    if (!identified && ui_unavailable("Filament editing", "editing filament"))
-        return;
+    bool print_locked = slot_locked_for_print(app.selected_slot);
+    bool read_only = identified || print_locked;
     if (strcmp(app.selected_slot, "E") && !slot_record(app.selected_slot)) {
         center_message("CFS slot unavailable", "Reconnect the CFS before editing this slot.",
                        "Back to filament", "route:filament");
@@ -1137,7 +1161,7 @@ static void edit_view(void) {
         app.draft = cJSON_Duplicate(slot_record(app.selected_slot), true);
     if (!app.draft)
         app.draft = cJSON_CreateObject();
-    cJSON *details = identified ? slot : app.draft;
+    cJSON *details = read_only ? slot : app.draft;
     const char *labels[] = {"Material", "Color", "Nozzle temp"};
     const char *actions[] = {"route:materials", "route:colors", "draft_temperature"};
     char temperature[50];
@@ -1147,8 +1171,8 @@ static void edit_view(void) {
     const char *values[] = {*name ? name : "Choose material", "Choose colour", temperature};
     for (int i = 0; i < 3; i++) {
         lv_obj_t *field =
-            identified ? box(app.content, 37, 104 + i * 90, 600, 76, false)
-                       : button(app.content, "", 37, 104 + i * 90, 600, 76, actions[i], false);
+            read_only ? box(app.content, 37, 104 + i * 90, 600, 76, false)
+                      : button(app.content, "", 37, 104 + i * 90, 600, 76, actions[i], false);
         text(field, labels[i], 20, 26, 210, &font_ui_18, true);
         if (i == 1 && *color) {
             lv_obj_t *swatch = box(field, 506, 19, 36, 36, false);
@@ -1158,10 +1182,12 @@ static void edit_view(void) {
             lv_obj_set_style_border_color(swatch, colour("a4aebb"), 0);
         } else
             right(text(field, values[i], 230, 25, 320, &font_ui_20, false));
-        if (!identified)
+        if (!read_only)
             icon(field, i == 2 ? "pencil" : "chevron-right", 560, 30, 16, colour("a4aebb"));
     }
-    if (identified) {
+    if (read_only) {
+        if (print_locked && !identified)
+            text(app.content, ui_control_reason("save_slot"), 37, 361, 600, &font_ui_17, true);
         button_fixed(app.content, "Back", 0, 402, 210, 64, "cancel_edit", false);
         return;
     }
@@ -1764,8 +1790,6 @@ static void cfs_preference_switch(int y, const char *key, const char *label, boo
 }
 
 static void refill_view(void) {
-    if (ui_unavailable("CFS preferences", "changing CFS preferences"))
-        return;
     if (!fitted()) {
         center_message("No CFS installed", "CFS preferences require a connected CFS.", NULL, NULL);
         return;
@@ -2746,17 +2770,21 @@ static void history_view(bool errors) {
         strftime(when, sizeof(when), errors ? "%H:%M" : "%H:%M:%S", &tm);
         snprintf(title, sizeof(title), "%s  %s", when, jstr(e, "title", ""));
         if (errors) {
+            char action[64];
             const char *detail = jstr(e, "detail", "");
-            char action[64], preview[100];
-            size_t length = strcspn(detail, "\r\n");
-            if (length >= sizeof(preview))
-                length = sizeof(preview) - 1;
-            snprintf(preview, sizeof(preview), "%.*s", (int)length, detail);
             snprintf(action, sizeof(action), "error_event:%llu",
                      (unsigned long long)jnum(e, "id", 0));
-            row(list, y, title, "›", preview, action);
-        } else
+            lv_obj_t *subtitle = row(list, y, title, "›", detail, action);
+            if (subtitle) {
+                size_t first_line = strcspn(detail, "\r\n");
+                if (detail[first_line])
+                    lv_label_set_text_fmt(subtitle, "%.*s...", (int)first_line, detail);
+                lv_obj_set_height(subtitle, lv_font_get_line_height(&font_ui_14));
+                lv_label_set_long_mode(subtitle, LV_LABEL_LONG_DOT);
+            }
+        } else {
             row(list, y, title, "", "", NULL);
+        }
         y += SETTINGS_ROW_PITCH;
     }
     if (!y)

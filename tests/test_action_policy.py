@@ -133,6 +133,62 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaises(action_policy.ActionBusy):
                 self.s.submit({"action": "timezone", "name": "Europe/Athens"})
 
+    def test_native_cfs_actions_follow_print_state(self):
+        actions = ("load", "unload", "rfid_refresh")
+        for state, enabled in (("standby", True), ("printing", False), ("paused", True)):
+            with self.subTest(state=state):
+                self.s.status["print_stats"] = {"state": state}
+                available = self.s.snapshot()["availability"]
+                for action in actions:
+                    self.assertEqual(available[action]["enabled"], enabled, action)
+                self.assertEqual(available["extrude"]["enabled"], state == "standby")
+        self.s.status["k2_cfs"]["change_pending"] = True
+        available = self.s.snapshot()["availability"]
+        for action in actions:
+            self.assertFalse(available[action]["enabled"], action)
+
+    def test_native_cfs_actions_recheck_print_state_before_dispatch(self):
+        for action in ("load", "unload", "rfid_refresh"):
+            with self.subTest(action=action), mock.patch.object(self.s.integration, "filament") as run:
+                request = {"action": action, "slot": "1B"}
+                self.state["print_stats"] = {"state": "paused"}
+                self.s.execute(request)
+                run.assert_called_once_with(self.mr, action, request, status=self.s.status)
+                run.reset_mock()
+                self.state["print_stats"] = {"state": "printing"}
+                with self.assertRaisesRegex(action_policy.ActionBusy, "Pause the print"):
+                    self.s.execute(request)
+                run.assert_not_called()
+
+    def test_printing_locks_metadata_only_for_assigned_slots(self):
+        self.s.status["print_stats"] = {"state": "printing"}
+        self.s.status["k2_cfs"]["print_locked_slots"] = ["A"]
+        for action in ("slot_save", "slot_clear"):
+            available = self.s.snapshot()["availability"]
+            self.assertFalse(available[action + ":A"]["enabled"])
+            self.assertTrue(available[action + ":B"]["enabled"])
+            self.assertFalse(available["rfid_refresh"]["enabled"])
+        self.s.status["k2_cfs"]["print_locked_slots"] = ["B"]
+        available = self.s.snapshot()["availability"]
+        self.assertTrue(available["slot_save:A"]["enabled"])
+        self.assertFalse(available["slot_save:B"]["enabled"])
+        del self.s.status["k2_cfs"]["print_locked_slots"]
+        self.assertFalse(self.s.snapshot()["availability"]["slot_save:A"]["enabled"])
+
+    def test_slot_writes_recheck_assignments_after_admission(self):
+        self.s.status["print_stats"] = self.state["print_stats"] = {"state": "printing"}
+        self.s.status["k2_cfs"]["print_locked_slots"] = []
+        self.state["k2_cfs"]["print_locked_slots"] = ["B"]
+        requests = ({"action": "slot_save", "slot": "B"},
+                    {"action": "slot_clear", "slot": "B", "confirm": True})
+        for request in requests:
+            with self.subTest(action=request["action"]):
+                self.assertEqual(action_policy.reason(request, self.s.status, True, ()), "")
+                with self.assertRaisesRegex(action_policy.ActionBusy, "assigned"):
+                    self.s.execute(request)
+                self.s.status["k2_cfs"]["print_locked_slots"] = []
+        self.mr.run_gcode.assert_not_called()
+
     def test_bounded_admission_reserves_an_interrupt_slot(self):
         with mock.patch("service.threading.Thread"):
             for heater in ("extruder", "heater_bed", "chamber"):

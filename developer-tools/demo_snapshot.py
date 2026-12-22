@@ -419,16 +419,14 @@ def preview_scenario(name="idle", printing=False):
         data["availability"] = action_policy.availability(data["status"], True, [])
     if name in ("printing-long", "printing-extreme", "printing-status", "dark-preview"):
         data = preview_scenario("printing")
-        data["platform"]["estimated_time"] = (
-            data["status"]["print_stats"]["print_duration"] + 8100
-        )
+        elapsed = 35999940 if name == "printing-extreme" else 8100
+        data["status"]["print_stats"]["print_duration"] = elapsed
+        data["status"]["virtual_sdcard"]["progress"] = 0.5
+        data["platform"]["estimated_time"] = 2 * elapsed
         if name == "dark-preview":
             image = str(ROOT / "developer-tools/fixtures/assets/demo-part-dark.png")
             data["platform"].update(thumbnail=image, file_thumbnail=image)
     if name == "printing-extreme":
-        data["platform"]["estimated_time"] = (
-            data["status"]["print_stats"]["print_duration"] + 35999940
-        )
         data["status"]["print_stats"]["info"] = {
             "current_layer": 999999,
             "total_layer": 999999,

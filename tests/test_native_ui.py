@@ -765,6 +765,42 @@ while True:
   self.assert_rect(items,'home_fans',[691,391,90,70])
   self.assert_rect(items,'{"action":"light"}',[591,391,90,70])
 
+ def test_home_projects_remaining_time_from_file_progress(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats'].update(state='printing',print_duration=1800)
+  data['status']['virtual_sdcard']={'progress':0}
+  data['platform']['estimated_time']=3600
+  region=(117,247,345,274)
+  self.render(data=data)
+  slicer_30_minutes=Image.open(self.path/'screen.ppm').crop(region)
+  self.assertGreater(len(slicer_30_minutes.getcolors()),1)
+
+  updated=copy.deepcopy(data)
+  updated['status']['virtual_sdcard']['progress']=0.5
+  updated['platform']['estimated_time']=1200
+  self.render(actions=[{'snapshot':updated}],data=data)
+  self.assertEqual(Image.open(self.path/'screen.ppm').crop(region).tobytes(),
+                   slicer_30_minutes.tobytes())
+
+ def test_home_shows_single_line_at_full_progress_without_remaining_time(self):
+  from PIL import Image, ImageChops
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats'].update(state='printing',print_duration=1800)
+  data['status']['virtual_sdcard']={'progress':0.9}
+  data['platform']['estimated_time']=3180
+  full=copy.deepcopy(data)
+  full['status']['virtual_sdcard']['progress']=1
+  self.render(actions=[{'snapshot':full}],data=data)
+  screen=Image.open(self.path/'screen.ppm').convert('RGB')
+  self.assertEqual(len(screen.crop((117,247,345,274)).getcolors()),1)
+  percent=screen.crop((103,416,163,459))
+  background=Image.new('RGB',percent.size,percent.getpixel((0,0)))
+  bounds=ImageChops.difference(percent,background).getbbox()
+  self.assertIsNotNone(bounds)
+  self.assertGreater(bounds[2],46)
+  self.assertLessEqual(bounds[3],25)
+
  def test_home_fans_is_disabled_until_printer_ready(self):
   ready,_=self.render()
   self.assertTrue(next(i['enabled'] for i in ready if i['action']=='home_fans'))
@@ -1228,6 +1264,38 @@ while True:
   self.render('errors',['error_event:42'],data)
   second=Image.open(self.path/'screen.ppm').crop((144,132,656,331)).tobytes()
   self.assertNotEqual(first,second)
+
+ def test_error_log_truncates_previews_and_opens_full_details_on_tap(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  event={'id':41,'title':'Printer error','detail':'Heater fault','time':1700000000,'fault':True}
+  data['events']=[event]
+  row=(103,96,776,174)
+
+  def capture(actions=None,region=row):
+   items,_=self.render('errors',actions,data)
+   with Image.open(self.path/'screen.ppm') as image:
+    return items,image.crop(region).tobytes()
+
+  _,short=capture()
+  event['detail']='Heater fault...'
+  _,ellipsis=capture()
+  self.assertNotEqual(short,ellipsis)
+  event['detail']='Heater fault\nInspect the heater wiring.'
+  self.assertEqual(capture()[1],ellipsis)
+
+  tap=[{'queue_touch':[300,130,True]},{'queue_touch':[300,130,False]}]
+  modal=(144,132,656,331)
+  items,full=capture(tap,modal)
+  self.assertIn('close',{item['action'] for item in items})
+  event['detail']='Heater fault'
+  self.assertNotEqual(capture(tap,modal)[1],full)
+
+  event['detail']='Inspect the heater wiring before trying again. '*15
+  below_preview=(120,160,720,174)
+  _,long_bottom=capture(region=below_preview)
+  event['detail']='Heater fault'
+  self.assertEqual(capture(region=below_preview)[1],long_bottom)
 
  def test_printer_error_warns_in_sidebar_and_opens_error_log(self):
   data=copy.deepcopy(self.data)
