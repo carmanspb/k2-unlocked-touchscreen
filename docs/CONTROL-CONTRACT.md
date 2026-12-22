@@ -148,13 +148,17 @@ visible but are muted and cannot be selected; repeated warning labels are omitte
 Start print remains disabled. The service revalidates against fresh slot data
 before sending any G-code. There is no override dialog or silent material fallback.
 
-Recording deletion uses Moonraker's published timelapse root and rechecks the
-completed-recordings list before deleting. The bundled time-lapse renderer writes
-in its temporary directory and publishes videos to that root after rendering.
-Only MP4/MKV filenames are eligible. Completed recordings can be deleted during
-printing; the shared action policy serializes deletion with recording reads and
-USB export. The list uses separate, borderless save/export and trash touch areas.
+Files has separate Print Files and Timelapses tabs. Timelapses lists finalized
+MP4/MKV files from Moonraker’s published timelapse root. The recorder writes
+scratch data outside that root and publishes recordings when rendering finishes.
+Preview reads a matching JPEG sidecar on selection and uses the same bounded
+image preparation and stale-selection handling as a print-file preview.
 
+Completed recordings can be browsed, exported and deleted during a print or
+pause. Export requires a mounted USB drive. Export and deletion recheck the
+finalized list and reserve storage through the shared action policy. Browsing
+remains available when USB or a storage operation prevents those actions.
+Deletion requires confirmation.
 
 ## Axis homing and motor controls
 

@@ -126,8 +126,10 @@ def snapshot(printing=False):
             "usb_free": "8 GB free",
             "timelapse": {"enabled": True},
             "recordings": [
-                {"path": name}
-                for name in ("Storage tray.mp4", "Cable clips.mp4", "Tool stand.mp4")
+                {"path": name, "modified": 1795387354 - index * 3600}
+                for index, name in enumerate(
+                    ("Storage tray.mp4", "Cable clips.mp4", "Tool stand.mp4")
+                )
             ],
             "interfaces": {"ethernet": {"link": True, "address": "192.0.2.20"}},
             "wifi": {
@@ -265,6 +267,7 @@ def preview_scenario(name="idle", printing=False):
         printer_spools=True,
         thumbnail=str(ROOT / "developer-tools/fixtures/assets/demo-part.png"),
         file_thumbnail=str(ROOT / "developer-tools/fixtures/assets/demo-part.png"),
+        demo_recording_covers={"Storage tray.mp4": str(FIXTURES / "assets/demo-part.png")},
         file_thumbnails={
             row["path"]: str(ROOT / "developer-tools/fixtures/assets/demo-part.png")
             for row in data["files"][:3]

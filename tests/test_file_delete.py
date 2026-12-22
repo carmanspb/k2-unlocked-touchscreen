@@ -162,7 +162,7 @@ class FileDeleteUITests(unittest.TestCase):
         self.assertIn(
             {"action": "delete_file", "path": "part.gcode", "confirm": True}, commands
         )
-        items, commands = self.render("files", [{"tap": [735, 115]}])
+        items, commands = self.render("files", [{"tap": [735, 183]}])
         self.assertTrue(any(i["action"] == "confirmed" for i in items))
         self.assertFalse(any(c["action"] == "file" for c in commands))
         items, _ = self.render("file")
@@ -198,7 +198,7 @@ class FileDeleteUITests(unittest.TestCase):
         data["status"]["print_stats"].update(state="printing", filename="part.gcode")
         data["files"].append({"path": "keep.gcode"})
         data["availability"] = action_policy.availability(data["status"], True, [])
-        items, commands = self.render("files", [{"tap": [735, 115]}], data=data)
+        items, commands = self.render("files", [{"tap": [735, 183]}], data=data)
         self.assertTrue(any(i["action"] == "refresh_files" for i in items))
         self.assertFalse(any(c["action"] == "file" for c in commands))
         deletes = [i for i in items if i["action"].startswith("file_delete:")]
@@ -216,11 +216,11 @@ class FileDeleteUITests(unittest.TestCase):
         data = copy.deepcopy(self.data)
         data["platform"]["recordings"] = [{"path": "part.mp4"}]
         data["platform"]["usb"] = {"mounted": True}
-        items, commands = self.render("recordings", [{"tap": [650, 125]}], data=data)
-        self.assertIn({"action": "export", "path": "part.mp4"}, commands)
+        items, commands = self.render("recordings", [{"tap": [650, 183]}], data=data)
+        self.assertIn({"action": "export_recording", "path": "part.mp4"}, commands)
         self.assertFalse(any(i["action"] == "confirmed" for i in items))
         data["platform"]["usb"]["mounted"] = False
-        _, commands = self.render("recordings", [{"tap": [650, 125]}], data=data)
+        _, commands = self.render("recordings", [{"tap": [650, 183]}], data=data)
         self.assertEqual(commands, [])
 
     def test_timelapse_switch_changes_preview_state(self):
@@ -256,5 +256,5 @@ class FileDeleteUITests(unittest.TestCase):
         self.render("files", data=data)
         thumbnail = Image.open(self.path / "screen.ppm").copy()
         difference = ImageChops.difference(baseline, thumbnail)
-        self.assertIsNotNone(difference.crop((111, 88, 167, 144)).getbbox())
-        self.assertIsNone(difference.crop((224, 80, 680, 150)).getbbox())
+        self.assertIsNotNone(difference.crop((111, 156, 167, 223)).getbbox())
+        self.assertIsNone(difference.crop((224, 151, 680, 229)).getbbox())
