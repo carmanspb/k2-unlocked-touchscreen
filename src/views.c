@@ -2746,14 +2746,17 @@ static void history_view(bool errors) {
         char title[260], when[30];
         strftime(when, sizeof(when), "%H:%M", &tm);
         snprintf(title, sizeof(title), "%s  %s", when, jstr(e, "title", ""));
-        char action[64], preview[100];
+        char action[64];
         const char *detail = jstr(e, "detail", "");
-        size_t length = strcspn(detail, "\r\n");
-        if (length >= sizeof(preview))
-            length = sizeof(preview) - 1;
-        snprintf(preview, sizeof(preview), "%.*s", (int)length, detail);
         snprintf(action, sizeof(action), "error_event:%llu", (unsigned long long)jnum(e, "id", 0));
-        row(list, y, title, errors ? "›" : "", errors ? preview : detail, errors ? action : NULL);
+        lv_obj_t *subtitle = row(list, y, title, errors ? "›" : "", detail, errors ? action : NULL);
+        if (errors && subtitle) {
+            size_t first_line = strcspn(detail, "\r\n");
+            if (detail[first_line])
+                lv_label_set_text_fmt(subtitle, "%.*s...", (int)first_line, detail);
+            lv_obj_set_height(subtitle, lv_font_get_line_height(&font_ui_14));
+            lv_label_set_long_mode(subtitle, LV_LABEL_LONG_DOT);
+        }
         y += SETTINGS_ROW_PITCH;
     }
     if (!y)

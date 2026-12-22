@@ -148,7 +148,7 @@ const char *ui_control_reason(const char *);
 bool views_control_key(const char *, char *, size_t);
 lv_obj_t *button_with_icon(lv_obj_t *, const char *, const char *, int, int, int, int, const char *,
                            bool);
-void row(lv_obj_t *, int, const char *, const char *, const char *, const char *);
+lv_obj_t *row(lv_obj_t *, int, const char *, const char *, const char *, const char *);
 typedef enum {
     SETTINGS_ITEM_SUBMENU,
     SETTINGS_ITEM_TOGGLE,
