@@ -417,6 +417,11 @@ class Profiles(unittest.TestCase):
         client.start_print(mr, 'part.gcode', {0: '1A', 3: '2B'}, status)
         mr.run_gcode.assert_called_once_with('BOX_PRINT_START FILENAME="part.gcode" MAP=0:0,3:5')
         mr.request.assert_not_called()
+        mr.reset_mock()
+        status["virtual_sdcard"] = {"calibrate": False}
+        client.start_print(mr, 'part.gcode', {0: '1A', 3: '2B'}, status, calibrate=True)
+        mr.run_gcode.assert_called_once_with(
+            'BOX_PRINT_START FILENAME="part.gcode" MAP=0:0,3:5 CALIBRATE=1')
         for path, mapping in [('bad\nCFS_LOAD_SLOT', {0: '1A'}), ('part.gcode', {0: '4D'})]:
             mr.reset_mock()
             with self.assertRaises(ValueError):
@@ -429,6 +434,12 @@ class Profiles(unittest.TestCase):
         mr = mock.Mock()
         Unlocked().start_print(mr, 'part.gcode', {0: 'E'}, {'box': {'boxes': []}})
         mr.request.assert_called_once_with('/printer/print/start', {'filename': 'part.gcode'})
+        mr.run_gcode.assert_not_called()
+        mr.reset_mock()
+        status = {'box': {'boxes': []}, 'virtual_sdcard': {'calibrate': False}}
+        Unlocked().start_print(mr, 'part.gcode', {0: 'E'}, status, calibrate=True)
+        mr.request.assert_called_once_with(
+            '/printer/print/start_calibrated', {'filename': 'part.gcode'})
         mr.run_gcode.assert_not_called()
 
 

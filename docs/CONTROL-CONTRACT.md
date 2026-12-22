@@ -198,7 +198,8 @@ issuing motion.
 ## Live state and recoverable errors
 
 The first healthy connection schedules one background file-list read. Snapshots
-publish `files_ready`, `calibrate_before_print` and `tune_limits`; macro section
+publish `files_ready`, `calibrate_before_print` and `tune_limits`. Print calibration
+requires the firmware's per-job calibration field and the print mesh macro. Macro section
 lookup is case-insensitive because Klipper settings normalize section names.
 Do not infer macro capabilities from capitalization.
 

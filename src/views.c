@@ -1525,9 +1525,7 @@ static void file_view(void) {
         lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
         lv_obj_set_height(value, 28);
     }
-    if (B("calibrate_before_print") ||
-        has("settings.gcode_macro START_PRINT.variable_screen_full_mesh") ||
-        has("settings.gcode_macro start_print.variable_screen_full_mesh")) {
+    if (B("calibrate_before_print")) {
         lv_obj_t *toggle =
             button_fixed(app.content, "", 376, 300, 286, 64, "calibrate_before", false);
         lv_obj_set_style_bg_opa(toggle, 0, 0);
@@ -3953,7 +3951,7 @@ void views_action(const char *a) {
         cJSON *r = request("start");
         cJSON_AddStringToObject(r, "path", app.file);
         cJSON_AddItemToObject(r, "mapping", cJSON_Duplicate(app.mapping, true));
-        cJSON_AddBoolToObject(r, "calibrate", calibrate_before);
+        cJSON_AddBoolToObject(r, "calibrate", B("calibrate_before_print") && calibrate_before);
         ui_send(r);
     } else if (!strcmp(a, "scan_wifi")) {
         simple("wifi_scan");

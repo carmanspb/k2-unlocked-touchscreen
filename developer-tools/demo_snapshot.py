@@ -34,7 +34,7 @@ def snapshot(printing=False):
             "stepper_y": {"position_min": 0, "position_max": 300},
             "stepper_z": {"position_min": 0, "position_max": 300},
             "bed_mesh": {"mesh_min": [10, 10], "mesh_max": [290, 290]},
-            "gcode_macro START_PRINT": {"variable_screen_full_mesh": 0},
+            "gcode_macro _prepare_print_mesh": {},
             "z_tilt": {},
             "resonance_tester": {},
             "k2_belt_tension": {},
@@ -52,7 +52,7 @@ def snapshot(printing=False):
                 "filename": "Demo print.gcode" if printing else "",
                 "print_duration": 1800 if printing else 0,
             },
-            "virtual_sdcard": {"progress": 0.4 if printing else 0},
+            "virtual_sdcard": {"calibrate": False, "progress": 0.4 if printing else 0},
             "toolhead": {"homed_axes": "xyz"},
             "stepper_enable": {
                 "steppers": {"stepper_x": True, "stepper_y": True, "stepper_z": True}

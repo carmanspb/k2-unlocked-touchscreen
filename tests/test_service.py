@@ -54,7 +54,7 @@ def settings():
         "stepper_x": {"position_min": -9, "position_max": 352.5},
         "stepper_y": {"position_min": 0, "position_max": 350},
         "stepper_z": {"position_min": -10, "position_max": 360},
-        "gcode_macro START_PRINT": {"variable_screen_full_mesh": 0},
+        "gcode_macro _prepare_print_mesh": {},
         "fan": {},
         "heater_fan hotend_fan": {},
         "output_pin chamber_led": {},
