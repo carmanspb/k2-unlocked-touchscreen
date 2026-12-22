@@ -1162,6 +1162,30 @@ while True:
     endings.append(screen.crop((530,105,700,166)).tobytes())
   self.assertNotEqual(*endings)
 
+ def test_status_log_shows_details_inline_and_scrolls_long_entries_while_held(self):
+  from PIL import Image
+  event={'id':1,'title':'Brightness updated','detail':'75%','time':1700000000,'fault':False}
+  self.data['events']=[event]
+  self.render('history')
+  region=(119,120,760,150)
+  with Image.open(self.path/'screen.ppm') as image: inline=image.crop(region).tobytes()
+  event.update(title='Brightness updated · 75%',detail='')
+  self.render('history')
+  with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),inline)
+
+  event.update(title='Creality Cloud registration succeeded',
+               detail='Remove the imported key file from the configuration folder. The Creality Cloud service is ready.')
+  self.render('history')
+  with Image.open(self.path/'screen.ppm') as image: idle=image.crop(region).tobytes()
+  self.render('history',[{'advance_ms':1800}])
+  with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),idle)
+  hold=[{'queue_touch':[310,136,True]},{'advance_ms':700},{'advance_ms':1200}]
+  _,commands=self.render('history',hold)
+  self.assertEqual(commands,[])
+  with Image.open(self.path/'screen.ppm') as image: self.assertNotEqual(image.crop(region).tobytes(),idle)
+  self.render('history',hold+[{'queue_touch':[310,136,False]}])
+  with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),idle)
+
  def test_log_tabs_show_full_fault_detail_without_recovery_shortcut(self):
   from PIL import Image
   data=copy.deepcopy(self.data)

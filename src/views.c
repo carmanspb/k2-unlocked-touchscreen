@@ -2723,6 +2723,21 @@ static void timezone_view(void) {
     }
 }
 
+static void status_log_row(lv_obj_t *list, int y, const char *title, const char *detail) {
+    size_t size = strlen(title) + strlen(detail) + sizeof(" · ");
+    char *line = malloc(size);
+    if (!line) {
+        row(list, y, title, "", "", NULL);
+        return;
+    }
+    snprintf(line, size, "%s%s%s", title, *detail ? " · " : "", detail);
+    for (char *p = line; *p; p++)
+        if (*p == '\r' || *p == '\n' || *p == '\t')
+            *p = ' ';
+    row(list, y, line, "", "", NULL);
+    free(line);
+}
+
 static void history_view(bool errors) {
     ui_log_tabs(errors);
     lv_obj_t *list = scroll_area(96, 462);
@@ -2731,8 +2746,10 @@ static void history_view(bool errors) {
     if (!errors) {
         cJSON *operation;
         cJSON_ArrayForEach(operation, J("operations")) {
-            row(list, y, jstr(operation, "label", "Operation"), "In progress",
-                jstr(operation, "detail", ""), NULL);
+            char title[260];
+            snprintf(title, sizeof(title), "%s · In progress",
+                     jstr(operation, "label", "Operation"));
+            status_log_row(list, y, title, jstr(operation, "detail", ""));
             y += SETTINGS_ROW_PITCH;
         }
     }
@@ -2746,14 +2763,18 @@ static void history_view(bool errors) {
         char title[260], when[30];
         strftime(when, sizeof(when), "%H:%M", &tm);
         snprintf(title, sizeof(title), "%s  %s", when, jstr(e, "title", ""));
-        char action[64], preview[100];
         const char *detail = jstr(e, "detail", "");
-        size_t length = strcspn(detail, "\r\n");
-        if (length >= sizeof(preview))
-            length = sizeof(preview) - 1;
-        snprintf(preview, sizeof(preview), "%.*s", (int)length, detail);
-        snprintf(action, sizeof(action), "error_event:%llu", (unsigned long long)jnum(e, "id", 0));
-        row(list, y, title, errors ? "›" : "", errors ? preview : detail, errors ? action : NULL);
+        if (errors) {
+            char action[64], preview[100];
+            size_t length = strcspn(detail, "\r\n");
+            if (length >= sizeof(preview))
+                length = sizeof(preview) - 1;
+            snprintf(preview, sizeof(preview), "%.*s", (int)length, detail);
+            snprintf(action, sizeof(action), "error_event:%llu",
+                     (unsigned long long)jnum(e, "id", 0));
+            row(list, y, title, "›", preview, action);
+        } else
+            status_log_row(list, y, title, detail);
         y += SETTINGS_ROW_PITCH;
     }
     if (!y)
