@@ -354,6 +354,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
                 self.s.submit({"action": "bridge_delete"})
             self.s.submit({"action": "bridge_register"})
             self.assertTrue(self.s.software_controls["bridge"]["cloud_enabled"])
+            self.assertFalse(self.s.snapshot()["notices"])
             self.s.submit({"action": "bridge_print_set", "enabled": False})
             state = self.s.snapshot()["software_controls"]["bridge"]
             self.assertTrue(state["cloud_enabled"])
@@ -364,6 +365,11 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
             self.s.refresh_software_controls(("bridge",))
             self.s.submit({"action": "bridge_register"})
         self.assertEqual(self.s.software_controls["bridge"]["registration"], {})
+        self.assertEqual(
+            [(event["title"], event["detail"]) for event in self.s.snapshot()["events"]],
+            [("Creality Cloud registration succeeded", ""), ("Creality Print disabled", ""),
+             ("Creality Cloud registration removed", "")],
+        )
         self.assertEqual(api.call.call_args_list, [
             mock.call("service.get", {"id": "k2-creality-bridge"}, timeout=3),
             mock.call("service.get", {"id": "k2-creality-bridge"}, timeout=3),
@@ -383,7 +389,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         state = self.s.snapshot()
         self.assertNotIn("error", state["software_controls"]["bridge"]["registration"])
         notice, = state["notices"]
-        self.assertEqual(notice["title"], "Creality Cloud registration")
+        self.assertEqual(notice["title"], "Creality Cloud registration failed")
         self.assertIn("Copy one .tk file", notice["detail"])
         self.s.submit({"action": "ack", "id": notice["id"]})
         self.assertEqual(self.s.snapshot()["notices"], [])

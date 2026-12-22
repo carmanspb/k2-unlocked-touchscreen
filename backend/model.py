@@ -254,7 +254,7 @@ PRINTER_ACTIVITIES = {
     "reheating_to_resume": "Reheating the nozzle to resume",
     "resuming_print": "Resuming print",
     "returning_to_print": "Returning to the print",
-    "soaking_bed": "Holding the bed at temperature",
+    "soaking_bed": "Heat soaking the bed",
     "stabilizing_bed": "Waiting for bed temperature to stabilize",
     "unloading_filament": "Unloading filament",
     "waiting_for_nozzle": "Waiting for the nozzle temperature to stabilize",

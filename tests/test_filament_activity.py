@@ -12,16 +12,49 @@ import test_service
 
 
 class PrinterActivityTests(unittest.TestCase):
-    def test_configured_hold_duration_and_clear(self):
+    def test_configured_heat_soak_duration_and_clear(self):
         status = {"webhooks": {"state": "ready"},
                   "display_status": {"activity": {"phase": "soaking_bed", "duration": 90}}}
         self.assertEqual(model.printer_activity(status),
-                         "Holding the bed at temperature for 90 seconds")
+                         "Heat soaking the bed for 90 seconds")
         status["display_status"]["activity"]["duration"] = 300
         self.assertEqual(model.printer_activity(status),
-                         "Holding the bed at temperature for 5 minutes")
+                         "Heat soaking the bed for 5 minutes")
         status["display_status"]["activity"] = None
         self.assertEqual(model.printer_activity(status), "")
+
+
+class PrinterActivityLogTests(unittest.TestCase):
+    setUp = test_service.ServiceTests.setUp
+
+    def test_status_log_retains_known_activity_transitions(self):
+        self.s.merge_display_status({"display_status": {"activity": {"phase": "homing"}}}, 10)
+        self.s.merge_display_status({"display_status": {"progress": 0.1}}, 11)
+        self.s.merge_display_status(
+            {**self.s.status}, 12, full=True, new_epoch=True
+        )
+        self.s.merge_display_status(
+            {"display_status": {"activity": {"phase": "soaking_bed", "duration": 300}}}, 13
+        )
+        self.s.merge_display_status({"display_status": {"activity": None}}, 14)
+        self.s.merge_display_status(
+            {"display_status": {"activity": {"phase": "future_activity"}}}, 15
+        )
+        self.s.merge_display_status({"display_status": {"activity": {"phase": "homing"}}}, 16)
+        self.s.merge_display_status(
+            {"display_status": {"activity": {"phase": "idle_shutdown"}}}, 17
+        )
+        self.s.merge_display_status({"display_status": {"activity": None}}, 18)
+
+        snapshot = self.s.snapshot()
+        self.assertEqual(snapshot["print_stage"], "")
+        self.assertEqual(
+            [event["title"] for event in snapshot["events"]],
+            ["Homing", "Standby", "Heat soaking the bed for 5 minutes",
+             "Homing", "Idle timeout. Motors and heaters are off."],
+        )
+        self.assertFalse(any(event["fault"] for event in snapshot["events"]))
+        self.assertFalse(snapshot["notices"])
 
 
 class ActivityTests(unittest.TestCase):

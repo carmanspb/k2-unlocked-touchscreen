@@ -907,6 +907,22 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.s.platform["timezone"], "America/Detroit")
         self.assertNotIn("timezone", self.s.prefs)
         save.assert_not_called()
+        event, = self.s.snapshot()["events"]
+        self.assertEqual((event["title"], event["detail"]), ("Time zone set to America/Detroit", ""))
+
+    def test_preference_log_records_only_successful_saves(self):
+        self.s.system.set_backlight = mock.Mock()
+        self.s.run_operation({"action": "preference", "key": "brightness", "value": 50}, 1)
+        self.s.run_operation({"action": "preference", "key": "brightness", "value": 42}, 2)
+
+        snapshot = self.s.snapshot()
+        self.assertEqual(snapshot["prefs"]["brightness"], 50)
+        self.assertEqual(
+            [(event["title"], event["detail"]) for event in snapshot["events"]],
+            [("Brightness set to 50%", ""), ("Saving settings failed", "Invalid preference value")],
+        )
+        notice, = snapshot["notices"]
+        self.assertEqual(notice["title"], "Saving settings failed")
 
     def test_timezone_presets_read_retained_firmware_mapping(self):
         import storage

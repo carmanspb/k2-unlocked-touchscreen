@@ -2791,8 +2791,7 @@ static void history_view(bool errors) {
     if (!errors) {
         cJSON *operation;
         cJSON_ArrayForEach(operation, J("operations")) {
-            row(list, y, jstr(operation, "label", "Operation"), "In progress",
-                jstr(operation, "detail", ""), NULL);
+            row(list, y, jstr(operation, "label", "Operation in progress"), "", "", NULL);
             y += SETTINGS_ROW_PITCH;
         }
     }
@@ -2804,18 +2803,23 @@ static void history_view(bool errors) {
         struct tm tm;
         localtime_r(&stamp, &tm);
         char title[260], when[30];
-        strftime(when, sizeof(when), "%H:%M", &tm);
+        strftime(when, sizeof(when), errors ? "%H:%M" : "%H:%M:%S", &tm);
         snprintf(title, sizeof(title), "%s  %s", when, jstr(e, "title", ""));
-        char action[64];
-        const char *detail = jstr(e, "detail", "");
-        snprintf(action, sizeof(action), "error_event:%llu", (unsigned long long)jnum(e, "id", 0));
-        lv_obj_t *subtitle = row(list, y, title, errors ? "›" : "", detail, errors ? action : NULL);
-        if (errors && subtitle) {
-            size_t first_line = strcspn(detail, "\r\n");
-            if (detail[first_line])
-                lv_label_set_text_fmt(subtitle, "%.*s...", (int)first_line, detail);
-            lv_obj_set_height(subtitle, lv_font_get_line_height(&font_ui_14));
-            lv_label_set_long_mode(subtitle, LV_LABEL_LONG_DOT);
+        if (errors) {
+            char action[64];
+            const char *detail = jstr(e, "detail", "");
+            snprintf(action, sizeof(action), "error_event:%llu",
+                     (unsigned long long)jnum(e, "id", 0));
+            lv_obj_t *subtitle = row(list, y, title, "›", detail, action);
+            if (subtitle) {
+                size_t first_line = strcspn(detail, "\r\n");
+                if (detail[first_line])
+                    lv_label_set_text_fmt(subtitle, "%.*s...", (int)first_line, detail);
+                lv_obj_set_height(subtitle, lv_font_get_line_height(&font_ui_14));
+                lv_label_set_long_mode(subtitle, LV_LABEL_LONG_DOT);
+            }
+        } else {
+            row(list, y, title, "", "", NULL);
         }
         y += SETTINGS_ROW_PITCH;
     }

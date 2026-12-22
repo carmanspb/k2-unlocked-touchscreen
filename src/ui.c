@@ -360,6 +360,20 @@ lv_obj_t *button_with_icon(lv_obj_t *parent, const char *name, const char *capti
     (void)label;
     return b;
 }
+static void hold_scroll_event(lv_event_t *event) {
+    lv_obj_t *label = lv_event_get_user_data(event);
+    lv_event_code_t code = lv_event_get_code(event);
+    if (code == LV_EVENT_LONG_PRESSED)
+        lv_label_set_long_mode(label, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST)
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+}
+
+void ui_hold_label_scroll(lv_obj_t *target, lv_obj_t *label) {
+    lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(target, hold_scroll_event, LV_EVENT_ALL, label);
+}
+
 lv_obj_t *row(lv_obj_t *parent, int y, const char *label, const char *value, const char *detail,
               const char *action) {
     /* List rows use a consistent touch-sized pitch, including scrolled lists.
@@ -379,14 +393,19 @@ lv_obj_t *row(lv_obj_t *parent, int y, const char *label, const char *value, con
         }
     }
     bool two = detail && *detail;
+    bool has_value = value && *value;
     int top = (h - (two ? 46 : 23)) / 2;
-    lv_obj_t *title = text(o, label, 16, top, 430, &font_ui_20, false);
+    int title_width = has_value ? 430 : w - 32;
+    lv_obj_t *title = text(o, label, 16, top, title_width, &font_ui_20, false);
     lv_obj_set_height(title, 26);
     lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+    if (!has_value && !two &&
+        lv_txt_get_width(label, strlen(label), &font_ui_20, 0, LV_TEXT_FLAG_NONE) > title_width)
+        ui_hold_label_scroll(o, title);
     lv_obj_t *subtitle = two ? text(o, detail, 16, top + 28, 584, &font_ui_14, true) : NULL;
-    if (value && !strcmp(value, "›"))
+    if (has_value && !strcmp(value, "›"))
         icon(o, "chevron-right", w - 34, (h - 28) / 2, 28, fg);
-    else {
+    else if (has_value) {
         lv_obj_t *v =
             text(o, value, 460, (h - 23) / 2, w - 460 - SETTINGS_CARD_GAP, &font_ui_18, true);
         lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);

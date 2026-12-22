@@ -1190,6 +1190,60 @@ while True:
   self.render('printer_status',drag+[{'snapshot':refreshed}],data)
   self.assertEqual(Image.open(self.path/'screen.ppm').crop(region).tobytes(),scrolled)
 
+ def test_status_log_distinguishes_events_in_the_same_minute(self):
+  from PIL import Image
+  event={'id':1,'title':'Homing','detail':'','time':1700000000,'fault':False}
+  self.data['events']=[event]
+  timestamps=[]
+  for stamp in (1700000000,1700000005):
+   event['time']=stamp
+   self.render('history')
+   with Image.open(self.path/'screen.ppm') as image:
+    timestamps.append(hashlib.sha256(image.crop((119,120,205,150)).tobytes()).digest())
+  self.assertNotEqual(*timestamps)
+
+ def test_status_log_shows_the_full_bed_soak_duration(self):
+  from PIL import Image
+  self.service.merge_display_status({})
+  endings=[]
+  for duration in (5,300):
+   self.service.merge_display_status({'display_status':{'activity':{
+       'phase':'soaking_bed','duration':duration}}})
+   self.service.merge_display_status({'display_status':{'activity':None}})
+   data=self.service.snapshot()
+   data['first_run']['required']=False
+   self.render('history',data=data)
+   with Image.open(self.path/'screen.ppm') as screen:
+    endings.append(hashlib.sha256(screen.crop((440,105,560,166)).tobytes()).digest())
+  self.assertNotEqual(*endings)
+
+ def test_status_log_shows_only_messages_and_scrolls_long_entries_while_held(self):
+  from PIL import Image
+  event={'id':1,'title':'Creality Cloud registration succeeded','detail':'Remove the imported key file.',
+         'time':1700000000,'fault':False}
+  self.data['events']=[event]
+  self.render('history')
+  region=(119,100,760,170)
+  with Image.open(self.path/'screen.ppm') as image: summary=image.crop(region).tobytes()
+  event['detail']=''
+  self.render('history')
+  with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),summary)
+
+  event['title']='Waiting for the heated bed and chamber to cool to the temperatures required by the next print'
+  self.render('history')
+  with Image.open(self.path/'screen.ppm') as image: idle=image.crop(region).tobytes()
+  self.render('history',[{'advance_ms':1800}])
+  with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),idle)
+  press=[{'queue_touch':[310,136,True]},{'advance_ms':100}]
+  self.render('history',press)
+  with Image.open(self.path/'screen.ppm') as image: pressed=image.crop(region).tobytes()
+  hold=press+[{'advance_ms':700},{'advance_ms':1200}]
+  _,commands=self.render('history',hold)
+  self.assertEqual(commands,[])
+  with Image.open(self.path/'screen.ppm') as image: self.assertNotEqual(image.crop(region).tobytes(),pressed)
+  self.render('history',hold+[{'queue_touch':[310,136,False]}])
+  with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),idle)
+
  def test_log_tabs_show_full_fault_detail_without_recovery_shortcut(self):
   from PIL import Image
   data=copy.deepcopy(self.data)
