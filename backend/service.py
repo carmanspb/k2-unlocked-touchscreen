@@ -3574,7 +3574,8 @@ class Service:
             self.publish_update_state()
 
     def follow_firmware(self):
-        check_after = time.monotonic() + 30
+        timing = firmware_updates.load_check_timing(self.config_path.with_name("updater.cfg"))
+        check_after = time.monotonic() + timing["startup_delay_seconds"]
         while True:
             try:
                 with self.firmware_io:
@@ -3587,10 +3588,13 @@ class Service:
                 try:
                     self.check_firmware()
                 except (OSError, ValueError):
-                    check_after = time.monotonic() + 300
+                    check_after = time.monotonic() + timing["retry_interval_seconds"]
                 else:
-                    check_after = time.monotonic() + 86400
-            time.sleep(1 if self.firmware_state.get("stage") else 5)
+                    check_after = time.monotonic() + timing["check_interval_seconds"]
+            if self.firmware_state.get("stage"):
+                time.sleep(1)
+            else:
+                time.sleep(min(5, max(0, check_after - time.monotonic())))
 
     def follow_software(self):
         while True:

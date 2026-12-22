@@ -8,7 +8,28 @@ Opening the submenu refreshes the running system's inventory. Read the K2 Unlock
 
 ## Discovery and notifications
 
-The updater checks after networking comes up at startup, every 24 hours and on manual request. Check the installed Platform's compatible feed and the latest published K2 Unlocked firmware for the selected channel independently.
+The firmware updater checks 30 seconds after the touchscreen backend starts,
+every 12 hours after a successful check, and on manual request. Checks
+continue during active prints. Installation requires an idle printer.
+A failed scheduled check retries after 5 minutes. Check the installed Platform's
+compatible feed and the latest published firmware for the selected channel
+independently.
+
+On startup after firmware installation, the backend creates
+`/mnt/UDISK/.k2-unlocked/printer_data/config/k2-unlocked-services/updater.cfg`
+if it is missing. To change the automatic firmware check schedule, edit the
+file and restart `k2-touchscreen-backend` or reboot the printer. Firmware
+installations preserve the existing file.
+
+```ini
+[firmware]
+startup_delay_seconds = 30
+check_interval_seconds = 43200
+retry_interval_seconds = 300
+```
+
+Use whole seconds. The startup delay can be zero. The recurring and retry
+intervals must be positive. Missing or invalid values use their defaults.
 
 - **Update packages automatically** applies compatible updates while idle. APK resolves new and installed K2 packages and their required dependencies together. Tap **Update** to apply the whole transaction.
 - Offer full firmware only when a newer image changes Platform or kernel. Use its published versions for this decision. Supply the K2 Unlocked release notes as plain text for **View update**.
