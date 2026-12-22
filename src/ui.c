@@ -371,15 +371,16 @@ void row(lv_obj_t *parent, int y, const char *label, const char *value, const ch
         }
     }
     bool two = detail && *detail;
+    bool has_value = value && *value;
     int top = (h - (two ? 46 : 23)) / 2;
-    lv_obj_t *title = text(o, label, 16, top, 430, &font_ui_20, false);
+    lv_obj_t *title = text(o, label, 16, top, has_value ? 430 : w - 32, &font_ui_20, false);
     lv_obj_set_height(title, 26);
     lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
     if (two)
         text(o, detail, 16, top + 28, 584, &font_ui_14, true);
-    if (value && !strcmp(value, "›"))
+    if (has_value && !strcmp(value, "›"))
         icon(o, "chevron-right", w - 34, (h - 28) / 2, 28, fg);
-    else {
+    else if (has_value) {
         lv_obj_t *v =
             text(o, value, 460, (h - 23) / 2, w - 460 - SETTINGS_CARD_GAP, &font_ui_18, true);
         lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);

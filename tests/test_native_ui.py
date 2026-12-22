@@ -1147,6 +1147,21 @@ while True:
   self.render('printer_status',drag+[{'snapshot':refreshed}],data)
   self.assertEqual(Image.open(self.path/'screen.ppm').crop(region).tobytes(),scrolled)
 
+ def test_status_log_shows_the_full_bed_soak_duration(self):
+  from PIL import Image
+  self.service.merge_display_status({})
+  endings=[]
+  for duration in (5,300):
+   self.service.merge_display_status({'display_status':{'activity':{
+       'phase':'soaking_bed','duration':duration}}})
+   self.service.merge_display_status({'display_status':{'activity':None}})
+   data=self.service.snapshot()
+   data['first_run']['required']=False
+   self.render('history',data=data)
+   with Image.open(self.path/'screen.ppm') as screen:
+    endings.append(screen.crop((530,105,700,166)).tobytes())
+  self.assertNotEqual(*endings)
+
  def test_log_tabs_show_full_fault_detail_without_recovery_shortcut(self):
   from PIL import Image
   data=copy.deepcopy(self.data)

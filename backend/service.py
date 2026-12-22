@@ -134,6 +134,29 @@ PRESENTATION_OBJECTS = {
 }
 
 TIMER_CHOICES = {"idle": (0, 900, 1800, 3600, 86400)}
+PREFERENCE_LABELS = {
+    "brightness": "Brightness",
+    "accent": "Highlight color",
+    "sleep_after": "Screen off timer",
+    "idle": "Idle shutdown timer",
+    "cfs_auto_refill": "Auto refill",
+    "cfs_insertion_read": "RFID reading on insertion",
+    "cfs_startup_read": "RFID reading at startup",
+}
+SOFTWARE_SETTING_LABELS = {
+    "bridge": "Creality Bridge",
+    "ssh": "SSH",
+    "webui": "WebUI",
+    "bed_debris": "Foreign object detection",
+    "failed_print": "Failed print detection",
+    "no_extrusion": "Extrusion failure detection",
+    "timelapse": "Time-lapse",
+}
+HARDWARE_SETTING_LABELS = {
+    "cartographer": "Cartographer",
+    "dxc2": "DXC2 extruder",
+    "micro_swiss": "Micro Swiss FlowTech",
+}
 
 
 class Service:
@@ -548,6 +571,11 @@ class Service:
             for key, desired in mesh_bounds.items():
                 if self.cartographer_state.get(key) != desired:
                     raise RuntimeError(f"K2 System could not verify the Cartographer {key}")
+            for name, desired in changes.items():
+                self.setting_saved(HARDWARE_SETTING_LABELS[name], desired)
+            for axis, key in (("X", "x_offset"), ("Y", "y_offset")):
+                if key in offsets:
+                    self.setting_saved(f"Cartographer {axis} offset", f"{offsets[key]} mm")
         finally:
             self.hardware_progress("")
 
@@ -578,8 +606,7 @@ class Service:
         self.set_hardware("cartographer", request)
 
     def set_hardware(self, name, request):
-        label = {"cartographer": "Cartographer", "dxc2": "DXC2 extruder",
-                 "micro_swiss": "Micro Swiss FlowTech"}[name]
+        label = HARDWARE_SETTING_LABELS[name]
         if request.get("confirm") is not True or type(request.get("enabled")) is not bool:
             raise ValueError(f"{label} changes require confirmation and an on/off value")
         desired = request["enabled"]
@@ -629,7 +656,7 @@ class Service:
                 raise RuntimeError(f"{label} configuration could not be verified")
             with self.lock:
                 setattr(self, state_name, dict(state, busy=False))
-                self.changed()
+                self.setting_saved(label, desired)
         except Exception as error:
             try:
                 applied = self.system.hardware(hardware_id)
@@ -723,6 +750,11 @@ class Service:
         if not history_only and (fault or filament_slot is not None):
             self.wake_screen()
         return event
+
+    def setting_saved(self, label, value):
+        if isinstance(value, bool):
+            value = "Enabled" if value else "Disabled"
+        self.event(f"{label} updated", value, history_only=True)
 
     def busy(self, status):
         return bool(self.operation) or bool(
@@ -2038,7 +2070,10 @@ class Service:
             if name not in storage.timezones():
                 raise ValueError("Unknown time zone")
             with self.timezone_lock:
-                self.publish_timezone(self.system.set_timezone(name))
+                zone = self.system.set_timezone(name)
+                self.publish_timezone(zone)
+                if zone == name:
+                    self.setting_saved("Time zone", zone)
         elif action in ("usb_format", "usb_eject"):
             disk = self.system.usb_drive()
             if not disk:
@@ -2077,6 +2112,7 @@ class Service:
             if actual.get("enabled") is not value:
                 raise RuntimeError("Time-lapse setting was not confirmed")
             self.platform["timelapse"] = actual
+            self.setting_saved("Time-lapse", value)
         else:
             raise ValueError("Unknown touchscreen action")
         with self.lock:
@@ -2197,11 +2233,20 @@ class Service:
             if not isinstance(value, bool):
                 raise ValueError("Invalid switch value")
             self.integration.set_cfs_preference(self.mr, status, key, value)
+            self.setting_saved(PREFERENCE_LABELS[key], value)
             return  # Klipper owns persistence and publishes the new value.
         else:
             raise ValueError("Unknown preference")
         self.prefs[key] = value
         self.save_preferences()
+        detail = value
+        if key == "brightness":
+            detail = f"{value}%"
+        elif key == "sleep_after":
+            detail = f"{value // 60} min" if value else "Never"
+        elif key == "idle":
+            detail = f"{(value or 86400) // 60} min"
+        self.setting_saved(PREFERENCE_LABELS[key], detail)
 
     def prompt_for_spool(self, slot):
         if any(item.get("filament_slot") for item in self.notices):
@@ -2307,6 +2352,12 @@ class Service:
                 and eventtime is not None
                 and eventtime < max(self.status_times.values(), default=float("-inf"))
             )
+            # A renewed subscription can report the same activity again.
+            previous_phase = None
+            if (not (remote_reboot or reset_clock)
+                    and self.status.get("webhooks", {}).get("state") == "ready"):
+                previous_activity = self.status.get("display_status", {}).get("activity") or {}
+                previous_phase = previous_activity.get("phase")
             changed_objects = set()
             if new_epoch or reset_clock:
                 self.messages.reset_connection()
@@ -2337,9 +2388,6 @@ class Service:
                               if previous_webhooks.get("state") in ("error", "shutdown") else "")
             previous_file = self.status.get("print_stats", {}).get("filename", "")
             previous_state = self.status.get("print_stats", {}).get("state", "")
-            previous_activity = (
-                self.status.get("display_status", {}).get("activity") or {}
-            ).get("phase")
             for name, values in delta.items():
                 if eventtime is not None:
                     if eventtime < self.status_times.get(name, float("-inf")):
@@ -2391,12 +2439,12 @@ class Service:
                 self.reset_spool_tracking()
             elif "k2_cfs" in delta:
                 self.cfs_slot_notices()
-            if "display_status" in changed_objects:
+            if changed_objects.intersection(("display_status", "webhooks")):
                 activity = (self.status.get("display_status", {}).get("activity") or {})
-                phase = activity.get("phase")
-                if (webhooks.get("state") == "ready" and phase != previous_activity
-                        and phase in ("idle_shutdown", "idle_paused", "idle_custom")):
-                    self.event(model.printer_activity(self.status), history_only=True)
+                if activity.get("phase") != previous_phase:
+                    label = model.printer_activity(self.status)
+                    if label:
+                        self.event(label, history_only=True)
             filename = self.status.get("print_stats", {}).get("filename", "")
             if filename != previous_file and filename != self.platform.get(
                 "preview_file"
@@ -3303,11 +3351,22 @@ class Service:
                 details = {"print_enabled": None, "cloud_enabled": None, "registration": {}}
             details["error"] = str(failure)
         with self.lock:
+            registration = details["registration"]
             if action == "bridge_register":
-                registration = details["registration"]
-                message = registration.pop("error", "") or details.pop("error", "")
-                if message:
+                transport_error = details.pop("error", "")
+                message = registration.pop("error", "") or transport_error
+                previous = self.software_controls["bridge"].get("registration", {})
+                if registration.get("registered") is True and previous.get("registered") is not True:
+                    self.event("Creality Cloud registration succeeded", message, modal=bool(message))
+                elif message:
                     self.event("Creality Cloud registration", message, modal=True)
+            elif not (registration.get("error") or details.get("error")):
+                if action == "bridge_delete" and registration.get("registered") is False:
+                    self.event("Creality Cloud registration removed", history_only=True)
+                elif action == "bridge_print_set" and details.get("print_enabled") is enabled:
+                    self.setting_saved("Creality Print", enabled)
+                elif action == "bridge_cloud_set" and details.get("cloud_enabled") is enabled:
+                    self.setting_saved("Creality Cloud", enabled)
             self.software_controls["bridge"] = dict(self.software_controls["bridge"],
                                                     **details, pending=False)
             self.notify_state()
@@ -3345,6 +3404,8 @@ class Service:
                     error = "Unverified. Reopen System to check."
         with self.lock:
             self.boot_firmware = dict(id=confirmed, pending=False, checking=False, error=error)
+            if selected is not None and confirmed == selected and not error:
+                self.setting_saved("Boot firmware", {"unlocked": "K2 Unlocked", "creality": "Creality"}[confirmed])
             self.notify_state()
 
     def request_timelapse(self, enabled):
@@ -3430,18 +3491,12 @@ class Service:
         # individual setters, so report partial success using verified states.
         with self.lock:
             self.reserve_first_run_features(changes)
-        labels = {"bridge": "Creality Bridge", "ssh": "SSH", "webui": "WebUI",
-                  "bed_debris": "Foreign object detection", "failed_print": "Failed print detection",
-                  "no_extrusion": "Extrusion failure detection", "timelapse": "Time-lapse"}
         failed = []
         try:
             for kind, value in changes.items():
                 state = self.change_software_control(kind, value, batch=True)
-                field = {"webui": "id", "ssh": "running"}.get(kind, "enabled")
-                if (state.get("error") or not state["available"] or state.get(field) != value
-                        or (kind in ("bridge", "ssh") and
-                            (state.get("enabled") != value or state.get("running") != value))):
-                    failed.append(labels[kind])
+                if not self.software_setting_confirmed(kind, value, state):
+                    failed.append(SOFTWARE_SETTING_LABELS[kind])
         finally:
             with self.lock:
                 for kind in changes:
@@ -3449,6 +3504,12 @@ class Service:
                 self.notify_state()
         if failed:
             raise RuntimeError("Could not confirm: " + ", ".join(failed) + ". Check settings and retry.")
+
+    @staticmethod
+    def software_setting_confirmed(kind, value, state):
+        field = "id" if kind == "webui" else "enabled"
+        return (not state.get("error") and state["available"] and state.get(field) == value
+                and (kind not in ("bridge", "ssh") or state.get("running") == value))
 
     def change_software_control(self, kind, value, previous_id="", *, batch=False):
         error = ""
@@ -3482,6 +3543,8 @@ class Service:
             self.software_controls[kind] = updated
             if kind == "timelapse" and state.get("available"):
                 self.platform["timelapse"] = dict(self.platform.get("timelapse", {}), enabled=state["enabled"])
+            if self.software_setting_confirmed(kind, value, updated):
+                self.setting_saved(SOFTWARE_SETTING_LABELS[kind], value)
             if not batch:
                 self.notify_state()
             return updated
@@ -3678,7 +3741,10 @@ class Service:
                 if type(enabled) is not bool:
                     raise ValueError("Invalid automatic update setting")
                 with self.package_io:
-                    self.publish_packages(firmware_updates.command("set_automatic", enabled=enabled))
+                    state = firmware_updates.command("set_automatic", enabled=enabled)
+                    self.publish_packages(state)
+                    if state.get("automatic") is enabled:
+                        self.setting_saved("Automatic package updates", enabled)
             elif action == "update_check":
                 package_error = None
                 try:
