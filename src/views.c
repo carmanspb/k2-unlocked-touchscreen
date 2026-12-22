@@ -406,10 +406,11 @@ void view_home(void) {
         lv_label_set_long_mode(app.status_label, LV_LABEL_LONG_DOT);
         lv_obj_set_style_max_height(app.status_label, 56, 0);
         icon(status, "history", HOME_MAIN - 36, 26, 28, colour("a4aebb"));
-        app.percent = text(app.content, "", 0, 416, 46, &font_ui_20, false);
+        app.percent = text(app.content, "", 0, 416, 60, &font_ui_20, false);
+        lv_label_set_long_mode(app.percent, LV_LABEL_LONG_CLIP);
         app.progress = lv_bar_create(app.content);
-        lv_obj_set_pos(app.progress, 58, 426);
-        lv_obj_set_size(app.progress, 224, 7);
+        lv_obj_set_pos(app.progress, 66, 426);
+        lv_obj_set_size(app.progress, 216, 7);
         lv_obj_set_style_bg_color(app.progress, colour("29313d"), LV_PART_MAIN);
         lv_obj_set_style_bg_color(app.progress, app.accent, LV_PART_INDICATOR);
         lv_obj_set_style_bg_opa(app.progress, LV_OPA_COVER, LV_PART_MAIN);
@@ -595,11 +596,16 @@ void views_refresh(void) {
         lv_obj_update_layout(app.status_label);
         lv_obj_align(app.status_label, LV_ALIGN_LEFT_MID, 0, 0);
     }
+    bool starting = *S("platform.starting_file") != 0;
+    double progress = starting ? 0 : N("status.virtual_sdcard.progress");
     if (app.time_label) {
         double estimated = N("platform.estimated_time"),
                elapsed = N("status.print_stats.print_duration");
-        if (estimated > 0 && !*S("platform.starting_file")) {
-            int minutes = (int)ceil(fmax(0, estimated - elapsed) / 60);
+        double remaining = estimated - elapsed;
+        if (elapsed > 0 && progress >= 0.01 && progress < 1)
+            remaining = elapsed * (1 - progress) / progress;
+        if (!starting && (app.printing || app.paused) && progress < 1 && remaining > 0) {
+            int minutes = (int)ceil(remaining / 60);
             if (minutes >= 60)
                 snprintf(value, sizeof(value), "%d h %d min remaining", minutes / 60, minutes % 60);
             else
@@ -624,9 +630,9 @@ void views_refresh(void) {
         label_update(app.layer_label, value);
     }
     if (app.progress) {
-        double p = *S("platform.starting_file") ? 0 : N("status.virtual_sdcard.progress") * 100;
-        lv_bar_set_value(app.progress, (int)p, LV_ANIM_OFF);
-        snprintf(value, sizeof(value), "%.0f%%", p);
+        int percent = (int)(100 * fmin(1, fmax(0, progress)));
+        lv_bar_set_value(app.progress, percent, LV_ANIM_OFF);
+        snprintf(value, sizeof(value), "%d%%", percent);
         label_update(app.percent, value);
     }
 }
