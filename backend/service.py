@@ -753,8 +753,10 @@ class Service:
 
     def setting_saved(self, label, value):
         if isinstance(value, bool):
-            value = "Enabled" if value else "Disabled"
-        self.event(f"{label} updated", value, history_only=True)
+            title = f"{label} {'enabled' if value else 'disabled'}"
+        else:
+            title = f"{label} set to {value}"
+        self.event(title, history_only=True)
 
     def busy(self, status):
         return bool(self.operation) or bool(
@@ -2243,7 +2245,7 @@ class Service:
         if key == "brightness":
             detail = f"{value}%"
         elif key == "sleep_after":
-            detail = f"{value // 60} min" if value else "Never"
+            detail = f"{value // 60} min" if value else "never"
         elif key == "idle":
             detail = f"{(value or 86400) // 60} min"
         self.setting_saved(PREFERENCE_LABELS[key], detail)
@@ -3356,10 +3358,16 @@ class Service:
                 transport_error = details.pop("error", "")
                 message = registration.pop("error", "") or transport_error
                 previous = self.software_controls["bridge"].get("registration", {})
-                if registration.get("registered") is True and previous.get("registered") is not True:
+                registered = registration.get("registered")
+                if registered is True and previous.get("registered") is not True:
                     self.event("Creality Cloud registration succeeded", message, modal=bool(message))
                 elif message:
-                    self.event("Creality Cloud registration", message, modal=True)
+                    title = {
+                        True: "Creality Cloud already registered",
+                        False: "Creality Cloud registration failed",
+                        None: "Creality Cloud registration unconfirmed",
+                    }[registered]
+                    self.event(title, message, modal=True)
             elif not (registration.get("error") or details.get("error")):
                 if action == "bridge_delete" and registration.get("registered") is False:
                     self.event("Creality Cloud registration removed", history_only=True)

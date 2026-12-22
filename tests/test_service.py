@@ -910,7 +910,7 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn("timezone", self.s.prefs)
         save.assert_not_called()
         event, = self.s.snapshot()["events"]
-        self.assertEqual((event["title"], event["detail"]), ("Time zone updated", "America/Detroit"))
+        self.assertEqual((event["title"], event["detail"]), ("Time zone set to America/Detroit", ""))
 
     def test_preference_log_records_only_successful_saves(self):
         self.s.system.set_backlight = mock.Mock()
@@ -921,7 +921,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(snapshot["prefs"]["brightness"], 50)
         self.assertEqual(
             [(event["title"], event["detail"]) for event in snapshot["events"]],
-            [("Brightness updated", "50%"), ("Saving settings failed", "Invalid preference value")],
+            [("Brightness set to 50%", ""), ("Saving settings failed", "Invalid preference value")],
         )
         notice, = snapshot["notices"]
         self.assertEqual(notice["title"], "Saving settings failed")

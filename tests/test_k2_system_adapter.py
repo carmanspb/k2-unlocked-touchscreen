@@ -367,7 +367,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.assertEqual(self.s.software_controls["bridge"]["registration"], {})
         self.assertEqual(
             [(event["title"], event["detail"]) for event in self.s.snapshot()["events"]],
-            [("Creality Cloud registration succeeded", ""), ("Creality Print updated", "Disabled"),
+            [("Creality Cloud registration succeeded", ""), ("Creality Print disabled", ""),
              ("Creality Cloud registration removed", "")],
         )
         self.assertEqual(api.call.call_args_list, [
@@ -389,7 +389,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         state = self.s.snapshot()
         self.assertNotIn("error", state["software_controls"]["bridge"]["registration"])
         notice, = state["notices"]
-        self.assertEqual(notice["title"], "Creality Cloud registration")
+        self.assertEqual(notice["title"], "Creality Cloud registration failed")
         self.assertIn("Copy one .tk file", notice["detail"])
         self.s.submit({"action": "ack", "id": notice["id"]})
         self.assertEqual(self.s.snapshot()["notices"], [])

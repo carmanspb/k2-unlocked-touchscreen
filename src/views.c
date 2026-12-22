@@ -2723,21 +2723,6 @@ static void timezone_view(void) {
     }
 }
 
-static void status_log_row(lv_obj_t *list, int y, const char *title, const char *detail) {
-    size_t size = strlen(title) + strlen(detail) + sizeof(" · ");
-    char *line = malloc(size);
-    if (!line) {
-        row(list, y, title, "", "", NULL);
-        return;
-    }
-    snprintf(line, size, "%s%s%s", title, *detail ? " · " : "", detail);
-    for (char *p = line; *p; p++)
-        if (*p == '\r' || *p == '\n' || *p == '\t')
-            *p = ' ';
-    row(list, y, line, "", "", NULL);
-    free(line);
-}
-
 static void history_view(bool errors) {
     ui_log_tabs(errors);
     lv_obj_t *list = scroll_area(96, 462);
@@ -2746,10 +2731,7 @@ static void history_view(bool errors) {
     if (!errors) {
         cJSON *operation;
         cJSON_ArrayForEach(operation, J("operations")) {
-            char title[260];
-            snprintf(title, sizeof(title), "%s · In progress",
-                     jstr(operation, "label", "Operation"));
-            status_log_row(list, y, title, jstr(operation, "detail", ""));
+            row(list, y, jstr(operation, "label", "Operation in progress"), "", "", NULL);
             y += SETTINGS_ROW_PITCH;
         }
     }
@@ -2763,8 +2745,8 @@ static void history_view(bool errors) {
         char title[260], when[30];
         strftime(when, sizeof(when), "%H:%M", &tm);
         snprintf(title, sizeof(title), "%s  %s", when, jstr(e, "title", ""));
-        const char *detail = jstr(e, "detail", "");
         if (errors) {
+            const char *detail = jstr(e, "detail", "");
             char action[64], preview[100];
             size_t length = strcspn(detail, "\r\n");
             if (length >= sizeof(preview))
@@ -2774,7 +2756,7 @@ static void history_view(bool errors) {
                      (unsigned long long)jnum(e, "id", 0));
             row(list, y, title, "›", preview, action);
         } else
-            status_log_row(list, y, title, detail);
+            row(list, y, title, "", "", NULL);
         y += SETTINGS_ROW_PITCH;
     }
     if (!y)

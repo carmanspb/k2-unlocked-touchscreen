@@ -1162,27 +1162,30 @@ while True:
     endings.append(screen.crop((530,105,700,166)).tobytes())
   self.assertNotEqual(*endings)
 
- def test_status_log_shows_details_inline_and_scrolls_long_entries_while_held(self):
+ def test_status_log_shows_only_messages_and_scrolls_long_entries_while_held(self):
   from PIL import Image
-  event={'id':1,'title':'Brightness updated','detail':'75%','time':1700000000,'fault':False}
+  event={'id':1,'title':'Creality Cloud registration succeeded','detail':'Remove the imported key file.',
+         'time':1700000000,'fault':False}
   self.data['events']=[event]
   self.render('history')
-  region=(119,120,760,150)
-  with Image.open(self.path/'screen.ppm') as image: inline=image.crop(region).tobytes()
-  event.update(title='Brightness updated · 75%',detail='')
+  region=(119,100,760,170)
+  with Image.open(self.path/'screen.ppm') as image: summary=image.crop(region).tobytes()
+  event['detail']=''
   self.render('history')
-  with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),inline)
+  with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),summary)
 
-  event.update(title='Creality Cloud registration succeeded',
-               detail='Remove the imported key file from the configuration folder. The Creality Cloud service is ready.')
+  event['title']='Waiting for the heated bed and chamber to cool to the temperatures required by the next print'
   self.render('history')
   with Image.open(self.path/'screen.ppm') as image: idle=image.crop(region).tobytes()
   self.render('history',[{'advance_ms':1800}])
   with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),idle)
-  hold=[{'queue_touch':[310,136,True]},{'advance_ms':700},{'advance_ms':1200}]
+  press=[{'queue_touch':[310,136,True]},{'advance_ms':100}]
+  self.render('history',press)
+  with Image.open(self.path/'screen.ppm') as image: pressed=image.crop(region).tobytes()
+  hold=press+[{'advance_ms':700},{'advance_ms':1200}]
   _,commands=self.render('history',hold)
   self.assertEqual(commands,[])
-  with Image.open(self.path/'screen.ppm') as image: self.assertNotEqual(image.crop(region).tobytes(),idle)
+  with Image.open(self.path/'screen.ppm') as image: self.assertNotEqual(image.crop(region).tobytes(),pressed)
   self.render('history',hold+[{'queue_touch':[310,136,False]}])
   with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),idle)
 
