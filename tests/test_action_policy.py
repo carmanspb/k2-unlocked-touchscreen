@@ -160,6 +160,35 @@ class PolicyTests(unittest.TestCase):
                     self.s.execute(request)
                 run.assert_not_called()
 
+    def test_printing_locks_metadata_only_for_assigned_slots(self):
+        self.s.status["print_stats"] = {"state": "printing"}
+        self.s.status["k2_cfs"]["print_locked_slots"] = ["A"]
+        for action in ("slot_save", "slot_clear"):
+            available = self.s.snapshot()["availability"]
+            self.assertFalse(available[action + ":A"]["enabled"])
+            self.assertTrue(available[action + ":B"]["enabled"])
+            self.assertFalse(available["rfid_refresh"]["enabled"])
+        self.s.status["k2_cfs"]["print_locked_slots"] = ["B"]
+        available = self.s.snapshot()["availability"]
+        self.assertTrue(available["slot_save:A"]["enabled"])
+        self.assertFalse(available["slot_save:B"]["enabled"])
+        del self.s.status["k2_cfs"]["print_locked_slots"]
+        self.assertFalse(self.s.snapshot()["availability"]["slot_save:A"]["enabled"])
+
+    def test_slot_writes_recheck_assignments_after_admission(self):
+        self.s.status["print_stats"] = self.state["print_stats"] = {"state": "printing"}
+        self.s.status["k2_cfs"]["print_locked_slots"] = []
+        self.state["k2_cfs"]["print_locked_slots"] = ["B"]
+        requests = ({"action": "slot_save", "slot": "B"},
+                    {"action": "slot_clear", "slot": "B", "confirm": True})
+        for request in requests:
+            with self.subTest(action=request["action"]):
+                self.assertEqual(action_policy.reason(request, self.s.status, True, ()), "")
+                with self.assertRaisesRegex(action_policy.ActionBusy, "assigned"):
+                    self.s.execute(request)
+                self.s.status["k2_cfs"]["print_locked_slots"] = []
+        self.mr.run_gcode.assert_not_called()
+
     def test_bounded_admission_reserves_an_interrupt_slot(self):
         with mock.patch("service.threading.Thread"):
             for heater in ("extruder", "heater_bed", "chamber"):

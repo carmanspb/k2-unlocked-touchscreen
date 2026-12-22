@@ -180,6 +180,38 @@ class FlowTests(unittest.TestCase):
                 )
                 self.assertEqual(commands, [expected])
 
+    def test_print_allows_editing_only_unassigned_slots(self):
+        data = copy.deepcopy(self.data)
+        data["status"]["print_stats"]["state"] = "printing"
+        data["status"]["k2_cfs"]["print_locked_slots"] = ["D"]
+        data["availability"] = action_policy.availability(data["status"], True, [])
+        items, commands = self.render("filament", ["rfid_details", "save_slot"], data=data)
+        self.assertTrue(any(item["action"] == "cancel_edit" for item in items))
+        self.assertFalse(any(item["action"] == "save_slot" for item in items))
+        self.assertEqual(commands, [])
+        items, _ = self.render("filament", ["slot:A", "edit_slot"], data=data)
+        self.assertTrue(any(item["action"] == "save_slot" and item["enabled"] for item in items))
+        assigned = copy.deepcopy(data)
+        assigned["status"]["k2_cfs"]["print_locked_slots"].append("A")
+        assigned["availability"] = action_policy.availability(assigned["status"], True, [])
+        items, commands = self.render("filament", [
+            "slot:A", "edit_slot", {"snapshot": assigned}, "save_slot",
+        ], data=data)
+        self.assertFalse(any(item["action"] == "save_slot" for item in items))
+        self.assertEqual(commands, [])
+
+    def test_cfs_preferences_can_change_during_printing(self):
+        data = copy.deepcopy(self.data)
+        data["status"]["print_stats"]["state"] = "printing"
+        data["prefs"].update(cfs_auto_refill=True, cfs_insertion_read=True, cfs_startup_read=False)
+        data["availability"] = action_policy.availability(data["status"], True, [])
+        items, _ = self.render("refill", data=data)
+        switches = [item for item in items if '"key":"cfs_' in item["action"]]
+        self.assertEqual(len(switches), 3)
+        self.assertTrue(all(item["enabled"] for item in switches))
+        _, commands = self.render("refill", [switches[0]["action"]], data=data)
+        self.assertEqual(commands, [{"action": "preference", "key": "cfs_auto_refill", "value": False}])
+
     def test_spool_ring_touch_selects_the_slot_then_loads_that_slot(self):
         # Slot C's decorative ring used to intercept the card's click.
         _, commands = self.render("filament", [{"tap": [425, 195]}, "load"])

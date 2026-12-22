@@ -264,6 +264,12 @@ const char *ui_control_reason(const char *action) {
         return "Printer unavailable";
     snprintf(path, sizeof(path), "availability.%s", key);
     cJSON *value = J(path);
+    if ((!strcmp(key, "slot_save") || !strcmp(key, "slot_clear")) && *app.selected_slot) {
+        snprintf(path, sizeof(path), "availability.%s:%s", key, app.selected_slot);
+        cJSON *selected = J(path);
+        if (selected)
+            value = selected;
+    }
     return cJSON_IsObject(value) && !jbool(value, "enabled", true)
                ? jstr(value, "reason", "Unavailable")
                : "";

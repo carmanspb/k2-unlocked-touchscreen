@@ -39,6 +39,7 @@ def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report
 
 
 HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss", "hardware_apply")
+SLOT_WRITES = ("slot_save", "slot_clear")
 
 
 ACTIONS = {
@@ -74,8 +75,8 @@ ACTIONS = {
     ),
     "mesh_profile": rule("Updating mesh profile", MACHINE, idle=True, report=True),
     "save_config": rule("Saving configuration", {"*"}, idle=True, report=True),
-    "slot_clear": rule("Resetting filament", {"filament"}, idle=True),
-    "slot_save": rule("Saving filament", {"filament"}, idle=True),
+    "slot_clear": rule("Resetting filament", {"filament"}),
+    "slot_save": rule("Saving filament", {"filament"}),
     "temperature": rule("Setting temperature"),
     "fan": rule("Setting fan"),
     "light": rule("Changing light", {"light"}),
@@ -142,7 +143,6 @@ def describe(request):
         spec = replace(
             spec,
             resources=spec.resources | {"filament"},
-            idle_only=True,
             requires_ready=True,
         )
     if action in ("start", "file", "delete_file") and request.get("path"):
@@ -165,6 +165,20 @@ def motor_interlock(request, status):
 def print_pause_interlock(spec, status):
     if spec.requires_print_pause and status.get("print_stats", {}).get("state") == "printing":
         return "Pause the print before changing filament or scanning RFID."
+    return ""
+
+
+def slot_edit_interlock(request, status):
+    if request.get("action") not in SLOT_WRITES:
+        return ""
+    if status.get("print_stats", {}).get("state") not in ("printing", "paused"):
+        return ""
+    slot = request.get("slot")
+    locked = status.get("k2_cfs", {}).get("print_locked_slots")
+    if locked is None or slot not in status.get("hark_cfs_slots", {}).get("slots", {}):
+        return "Filament editing requires confirmed slot assignments during a print"
+    if slot in locked:
+        return "This slot is assigned to the current print"
     return ""
 
 
@@ -268,6 +282,9 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
     pause_reason = print_pause_interlock(spec, status)
     if pause_reason:
         return pause_reason
+    slot_reason = slot_edit_interlock(request, status)
+    if slot_reason:
+        return slot_reason
     move = status.get("gcode_move", {})
     if request.get("action") in ("jog", "position") and request.get("axis"):
         if any(len(move.get(key, [])) < 3 for key in ("position", "gcode_position")):
@@ -275,7 +292,7 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
     if request.get("action") == "tune" and any(key not in move for key in ("speed_factor", "extrude_factor", "homing_origin")):
         return "Waiting for tuning update"
     action = request.get("action")
-    slot_write = action in ("slot_save", "slot_clear")
+    slot_write = action in SLOT_WRITES
     cfs = status.get("k2_cfs", {})
     scan = cfs.get("filament_activity") or {}
     if scan.get("action") == "rfid_refresh":
@@ -323,6 +340,9 @@ def controls(status=None):
         "action": "delete_file",
         "path": (status or {}).get("print_stats", {}).get("filename", ""),
     }
+    for slot in (status or {}).get("hark_cfs_slots", {}).get("slots", {}):
+        for action in SLOT_WRITES:
+            result[action + ":" + slot] = {"action": action, "slot": slot}
     result.update(
         {
             "temperature:" + h: {"action": "temperature", "heater": h}
@@ -384,6 +404,9 @@ def availability_inputs(status, connected, operations):
         status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected"),
         cfs.get("active_slot"), cfs.get("change_pending"),
         (cfs.get("filament_activity") or {}).get("action"),
-        [{key: op.get(key) for key in ("action", "resources", "interrupt", "heater", "fan", "kind", "label")}
+        (cfs.get("filament_activity") or {}).get("slot"),
+        cfs.get("print_locked_slots"),
+        tuple(status.get("hark_cfs_slots", {}).get("slots", {})),
+        [{key: op.get(key) for key in ("action", "resources", "interrupt", "heater", "fan", "kind", "label", "slot")}
          for op in operations],
     )
