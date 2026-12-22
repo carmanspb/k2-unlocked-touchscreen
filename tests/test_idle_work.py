@@ -91,7 +91,7 @@ class IdleWorkTests(unittest.TestCase):
         with mock.patch.object(self.s, 'file_thumbnails') as thumbnails:
             self.s.thumbnail_worker()
         self.assertEqual([call.args[0][0]['path'] for call in thumbnails.call_args_list], [str(i) for i in range(20,27)])
-        self.s.thumbnail_pending = (self.s.files[:7], self.s.file_generation)
+        self.s.thumbnail_pending = (self.s.files[:7], self.s.file_generation, False)
         self.s.thumbnail_running = True
         self.s.visible_page = 'home'
         with mock.patch.object(self.s, 'file_thumbnails') as thumbnails:

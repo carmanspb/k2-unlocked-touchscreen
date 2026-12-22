@@ -39,6 +39,7 @@ class SidebarActivity(unittest.TestCase):
             "files",
             "file",
             "recordings",
+            "export_recording",
             "delete_file",
             "delete_recording",
             "export",

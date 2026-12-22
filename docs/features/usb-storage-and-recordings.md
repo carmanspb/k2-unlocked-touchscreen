@@ -1,7 +1,14 @@
 # USB storage and recordings
 
-View storage, save recordings to USB and eject a drive. Deleting recordings or formatting storage asks for confirmation.
+Use **Files → Timelapses** to browse completed recordings. Each row shows the
+recording name and a still thumbnail when available. Use the save icon to export
+directly to a mounted USB drive. Deleting a recording asks for confirmation.
 
-![USB storage and recordings](images/storage.png)
+Pull down from the top of the list and release to refresh.
 
-![USB storage and recordings](images/recordings.png)
+![Timelapses browser](images/recordings.png)
+
+Use **Settings → Storage** to check available space or eject or format a USB
+drive. Formatting asks for confirmation.
+
+![Storage settings](images/storage.png)

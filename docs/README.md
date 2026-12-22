@@ -421,8 +421,10 @@ The backend preloads files after its first ready connection. Entering Files from
 another section requests a background refresh while retaining the visible list.
 Returning from file details or filament mapping reuses that list. Automatic
 requests reuse a successful refresh for 15 seconds and coalesce while a read is
-in progress; the refresh button always requests a new read. Failed startup reads
-retry after 30 seconds without clearing cached files.
+in progress. To request a new read on either Files tab, pull down from the top
+of the list and release when the sidebar prompts you. The sidebar shows refresh
+progress while the cached files remain available. Failed startup reads retry
+after 30 seconds without clearing cached files.
 
 ## 5. Verify the change
 

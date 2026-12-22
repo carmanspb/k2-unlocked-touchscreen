@@ -1341,12 +1341,14 @@ static lv_obj_t *list_action(lv_obj_t *list, const char *name, int x, int y, con
     char label[64];
     snprintf(label, sizeof(label), "icon:%s", name);
     lv_obj_t *control = button_fixed(list, label, x, y, 64, 64, action, false);
+    lv_obj_add_flag(control, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(control, 0, LV_STATE_DEFAULT);
     return control;
 }
 void files_window_report(lv_obj_t *list) {
-    if (app.fixture || !app.service_link || strcmp(app.route, "files"))
+    if (app.fixture || !app.service_link ||
+        (strcmp(app.route, "files") && strcmp(app.route, "recordings")))
         return;
     int first = lv_obj_get_scroll_y(list) / 88;
     if (first < 0)
@@ -1361,82 +1363,148 @@ void files_window_report(lv_obj_t *list) {
     free(raw);
     cJSON_Delete(request);
 }
-static void files_scrolled(lv_event_t *event) {
-    files_window_report(lv_event_get_target(event));
+static bool browser_refresh_busy(bool recording) {
+    return B(recording ? "recordings_refresh.busy" : "files_refresh.busy");
 }
-static void files_view(void) {
-    button_fixed(app.content, "icon:refresh-cw", 600, 9, 64, 64, "refresh_files", false);
-    const char *refresh = *S("files_refresh.error") ? "Refresh failed — tap refresh to retry" : "";
-    lv_obj_t *status = text(app.content, refresh, 100, 32, 484, &font_ui_14, true);
-    lv_obj_set_height(status, 22);
-    lv_label_set_long_mode(status, LV_LABEL_LONG_DOT);
-    lv_obj_t *list = scroll_area(83, 462);
-    lv_obj_add_event_cb(list, files_scrolled, LV_EVENT_SCROLL_END, NULL);
-    cJSON *f;
-    int y = 0;
-    cJSON_ArrayForEach(f, J("files")) {
-        const char *path = jstr(f, "path", "");
-        char *payload = request_json("file", "path", path);
-        size_t n = strlen(payload) + 16;
-        char *a = malloc(n);
-        snprintf(a, n, "file_open:%s", payload);
-        lv_obj_t *card = box(list, 0, y, 673, 78, false);
-        lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_border_width(card, 0, 0);
-        lv_obj_t *b = button(list, "", 0, y, 586, 78, a, false);
+
+enum { BROWSER_PULL_DISTANCE = 20, BROWSER_LIST_BOTTOM = 470 };
+
+static void browser_scroll_event(lv_event_t *event) {
+    static bool started_at_top;
+    lv_obj_t *list = lv_event_get_current_target(event);
+    bool recording = lv_event_get_user_data(event) != NULL;
+    lv_event_code_t code = lv_event_get_code(event);
+    lv_indev_t *input = lv_indev_get_act();
+    bool scrolling = input && lv_indev_get_scroll_obj(input) == list;
+    int pull = -lv_obj_get_scroll_y(list);
+    if (code == LV_EVENT_PRESSED) {
+        started_at_top = pull >= 0 && !browser_refresh_busy(recording);
+    } else if (code == LV_EVENT_SCROLL && started_at_top && scrolling && platform_pressed()) {
+        ui_browser_pull(pull >= BROWSER_PULL_DISTANCE ? BROWSER_PULL_READY
+                        : pull >= 4                   ? BROWSER_PULL_ACTIVE
+                                                      : BROWSER_PULL_NONE);
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        bool refresh = code == LV_EVENT_RELEASED && started_at_top && scrolling &&
+                       pull >= BROWSER_PULL_DISTANCE && !browser_refresh_busy(recording);
+        started_at_top = false;
+        ui_browser_pull(BROWSER_PULL_NONE);
+        if (refresh)
+            ui_refresh_browser(recording, false);
+    } else if (code == LV_EVENT_SCROLL_END) {
+        files_window_report(list);
+    }
+}
+
+static void browser_modified(lv_obj_t *parent, const cJSON *item, int x, int y, int width) {
+    time_t stamp = (time_t)jnum(item, "modified", 0);
+    struct tm tm;
+    char modified[80];
+    if (stamp && localtime_r(&stamp, &tm)) {
+        strftime(modified, sizeof(modified), "%d %b %Y · %H:%M", &tm);
+        text(parent, modified, x, y, width, &font_ui_13, true);
+    }
+}
+
+static char *browser_action(const char *prefix, const char *kind, const char *path) {
+    char *payload = request_json(kind, "path", path);
+    size_t size = strlen(prefix) + strlen(payload) + 1;
+    char *action = malloc(size);
+    snprintf(action, size, "%s%s", prefix, payload);
+    free(payload);
+    return action;
+}
+
+static void browser_row(lv_obj_t *list, const cJSON *item, int y, bool recording) {
+    const char *path = jstr(item, "path", "");
+    int width = recording ? 502 : 586;
+    lv_obj_t *card = box(list, 0, y, 673, 78, false);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_border_width(card, 0, 0);
+    lv_obj_t *b = card;
+    if (!recording) {
+        char *open = browser_action("file_open:", "file", path);
+        b = button(list, "", 0, y, width, 78, open, false);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_EVENT_BUBBLE);
         lv_obj_set_style_bg_opa(b, 0, 0);
         lv_obj_set_style_border_width(b, 0, 0);
-        cJSON *thumb = cJSON_GetObjectItemCaseSensitive(J("platform.file_thumbnails"), path);
-        const char *thumbnail = cJSON_IsString(thumb) ? thumb->valuestring : "";
-        if (ui_image_fit(b, thumbnail, 12, 9, 96, 60)) {
-            lv_obj_t *image = lv_obj_get_child(b, -1);
-            lv_obj_t *well = box(b, 12, 9, 96, 60, false);
-            lv_obj_clear_flag(well, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_style_bg_color(well, colour("30343c"), 0);
-            lv_obj_set_style_border_width(well, 0, 0);
-            lv_obj_move_to_index(well, lv_obj_get_index(image));
-        } else
-            icon(b, "folder-open", 48, 27, 24, colour("a4aebb"));
-        const char *name = strrchr(path, '/');
-        lv_obj_t *filename = text(b, name ? name + 1 : path, 120, 14, 450, &font_ui_18, false);
-        lv_label_set_long_mode(filename, LV_LABEL_LONG_DOT);
-        lv_obj_set_height(filename, 26);
-        time_t stamp = (time_t)jnum(f, "modified", 0);
-        struct tm tm;
-        localtime_r(&stamp, &tm);
-        char modified[80];
-        strftime(modified, sizeof(modified), "%d %b %Y · %H:%M", &tm);
-        text(b, modified, 120, 44, 450, &font_ui_13, true);
-        snprintf(a, n, "file_delete:%s", payload);
-        list_action(list, "trash-2", 600, y + 7, a);
-        free(a);
-        free(payload);
+        free(open);
+    }
+    cJSON *thumbs = J(recording ? "platform.recording_thumbnails" : "platform.file_thumbnails");
+    cJSON *thumb = cJSON_GetObjectItemCaseSensitive(thumbs, path);
+    if (cJSON_IsString(thumb) && ui_image_fit(b, thumb->valuestring, 12, 9, 96, 60)) {
+        lv_obj_t *image = lv_obj_get_child(b, -1);
+        lv_obj_t *well = box(b, 12, 9, 96, 60, false);
+        lv_obj_clear_flag(well, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(well, colour("30343c"), 0);
+        lv_obj_set_style_border_width(well, 0, 0);
+        lv_obj_move_to_index(well, lv_obj_get_index(image));
+    } else {
+        icon(b, recording ? "video" : "folder-open", 48, 27, 24, colour("a4aebb"));
+    }
+    const char *name = strrchr(path, '/');
+    lv_obj_t *filename = text(b, name ? name + 1 : path, 120, 14, width - 136, &font_ui_18, false);
+    lv_label_set_long_mode(filename, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(filename, 26);
+    browser_modified(b, item, 120, 44, width - 136);
+    if (recording) {
+        char *action = browser_action("", "export_recording", path);
+        list_action(list, "save", 516, y + 7, action);
+        free(action);
+    }
+    char *action = browser_action("file_delete:", recording ? "delete_recording" : "file", path);
+    list_action(list, "trash-2", 600, y + 7, action);
+    free(action);
+}
+
+static void files_view(bool recording) {
+    ui_file_tabs(recording);
+    const int top = 90;
+    const char *error = S(recording ? "recordings_refresh.error" : "files_refresh.error");
+    lv_obj_t *list = scroll_area(top, BROWSER_LIST_BOTTOM);
+    lv_obj_add_event_cb(list, browser_scroll_event, LV_EVENT_ALL, recording ? list : NULL);
+    cJSON *item;
+    int y = 0;
+    cJSON_ArrayForEach(item, J(recording ? "platform.recordings" : "files")) {
+        browser_row(list, item, y, recording);
         y += 88;
     }
-    if (!y && !B("files_refresh.busy")) {
-        const char *empty = *S("files_refresh.error") ? S("files_refresh.error") : "No print files";
+    if (y < BROWSER_LIST_BOTTOM - top) {
+        /* LVGL needs overflow to start elastic scrolling on a short or empty list. */
+        lv_obj_t *end = box(list, 0, BROWSER_LIST_BOTTOM - top, 1, 1, false);
+        lv_obj_clear_flag(end, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_opa(end, LV_OPA_TRANSP, 0);
+        lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
+    }
+    if (!y && !browser_refresh_busy(recording)) {
+        const char *empty = *error      ? error
+                            : recording ? "No finalized timelapses"
+                                        : "No print files";
         text(list, empty, 14, 40, 620, &font_ui_20, true);
     }
 }
+
+static void browser_preview(const char *thumbnail, bool reading) {
+    lv_obj_t *art = box(app.content, 0, 19, 352, 361, false);
+    lv_obj_set_style_bg_color(art, colour("30343c"), 0);
+    lv_obj_set_style_border_width(art, 0, 0);
+    if (reading || !ui_image_fit(app.content, thumbnail, 12, 31, 328, 337))
+        preview_placeholder(app.content, 12, 31, 328, 337, reading);
+}
+
 static void file_view(void) {
     if (ui_unavailable("Starting a print", "starting another print"))
         return;
-    const char *path = app.file_waiting ? app.file : S("file");
+    const char *path = app.preview_waiting ? app.file : S("file");
     if (!*path) {
         center_message("Select a file", "Choose a sliced G-code file.", "Files", "open_files");
         return;
     }
-    if (path != app.file)
-        snprintf(app.file, sizeof(app.file), "%s", path);
-    lv_obj_t *art = box(app.content, 0, 19, 352, 361, false);
-    lv_obj_set_style_bg_color(art, colour("30343c"), 0);
-    lv_obj_set_style_border_width(art, 0, 0);
-    const char *thumbnail = S("platform.file_thumbnail");
-    bool reading = app.file_waiting || B("file_read.busy");
-    if (reading || !ui_image_fit(app.content, thumbnail, 12, 31, 328, 337))
-        preview_placeholder(app.content, 12, 31, 328, 337, reading);
+    bool reading = app.preview_waiting || B("file_read.busy");
+    browser_preview(S("platform.file_thumbnail"), reading);
     lv_obj_t *details = box(app.content, 368, 19, 306, 361, false);
     lv_obj_set_style_border_width(details, 0, 0);
+    if (path != app.file)
+        snprintf(app.file, sizeof(app.file), "%s", path);
     char title[1024];
     file_title(title, sizeof(title), path);
     lv_obj_t *name = text(app.content, title, 384, 39, 274, &font_ui_24, false);
@@ -1955,37 +2023,6 @@ static void wifi_networks(void) {
              620, &font_ui_20, true);
     footer(NULL, NULL, "Scan again", "scan_wifi");
 }
-static void recordings_view(void) {
-    lv_obj_t *list = scroll_area(88, 462);
-    cJSON *record;
-    int y = 0;
-    cJSON_ArrayForEach(record, J("platform.recordings")) {
-        const char *path = jstr(record, "path", "");
-        cJSON *r = request("export");
-        cJSON_AddStringToObject(r, "path", path);
-        char *a = encode(r);
-        lv_obj_t *item = box(list, 0, y, 673, 78, false);
-        lv_obj_clear_flag(item, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_border_width(item, 0, 0);
-        lv_obj_t *name = text(item, path, 16, 26, 482, &font_ui_18, false);
-        lv_obj_set_height(name, 26);
-        lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
-        list_action(list, "save", 516, y + 7, B("platform.usb.mounted") ? a : NULL);
-        free(a);
-        r = request("delete_recording");
-        cJSON_AddStringToObject(r, "path", path);
-        char *payload = encode(r);
-        size_t size = strlen(payload) + 16;
-        a = malloc(size);
-        snprintf(a, size, "file_delete:%s", payload);
-        list_action(list, "trash-2", 600, y + 7, a);
-        free(a);
-        free(payload);
-        y += 88;
-    }
-    if (!y)
-        text(list, "No time-lapse videos available", 20, 60, 620, &font_ui_20, true);
-}
 static void storage_view(void) {
     ui_tabs(true, "storage");
     if (ui_unavailable("Storage changes", "changing or formatting storage"))
@@ -1996,7 +2033,6 @@ static void storage_view(void) {
     else
         setting_value(100 + SETTINGS_ROW_PITCH, "USB drive",
                       has("platform.usb") ? "Ejected" : "Not connected");
-    setting_submenu(100 + 2 * SETTINGS_ROW_PITCH, "Time-lapse videos", "recordings", NULL, NULL);
 }
 static void usb_view(void) {
     if (ui_unavailable("USB storage changes", "ejecting or formatting USB"))
@@ -2965,7 +3001,7 @@ void views_render(void) {
     else if (!strcmp(p, "ethernet"))
         title = "Ethernet";
     else if (!strcmp(p, "recordings"))
-        title = "Time-lapse videos";
+        title = "Files";
     else if (!strcmp(p, "usb"))
         title = "USB drive";
     else if (!strcmp(p, "machine"))
@@ -3045,8 +3081,8 @@ void views_render(void) {
         tune_view();
     else if (!strcmp(p, "calibration"))
         calibration_view();
-    else if (!strcmp(p, "files"))
-        files_view();
+    else if (!strcmp(p, "files") || !strcmp(p, "recordings"))
+        files_view(!strcmp(p, "recordings"));
     else if (!strcmp(p, "file"))
         file_view();
     else if (!strcmp(p, "mapping"))
@@ -3075,8 +3111,6 @@ void views_render(void) {
         ethernet_view();
     else if (!strcmp(p, "networks"))
         wifi_networks();
-    else if (!strcmp(p, "recordings"))
-        recordings_view();
     else if (!strcmp(p, "storage"))
         storage_view();
     else if (!strcmp(p, "usb"))
@@ -3396,8 +3430,6 @@ bool views_control_key(const char *action, char *key, size_t size) {
                               {"exclude", "exclude"},
                               {"scan_wifi", "wifi_scan"},
                               {"timezone_apply", "timezone"},
-                              {"refresh_files", "files"},
-                              {"recordings", "recordings"},
                               {"timelapse_on", "timelapse"},
                               {"timelapse_off", "timelapse"},
                               {"toggle_timelapse", "timelapse"}};
@@ -3856,24 +3888,20 @@ void views_action(const char *a) {
                         "will fail and cannot be resumed."
                       : "Any current print will fail and cannot be resumed.",
                   request(firmware ? "firmware_restart" : "restart"));
-    } else if (!strcmp(a, "open_files") || !strncmp(a, "files:", 6) ||
-               !strcmp(a, "refresh_files")) {
+    } else if (!strcmp(a, "open_files") || !strncmp(a, "files:", 6)) {
         ui_route("files", false);
     } else if (!strncmp(a, "file_open:", 10)) {
         cJSON *request = cJSON_Parse(a + 10);
         const char *selected = jstr(request, "path", "");
         snprintf(app.file, sizeof(app.file), "%s", selected);
-        app.file_waiting = true;
-        cJSON_DeleteItemFromObject(app.data, "file");
-        cJSON_AddStringToObject(app.data, "file", selected);
-        cJSON_DeleteItemFromObject(app.data, "metadata");
-        cJSON_AddObjectToObject(app.data, "metadata");
-        cJSON_DeleteItemFromObject(J("platform"), "file_thumbnail");
-        cJSON_DeleteItemFromObject(app.data, "file_read");
-        cJSON *read = cJSON_AddObjectToObject(app.data, "file_read");
-        cJSON_AddBoolToObject(read, "busy", true);
-        cJSON_Delete(request);
-        ui_command(a + 10);
+        app.preview_waiting = true;
+        if (!app.fixture) {
+            unsigned previous = N("file_read.preview_id");
+            if (previous > app.preview_id)
+                app.preview_id = previous;
+            cJSON_AddNumberToObject(request, "preview_id", ++app.preview_id);
+        }
+        ui_send(request);
         ui_route("file", false);
     } else if (!strncmp(a, "file_delete:", 12)) {
         cJSON *r = cJSON_Parse(a + 12);
@@ -4009,9 +4037,6 @@ void views_action(const char *a) {
                               !strcmp(a, "toggle_timelapse") ? !B("platform.timelapse.enabled")
                                                              : !strcmp(a, "timelapse_on"));
         ui_send(r);
-    } else if (!strcmp(a, "recordings")) {
-        simple("recordings");
-        ui_route("recordings", false);
     } else if (!strcmp(a, "export_logs")) {
         cJSON *r = request("export");
         cJSON_AddStringToObject(r, "kind", "logs");

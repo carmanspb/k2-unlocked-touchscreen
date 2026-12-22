@@ -89,7 +89,10 @@ ACTIONS = {
     ),
     "delete_file": rule("Deleting file", {"storage"}, report=True),
     "file": rule("Reading file", ready=False),
-    "recordings": rule("Reading recordings", {"recordings"}, ready=False),
+    "recordings": rule("Reading recordings", ready=False),
+    "export_recording": rule(
+        "Exporting recording", {"storage", "recordings"}, ready=False, report=True
+    ),
     "export": rule("Exporting", {"storage"}, ready=False, report=True),
     "usb_format": rule(
         "Formatting USB", {"storage"}, idle=True, ready=False, report=True

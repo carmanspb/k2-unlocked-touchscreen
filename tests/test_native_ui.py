@@ -844,7 +844,7 @@ while True:
   with Image.open(self.path/'screen.ppm') as picture:
    self.assertNotEqual(picture.crop((590,390,682,463)).tobytes(),ready_light)
    self.assertNotEqual(picture.getpixel((665,329)),ready_cfs)
-  _,commands=self.render('timelapse',actions=['toggle_timelapse','recordings'],data=lost)
+  _,commands=self.render('timelapse',actions=['toggle_timelapse','route:recordings'],data=lost)
   self.assertEqual(commands,[])
   lost['status']['print_stats']['state']='printing'
   items,commands=self.render('home',actions=['cancel_print','{"action":"pause"}'],data=lost)
@@ -932,18 +932,25 @@ while True:
    self.assertFalse(any(i['action']=='back' for i in items))
    self.assertTrue(all(c['action']=='files' for c in commands))
 
- def test_settings_tabs_and_storage_timelapse_navigation(self):
+ def test_settings_tabs_and_files_timelapse_navigation(self):
   items,_=self.render('settings')
   tabs=[item['action'] for item in items if item['action'].startswith('route:')
         and item['rect'][0]>=103 and item['rect'][1]==16]
   self.assertEqual(tabs,['route:settings','route:network','route:storage',
                          'route:software','route:hardware','route:system'])
   storage,_=self.render('storage')
-  self.assertTrue(any(item['action']=='recordings' for item in storage))
+  self.assertFalse(any(item['action']=='route:recordings' for item in storage))
   self.assertFalse(any(item['action']=='toggle_timelapse' for item in storage))
-  recordings,commands=self.render('storage',['recordings'])
-  self.assertTrue(any(item['action']=='back' for item in recordings))
-  self.assertEqual(commands,[{'action':'recordings'}])
+  files,commands=self.render('home',['open_files'])
+  tabs=[item['action'] for item in files if item['action'].startswith('route:')
+        and item['rect'][0]>=103 and item['rect'][1]==16]
+  self.assertEqual(tabs,['route:files','route:recordings'])
+  self.assertEqual(commands,[{'action':'files','source':'gcodes','automatic':True}])
+  recordings,commands=self.render('files',['route:recordings'])
+  self.assertTrue(any(item['action']=='route:recordings' for item in recordings))
+  self.assertEqual(commands,[{'action':'recordings','automatic':True}])
+  _,commands=self.render('recordings',['route:files'])
+  self.assertEqual(commands,[{'action':'files','source':'gcodes','automatic':True}])
   software,_=self.render('software')
   general,_=self.render('settings')
   self.assertTrue(any(item['action']=='toggle_timelapse' for item in general))
@@ -1285,7 +1292,7 @@ while True:
    self.assertFalse(buttons[action]['enabled'])
   self.assertEqual(commands,[])
   items,commands=self.render('files',data=starting)
-  self.assertFalse(any(item['action'].startswith(('file_open:','refresh_files')) for item in items))
+  self.assertFalse(any(item['action'].startswith('file_open:') for item in items))
   self.assertEqual(commands,[])
   items,_=self.render(actions=['restart:klipper','confirmed'])
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='open_files'))
@@ -2361,11 +2368,11 @@ while True:
 
  def test_files_refresh_keeps_list_visible_and_navigation_available(self):
   from PIL import Image
-  self.render('files');before=Image.open(self.path/'screen.ppm').crop((103,77,781,390)).copy()
+  self.render('files');before=Image.open(self.path/'screen.ppm').crop((103,90,781,390)).copy()
   data=copy.deepcopy(self.data);data['files_refresh']={'busy':True,'error':''}
   data['operation']={'id':1,'action':'files','label':'Reading files'}
   self.render('files',data=data)
-  after=Image.open(self.path/'screen.ppm').crop((103,77,781,390))
+  after=Image.open(self.path/'screen.ppm').crop((103,90,781,390))
   self.assertEqual(before.tobytes(),after.tobytes())
   data['operation']=None
   items,commands=self.render('files',[{'snapshot':data},{'tap':[43,117]}],data=self.data)
