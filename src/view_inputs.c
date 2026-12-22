@@ -6,7 +6,7 @@
 
 typedef struct {
     const char *routes;
-    const char *inputs[12];
+    const char *inputs[13];
 } ViewSpec;
 static const ViewSpec views[] = {
     {"home",
@@ -24,7 +24,7 @@ static const ViewSpec views[] = {
      {"slots", "materials", "metadata", "cfs_units", "status.k2_cfs.online", "status.k2_cfs.fitted",
       "status.k2_cfs.active_slot", "status.box.boxes",
       "status.filament_switch_sensor filament_sensor", "platform.file_thumbnail",
-      "filament_activity", "status.k2_cfs.rfid_supported"}},
+      "filament_activity", "status.k2_cfs.rfid_supported", "status.k2_cfs.print_locked_slots"}},
     {"files|file",
      {"files", "files_refresh", "metadata", "file", "file_read", "platform.file_thumbnail",
       "platform.file_thumbnails", "slots", "settings"}},
@@ -92,7 +92,8 @@ bool ui_view_changed(const cJSON *previous, const cJSON *current) {
         if (!contains(views[i].routes, app.route))
             continue;
         found = true;
-        for (unsigned n = 0; n < 12 && views[i].inputs[n]; n++) {
+        for (unsigned n = 0;
+             n < sizeof(views[i].inputs) / sizeof(views[i].inputs[0]) && views[i].inputs[n]; n++) {
             const char *key = views[i].inputs[n];
             if (!json_equal(jget(previous, key), json_update_value(previous, current, key)))
                 return true;

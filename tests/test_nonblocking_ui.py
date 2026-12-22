@@ -164,6 +164,92 @@ class FlowTests(unittest.TestCase):
         _, commands = self.render("filament", ["load"], data=data)
         self.assertEqual(commands, [{"action": "load", "slot": "A"}])
 
+    def test_filament_controls_enable_when_print_pauses(self):
+        printing = copy.deepcopy(self.data)
+        printing["status"]["print_stats"]["state"] = "printing"
+        printing["availability"] = action_policy.availability(printing["status"], True, [])
+        paused = copy.deepcopy(printing)
+        paused["status"]["print_stats"]["state"] = "paused"
+        paused["availability"] = action_policy.availability(paused["status"], True, [])
+        requests = ({"action": "load", "slot": "D"}, {"action": "unload"})
+        for expected in requests:
+            action = expected["action"]
+            with self.subTest(action=action):
+                _, commands = self.render(
+                    "filament", [action, {"snapshot": paused}, action], data=printing
+                )
+                self.assertEqual(commands, [expected])
+
+    def test_print_allows_editing_only_unassigned_slots(self):
+        data = copy.deepcopy(self.data)
+        data["status"]["print_stats"]["state"] = "printing"
+        data["status"]["k2_cfs"]["print_locked_slots"] = ["D"]
+        data["availability"] = action_policy.availability(data["status"], True, [])
+        items, commands = self.render("filament", ["rfid_details", "save_slot"], data=data)
+        self.assertTrue(any(item["action"] == "cancel_edit" for item in items))
+        self.assertFalse(any(item["action"] == "save_slot" for item in items))
+        self.assertEqual(commands, [])
+        items, _ = self.render("filament", ["slot:A", "edit_slot"], data=data)
+        self.assertTrue(any(item["action"] == "save_slot" and item["enabled"] for item in items))
+        assigned = copy.deepcopy(data)
+        assigned["status"]["k2_cfs"]["print_locked_slots"].append("A")
+        assigned["availability"] = action_policy.availability(assigned["status"], True, [])
+        items, commands = self.render("filament", [
+            "slot:A", "edit_slot", {"snapshot": assigned}, "save_slot",
+        ], data=data)
+        self.assertFalse(any(item["action"] == "save_slot" for item in items))
+        self.assertEqual(commands, [])
+
+    def test_cfs_preferences_can_change_during_printing(self):
+        data = copy.deepcopy(self.data)
+        data["status"]["print_stats"]["state"] = "printing"
+        data["prefs"].update(cfs_auto_refill=True, cfs_insertion_read=True, cfs_startup_read=False)
+        data["availability"] = action_policy.availability(data["status"], True, [])
+        items, _ = self.render("refill", data=data)
+        switches = [item for item in items if '"key":"cfs_' in item["action"]]
+        self.assertEqual(len(switches), 3)
+        self.assertTrue(all(item["enabled"] for item in switches))
+        _, commands = self.render("refill", [switches[0]["action"]], data=data)
+        self.assertEqual(commands, [{"action": "preference", "key": "cfs_auto_refill", "value": False}])
+
+    def test_two_cfs_units_keep_slot_controls_in_sync_through_a_print(self):
+        boxes = [{"online": True, "slots": list(range(start, start + 4))} for start in (0, 12)]
+        slots = [dict(index=index, present=True, material="PLA", color="5035CE", target_temp=220)
+                 for unit in boxes for index in unit["slots"]]
+        stages = (
+            ("standby", [], False),
+            ("printing", [1, 14], False),
+            ("paused", [1, 14], False),
+            ("printing", [1, 13], True),
+            ("complete", [], False),
+        )
+        for state, locked, assigned in stages:
+            with self.subTest(state=state, assigned=assigned):
+                delta = self.service.integration.status({
+                    "print_stats": {"state": state},
+                    "box": {"data_ready": True, "boxes": boxes, "slots": slots,
+                            "loaded_slot": 1, "print_locked_slots": locked},
+                    "box_api": {"backend_ready": True, "capabilities": {"operations": ["rfid_refresh"]}},
+                }, {})
+                self.service.status.update(delta)
+                data = self.service.snapshot()
+                data["first_run"]["required"] = False
+                select = ["unit:4", "slot:4B"]
+                items, commands = self.render("filament", select + ["rfid_refresh:4B"], data=data)
+                by_action = {item["action"]: item["enabled"] for item in items}
+                service_available = state != "printing"
+                for action in ("load", "unload", "rfid_refresh:4B"):
+                    self.assertEqual(by_action[action], service_available)
+                expected = [{"action": "rfid_refresh", "slot": "4B"}] if service_available else []
+                self.assertEqual(commands, expected)
+                if assigned:
+                    self.assertTrue(by_action["rfid_details"])
+                    self.assertNotIn("edit_slot", by_action)
+                else:
+                    self.assertTrue(by_action["edit_slot"])
+                    _, commands = self.render("filament", select + ["edit_slot", "save_slot"], data=data)
+                    self.assertEqual([(cmd["action"], cmd["slot"]) for cmd in commands], [("slot_save", "4B")])
+
     def test_spool_ring_touch_selects_the_slot_then_loads_that_slot(self):
         # Slot C's decorative ring used to intercept the card's click.
         _, commands = self.render("filament", [{"tap": [425, 195]}, "load"])

@@ -45,10 +45,11 @@ class Profiles(unittest.TestCase):
             "rfid_insert_reading_enabled": False,
             "rfid_startup_reading_enabled": True,
         }
-        status = {"box": fields, "print_stats": {"state": "standby"}}
+        status = {"box": fields, "print_stats": {"state": "printing"}}
         with tempfile.TemporaryDirectory() as directory:
             service = Service(Path(directory) / "screen.cfg", mr)
             service.integration = client
+            service.connected = True
             service.prefs = {"cfs_startup_read": False}
             service.status = status
             service.use_input_revisions = True
@@ -60,6 +61,7 @@ class Profiles(unittest.TestCase):
                 ("cfs_startup_read", "_BOX_SET_RFID_STARTUP_READING"),
             ):
                 with self.subTest(key=key):
+                    self.assertTrue(service.snapshot()["availability"]["preference:" + key]["enabled"])
                     service.preference({"key": key, "value": True}, status, {})
                     mr.run_gcode.assert_called_with(command + " ENABLE=1")
             self.assertEqual(service.prefs, {"cfs_startup_read": False})
@@ -162,6 +164,21 @@ class Profiles(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "filament slot shown"):
             native.clear_slot(mr, status, "2A")
         self.assertEqual(mr.run_gcode.call_count, 2)
+
+    def test_live_slot_metadata_uses_guarded_per_slot_commands(self):
+        native = Unlocked()
+        mr = mock.Mock()
+        status = native.status({"box": {
+            "data_ready": True, "print_locked_slots": [0],
+            "slots": [{"index": 0}, {"index": 1}],
+        }}, {})
+        self.assertEqual(status["k2_cfs"]["print_locked_slots"], ["1A"])
+        native.save_slot(mr, status, "1B", {"name": "PLA"}, "112233", 220.)
+        mr.run_gcode.assert_called_once_with(
+            '_BOX_SLOT_SET SLOT=1 MATERIAL="PLA" COLOR=112233 NAME="PLA"'
+            ' TARGET_TEMP=220 BRAND="" GUARD_PRINT=1')
+        native.clear_slot(mr, status, "1B")
+        mr.run_gcode.assert_called_with("_BOX_SLOT_CLEAR SLOT=1 GUARD_PRINT=1")
 
     def test_native_cfs_uses_backend_id_and_topology_and_submits_once(self):
         mr=mock.Mock();client=Unlocked()

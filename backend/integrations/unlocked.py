@@ -113,8 +113,12 @@ class Unlocked:
         scan_slot = scan.get('slot') if scan.get('operation') == 'rfid_refresh' else None
         rfid_activity = {'action': 'rfid_refresh', 'slot': ''} if type(scan_slot) is int else None
         materials = box.get('materials') or {}
+        locked_indices = box.get('print_locked_slots')
+        locked_slots = [] if box.get('data_ready') and isinstance(locked_indices, list) else None
         for slot in slots:
             key = 'E' if slot.get('external') else '%d%s' % (slot['index'] // 4 + 1, 'ABCD'[slot['index'] % 4])
+            if locked_slots is not None and slot['index'] in locked_indices:
+                locked_slots.append(key)
             if not slot.get('external') and slot.get('index') == box.get('loaded_slot'):
                 active = key
             if not slot.get('external') and not self.slot_online(box, slot['index']):
@@ -135,6 +139,7 @@ class Unlocked:
             not units or any(unit.get('online') is not False for unit in units))
         cfs = {'fitted': bool(units), 'online': bool(online),
                'active_slot': active,
+               'print_locked_slots': locked_slots,
                'rfid_supported': api.get('backend_ready') is True
                                  and 'rfid_refresh' in (api.get('capabilities') or {}).get('operations', []),
                'filament_activity': rfid_activity,
@@ -306,8 +311,11 @@ class Unlocked:
         if not 170 <= temperature <= 350 or not temperature.is_integer():
             raise ValueError('Enter a whole number from 170 to 350 °C for the filament temperature.')
         # Old Klipper versions only support a temperature shared by the family.
+        box = status.get('box') or {}
+        guarded = isinstance(box.get('print_locked_slots'), list)
+        per_slot_temperature = per_slot_temperature or guarded
         kind = json.dumps(filament_type.upper())
-        current = ((status.get('box') or {}).get('materials') or {}).get(filament_type.upper(), {})
+        current = (box.get('materials') or {}).get(filament_type.upper(), {})
         if not per_slot_temperature and current.get('target_temp') != temperature:
             mr.run_gcode(self.profile.command(
                 'cfs.material_save', kind=kind, temperature=int(temperature)))
@@ -318,11 +326,15 @@ class Unlocked:
             if not re.fullmatch(r'[A-Za-z0-9 _+.-]{0,80}', brand):
                 raise ValueError('Invalid filament brand')
             command += f' TARGET_TEMP={int(temperature)} BRAND={json.dumps(brand)}'
+        if guarded:
+            command += ' GUARD_PRINT=1'
         return mr.run_gcode(command)
 
     def clear_slot(self, mr, status, slot):
-        return mr.run_gcode(self.profile.command(
-            'cfs.slot_clear', index=self.metadata_slot(status, slot)))
+        command = self.profile.command('cfs.slot_clear', index=self.metadata_slot(status, slot))
+        if isinstance((status.get('box') or {}).get('print_locked_slots'), list):
+            command += ' GUARD_PRINT=1'
+        return mr.run_gcode(command)
 
     def calibration(self, kind, settings, config=None):
         return self.profile.command('calibration.' + kind, settings)
