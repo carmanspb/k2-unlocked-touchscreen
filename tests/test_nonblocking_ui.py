@@ -212,6 +212,44 @@ class FlowTests(unittest.TestCase):
         _, commands = self.render("refill", [switches[0]["action"]], data=data)
         self.assertEqual(commands, [{"action": "preference", "key": "cfs_auto_refill", "value": False}])
 
+    def test_two_cfs_units_keep_slot_controls_in_sync_through_a_print(self):
+        boxes = [{"online": True, "slots": list(range(start, start + 4))} for start in (0, 12)]
+        slots = [dict(index=index, present=True, material="PLA", color="5035CE", target_temp=220)
+                 for unit in boxes for index in unit["slots"]]
+        stages = (
+            ("standby", [], False),
+            ("printing", [1, 14], False),
+            ("paused", [1, 14], False),
+            ("printing", [1, 13], True),
+            ("complete", [], False),
+        )
+        for state, locked, assigned in stages:
+            with self.subTest(state=state, assigned=assigned):
+                delta = self.service.integration.status({
+                    "print_stats": {"state": state},
+                    "box": {"data_ready": True, "boxes": boxes, "slots": slots,
+                            "loaded_slot": 1, "print_locked_slots": locked},
+                    "box_api": {"backend_ready": True, "capabilities": {"operations": ["rfid_refresh"]}},
+                }, {})
+                self.service.status.update(delta)
+                data = self.service.snapshot()
+                data["first_run"]["required"] = False
+                select = ["unit:4", "slot:4B"]
+                items, commands = self.render("filament", select + ["rfid_refresh:4B"], data=data)
+                by_action = {item["action"]: item["enabled"] for item in items}
+                service_available = state != "printing"
+                for action in ("load", "unload", "rfid_refresh:4B"):
+                    self.assertEqual(by_action[action], service_available)
+                expected = [{"action": "rfid_refresh", "slot": "4B"}] if service_available else []
+                self.assertEqual(commands, expected)
+                if assigned:
+                    self.assertTrue(by_action["rfid_details"])
+                    self.assertNotIn("edit_slot", by_action)
+                else:
+                    self.assertTrue(by_action["edit_slot"])
+                    _, commands = self.render("filament", select + ["edit_slot", "save_slot"], data=data)
+                    self.assertEqual([(cmd["action"], cmd["slot"]) for cmd in commands], [("slot_save", "4B")])
+
     def test_spool_ring_touch_selects_the_slot_then_loads_that_slot(self):
         # Slot C's decorative ring used to intercept the card's click.
         _, commands = self.render("filament", [{"tap": [425, 195]}, "load"])
