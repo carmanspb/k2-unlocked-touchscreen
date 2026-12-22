@@ -152,10 +152,6 @@
       "path": "/printer/firmware_restart",
       "method": "POST"
     },
-    "print.start_calibrated": {
-      "path": "/printer/print/start_calibrated",
-      "method": "POST"
-    },
     "print.start": {
       "path": "/printer/print/start",
       "method": "POST"

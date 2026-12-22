@@ -243,8 +243,12 @@ class Unlocked:
         if calibrate and type(status.get('virtual_sdcard', {}).get('calibrate')) is not bool:
             raise ValueError('Update the printer software to calibrate before printing.')
         if not box.get('boxes') and set(mapping.values()) == {'E'}:
-            route = 'print.start_calibrated' if calibrate else 'print.start'
-            return self.profile.request(mr, route, {'filename': path})
+            if not calibrate:
+                return self.profile.request(mr, 'print.start', {'filename': path})
+            if not path or any(char in path for char in '\n\r\0'):
+                raise ValueError('Filename cannot be passed to native print startup')
+            filename = path.replace('\\', '\\\\').replace('"', '\\"')
+            return self.gcode(mr, f'SDCARD_PRINT_FILE FILENAME="{filename}" CALIBRATE=1', {})
         if box.get('print_mapping_version') != 1:
             raise ValueError('This printer software does not support assigning CFS slots to the print. Update the printer software to use this feature.')
         if not path or any(char in path for char in '\n\r"\\'):

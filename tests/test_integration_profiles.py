@@ -437,9 +437,18 @@ class Profiles(unittest.TestCase):
         mr.run_gcode.assert_not_called()
         mr.reset_mock()
         status = {'box': {'boxes': []}, 'virtual_sdcard': {'calibrate': False}}
-        Unlocked().start_print(mr, 'part.gcode', {0: 'E'}, status, calibrate=True)
-        mr.request.assert_called_once_with(
-            '/printer/print/start_calibrated', {'filename': 'part.gcode'})
+        path = 'folder/Part "A"; test.gcode'
+        Unlocked().start_print(mr, path, {0: 'E'}, status, calibrate=True)
+        mr.run_gcode.assert_called_once_with(
+            r'SDCARD_PRINT_FILE FILENAME="folder/Part \"A\"; test.gcode" CALIBRATE=1')
+        mr.request.assert_not_called()
+        mr.reset_mock()
+        unchecked_firmware = {'box': {'boxes': []}}
+        for filename, printer_status in (("part.gcode", unchecked_firmware),
+                                         ("bad\nfile.gcode", status)):
+            with self.assertRaises(ValueError):
+                Unlocked().start_print(mr, filename, {0: 'E'}, printer_status, calibrate=True)
+        mr.request.assert_not_called()
         mr.run_gcode.assert_not_called()
 
 
