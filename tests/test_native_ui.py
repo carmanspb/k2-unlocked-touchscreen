@@ -765,6 +765,42 @@ while True:
   self.assert_rect(items,'home_fans',[691,391,90,70])
   self.assert_rect(items,'{"action":"light"}',[591,391,90,70])
 
+ def test_home_projects_remaining_time_from_file_progress(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats'].update(state='printing',print_duration=1800)
+  data['status']['virtual_sdcard']={'progress':0}
+  data['platform']['estimated_time']=3600
+  region=(117,247,345,274)
+  self.render(data=data)
+  slicer_30_minutes=Image.open(self.path/'screen.ppm').crop(region)
+  self.assertGreater(len(slicer_30_minutes.getcolors()),1)
+
+  updated=copy.deepcopy(data)
+  updated['status']['virtual_sdcard']['progress']=0.5
+  updated['platform']['estimated_time']=1200
+  self.render(actions=[{'snapshot':updated}],data=data)
+  self.assertEqual(Image.open(self.path/'screen.ppm').crop(region).tobytes(),
+                   slicer_30_minutes.tobytes())
+
+ def test_home_shows_single_line_at_full_progress_without_remaining_time(self):
+  from PIL import Image, ImageChops
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats'].update(state='printing',print_duration=1800)
+  data['status']['virtual_sdcard']={'progress':0.9}
+  data['platform']['estimated_time']=3180
+  full=copy.deepcopy(data)
+  full['status']['virtual_sdcard']['progress']=1
+  self.render(actions=[{'snapshot':full}],data=data)
+  screen=Image.open(self.path/'screen.ppm').convert('RGB')
+  self.assertEqual(len(screen.crop((117,247,345,274)).getcolors()),1)
+  percent=screen.crop((103,416,163,459))
+  background=Image.new('RGB',percent.size,percent.getpixel((0,0)))
+  bounds=ImageChops.difference(percent,background).getbbox()
+  self.assertIsNotNone(bounds)
+  self.assertGreater(bounds[2],46)
+  self.assertLessEqual(bounds[3],25)
+
  def test_home_fans_is_disabled_until_printer_ready(self):
   ready,_=self.render()
   self.assertTrue(next(i['enabled'] for i in ready if i['action']=='home_fans'))
