@@ -1660,10 +1660,16 @@ class Service:
             "preference",
             "timelapse",
         }
-        if action in local_actions and not spec.idle_only:
+        if action in local_actions and not spec.idle_only and not spec.requires_ready:
             status, settings = self.status, self.settings
         else:
             status, settings = self.fresh(spec.idle_only)
+        pause_reason = action_policy.print_pause_interlock(spec, status)
+        if pause_reason:
+            raise action_policy.ActionBusy(pause_reason)
+        slot_reason = action_policy.slot_edit_interlock(r, status)
+        if slot_reason:
+            raise action_policy.ActionBusy(slot_reason)
         motor_reason = action_policy.motor_interlock(r, status)
         if motor_reason:
             raise action_policy.ActionBusy(motor_reason)
@@ -2172,8 +2178,6 @@ class Service:
             if not re.fullmatch("#[0-9a-fA-F]{6}", str(value)):
                 raise ValueError("Invalid accent")
         elif key in ("cfs_startup_read", "cfs_insertion_read", "cfs_auto_refill"):
-            if model.active(status):
-                raise RuntimeError("Unavailable during printing")
             if not isinstance(value, bool):
                 raise ValueError("Invalid switch value")
             self.integration.set_cfs_preference(self.mr, status, key, value)

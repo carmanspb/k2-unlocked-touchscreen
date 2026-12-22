@@ -1182,6 +1182,38 @@ while True:
   second=Image.open(self.path/'screen.ppm').crop((144,132,656,331)).tobytes()
   self.assertNotEqual(first,second)
 
+ def test_error_log_truncates_previews_and_opens_full_details_on_tap(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  event={'id':41,'title':'Printer error','detail':'Heater fault','time':1700000000,'fault':True}
+  data['events']=[event]
+  row=(103,96,776,174)
+
+  def capture(actions=None,region=row):
+   items,_=self.render('errors',actions,data)
+   with Image.open(self.path/'screen.ppm') as image:
+    return items,image.crop(region).tobytes()
+
+  _,short=capture()
+  event['detail']='Heater fault...'
+  _,ellipsis=capture()
+  self.assertNotEqual(short,ellipsis)
+  event['detail']='Heater fault\nInspect the heater wiring.'
+  self.assertEqual(capture()[1],ellipsis)
+
+  tap=[{'queue_touch':[300,130,True]},{'queue_touch':[300,130,False]}]
+  modal=(144,132,656,331)
+  items,full=capture(tap,modal)
+  self.assertIn('close',{item['action'] for item in items})
+  event['detail']='Heater fault'
+  self.assertNotEqual(capture(tap,modal)[1],full)
+
+  event['detail']='Inspect the heater wiring before trying again. '*15
+  below_preview=(120,160,720,174)
+  _,long_bottom=capture(region=below_preview)
+  event['detail']='Heater fault'
+  self.assertEqual(capture(region=below_preview)[1],long_bottom)
+
  def test_printer_error_warns_in_sidebar_and_opens_error_log(self):
   data=copy.deepcopy(self.data)
   data['events']=[{'id':41,'title':'Printer error','detail':'Heater fault','time':1700000000,'fault':True}]
