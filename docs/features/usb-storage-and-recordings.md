@@ -4,6 +4,8 @@ Use **Files → Timelapses** to browse completed recordings and open a still
 preview when the recorder provides one. Mount a USB drive to export a recording.
 Deleting a recording asks for confirmation.
 
+Pull down from the top of the list and release to refresh.
+
 ![Timelapses browser](images/recordings.png)
 
 ![Timelapse still preview](images/recording.png)

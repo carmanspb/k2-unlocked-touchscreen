@@ -5,7 +5,7 @@ import io
 import unittest
 from unittest import mock
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 import action_policy
 import test_native_ui
@@ -135,10 +135,71 @@ class RecordingUITests(unittest.TestCase):
         newer = copy.deepcopy(data)
         newer["platform"]["recordings"].append({"path": "new.mp4"})
         row = 'file_open:{"action":"recording","path":"new.mp4"}'
-        items, commands = self.render("recordings", [
-            "refresh_recordings", {"snapshot": newer}, row, "back"
-        ], data=data)
+        items, commands = self.render(
+            "recordings", pull() + [{"snapshot": newer}, row, "back"], data=data
+        )
         self.assertIn(row, {i["action"] for i in items})
         self.assertEqual(commands, [
             {"action": "recordings"}, {"action": "recording", "path": "new.mp4"}
         ])
+
+
+def pull(*, start=122, distance=120, release=True):
+    points = [start + distance * i // 10 for i in range(11)]
+    steps = [{"queue_touch": [350, y, True]} for y in points]
+    if release:
+        steps.append({"queue_touch": [350, points[-1], False]})
+    return steps
+
+
+class PullRefreshUITests(unittest.TestCase):
+    setUp = test_native_ui.NativeUI.setUp
+    render = test_native_ui.NativeUI.render
+
+    def test_both_lists_refresh_once_after_releasing_a_pull(self):
+        for page, request in (
+            ("files", {"action": "files", "source": "gcodes"}),
+            ("recordings", {"action": "recordings"}),
+        ):
+            with self.subTest(page=page):
+                items, _ = self.render(page)
+                self.assertFalse(any(i["action"].startswith("refresh_") for i in items))
+                _, commands = self.render(page, pull(release=False))
+                self.assertEqual(commands, [])
+                _, commands = self.render(page, pull())
+                self.assertEqual(commands, [request])
+                _, commands = self.render(page, pull(distance=22))
+                self.assertEqual(commands, [])
+
+    def test_pull_hint_and_busy_indicator_use_sidebar(self):
+        sidebar = (0, 389, 84, 474)
+        self.render("files")
+        idle = Image.open(self.path / "screen.ppm").crop(sidebar)
+        self.render("files", pull(release=False))
+        armed = Image.open(self.path / "screen.ppm").crop(sidebar)
+        self.assertIsNotNone(ImageChops.difference(idle, armed).getbbox())
+        _, commands = self.render("files", pull() + [{"advance_ms": 1000}])
+        after = Image.open(self.path / "screen.ppm").crop(sidebar)
+        self.assertIsNone(ImageChops.difference(idle, after).getbbox())
+        self.assertEqual(commands, [{"action": "files", "source": "gcodes"}])
+        data = copy.deepcopy(self.data)
+        data["files_refresh"] = {"busy": True, "error": ""}
+        _, commands = self.render("files", pull(), data)
+        busy = Image.open(self.path / "screen.ppm").crop(sidebar)
+        self.assertIsNotNone(ImageChops.difference(busy, idle).getbbox())
+        self.assertEqual(commands, [])
+
+    def test_scroll_from_below_the_top_does_not_refresh(self):
+        data = copy.deepcopy(self.data)
+        data["files"] = [{"path": f"{n}.gcode"} for n in range(20)]
+        scroll_down = pull(start=364, distance=-170)
+        _, commands = self.render(
+            "files", scroll_down + [{"advance_ms": 1600}] + pull(distance=310), data
+        )
+        self.assertEqual(commands, [])
+
+    def test_pull_refreshes_even_an_empty_print_list(self):
+        data = copy.deepcopy(self.data)
+        data["files"] = []
+        _, commands = self.render("files", pull(), data)
+        self.assertEqual(commands, [{"action": "files", "source": "gcodes"}])

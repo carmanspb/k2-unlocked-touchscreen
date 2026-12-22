@@ -142,6 +142,8 @@ void ui_tabs(bool, const char *);
 void ui_log_tabs(bool);
 void ui_file_tabs(bool recording);
 void ui_refresh_browser(bool recording, bool automatic);
+typedef enum { BROWSER_PULL_NONE, BROWSER_PULL_ACTIVE, BROWSER_PULL_READY } BrowserPull;
+void ui_browser_pull(BrowserPull pull);
 lv_obj_t *box(lv_obj_t *, int, int, int, int, bool);
 lv_obj_t *text(lv_obj_t *, const char *, int, int, int, const lv_font_t *, bool);
 lv_obj_t *ui_image_fit(lv_obj_t *, const char *, int, int, int, int);

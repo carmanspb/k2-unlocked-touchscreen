@@ -911,12 +911,10 @@ while True:
   self.assertEqual(tabs,['route:files','route:recordings'])
   self.assertEqual(commands,[{'action':'files','source':'gcodes','automatic':True}])
   recordings,commands=self.render('files',['route:recordings'])
-  self.assertTrue(any(item['action']=='refresh_recordings' for item in recordings))
+  self.assertTrue(any(item['action']=='route:recordings' for item in recordings))
   self.assertEqual(commands,[{'action':'recordings','automatic':True}])
-  _,commands=self.render('recordings',['refresh_recordings','route:files','refresh_files'])
-  self.assertEqual(commands,[{'action':'recordings'},
-                             {'action':'files','source':'gcodes','automatic':True},
-                             {'action':'files','source':'gcodes'}])
+  _,commands=self.render('recordings',['route:files'])
+  self.assertEqual(commands,[{'action':'files','source':'gcodes','automatic':True}])
   software,_=self.render('software')
   general,_=self.render('settings')
   self.assertTrue(any(item['action']=='toggle_timelapse' for item in general))
@@ -1226,7 +1224,7 @@ while True:
    self.assertFalse(buttons[action]['enabled'])
   self.assertEqual(commands,[])
   items,commands=self.render('files',data=starting)
-  self.assertFalse(any(item['action'].startswith(('file_open:','refresh_files')) for item in items))
+  self.assertFalse(any(item['action'].startswith('file_open:') for item in items))
   self.assertEqual(commands,[])
   items,_=self.render(actions=['restart:klipper','confirmed'])
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='open_files'))
@@ -2302,11 +2300,11 @@ while True:
 
  def test_files_refresh_keeps_list_visible_and_navigation_available(self):
   from PIL import Image
-  self.render('files');before=Image.open(self.path/'screen.ppm').crop((103,151,781,390)).copy()
+  self.render('files');before=Image.open(self.path/'screen.ppm').crop((103,90,781,390)).copy()
   data=copy.deepcopy(self.data);data['files_refresh']={'busy':True,'error':''}
   data['operation']={'id':1,'action':'files','label':'Reading files'}
   self.render('files',data=data)
-  after=Image.open(self.path/'screen.ppm').crop((103,151,781,390))
+  after=Image.open(self.path/'screen.ppm').crop((103,90,781,390))
   self.assertEqual(before.tobytes(),after.tobytes())
   data['operation']=None
   items,commands=self.render('files',[{'snapshot':data},{'tap':[43,117]}],data=self.data)
