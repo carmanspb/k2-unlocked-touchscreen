@@ -164,6 +164,22 @@ class FlowTests(unittest.TestCase):
         _, commands = self.render("filament", ["load"], data=data)
         self.assertEqual(commands, [{"action": "load", "slot": "A"}])
 
+    def test_filament_controls_enable_when_print_pauses(self):
+        printing = copy.deepcopy(self.data)
+        printing["status"]["print_stats"]["state"] = "printing"
+        printing["availability"] = action_policy.availability(printing["status"], True, [])
+        paused = copy.deepcopy(printing)
+        paused["status"]["print_stats"]["state"] = "paused"
+        paused["availability"] = action_policy.availability(paused["status"], True, [])
+        requests = ({"action": "load", "slot": "D"}, {"action": "unload"})
+        for expected in requests:
+            action = expected["action"]
+            with self.subTest(action=action):
+                _, commands = self.render(
+                    "filament", [action, {"snapshot": paused}, action], data=printing
+                )
+                self.assertEqual(commands, [expected])
+
     def test_spool_ring_touch_selects_the_slot_then_loads_that_slot(self):
         # Slot C's decorative ring used to intercept the card's click.
         _, commands = self.render("filament", [{"tap": [425, 195]}, "load"])

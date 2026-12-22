@@ -133,6 +133,33 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaises(action_policy.ActionBusy):
                 self.s.submit({"action": "timezone", "name": "Europe/Athens"})
 
+    def test_native_cfs_actions_follow_print_state(self):
+        actions = ("load", "unload", "rfid_refresh")
+        for state, enabled in (("standby", True), ("printing", False), ("paused", True)):
+            with self.subTest(state=state):
+                self.s.status["print_stats"] = {"state": state}
+                available = self.s.snapshot()["availability"]
+                for action in actions:
+                    self.assertEqual(available[action]["enabled"], enabled, action)
+                self.assertEqual(available["extrude"]["enabled"], state == "standby")
+        self.s.status["k2_cfs"]["change_pending"] = True
+        available = self.s.snapshot()["availability"]
+        for action in actions:
+            self.assertFalse(available[action]["enabled"], action)
+
+    def test_native_cfs_actions_recheck_print_state_before_dispatch(self):
+        for action in ("load", "unload", "rfid_refresh"):
+            with self.subTest(action=action), mock.patch.object(self.s.integration, "filament") as run:
+                request = {"action": action, "slot": "1B"}
+                self.state["print_stats"] = {"state": "paused"}
+                self.s.execute(request)
+                run.assert_called_once_with(self.mr, action, request, status=self.s.status)
+                run.reset_mock()
+                self.state["print_stats"] = {"state": "printing"}
+                with self.assertRaisesRegex(action_policy.ActionBusy, "Pause the print"):
+                    self.s.execute(request)
+                run.assert_not_called()
+
     def test_bounded_admission_reserves_an_interrupt_slot(self):
         with mock.patch("service.threading.Thread"):
             for heater in ("extruder", "heater_bed", "chamber"):

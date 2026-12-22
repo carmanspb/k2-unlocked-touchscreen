@@ -31,10 +31,11 @@ class ActionSpec:
     requires_ready: bool
     interrupt: bool
     report_completion: bool
+    requires_print_pause: bool
 
 
-def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report=False):
-    return ActionSpec(label, frozenset(resources), idle, ready, interrupt, report)
+def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report=False, pause=False):
+    return ActionSpec(label, frozenset(resources), idle, ready, interrupt, report, pause)
 
 
 HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss", "hardware_apply")
@@ -56,11 +57,11 @@ ACTIONS = {
     "move_step": rule("Selecting movement distance", {"motion"}, idle=True),
     "motors": rule("Changing motor state", {"motion", "filament"}, idle=True),
     "extrude": rule("Moving filament", MACHINE, idle=True),
-    "load": rule("Loading filament", MACHINE | {"fan:part"}, idle=True, report=True),
+    "load": rule("Loading filament", MACHINE | {"fan:part"}, pause=True, report=True),
     "unload": rule(
-        "Unloading filament", MACHINE | {"fan:part"}, idle=True, report=True
+        "Unloading filament", MACHINE | {"fan:part"}, pause=True, report=True
     ),
-    "rfid_refresh": rule("Reading RFID", MACHINE, idle=True),
+    "rfid_refresh": rule("Reading RFID", MACHINE, pause=True),
     "calibrate": rule(
         "Calibrating", MACHINE | FANS | {"bed", "chamber"}, idle=True, report=True
     ),
@@ -161,6 +162,12 @@ def motor_interlock(request, status):
     return ""
 
 
+def print_pause_interlock(spec, status):
+    if spec.requires_print_pause and status.get("print_stats", {}).get("state") == "printing":
+        return "Pause the print before changing filament or scanning RFID."
+    return ""
+
+
 def reason(request, status, connected, operations, *, bed_inspection_retry=False):
     spec = describe(request)
     operations = tuple(operations)
@@ -258,6 +265,9 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
         state = status.get("print_stats", {}).get("state")
         if state == "printing" or (state == "paused" and not bed_inspection_retry):
             return "Unavailable during printing"
+    pause_reason = print_pause_interlock(spec, status)
+    if pause_reason:
+        return pause_reason
     move = status.get("gcode_move", {})
     if request.get("action") in ("jog", "position") and request.get("axis"):
         if any(len(move.get(key, [])) < 3 for key in ("position", "gcode_position")):

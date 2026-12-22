@@ -1636,6 +1636,9 @@ class Service:
             status, settings = self.status, self.settings
         else:
             status, settings = self.fresh(spec.idle_only)
+        pause_reason = action_policy.print_pause_interlock(spec, status)
+        if pause_reason:
+            raise action_policy.ActionBusy(pause_reason)
         motor_reason = action_policy.motor_interlock(r, status)
         if motor_reason:
             raise action_policy.ActionBusy(motor_reason)
