@@ -862,7 +862,7 @@ static bool slot_locked_for_print(const char *slot) {
 
 typedef struct {
     lv_color_t filament;
-    int sweep;
+    double fill;
     int angle;
     bool occupied;
 } ReelFace;
@@ -927,11 +927,12 @@ static void draw_reel_face(lv_event_t *event) {
     int hub = rim * 55 / 100;
     reel_disc(ctx, center, rim, colour("9099a8"));
     reel_disc(ctx, center, rim - 2, colour("222832"));
-    reel_disc(ctx, center, winding, face->sweep == 360 ? face->filament : colour("454f5c"));
-    if (face->sweep > 0 && face->sweep < 360) {
-        arc.color = face->filament;
-        arc.width = winding - hub + 2;
-        lv_draw_arc(ctx, &arc, &center, winding + 1, 270, 270 + face->sweep);
+    if (face->fill < 1)
+        reel_disc(ctx, center, winding, colour("454f5c"));
+    if (face->fill > 0) {
+        /* The winding's area is proportional to the amount of filament left. */
+        int radius = (int)round(sqrt(hub * hub + face->fill * (winding * winding - hub * hub)));
+        reel_disc(ctx, center, radius, face->filament);
     }
 
     draw_reel_spokes(ctx, center, hub, winding, face->angle);
@@ -959,10 +960,10 @@ static lv_obj_t *filament_reel(lv_obj_t *parent, int x, int y, int size, const c
         return reel;
     face->occupied = hex != NULL;
     face->filament = hex ? colour(hex) : lv_color_black();
-    face->sweep = 360;
+    face->fill = 1;
     cJSON *percent = jget(record, "rfid_percent");
     if (cJSON_IsNumber(percent) && percent->valuedouble >= 0 && percent->valuedouble <= 100)
-        face->sweep = (int)round(percent->valuedouble * 3.6);
+        face->fill = percent->valuedouble / 100;
     lv_obj_add_event_cb(reel, draw_reel_face, LV_EVENT_ALL, face);
 
     const char *activity = S("filament_activity.action");
@@ -979,6 +980,58 @@ static lv_obj_t *filament_reel(lv_obj_t *parent, int x, int y, int size, const c
     return reel;
 }
 
+static void reel_slot_label(lv_obj_t *reel, const char *slot, int size) {
+    const lv_font_t *font = &font_ui_17;
+    lv_area_t ink = {LV_COORD_MAX, LV_COORD_MAX, LV_COORD_MIN, LV_COORD_MIN};
+    int advance = 0;
+    for (const unsigned char *letter = (const unsigned char *)slot; *letter; letter++) {
+        lv_font_glyph_dsc_t glyph;
+        if (!lv_font_get_glyph_dsc(font, &glyph, letter[0], letter[1]))
+            continue;
+        int left = advance + glyph.ofs_x;
+        int top = font->line_height - font->base_line - glyph.box_h - glyph.ofs_y;
+        ink.x1 = LV_MIN(ink.x1, left);
+        ink.x2 = LV_MAX(ink.x2, left + glyph.box_w);
+        ink.y1 = LV_MIN(ink.y1, top);
+        ink.y2 = LV_MAX(ink.y2, top + glyph.box_h);
+        advance += glyph.adv_w;
+    }
+    if (!advance)
+        return;
+    /* Center the glyphs inside the hub using their visible bounds. */
+    lv_obj_t *label = text(reel, slot, (size - ink.x1 - ink.x2) / 2, (size - ink.y1 - ink.y2) / 2,
+                           advance + 2, font, false);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_letter_space(label, 0, 0);
+}
+
+static cJSON *filament_holder_record(void) {
+    cJSON *slot = slot_record("E");
+    cJSON *profile = J("status.hark_cfs_slots.slots.E");
+    return jget(slot, "type") || !profile ? slot : profile;
+}
+
+static void filament_material_label(lv_obj_t *parent, const char *material, int x, int y, int width,
+                                    bool identified) {
+    const int badge = identified ? 20 : 0;
+    const lv_font_t *font = &font_ui_16;
+    int room = width - badge - 12;
+    if (room <= 0)
+        return;
+    int label_width = lv_txt_get_width(material, strlen(material), font, 0, LV_TEXT_FLAG_NONE);
+    if (label_width > room) {
+        font = &font_ui_14;
+        label_width = lv_txt_get_width(material, strlen(material), font, 0, LV_TEXT_FLAG_NONE);
+    }
+    label_width = LV_MIN(label_width, room);
+    int label_x = x + (width - label_width - badge) / 2;
+    if (identified)
+        icon(parent, "rfid-identified", label_x, y + (font->line_height - 16) / 2 + 1, 16,
+             colour("f0f3f7"));
+    lv_obj_t *label = text(parent, material, label_x + badge, y, label_width, font, false);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+}
+
 static void filament_view(void) {
     ui_tabs(false, "filament");
     if ((!app.connected || strcmp(S("status.webhooks.state"), "ready")) &&
@@ -992,18 +1045,31 @@ static void filament_view(void) {
     }
     if (!fitted()) {
         snprintf(app.selected_slot, sizeof(app.selected_slot), "E");
-        cJSON *record = slot_record("E");
+        cJSON *record = filament_holder_record();
         bool read_only = slot_locked_for_print("E");
         lv_obj_t *tile = button(app.content, "", 0, 110, 673, 247,
                                 read_only ? "rfid_details" : "edit_slot", false);
-        const char *name = jstr(record, "name", "Spool holder");
-        lv_point_t metrics;
-        lv_txt_get_size(&metrics, name, &font_ui_24, 0, 0, 250, LV_TEXT_FLAG_NONE);
-        int group_width = 62 + 28 + metrics.x;
+        centered(text(tile, "Spool holder", 0, 23, 673, &font_ui_24, false));
+        const char *name = jstr(record, "name", "");
+        const char *kind = jstr(record, "type", "");
+        bool identified = jbool(record, "rfid_identified", false);
+        bool show_name = *name && strcmp(name, kind);
+        int name_width =
+            show_name ? lv_txt_get_width(name, strlen(name), &font_ui_24, 0, LV_TEXT_FLAG_NONE) : 0;
+        int details = *kind ? 126 : 0;
+        details = LV_MAX(details, LV_MIN(name_width, 250));
+        int group_width = 62 + (details ? 28 + details : 0);
         int start = (lv_obj_get_width(tile) - group_width) / 2;
-        filament_reel(tile, start, 92, 62, jstr(record, "color", "828b98"), NULL, "E");
-        text(tile, name, start + 90, 93, metrics.x + 2, &font_ui_24, false);
-        centered(text(tile, "Spool holder", start + 90, 135, metrics.x + 2, &font_ui_14, true));
+        filament_reel(tile, start, 92, 62, jstr(record, "color", "828b98"), record, "E");
+        if (show_name) {
+            lv_obj_t *label =
+                text(tile, name, start + 90, *kind ? 95 : 109, details, &font_ui_24, false);
+            centered(label);
+            lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+        }
+        if (*kind)
+            filament_material_label(tile, kind, start + 90, show_name ? 125 : 115, details,
+                                    identified);
         icon(tile, read_only ? "chevron-right" : "pencil", 673 - 24 - 20, 247 - 24 - 20, 24,
              colour("a4aebb"));
         if (filament_slot_busy("E")) {
@@ -1114,7 +1180,7 @@ static void filament_view(void) {
                 records[count++] = r;
         }
     int cfs_count = count;
-    records[count++] = slot_record("E");
+    records[count++] = filament_holder_record();
     int width = cfs_count ? (524 - 10 * (cfs_count - 1)) / cfs_count : 150;
     int start = cfs_count ? 0 : (674 - width) / 2;
     for (int i = 0; i < count; i++) {
@@ -1129,16 +1195,15 @@ static void filament_view(void) {
         snprintf(action, sizeof(action), "slot:%s", slot);
         lv_obj_t *tile = button(app.content, "", x, tile_top, tile_width, tile_height, action,
                                 !strcmp(slot, app.selected_slot));
-        int content_y = (tile_height - 166) / 2;
+        int content_y = top - tile_top + (328 - top - 166) / 2;
         char display_slot[64];
         bool rfid_supported = !external && B("status.k2_cfs.rfid_supported");
         snprintf(display_slot, sizeof(display_slot), "%.63s",
                  strlen(slot) > 1 ? slot : slot_label(slot));
-        bool identified = !external && jbool(r, "rfid_identified", false);
+        bool identified = jbool(r, "rfid_identified", false);
         bool present = external ? feeding_slot("E") : jbool(r, "loaded", false);
         if (external)
-            centered(
-                text(tile, "Spool holder", 4, content_y + 10, tile_width - 8, &font_ui_17, false));
+            centered(text(tile, "Spool holder", 4, 13, tile_width - 8, &font_ui_17, false));
         if (rfid_supported && present && !identified) {
             char scan_action[50];
             snprintf(scan_action, sizeof(scan_action), "rfid_refresh:%s", slot);
@@ -1156,31 +1221,13 @@ static void filament_view(void) {
         const char *hex = show_reel ? (*color_hex ? color_hex : "828b98") : NULL;
         const int spool_size = 70;
         lv_obj_t *spool = filament_reel(tile, (tile_width - spool_size) / 2, content_y + 33,
-                                        spool_size, hex, external ? NULL : r, slot);
-        if (!external) {
-            lv_obj_t *slot_name = text(spool, display_slot, 0, 0, 50, &font_ui_17, false);
-            centered(slot_name);
-            lv_obj_center(slot_name);
-        }
-        const char *kind = present ? jstr(r, "type", "") : "";
-        const char *material = *kind ? kind : external ? "Spool" : present ? "Unknown" : "Empty";
-        if (identified) {
-            int material_width =
-                lv_txt_get_width(material, strlen(material), &font_ui_16, 0, LV_TEXT_FLAG_NONE);
-            const int icon_size = 16;
-            const int icon_gap = 4;
-            const int material_y = content_y + 109;
-            if (material_width > tile_width - icon_size - icon_gap - 12)
-                material_width = tile_width - icon_size - icon_gap - 12;
-            int material_x = (tile_width - material_width - icon_size - icon_gap) / 2;
-            /* Match the visible glyphs, which sit below the line box center. */
-            int icon_y = material_y + (lv_font_get_line_height(&font_ui_16) - icon_size) / 2 + 1;
-            icon(tile, "rfid-identified", material_x, icon_y, icon_size, colour("f0f3f7"));
-            lv_obj_t *label = text(tile, material, material_x + icon_size + icon_gap, material_y,
-                                   material_width, &font_ui_16, false);
-            lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-        } else
-            centered(text(tile, material, 4, content_y + 109, tile_width - 8, &font_ui_16, false));
+                                        spool_size, hex, r, slot);
+        if (!external)
+            reel_slot_label(spool, display_slot, spool_size);
+        const char *kind = present || external ? jstr(r, "type", "") : "";
+        const char *material = *kind ? kind : external ? "" : present ? "Unknown" : "Empty";
+        if (*material)
+            filament_material_label(tile, material, 0, content_y + 109, tile_width, identified);
         if (busy) {
             if (scanning) {
                 lv_obj_t *spinner = filament_spinner(tile, 0, 0, external ? 30 : 52);
@@ -1255,7 +1302,7 @@ static void filament_view(void) {
 }
 static void edit_view(void) {
     cJSON *slot = slot_record(app.selected_slot);
-    bool identified = jbool(slot, "rfid_identified", false);
+    bool identified = strcmp(app.selected_slot, "E") && jbool(slot, "rfid_identified", false);
     bool print_locked = slot_locked_for_print(app.selected_slot);
     bool read_only = identified || print_locked;
     if (strcmp(app.selected_slot, "E") && !slot_record(app.selected_slot)) {

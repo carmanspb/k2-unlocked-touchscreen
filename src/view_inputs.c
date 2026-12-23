@@ -20,6 +20,7 @@ static const ViewSpec views[] = {
     {"fans",
      {"settings", "status.fan", "status.fan_generic auxiliary_fan",
       "status.fan_generic exhaust_fan"}},
+    {"filament", {"status.hark_cfs_slots.slots.E"}},
     {"filament|edit|materials|colors|mapping|mapping_pick",
      {"slots", "materials", "metadata", "cfs_units", "status.k2_cfs.online", "status.k2_cfs.fitted",
       "status.k2_cfs.active_slot", "status.box.boxes",

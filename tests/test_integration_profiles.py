@@ -398,6 +398,16 @@ class Profiles(unittest.TestCase):
 
 
 
+    def test_external_spool_preserves_native_rfid_identification_without_a_level(self):
+        slot = {"index": 16, "external": True, "present": True, "material": "PA612-CF",
+                "rfid_identified": True, "rfid_percent": None}
+        status = Unlocked().status({"box": {"slots": [slot], "filament_detected": False}}, {})
+        holder = status["hark_cfs_slots"]["slots"]["E"]
+        self.assertTrue(holder["rfid_identified"])
+        self.assertEqual(holder["type"], "PA612-CF")
+        self.assertIsNone(holder["rfid_percent"])
+        self.assertFalse(holder["loaded"])
+
     def test_native_slots_preserve_four_units_and_reverse_map_requests(self):
         client = Unlocked()
         result = client.status({'box': {'boxes': [{}, {}, {}, {}], 'slots': [
