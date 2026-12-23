@@ -163,7 +163,8 @@ bool presentation_blocks_page(const char *route) {
 }
 
 bool presentation_allows_command(const char *name) {
-    static const char *const local[] = {"wifi_scan",
+    static const char *const local[] = {"system_reboot",
+                                        "wifi_scan",
                                         "wifi_join",
                                         "first_run_finish",
                                         "first_run_features",

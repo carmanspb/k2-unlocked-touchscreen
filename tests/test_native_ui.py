@@ -2695,6 +2695,18 @@ while True:
   self.assertFalse(next(i['enabled'] for i in items if i['action']=='system_reboot'))
   self.assertEqual(commands,[])
 
+ def test_system_reboot_is_available_without_klipper_or_applied_hardware(self):
+  self.service.connected=False
+  self.service.status['webhooks']['state']='shutdown'
+  self.service.status['print_stats']['state']='printing'  # Cached before disconnect.
+  self.service.hardware_draft={'dxc2':True}
+  data=self.service.snapshot()
+  data['first_run']['required']=False
+  items,_=self.render('restart',data=data)
+  self.assertTrue(next(i['enabled'] for i in items if i['action']=='system_reboot'))
+  _,commands=self.render('restart',['system_reboot','confirmed'],data)
+  self.assertEqual(commands,[{'action':'system_reboot','confirm':True}])
+
  def test_system_reboot_confirmation_uses_verified_boot_firmware(self):
   data=copy.deepcopy(self.data)
   frames=[]

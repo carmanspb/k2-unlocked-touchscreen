@@ -112,7 +112,7 @@ ACTIONS = {
     "firmware_restart": rule(
         "Restarting controller firmware", {"interrupt"}, ready=False, interrupt=True
     ),
-    "system_reboot": rule("Rebooting system", {"*"}, idle=True),
+    "system_reboot": rule("Rebooting system", {"*"}, idle=True, ready=False),
     "plr": rule("Recovering print", MACHINE | {"bed", "chamber"}, report=True),
 }
 
@@ -188,6 +188,10 @@ def slot_edit_interlock(request, status):
 def reason(request, status, connected, operations, *, bed_inspection_retry=False):
     spec = describe(request)
     operations = tuple(operations)
+    if request.get("action") == "system_reboot" and not connected:
+        # Disconnected telemetry may describe a print that has already ended.
+        # K2 System independently checks current activity before rebooting.
+        status = {}
     if (status.get("bed_inspection", {}).get("blocked")
             and spec.requires_ready and request.get("action") != "cancel"
             and not bed_inspection_retry):
