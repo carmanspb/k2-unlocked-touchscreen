@@ -85,6 +85,33 @@ class PrinterSpoolColours(unittest.TestCase):
                 updated = self.frame(data, [{'snapshot':patch}])
                 self.assertIsNone(ImageChops.difference(expected, updated).getbbox())
 
+    def test_external_rfid_scan_updates_home_and_filament_without_loading(self):
+        for case, page in (('no-cfs', 'home'), ('no-cfs', 'filament'), ('idle', 'filament')):
+            with self.subTest(case=case, page=page):
+                data = preview_case(case)
+                data['status'].setdefault(
+                    'filament_switch_sensor filament_sensor', {})['filament_detected'] = False
+                previous = {'slot': 'E', 'loaded': False, 'type': '', 'color': ''}
+                data['slots'] = [slot for slot in data['slots'] if slot['slot'] != 'E'] + [previous]
+                self.render(page, data=data)
+                baseline = Image.open(self.path / 'screen.ppm').copy()
+                slots = data['slots'][:-1] + [
+                    dict(previous, type='PLA', name='Hyper PLA', color='#9E007E', rfid_identified=True)]
+                patch = {'_screen_patch': True, 'session': data['session'],
+                         'set': {'slots': slots}, 'remove': []}
+                self.render(page, [{'snapshot': patch}], data)
+                updated = Image.open(self.path / 'screen.ppm').copy()
+                self.assertNotIn((158, 0, 126), baseline.get_flattened_data())
+                self.assertIn((158, 0, 126), updated.get_flattened_data())
+                if page == 'home':
+                    data['slots'] = slots
+                    manual = slots[:-1] + [dict(slots[-1], rfid_identified=False)]
+                    patch['set']['slots'] = manual
+                    self.render(page, [{'snapshot': patch}], data)
+                    edited = Image.open(self.path / 'screen.ppm').copy()
+                    self.assertIn((158, 0, 126), edited.get_flattened_data())
+                    self.assertIsNotNone(ImageChops.difference(updated, edited).getbbox())
+
     def test_active_unit_drives_artwork_and_sidebar_together(self):
         data = preview_case('multi-cfs')
         for slot in data['slots']:
