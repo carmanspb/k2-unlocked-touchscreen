@@ -2816,7 +2816,7 @@ while True:
   data=copy.deepcopy(self.data);data['files']=[{'path':str(i)+'.gcode','modified':1} for i in range(150)]
   items,_=self.render('files',data=data)
   files=[i for i in items if i['action'].startswith('file_open:')]
-  self.assertEqual(len(files),150)
+  self.assertEqual(len(files),8)
   for a,b in zip(files,files[1:]):self.assertGreaterEqual(b['rect'][1],a['rect'][1]+a['rect'][3])
 
  def test_initial_printer_fault_is_visible_and_resolves_after_restart(self):

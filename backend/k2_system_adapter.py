@@ -225,29 +225,28 @@ class Wifi:
             return {}
 
     def scan(self):
+        # The service already owns a worker and the network reservation. Keep
+        # both until K2 System finishes so another scan/join cannot overtake it.
         self.busy, self.message = True, "Scanning..."
         self.on_change()
-
-        def run():
-            try:
-                result = self.system.wifi_scan()
-                best = {}
-                for network in result["networks"]:
-                    ssid = network["ssid"]
-                    signal = network["signal"]
-                    secured = any(flag in network["flags"] for flag in ("WPA", "WEP", "SAE"))
-                    if ssid and (ssid not in best or signal > best[ssid][1]):
-                        best[ssid] = (ssid, signal, secured)
-                self.networks = sorted(best.values(), key=lambda network: -network[1])
-                self.message = "%d networks found" % len(self.networks)
-            except (OSError, ValueError, RuntimeError, KeyError) as error:
-                self.networks = []
-                self.message = str(error)
-            finally:
-                self.busy = False
-                self.on_change()
-
-        threading.Thread(target=run, daemon=True).start()
+        try:
+            result = self.system.wifi_scan()
+            best = {}
+            for network in result["networks"]:
+                ssid = network["ssid"]
+                signal = network["signal"]
+                secured = any(flag in network["flags"] for flag in ("WPA", "WEP", "SAE"))
+                if ssid and (ssid not in best or signal > best[ssid][1]):
+                    best[ssid] = (ssid, signal, secured)
+            self.networks = sorted(best.values(), key=lambda network: -network[1])
+            self.message = "%d networks found" % len(self.networks)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
+            self.networks = []
+            self.message = str(error)
+            raise
+        finally:
+            self.busy = False
+            self.on_change()
 
     def connect(self, ssid, password, on_done=None):
         self.busy, self.message = True, "Connecting to %s..." % ssid

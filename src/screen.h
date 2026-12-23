@@ -193,6 +193,7 @@ void footer(const char *, const char *, const char *, const char *);
 void center_message(const char *, const char *, const char *, const char *);
 lv_obj_t *scroll_area(int, int);
 void ui_track_scroll(lv_obj_t *object);
+void ui_button_action(lv_obj_t *object, const char *action);
 void views_render(void);
 void views_action(const char *);
 void printer_spools(lv_obj_t *base, const char *unit);
