@@ -197,6 +197,27 @@ class Profiles(unittest.TestCase):
         self.assertEqual(mr.request.call_count,2)  # completion arrived through the existing subscription
         mr.run_gcode.assert_not_called()
 
+    def test_external_rfid_status_identifies_unloaded_editable_spool(self):
+        client = Unlocked()
+        box = {
+            "data_ready": True,
+            "filament_detected": False,
+            "print_locked_slots": [0],
+            "boxes": [{"online": True, "slots": [0]}],
+            "slots": [{"index": 0, "present": True},
+                      {"index": 4, "external": True, "rfid_identified": True,
+                       "material": "PLA", "name": "Hyper PLA", "color": "#9E007E"}],
+        }
+        state = client.status({"box": box}, {})
+        spool = state["hark_cfs_slots"]["slots"]["E"]
+        self.assertTrue(spool["rfid_identified"])
+        self.assertFalse(spool["loaded"])
+        self.assertEqual(spool["color"], "#9E007E")
+        self.assertEqual(client.metadata_slot(state, "E"), 4)
+        state["print_stats"] = {"state": "printing"}
+        self.assertFalse(action_policy.slot_edit_interlock(
+            {"action": "slot_save", "slot": "E"}, state))
+
     def test_rfid_state_locks_motion_and_keeps_other_untagged_slots_editable(self):
         client = Unlocked()
         box = {

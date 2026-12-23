@@ -241,16 +241,21 @@ static bool feeding_slot(const char *slot) {
         return !*active || !fitted();
     return fitted() && B("status.k2_cfs.online") && !strcmp(slot, active);
 }
-static bool known_slot(cJSON *rec) {
-    const char *slot = jstr(rec, "slot", "");
+static bool slot_has_profile(cJSON *rec) {
     const char *hex = jstr(rec, "color", "");
     if (*hex == '#')
         hex++;
-    if (!jbool(rec, "loaded", false) || !*jstr(rec, "type", "") || strlen(hex) != 6)
+    if (!*jstr(rec, "type", "") || strlen(hex) != 6)
         return false;
     for (int i = 0; i < 6; i++)
         if (!isxdigit((unsigned char)hex[i]))
             return false;
+    return true;
+}
+static bool known_slot(cJSON *rec) {
+    if (!jbool(rec, "loaded", false) || !slot_has_profile(rec))
+        return false;
+    const char *slot = jstr(rec, "slot", "");
     if (!strcmp(slot, "E"))
         return B("status.filament_switch_sensor filament_sensor.filament_detected") &&
                !*S("status.k2_cfs.active_slot");
@@ -350,7 +355,8 @@ static void home_cfs(int top, int height) {
 }
 static void home_spool(int top, int height) {
     cJSON *record = slot_record("E");
-    bool known = known_slot(record);
+    bool identified = jbool(record, "rfid_identified", false);
+    bool known = slot_has_profile(record);
     bool ready = !*ui_control_reason("route:filament");
     lv_obj_t *tile =
         button(app.content, "", HOME_SIDE_X, top, HOME_SIDE_W, height, "route:filament", false);
@@ -359,8 +365,11 @@ static void home_spool(int top, int height) {
     text(tile, "Spool holder", 62, height / 2 - 23, 118, &font_ui_16, false);
     if (ready && filament_slot_busy("E"))
         filament_spinner(tile, 9, (height - 44) / 2, 44);
-    lv_obj_t *details = text(tile, known ? jstr(record, "type", "") : "Set details", 62,
-                             height / 2 + 3, 118, &font_ui_16, true);
+    if (identified)
+        icon(tile, "rfid-identified", 62, height / 2 + 5, 16, colour("f0f3f7"));
+    lv_obj_t *details =
+        text(tile, known ? jstr(record, "type", "") : "Set details", identified ? 83 : 62,
+             height / 2 + 3, identified ? 97 : 118, &font_ui_16, true);
     lv_label_set_long_mode(details, LV_LABEL_LONG_DOT);
     lv_obj_set_height(details, 23);
 }
@@ -885,6 +894,8 @@ static void filament_view(void) {
         spool_widget(tile, start, 92, 62, jstr(record, "color", "828b98"));
         text(tile, name, start + 90, 93, metrics.x + 2, &font_ui_24, false);
         centered(text(tile, "Spool holder", start + 90, 135, metrics.x + 2, &font_ui_14, true));
+        if (jbool(record, "rfid_identified", false))
+            icon(tile, "rfid-identified", start + 69, 139, 16, colour("f0f3f7"));
         icon(tile, read_only ? "chevron-right" : "pencil", 673 - 24 - 20, 247 - 24 - 20, 24,
              colour("a4aebb"));
         if (filament_slot_busy("E")) {
@@ -1016,8 +1027,9 @@ static void filament_view(void) {
         bool rfid_supported = !external && B("status.k2_cfs.rfid_supported");
         snprintf(display_slot, sizeof(display_slot), "%.63s",
                  strlen(slot) > 1 ? slot : slot_label(slot));
-        bool identified = !external && jbool(r, "rfid_identified", false);
-        bool present = external ? feeding_slot("E") : jbool(r, "loaded", false);
+        bool identified = jbool(r, "rfid_identified", false);
+        bool present =
+            external ? slot_has_profile(r) || feeding_slot("E") : jbool(r, "loaded", false);
         if (external)
             centered(
                 text(tile, "Spool holder", 4, content_y + 10, tile_width - 8, &font_ui_17, false));
@@ -1058,6 +1070,8 @@ static void filament_view(void) {
             lv_obj_center(slot_name);
         }
         const char *kind = present ? jstr(r, "type", "") : "";
+        if (external && identified)
+            kind = jstr(r, "name", kind);
         const char *material = *kind ? kind : external ? "Spool" : present ? "Unknown" : "Empty";
         if (identified) {
             int material_width =
@@ -1149,7 +1163,7 @@ static void filament_view(void) {
 }
 static void edit_view(void) {
     cJSON *slot = slot_record(app.selected_slot);
-    bool identified = jbool(slot, "rfid_identified", false);
+    bool identified = strcmp(app.selected_slot, "E") && jbool(slot, "rfid_identified", false);
     bool print_locked = slot_locked_for_print(app.selected_slot);
     bool read_only = identified || print_locked;
     if (strcmp(app.selected_slot, "E") && !slot_record(app.selected_slot)) {
