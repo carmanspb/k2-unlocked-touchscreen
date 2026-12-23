@@ -1676,6 +1676,19 @@ while True:
   self.assertNotEqual(crop(reel).tobytes(),initial_reel)
   self.assertEqual(crop(hub).tobytes(),initial_hub)
 
+  def rotation_at(elapsed):
+   self.render('filament',[{'advance_ms':elapsed-20}],data)
+   return crop(reel).tobytes()
+
+  before,cycle,after=[rotation_at(ms) for ms in (2032,2048,2064)]
+  self.assertNotEqual(before,cycle)
+  self.assertNotEqual(cycle,after)
+  self.assertEqual(after,rotation_at(4112))
+  clockwise=rotation_at(256)
+  data['filament_activity']['action']='unload'
+  self.assertNotEqual(clockwise,rotation_at(256))
+  self.assertEqual(clockwise,rotation_at(1792))
+
  def test_filament_activity_sidebar_is_hidden_only_on_filament_page(self):
   import sys
   sys.path.insert(0,str(ROOT/'developer-tools'))

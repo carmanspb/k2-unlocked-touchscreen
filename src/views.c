@@ -863,9 +863,13 @@ static bool slot_locked_for_print(const char *slot) {
 typedef struct {
     lv_color_t filament;
     double fill;
-    int angle;
     bool occupied;
+    bool reverse;
+    lv_timer_t *rotation;
 } ReelFace;
+
+/* A power-of-two period preserves the phase when the LVGL tick counter wraps. */
+enum { REEL_REVOLUTION_MS = 2048 };
 
 static void reel_disc(lv_draw_ctx_t *ctx, lv_point_t center, int radius, lv_color_t color) {
     lv_draw_rect_dsc_t disc;
@@ -876,33 +880,26 @@ static void reel_disc(lv_draw_ctx_t *ctx, lv_point_t center, int radius, lv_colo
     lv_draw_rect(ctx, &disc, &bounds);
 }
 
-static lv_point_t reel_point(lv_point_t center, int radius, int angle) {
-    return (lv_point_t){
-        center.x + radius * lv_trigo_cos(angle) / LV_TRIGO_SIN_MAX,
-        center.y + radius * lv_trigo_sin(angle) / LV_TRIGO_SIN_MAX,
-    };
-}
-
-static void draw_reel_spokes(lv_draw_ctx_t *ctx, lv_point_t center, int hub, int winding,
-                             int rotation) {
-    lv_draw_rect_dsc_t spoke;
-    lv_draw_rect_dsc_init(&spoke);
-    spoke.bg_color = colour("222832");
-    for (int offset = 0; offset < 360; offset += 120) {
-        int angle = 270 + rotation + offset;
-        lv_point_t cutout[] = {
-            reel_point(center, hub - 2, angle - 5),
-            reel_point(center, winding - 1, angle - 6),
-            reel_point(center, winding - 1, angle + 6),
-            reel_point(center, hub - 2, angle + 5),
-        };
-        lv_draw_polygon(ctx, &spoke, cutout, 4);
+static void draw_reel_spokes(lv_draw_ctx_t *ctx, const lv_area_t *bounds, const ReelFace *face) {
+    int size = lv_area_get_width(bounds);
+    char source[1400];
+    snprintf(source, sizeof(source), "A:%s/reel-spokes-%d.png", app.assets, size);
+    lv_draw_img_dsc_t spokes;
+    lv_draw_img_dsc_init(&spokes);
+    spokes.pivot = (lv_point_t){(size - 1) / 2, (size - 1) / 2};
+    spokes.antialias = true;
+    if (face->rotation) {
+        int angle = (lv_tick_get() % REEL_REVOLUTION_MS) * 3600 / REEL_REVOLUTION_MS;
+        spokes.angle = face->reverse ? (3600 - angle) % 3600 : angle;
     }
+    lv_draw_img(ctx, &spokes, bounds, source);
 }
 
 static void draw_reel_face(lv_event_t *event) {
     ReelFace *face = lv_event_get_user_data(event);
     if (lv_event_get_code(event) == LV_EVENT_DELETE) {
+        if (face->rotation)
+            lv_timer_del(face->rotation);
         free(face);
         return;
     }
@@ -935,17 +932,14 @@ static void draw_reel_face(lv_event_t *event) {
         reel_disc(ctx, center, radius, face->filament);
     }
 
-    draw_reel_spokes(ctx, center, hub, winding, face->angle);
+    draw_reel_spokes(ctx, &bounds, face);
     reel_disc(ctx, center, hub, colour("363e49"));
     reel_disc(ctx, center, hub - 3, colour("9ba4b1"));
     reel_disc(ctx, center, hub - 5, colour("161b22"));
 }
 
-static void rotate_reel(void *object, int32_t angle) {
-    lv_obj_t *reel = object;
-    ReelFace *face = lv_obj_get_event_user_data(reel, draw_reel_face);
-    face->angle = angle;
-    lv_obj_invalidate(reel);
+static void redraw_reel(lv_timer_t *timer) {
+    lv_obj_invalidate(timer->user_data);
 }
 
 static lv_obj_t *filament_reel(lv_obj_t *parent, int x, int y, int size, const char *hex,
@@ -968,14 +962,8 @@ static lv_obj_t *filament_reel(lv_obj_t *parent, int x, int y, int size, const c
 
     const char *activity = S("filament_activity.action");
     if (face->occupied && filament_slot_busy(slot) && strcmp(activity, "rfid_refresh")) {
-        lv_anim_t rotation;
-        lv_anim_init(&rotation);
-        lv_anim_set_var(&rotation, reel);
-        lv_anim_set_exec_cb(&rotation, rotate_reel);
-        lv_anim_set_values(&rotation, 0, !strcmp(activity, "unload") ? -120 : 120);
-        lv_anim_set_time(&rotation, 800);
-        lv_anim_set_repeat_count(&rotation, LV_ANIM_REPEAT_INFINITE);
-        lv_anim_start(&rotation);
+        face->reverse = !strcmp(activity, "unload");
+        face->rotation = lv_timer_create(redraw_reel, LV_DISP_DEF_REFR_PERIOD, reel);
     }
     return reel;
 }
