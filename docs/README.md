@@ -131,6 +131,9 @@ WebSocket. `long_command` defaults to 0, meaning no HTTP response limit for
 calibration and other long G-code. A dropped restart response does not by itself
 mean the printer failed to restart; the status screen keeps watching readiness.
 
+Image headers are checked before decoding; sources above 4,194,304 pixels use
+the existing missing-preview fallback instead of allocating large pixel buffers.
+
 The backend publishes these versioned resource files:
 
 - `screen-resources.json`: printer configuration and capabilities, time-zone

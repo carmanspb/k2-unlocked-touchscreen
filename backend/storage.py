@@ -13,6 +13,8 @@ import re
 from zoneinfo import available_timezones
 
 USB_MOUNT = "/mnt/exUDISK"
+# Bound decoded RGBA/crop buffers, independently of the compressed download size.
+MAX_SOURCE_IMAGE_PIXELS = 2048 * 2048
 _ZONES = None
 
 
@@ -241,6 +243,24 @@ def import_usb_file(mr, name):
     return mr.upload_file(source, basename, root="gcodes", path="usb_imports")
 
 
+class ImagePixelLimitError(ValueError):
+    """A permanent optional-image rejection, rather than a retryable read error."""
+
+
+def open_bounded_image(source):
+    """Inspect lazy image headers before Pillow allocates their pixel buffers."""
+    from PIL import Image
+
+    try:
+        image = Image.open(source)
+    except Image.DecompressionBombError as error:
+        raise ImagePixelLimitError("Image exceeds the decoded pixel limit") from error
+    if image.width * image.height > MAX_SOURCE_IMAGE_PIXELS:
+        image.close()
+        raise ImagePixelLimitError("Image exceeds the decoded pixel limit")
+    return image
+
+
 def prepare_image(source, cache, name, bounds, lighten=False, trim=False):
     """Decode and scale once in a service worker, never in the UI frame loop."""
     from PIL import Image, ImageChops
@@ -253,9 +273,9 @@ def prepare_image(source, cache, name, bounds, lighten=False, trim=False):
         return str(target)
     if isinstance(source, (str, Path)):
         original = Path(source)
-        image = Image.open(original)
+        image = open_bounded_image(original)
     else:
-        image = Image.open(source)
+        image = open_bounded_image(source)
     with image:
         image = image.convert("RGBA")
         if trim:
