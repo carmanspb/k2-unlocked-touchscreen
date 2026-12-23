@@ -25,6 +25,23 @@ class PrinterActivityTests(unittest.TestCase):
 class PrinterActivityLogTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
+    def test_print_states_do_not_invent_history_messages(self):
+        for state in ('standby', 'printing', 'paused', 'printing', 'cancelled'):
+            self.s.merge_display_status({'print_stats': {'state': state}})
+        self.assertEqual(self.s.events, [])
+
+    def test_printer_operation_success_does_not_add_a_second_message(self):
+        for token, action in enumerate(('home', 'load', 'unload', 'calibrate', 'start', 'cancel', 'plr'), 1):
+            with self.subTest(action=action), mock.patch.object(self.s, 'execute'):
+                self.s.run_operation({'action': action}, token)
+                self.assertEqual(self.s.events, [])
+
+    def test_file_operation_success_still_has_a_confirmation(self):
+        with mock.patch.object(self.s, 'execute'):
+            self.s.run_operation({'action': 'delete_file', 'path': 'part.gcode'}, 1)
+        self.assertEqual([(e['title'], e['detail']) for e in self.s.events],
+                         [('File deleted', 'part.gcode')])
+
     def test_logs_new_messages_during_active_print_without_a_phase_allowlist(self):
         self.s.merge_display_status({"print_stats": {"state": "printing"}}, 9)
         self.s.merge_display_status({"display_status": {

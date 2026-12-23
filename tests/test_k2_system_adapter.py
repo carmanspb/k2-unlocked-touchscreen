@@ -259,6 +259,8 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.assertFalse(state["pending"])
         self.assertEqual(state["id"], "creality")
         self.assertEqual(self.s.system.boot_firmware.call_args_list, [mock.call(None), mock.call("creality")])
+        self.assertIn("Boot firmware set to Creality",
+                      [event["title"] for event in self.s.events])
 
         self.s.software_summary["connected"] = True
         with mock.patch("service.threading.Thread", side_effect=self.immediate_thread), \

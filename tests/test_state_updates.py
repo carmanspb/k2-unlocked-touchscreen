@@ -219,7 +219,6 @@ class StateUpdates(unittest.TestCase):
         self.quiet(second)
 
     def test_live_sections_use_dependency_revisions_without_copying_static_inputs(self):
-        self.s.last_state='standby'
         self.s.status['extruder']={'temperature':20,'target':0}
         first=self.s.screen_snapshot()
         with mock.patch('service.deepcopy',wraps=copy.deepcopy) as copies:

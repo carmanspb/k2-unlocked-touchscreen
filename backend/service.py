@@ -334,7 +334,6 @@ class Service:
         self.files_error = ""
         self.file_signatures = {}
         self.selected_file = ""
-        self.last_state = ""
         self.config_stamp = 0
         self.last_activity = time.monotonic()
         self.asleep = False
@@ -2489,9 +2488,6 @@ class Service:
                 self.platform.pop("starting_file", None)
             if state == "printing" and previous_state not in ("printing", "paused"):
                 self.print_file = ""
-            if state != self.last_state:
-                self.last_state = state
-                self.event(state.title() or "Connected")
             if state_changed:
                 self.changed(objects=changed_objects)
             self.refresh_display_subscription(previous_subscription)
