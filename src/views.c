@@ -786,6 +786,8 @@ static void slider_event(lv_event_t *e) {
         free(control);
         return;
     }
+    if (!ui_control_current(slider))
+        return;
     if (lv_event_get_code(e) == LV_EVENT_VALUE_CHANGED) {
         lv_obj_t *label = control->output;
         if (label) {
@@ -1558,6 +1560,8 @@ static void browser_scroll_event(lv_event_t *event) {
     static bool started_at_top;
     static RefreshRow gesture;
     lv_obj_t *list = lv_event_get_current_target(event);
+    if (!ui_control_current(list))
+        return;
     lv_obj_t *row = lv_event_get_user_data(event);
     bool recording = !strcmp(app.route, "recordings");
     const char *error = S(recording ? "recordings_refresh.error" : "files_refresh.error");
@@ -3034,6 +3038,10 @@ static void history_view(bool errors) {
 }
 static void plate_event(lv_event_t *e) {
     lv_obj_t *object = lv_event_get_target(e);
+    lv_event_code_t code = lv_event_get_code(e);
+    if ((code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING || code == LV_EVENT_RELEASED) &&
+        !ui_control_current(object))
+        return;
     lv_area_t area;
     lv_obj_get_coords(object, &area);
     double x0 = N("settings.bed_mesh.mesh_min.0"), y0 = N("settings.bed_mesh.mesh_min.1"),
@@ -3042,7 +3050,6 @@ static void plate_event(lv_event_t *e) {
         return;
     double span = fmax(x1 - x0, y1 - y0) / app.zoom;
     double pixels = lv_obj_get_width(object) - 2;
-    int code = lv_event_get_code(e);
     static lv_point_t origin;
     static double ox, oy;
     static bool drag;

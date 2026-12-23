@@ -24,6 +24,8 @@ static void name_event(lv_event_t *event) {
     lv_obj_t *target = lv_event_get_target(event);
     lv_event_code_t code = lv_event_get_code(event);
     if (code == LV_EVENT_SHORT_CLICKED) {
+        if (!ui_control_current(target))
+            return;
         const char *action = lv_obj_get_user_data(target);
         if (action)
             ui_action(action);
@@ -191,6 +193,8 @@ static void draw_mesh(lv_event_t *e) {
         return;
     }
     if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
+        if (!ui_control_current(plot))
+            return;
         lv_indev_t *input = lv_indev_get_act();
         if (!input)
             return;

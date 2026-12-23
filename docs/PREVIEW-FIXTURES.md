@@ -52,6 +52,12 @@ does not require maintaining many large JSON copies. For different status data,
 add a scenario to `demo_snapshot.py`; keep recipes focused on artwork, pages and
 action sequences.
 
+Use `{"burst_touch": [[43, 325, true], [43, 325, false], [300, 230, true],
+[300, 230, false]]}` to enqueue several press/release samples before one input
+read and render cycle. Unlike separate `tap` steps, this exercises input buffered
+during a slow frame. Coordinates are screen pixels; each sample's last value
+indicates whether the pointer is pressed.
+
 Model names, temperatures, travel limits, IP addresses and spool records are
 examples. They are not hardware profiles or configuration files to install.
 
