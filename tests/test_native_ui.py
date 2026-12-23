@@ -1634,6 +1634,42 @@ while True:
   self.render('filament',[{'snapshot':wheel}],busy)
   self.assertEqual((self.path/'screen.ppm').read_bytes(),original)
 
+ def test_filament_reel_keeps_black_fill_and_rotates_around_fixed_slot_label(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  spool=next(record for record in data['slots'] if record['slot']=='C')
+  spool.update(color='000000',rfid_percent=100,rfid_identified=True)
+  items,_=self.render('filament',data=data)
+  x,y,w,h=next(item['rect'] for item in items if item['action']=='slot:C')
+  cx,cy=x+w//2,y+(h-166)//2+68
+  reel=(cx-35,cy-35,cx+35,cy+35)
+  hub=(cx-11,cy-9,cx+11,cy+9)
+
+  def crop(bounds):
+   with Image.open(self.path/'screen.ppm') as screen:
+    return screen.crop(bounds)
+
+  def black_pixels():
+   return sum(count for count,rgb in crop(reel).getcolors(70*70) if rgb==(0,0,0))
+
+  full=black_pixels()
+  self.assertGreater(full,0)
+  spool['rfid_percent']=50
+  self.render('filament',data=data)
+  half=black_pixels()
+  self.assertGreater(half,0)
+  self.assertAlmostEqual(half/full,0.5,delta=0.1)
+  spool['rfid_percent']=0
+  self.render('filament',data=data)
+  self.assertEqual(black_pixels(),0)
+
+  data['filament_activity']={'action':'load','slot':'C'}
+  self.render('filament',data=data)
+  initial_reel,initial_hub=crop(reel).tobytes(),crop(hub).tobytes()
+  self.render('filament',[{'advance_ms':200}],data)
+  self.assertNotEqual(crop(reel).tobytes(),initial_reel)
+  self.assertEqual(crop(hub).tobytes(),initial_hub)
+
  def test_filament_activity_sidebar_is_hidden_only_on_filament_page(self):
   import sys
   sys.path.insert(0,str(ROOT/'developer-tools'))
