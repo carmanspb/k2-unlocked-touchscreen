@@ -768,7 +768,8 @@ void close_modal(void) {
     app.update_install = NULL;
     app.update_filament = false;
     app.update_install_status = NULL;
-    app.filament_notice_id = 0;
+    app.notice_id = 0;
+    app.gcode_prompt_open = false;
     if (app.overlay) {
         lv_obj_del(app.overlay);
         app.overlay = NULL;
@@ -790,6 +791,13 @@ static void outside(lv_event_t *e) {
     }
 }
 void modal_frame(const char *title, int x, int y, int w, int h, bool critical) {
+    /* Preemption is not acknowledgement. Revisit the notice after this dialog. */
+    if (app.notice_id) {
+        if (app.last_notice == app.notice_id)
+            app.last_notice--;
+        if (app.last_filament_notice == app.notice_id)
+            app.last_filament_notice--;
+    }
     close_modal();
     app.overlay = lv_obj_create(app.screen);
     lv_obj_remove_style_all(app.overlay);
@@ -1156,7 +1164,34 @@ void ui_refresh_browser(bool recording, bool show_immediately) {
     browser_pull_submitting = false;
 }
 
+/* Alert pages describe live conditions, never historical notifications. */
+static bool route_available(const char *route) {
+    if (!strcmp(route, "bed_debris"))
+        return B("status.bed_inspection.blocked");
+    if (!strcmp(route, "failed_print") || !strcmp(route, "no_extrusion"))
+        return !strcmp(route, presentation_print_alert_route());
+    return true;
+}
+
+static void discard_inactive_alerts(void) {
+    bool from_alert = !route_available(app.route);
+    int retained = 0;
+    for (int i = 0; i < app.history_count; i++) {
+        if (route_available(app.history[i])) {
+            if (retained != i)
+                memcpy(app.history[retained], app.history[i], sizeof(app.history[0]));
+            retained++;
+        } else if (!strcmp(app.route, "objects"))
+            from_alert = true;
+    }
+    app.history_count = retained;
+    if (from_alert)
+        ui_route(B("first_run.required") ? "first_run" : "home", true);
+}
+
 void ui_route(const char *route, bool back) {
+    if (!route_available(route))
+        return;
     bool editing = !strcmp(app.route, "edit") || !strcmp(app.route, "materials") ||
                    !strcmp(app.route, "colors");
     bool saving = false;
@@ -1259,6 +1294,8 @@ void ui_action(const char *action) {
         return;
     }
     if (!strcmp(action, "back")) {
+        while (app.history_count && !route_available(app.history[app.history_count - 1]))
+            app.history_count--;
         if (app.history_count)
             ui_route(app.history[--app.history_count], true);
         else
@@ -1464,11 +1501,13 @@ void ui_data(cJSON *data) {
         app.nav_dirty = true;
     if (app.preview_waiting && (session_changed || N("file_read.preview_id") == app.preview_id))
         app.preview_waiting = false;
-    if (app.filament_notice_id) {
+    if (session_changed && (app.notice_id || app.gcode_prompt_open))
+        close_modal();
+    if (app.notice_id) {
         bool pending = false;
         cJSON *notice;
         cJSON_ArrayForEach(notice, J("notices")) pending |=
-            (uint64_t)jnum(notice, "id", 0) == app.filament_notice_id;
+            (uint64_t)jnum(notice, "id", 0) == app.notice_id;
         if (!pending) {
             close_modal();
             app.dirty = true;
@@ -1495,28 +1534,13 @@ void ui_data(cJSON *data) {
         app.nav_dirty = true;
     if (*alert && (alert_changed || session_changed)) {
         ui_route(alert, false);
-    } else if (!*alert && *previous_alert) {
-        bool from_alert = !strcmp(app.route, previous_alert);
-        if (!strcmp(app.route, "objects"))
-            for (int i = 0; i < app.history_count; i++)
-                from_alert |= !strcmp(app.history[i], previous_alert);
-        if (from_alert)
-            ui_route("home", true);
-        for (int i = 0; i < app.history_count;)
-            if (!strcmp(app.history[i], previous_alert)) {
-                memmove(app.history[i], app.history[i + 1],
-                        (app.history_count - i - 1) * sizeof(app.history[0]));
-                app.history_count--;
-            } else
-                i++;
     }
     if (bed_blocked != was_bed_blocked || (session_changed && bed_blocked)) {
         app.nav_dirty = true;
         if (bed_blocked)
             ui_route("bed_debris", false);
-        else if (!strcmp(app.route, "bed_debris"))
-            ui_route(B("first_run.required") ? "first_run" : "home", true);
     }
+    discard_inactive_alerts();
     if (!previous_link || !patch)
         report_visible_page();
     if (!previous_link && !app.fixture && app.service_link && browser_page())
