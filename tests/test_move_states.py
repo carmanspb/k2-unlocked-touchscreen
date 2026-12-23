@@ -15,6 +15,15 @@ import test_service
 class MoveStateServiceTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
+    def test_distance_availability_tracks_homing_and_extrusion_readiness(self):
+        for homed in ("", "x", "y", "xy", "z", "xyz"):
+            for hot in (False, True):
+                with self.subTest(homed=homed, hot=hot):
+                    self.s.status["toolhead"]["homed_axes"] = homed
+                    self.s.status["extruder"] = {"can_extrude": hot}
+                    enabled = self.s.snapshot()["availability"]["move_step"]["enabled"]
+                    self.assertEqual(enabled, hot or homed in ("xy", "z", "xyz"))
+
     def test_partial_xy_is_not_enough_for_xy_movement(self):
         for homed in ("", "x", "y", "z", "xz", "yz"):
             self.state["toolhead"]["homed_axes"] = homed
@@ -57,6 +66,20 @@ class MoveStateUITests(unittest.TestCase):
         )
         self.assertTrue(any('"home"' in i["action"] and i["enabled"] for i in items))
         self.assertEqual(commands, [])
+
+    def test_unhomed_hot_nozzle_allows_selecting_extrusion_distance(self):
+        cold = self.state("")
+        hot = copy.deepcopy(cold)
+        hot["status"]["extruder"].update(temperature=220, can_extrude=True)
+        hot["availability"] = action_policy.availability(hot["status"], True, [])
+        items, commands = self.render(
+            "move", [{"snapshot": hot}, "step:50", "extrude:1"], data=cold
+        )
+        self.assertTrue(next(i["enabled"] for i in items if i["action"] == "step:50"))
+        self.assertEqual(commands, [{"action": "extrude", "value": 50}])
+        self.assertFalse(any(i["enabled"] and i["action"].startswith("jog:") for i in items))
+        items, _ = self.render("move", [{"snapshot": cold}], data=hot)
+        self.assertTrue(all(not i["enabled"] for i in items if i["action"].startswith("step:")))
 
     def test_partial_and_updated_homing_rebuilds_movement_controls(self):
         items, _ = self.render("move", data=self.state("z"))

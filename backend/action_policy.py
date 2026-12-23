@@ -253,8 +253,9 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
     homed = set((status.get("toolhead", {}).get("homed_axes") or ""))
     if request.get("action") == "move_step" and not (
         "z" in homed or {"x", "y"} <= homed
+        or status.get("extruder", {}).get("can_extrude", False)
     ):
-        return "Home the printer first"
+        return "Home the printer or heat the nozzle first"
     if (
         not spec.interrupt
         and sum(not op.get("interrupt", False) for op in operations) >= MAX_ACTIONS
@@ -401,6 +402,7 @@ def availability_inputs(status, connected, operations):
         connected,
         status.get("webhooks", {}).get("state", "ready"),
         (status.get("toolhead", {}).get("homed_axes") or ""),
+        bool(status.get("extruder", {}).get("can_extrude", False)),
         status.get("print_stats", {}).get("state"),
         status.get("idle_timeout", {}).get("state"),
         status.get("configfile", {}).get("save_config_pending"),
