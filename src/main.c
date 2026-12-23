@@ -114,6 +114,11 @@ int main(int argc, char **argv) {
         free(raw);
         cJSON *step;
         cJSON_ArrayForEach(step, steps) {
+            cJSON *burst = cJSON_GetObjectItemCaseSensitive(step, "burst_touch"), *point;
+            cJSON_ArrayForEach(point, burst) {
+                platform_test_touch((int)jnum(point, "0", 0), (int)jnum(point, "1", 0),
+                                    jbool(point, "2", false));
+            }
             cJSON *queued = cJSON_GetObjectItemCaseSensitive(step, "queue_touch");
             if (cJSON_IsArray(queued))
                 platform_test_touch((int)jnum(queued, "0", 0), (int)jnum(queued, "1", 0),

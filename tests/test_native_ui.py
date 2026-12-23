@@ -2846,6 +2846,67 @@ while True:
   self.assertTrue(any(item['action']=='open_files' for item in items))
   self.assertTrue(all(c['action']=='files' for c in commands))
 
+ def test_batched_navigation_does_not_submit_old_page_motion(self):
+  burst=[[43,325,True],[43,325,False],[300,230,True],[300,230,False]]
+  items,commands=self.render('move',[{'burst_touch':burst}])
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='route:display' for i in items))
+  items,commands=self.render('move',[{'burst_touch':burst},'route:move',{'tap':[300,230]}])
+  self.assertEqual(commands,[{'action':'jog','axis':'X','value':10}])
+
+ def test_batched_navigation_does_not_open_old_page_dialog(self):
+  burst=[[43,325,True],[43,325,False],[650,55,True],[650,55,False]]
+  items,commands=self.render('home',[{'burst_touch':burst}])
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='route:display' for i in items))
+  self.assertFalse(any(i['action']=='temp_set' for i in items))
+  items,_=self.render('home',[{'burst_touch':burst},'route:home',{'tap':[650,55]}])
+  self.assertTrue(any(i['action']=='temp_set' for i in items))
+
+ def test_batched_navigation_does_not_submit_old_fan_slider(self):
+  burst=[[43,325,True],[43,325,False],[500,150,True],[500,150,False]]
+  items,commands=self.render('fans',[{'burst_touch':burst}])
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='route:display' for i in items))
+  _,commands=self.render('fans',[{'burst_touch':burst},'route:fans',{'tap':[500,150]}])
+  self.assertEqual(len(commands),1)
+  self.assertEqual(commands[0]['action'],'fan')
+
+ def test_batched_sidebar_navigation_keeps_last_route(self):
+  burst=sum(([[43,y,True],[43,y,False]] for y in [160,245,325,80]*8),[])
+  items,commands=self.render('home',[{'burst_touch':burst}])
+  self.assertTrue(any(i['action']=='open_files' for i in items))
+  self.assertTrue(all(c['action']=='files' for c in commands))
+
+ def test_batched_navigation_does_not_follow_stale_page_tabs(self):
+  burst=[[43,325,True],[43,325,False],[250,48,True],[250,48,False]]
+  items,_=self.render('move',[{'burst_touch':burst}])
+  self.assertTrue(any(i['action']=='route:display' for i in items))
+
+ def test_batched_leave_and_return_does_not_reactivate_old_page_controls(self):
+  burst=[[43,325,True],[43,325,False],[43,160,True],[43,160,False],
+         [300,230,True],[300,230,False]]
+  items,commands=self.render('move',[{'burst_touch':burst}])
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='jog:X:1' for i in items))
+
+ def test_backend_navigation_drops_release_on_old_page_control(self):
+  completed=copy.deepcopy(self.data)
+  completed['results']=[{'id':40,'action':'start','success':True}]
+  items,commands=self.render('move',[{'queue_touch':[300,230,True]},
+      {'snapshot':completed,'queue_touch':[300,230,False]}])
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='open_files' for i in items))
+
+ def test_new_modal_accepts_taps_while_backend_navigation_awaits_render(self):
+  completed=copy.deepcopy(self.data)
+  completed['results']=[{'id':40,'action':'start','success':True}]
+  completed['notices']=[{'id':25,'title':'Test notice','detail':'Test detail','fault':False}]
+  burst=[[400,370,True],[400,370,False]]
+  items,commands=self.render('move',[{'snapshot':completed,'burst_touch':burst}])
+  self.assertEqual(commands,[{'action':'ack','id':25}])
+  self.assertTrue(any(i['action']=='open_files' for i in items))
+
  def test_restart_requires_confirmation_even_during_print(self):
   data=copy.deepcopy(self.data);data['status']['print_stats']['state']='printing'
   for choice,action in (('klipper','restart'),('firmware','firmware_restart')):

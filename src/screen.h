@@ -120,6 +120,7 @@ void ui_render(void);
 ConnectionMode ui_connection_mode(void);
 void ui_transport_lost(void);
 void ui_update(void);
+bool ui_control_current(lv_obj_t *);
 void ui_action(const char *);
 void ui_send(cJSON *);
 void ui_command(const char *);

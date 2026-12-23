@@ -31,6 +31,7 @@ void ui_track_scroll(lv_obj_t *object) {
     current_scroll = object;
 }
 static char rendered_route[48];
+static uint64_t route_generation, rendered_generation;
 static bool tune_entry_pending, tune_loading_visible;
 static uint32_t tune_entered_at, tune_loading_at;
 static bool tune_values_ready(void) {
@@ -81,6 +82,17 @@ static void restore_scroll(void) {
         }
 }
 
+bool ui_control_current(lv_obj_t *object) {
+    if (route_generation == rendered_generation && !strcmp(rendered_route, app.route))
+        return true;
+    /* A single input read can contain several completed taps. Navigation changes
+     * the route before its old content widgets can be safely replaced. Sidebar
+     * navigation and newly opened modal controls belong to separate trees. */
+    for (; object; object = lv_obj_get_parent(object))
+        if (object == app.content)
+            return false;
+    return true;
+}
 static void action_event(lv_event_t *event) {
     char *action = lv_event_get_user_data(event);
     if (lv_event_get_code(event) == LV_EVENT_DELETE) {
@@ -88,6 +100,8 @@ static void action_event(lv_event_t *event) {
         return;
     }
     if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        if (!ui_control_current(lv_event_get_current_target(event)))
+            return;
         char *copy = strdup(action);
         ui_action(copy);
         free(copy);
@@ -1209,8 +1223,10 @@ void ui_route(const char *route, bool back) {
         app.select_feeding_cfs = true;
     close_modal();
     bool route_changed = strcmp(route, app.route) != 0;
-    if (route_changed)
+    if (route_changed) {
         browser_refresh_pending = false;
+        route_generation++;
+    }
     bool switch_file_tabs = (!strcmp(route, "files") && !strcmp(app.route, "recordings")) ||
                             (!strcmp(route, "recordings") && !strcmp(app.route, "files"));
     if (!back && !switch_file_tabs && strcmp(route, app.route) && app.history_count < 80)
@@ -2020,6 +2036,7 @@ void ui_render(void) {
     save_scroll();
     current_scroll = NULL;
     snprintf(rendered_route, 48, "%s", app.route);
+    rendered_generation = route_generation;
     app.dirty = false;
     rebuild = false;
     printer_spools_reset();
