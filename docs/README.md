@@ -41,8 +41,6 @@ keeps unchanged previews. Moonraker file notifications update individual entries
 directory changes, reconnects and manual refreshes reconcile the complete list.
 Events received during a listing request are replayed before publishing it.
 Opening either file tab refreshes its listing in the background.
-Image headers are checked before decoding; sources above 4,194,304 pixels use
-the existing missing-preview fallback instead of allocating large pixel buffers.
 
 The backend reads Ethernet link and IPv4 address through the K2 System API,
 along with Wi-Fi connection state and signal strength. It refreshes network
@@ -121,6 +119,9 @@ The optional screw adjustment uses `bed_adjustment`, `bed_mesh`, and `cleanup`.
 WebSocket. `long_command` defaults to 0, meaning no HTTP response limit for
 calibration and other long G-code. A dropped restart response does not by itself
 mean the printer failed to restart; the status screen keeps watching readiness.
+
+Image headers are checked before decoding; sources above 4,194,304 pixels use
+the existing missing-preview fallback instead of allocating large pixel buffers.
 
 The backend publishes these versioned resource files:
 

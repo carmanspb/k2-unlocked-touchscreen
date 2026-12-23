@@ -203,6 +203,10 @@ def import_usb_file(mr, name):
     return mr.upload_file(source, basename, root="gcodes", path="usb_imports")
 
 
+class ImagePixelLimitError(ValueError):
+    """A permanent optional-image rejection, rather than a retryable read error."""
+
+
 def open_bounded_image(source):
     """Inspect lazy image headers before Pillow allocates their pixel buffers."""
     from PIL import Image
@@ -210,10 +214,10 @@ def open_bounded_image(source):
     try:
         image = Image.open(source)
     except Image.DecompressionBombError as error:
-        raise ValueError("Image exceeds the decoded pixel limit") from error
+        raise ImagePixelLimitError("Image exceeds the decoded pixel limit") from error
     if image.width * image.height > MAX_SOURCE_IMAGE_PIXELS:
         image.close()
-        raise ValueError("Image exceeds the decoded pixel limit")
+        raise ImagePixelLimitError("Image exceeds the decoded pixel limit")
     return image
 
 

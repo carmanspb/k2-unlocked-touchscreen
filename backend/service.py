@@ -2905,6 +2905,10 @@ class Service:
                 preview = self.prepare_thumbnail(
                     filename, meta, "print-preview", (446, 236), publish=False
                 )
+        except storage.ImagePixelLimitError:
+            # The metadata is valid even when this optional image can never fit.
+            # Publish it once rather than redownloading a permanently rejected preview.
+            pass
         except (OSError, ValueError, RuntimeError):
             with self.lock:
                 if self.status.get("print_stats", {}).get("filename") == filename:

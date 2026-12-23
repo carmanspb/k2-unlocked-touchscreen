@@ -82,6 +82,32 @@ class ImageMemoryTests(unittest.TestCase):
         self.assertIn("part.gcode", service.metadata)
         self.assertNotIn("file_thumbnail", service.platform)
 
+    def test_oversized_active_print_preview_keeps_metadata_without_retry(self):
+        from test_service import ServiceTests
+
+        fixture = ServiceTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        service = fixture.s
+        service.status["print_stats"].update(state="printing", filename="external.gcode")
+        metadata = {"estimated_time": 3600, "layer_count": 500, "thumbnails": [
+            {"width": 4096, "height": 4096, "relative_path": "preview.png"}]}
+        payload = png_header(4096, 4096)
+        service.mr.read_bytes.return_value = (payload, 200)
+        for embedded in (payload, None):
+            with self.subTest(embedded=embedded is not None):
+                service.print_file = ""
+                service.platform["thumbnail"] = "old.png"
+                with mock.patch.object(service, "read_metadata", return_value=(metadata, embedded)) as read:
+                    service.preload_print_preview(100)
+                    service.preload_print_preview(200)
+                self.assertEqual(read.call_count, 1)
+                self.assertEqual(service.print_file, "external.gcode")
+                self.assertEqual(service.platform["estimated_time"], 3600)
+                self.assertEqual(service.platform["layer_count"], 500)
+                self.assertFalse(service.platform["print_preview_busy"])
+                self.assertNotIn("thumbnail", service.platform)
+
 
 if __name__ == "__main__":
     unittest.main()
