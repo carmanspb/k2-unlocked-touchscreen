@@ -899,6 +899,22 @@ while True:
   self.assertFalse({'route:materials','route:colors','save_slot','reset_spool'} & actions)
   self.assertEqual(commands,[])
 
+ def test_external_rfid_editability_follows_print_assignment(self):
+  data=copy.deepcopy(self.data)
+  spool=next(slot for slot in data['slots'] if slot['slot']=='E')
+  spool.update(loaded=False, type='PLA', name='Hyper PLA', color='#9E007E',
+               nozzle_temp=215, rfid_identified=True)
+  data['status']['filament_switch_sensor filament_sensor']['filament_detected']=False
+  data['status']['print_stats']['state']='printing'
+  for assigned,target,editable in ((['D'],'edit_slot',True), (['E'],'rfid_details',False)):
+   with self.subTest(assigned=assigned):
+    data['status']['k2_cfs']['print_locked_slots']=assigned
+    items,_=self.render('filament',['slot:E',target],data)
+    actions={item['action'] for item in items}
+    self.assertIn('cancel_edit',actions)
+    self.assertEqual('save_slot' in actions,editable)
+    self.assertEqual('route:colors' in actions,editable)
+
  def test_actual_tab_touch_does_not_issue_commands_or_create_stray_controls(self):
   items,commands=self.render('move',[{'tap':[490,48]}])
   self.assertEqual(commands,[])
@@ -2367,7 +2383,7 @@ while True:
   if holder is None:
    holder={'slot':'E'}
    data['slots'].append(holder)
-  holder['color']='933297'
+  holder.update(color='933297',type='PLA')
   data['cfs_units']=3
   items,_=self.render('filament',data=data)
   self.assertFalse(any(item['action']=='units' for item in items))
@@ -2391,8 +2407,8 @@ while True:
    holder_caption=screen.crop((660,274,768,295)).tobytes()
   data['slots'].remove(holder)
   saved=copy.deepcopy(data)
-  saved['status']['hark_cfs_slots']['slots']['E']={
-   'loaded':False,'color':'933297','type':'PA612-CF','rfid_identified':True}
+  saved['slots'].append({
+   'slot':'E','loaded':False,'color':'933297','type':'PA612-CF','rfid_identified':True})
   self.render('filament',['unit:2',{'snapshot':saved}],data)
   with Image.open(self.path/'screen.ppm') as screen:
    self.assertNotEqual(screen.crop((660,274,768,295)).tobytes(),holder_caption)

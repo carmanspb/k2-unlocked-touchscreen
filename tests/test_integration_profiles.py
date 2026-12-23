@@ -197,6 +197,44 @@ class Profiles(unittest.TestCase):
         self.assertEqual(mr.request.call_count,2)  # completion arrived through the existing subscription
         mr.run_gcode.assert_not_called()
 
+    def test_external_rfid_status_identifies_unloaded_editable_spool(self):
+        from service import Service
+
+        client = Unlocked()
+        box = {
+            "data_ready": True,
+            "filament_detected": False,
+            "print_locked_slots": [0],
+            "boxes": [{"online": True, "slots": [0]}],
+            "slots": [{"index": 0, "present": True},
+                      {"index": 4, "external": True, "rfid_identified": True,
+                       "material": "PLA", "name": "Hyper PLA", "color": "#9E007E"}],
+        }
+        state = client.status({"box": box}, {})
+        spool = state["hark_cfs_slots"]["slots"]["E"]
+        self.assertTrue(spool["rfid_identified"])
+        self.assertFalse(spool["loaded"])
+        self.assertEqual(spool["color"], "#9E007E")
+        self.assertEqual(client.metadata_slot(state, "E"), 4)
+        state["print_stats"] = {"state": "printing"}
+        self.assertFalse(action_policy.slot_edit_interlock(
+            {"action": "slot_save", "slot": "E"}, state))
+        with tempfile.TemporaryDirectory() as directory:
+            service = Service(Path(directory) / "screen.cfg", mock.Mock())
+            service.status = state
+            projected = next(slot for slot in service.snapshot()["slots"] if slot["slot"] == "E")
+            self.assertFalse(projected["loaded"])
+            self.assertTrue(projected["rfid_identified"])
+            self.assertEqual(projected["type"], "PLA")
+            self.assertEqual(projected["color"], "#9E007E")
+
+            # Older Klipper builds publish the saved material and color without a tag flag.
+            del box["slots"][1]["rfid_identified"]
+            service.status = client.status({"box": box}, state)
+            projected = next(slot for slot in service.snapshot()["slots"] if slot["slot"] == "E")
+            self.assertFalse(projected["rfid_identified"])
+            self.assertEqual(projected["type"], "PLA")
+
     def test_rfid_state_locks_motion_and_keeps_other_untagged_slots_editable(self):
         client = Unlocked()
         box = {
@@ -397,16 +435,6 @@ class Profiles(unittest.TestCase):
         self.assertEqual(service.integration.api_status['session_id'], 'current')
 
 
-
-    def test_external_spool_preserves_native_rfid_identification_without_a_level(self):
-        slot = {"index": 16, "external": True, "present": True, "material": "PA612-CF",
-                "rfid_identified": True, "rfid_percent": None}
-        status = Unlocked().status({"box": {"slots": [slot], "filament_detected": False}}, {})
-        holder = status["hark_cfs_slots"]["slots"]["E"]
-        self.assertTrue(holder["rfid_identified"])
-        self.assertEqual(holder["type"], "PA612-CF")
-        self.assertIsNone(holder["rfid_percent"])
-        self.assertFalse(holder["loaded"])
 
     def test_native_slots_preserve_four_units_and_reverse_map_requests(self):
         client = Unlocked()

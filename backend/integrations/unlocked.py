@@ -129,8 +129,8 @@ class Unlocked:
                 rfid_activity['slot'] = key
             material = slot.get('material', '')
             records[key] = dict(slot, type=material,
-                                rfid_identified=(slot.get('rfid_identified') is True if external
-                                                 else self.rfid_identified(slot)),
+                                rfid_identified=(slot.get('rfid_identified') is True
+                                                 if external else self.rfid_identified(slot)),
                                 name=slot.get('name') or material,
                                 nozzle_temp=slot.get('target_temp') or materials.get(material, {}).get('target_temp', 0),
                                 loaded=bool(box.get('filament_detected')) if slot.get('external') else bool(slot.get('present')))

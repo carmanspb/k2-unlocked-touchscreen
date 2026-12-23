@@ -1342,8 +1342,8 @@ static void home_state(char *buffer, size_t size) {
         if (!B("status.k2_cfs.fitted") && !strcmp(jstr(record, "slot", ""), "E")) {
             used = strlen(buffer);
             if (used < size)
-                snprintf(buffer + used, size - used, "|%s:%s", jstr(record, "type", ""),
-                         jstr(record, "color", ""));
+                snprintf(buffer + used, size - used, "|%s:%s:%d", jstr(record, "type", ""),
+                         jstr(record, "color", ""), jbool(record, "rfid_identified", false));
         }
     }
 }
