@@ -1494,6 +1494,43 @@ while True:
   joins=[command for command in commands if command['action']=='wifi_join']
   self.assertEqual(joins,[{'action':'wifi_join','ssid':'Demo network','password':'abcdefgh'}])
 
+ def test_keyboard_keeps_sidebar_below_modal_during_background_updates(self):
+  from PIL import Image
+  select='wifi_select:{"ssid":"Demo network","secured":true}'
+  self.render('networks',[select])
+  with Image.open(self.path/'screen.ppm') as image: before=image.tobytes()
+  active=copy.deepcopy(self.data)
+  active['operations']=[{'id':40,'action':'files','resources':[],
+                         'label':'Reading files','interrupt':False}]
+  for snapshots in ([active],[active,self.data]):
+   with self.subTest(updates=len(snapshots)):
+    items,commands=self.render('networks',[select]+[{'snapshot':s} for s in snapshots])
+    self.assertIn('key_done',{item['action'] for item in items})
+    self.assertEqual(commands,[])
+    with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.tobytes(),before)
+  steps=[select,{'snapshot':active},{'tap':[43,80]},'key:abcdefgh','key_done']
+  _,commands=self.render('networks',steps)
+  self.assertEqual([c for c in commands if c['action']=='wifi_join'],
+                   [{'action':'wifi_join','ssid':'Demo network','password':'abcdefgh'}])
+  items,_=self.render('networks',[select,{'snapshot':active},'close'])
+  self.assertIn('route:history',{item['action'] for item in items})
+  items,_=self.render('networks',[select,{'snapshot':active},'close',{'snapshot':self.data}])
+  self.assertNotIn('route:history',{item['action'] for item in items})
+
+ def test_confirmation_outside_tap_cannot_activate_refreshed_sidebar(self):
+  active=copy.deepcopy(self.data)
+  active['operations']=[{'id':40,'action':'files','resources':[],
+                         'label':'Reading files','interrupt':False}]
+  steps=['system_reboot',{'snapshot':active},{'tap':[43,80]}]
+  items,commands=self.render('restart',steps)
+  actions={item['action'] for item in items}
+  self.assertNotIn('confirmed',actions)
+  self.assertIn('restart:klipper',actions)
+  self.assertNotIn('open_files',actions)
+  self.assertEqual(commands,[])
+  items,_=self.render('restart',steps+[{'tap':[43,80]}])
+  self.assertIn('open_files',{item['action'] for item in items})
+
  def test_software_update_responses_complete_during_startup_and_fault(self):
   import socket
   import struct
