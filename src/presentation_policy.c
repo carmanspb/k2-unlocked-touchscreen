@@ -124,6 +124,11 @@ const PresentationPolicy *presentation_policy(void) {
         return &policies[PRESENTATION_PACKAGE_UPDATE];
     if (!app.service_link && app.ever_service)
         return &policies[PRESENTATION_BACKEND_LOST];
+    cJSON *operation;
+    cJSON_ArrayForEach(operation, J("operations")) {
+        if (!strcmp(jstr(operation, "action", ""), "export"))
+            return &policies[PRESENTATION_LOG_EXPORT];
+    }
     if (app.service_link && cartographer_screen_active())
         return &policies[PRESENTATION_HARDWARE_WORKFLOW];
     if (bed_screw_navigation_locked())
@@ -163,29 +168,15 @@ bool presentation_blocks_page(const char *route) {
 }
 
 bool presentation_allows_command(const char *name) {
-    static const char *const local[] = {"system_reboot",
-                                        "wifi_scan",
-                                        "wifi_join",
-                                        "first_run_finish",
-                                        "first_run_features",
-                                        "first_run_features_refresh",
-                                        "preference",
-                                        "timezone",
-                                        "usb_eject",
-                                        "usb_format",
-                                        "ack",
-                                        "ack_errors",
-                                        "update_seen",
-                                        "update_check",
-                                        "update_details",
-                                        "update_automatic",
-                                        "bridge_set",
-                                        "bridge_register",
-                                        "bridge_delete",
-                                        "bridge_print_set",
-                                        "bridge_cloud_set",
-                                        "webui_set",
-                                        "ssh_set"};
+    static const char *const local[] = {
+        "system_reboot",    "wifi_scan",          "wifi_join",
+        "first_run_finish", "first_run_features", "first_run_features_refresh",
+        "preference",       "timezone",           "export",
+        "usb_eject",        "usb_format",         "ack",
+        "ack_errors",       "update_seen",        "update_check",
+        "update_details",   "update_automatic",   "bridge_set",
+        "bridge_register",  "bridge_delete",      "bridge_print_set",
+        "bridge_cloud_set", "webui_set",          "ssh_set"};
     static const char *const motor[] = {"home",
                                         "jog",
                                         "position",

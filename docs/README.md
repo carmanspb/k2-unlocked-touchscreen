@@ -710,3 +710,10 @@ and selected WebUI from K2 System. Opening **Creality Bridge** reads its status
 again. The Bridge switch controls the service's running and boot states; the
 WebUI selector changes the interface at the printer's default address. The
 firmware must include `k2-creality-bridge` in K2 System's approved services.
+
+### Preview USB log export
+
+Run `sh developer-tools/preview.sh --case log-export` for the full-screen
+**Collecting and saving logs** view. The real action uses K2 System's `usb.logs`
+method with the selected drive ID. Deploy the matching K2 System service and
+firmware containing `/usr/bin/k2-logs` before this touchscreen build.

@@ -93,7 +93,7 @@ ACTIONS = {
     "export_recording": rule(
         "Exporting recording", {"storage", "recordings"}, ready=False, report=True
     ),
-    "export": rule("Exporting", {"storage"}, ready=False, report=True),
+    "export": rule("Saving logs", {"storage"}, ready=False),
     "usb_format": rule(
         "Formatting USB", {"storage"}, idle=True, ready=False, report=True
     ),

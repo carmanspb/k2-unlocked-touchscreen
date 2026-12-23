@@ -169,6 +169,36 @@ class NativeUI(unittest.TestCase):
   for index,action in enumerate(rows):
    self.assertEqual(rects[action],[103,88+94*index,674,78])
 
+ def test_log_export_blocks_navigation_and_restores_logs_page(self):
+  busy=copy.deepcopy(self.data)
+  busy['operations']=[{'id':1,'action':'export','label':'Saving logs','resources':['storage']}]
+  busy['connected']=False
+  busy['status']['webhooks']['state']='shutdown'
+  items,commands=self.render('help',['route:home','export_logs'],busy)
+  self.assertEqual((items,commands),([],[]))
+  items,_=self.render('help',[{'snapshot':self.data}],busy)
+  self.assertIn('export_logs',[i['action'] for i in items])
+
+ def test_log_export_is_available_without_klipper_or_motor_readiness(self):
+  for state,connected in [('shutdown',False),('ready',True)]:
+   with self.subTest(state=state):
+    data=copy.deepcopy(self.data)
+    data['connected']=connected
+    data['status']['webhooks']['state']=state
+    data['status']['motor_control']={'motor_ready':False}
+    items,commands=self.render('help',['export_logs'],data)
+    self.assertIn('export_logs',[i['action'] for i in items if i['enabled']])
+    self.assertIn({'action':'export','kind':'logs'},commands)
+
+ def test_log_export_completion_notice_waits_until_progress_finishes(self):
+  busy=copy.deepcopy(self.data)
+  busy['operations']=[{'id':1,'action':'export','resources':['storage']}]
+  busy['notices']=[{'id':1,'title':'Logs saved to USB','detail':'K2-test-logs.zip','fault':False}]
+  done=copy.deepcopy(busy)
+  done['operations']=[]
+  items,_=self.render('help',[{'snapshot':done}],busy)
+  self.assertIn('notice_ack:1',[i['action'] for i in items])
+
  def test_package_update_blocks_navigation_until_finished(self):
   self.data['software']={'connected':True,'package_id':'set-1','packages':[
       {'name':'Camera','version':'2.0','installed':'1.0'}]}

@@ -3051,11 +3051,8 @@ class Service:
         if not disk or not disk["mounted"]:
             raise RuntimeError("Mount a USB drive before exporting files.")
         if request.get("kind") == "logs" and request["action"] == "export":
-            paths = storage.exportable_logs(self.mr)
-            if not paths:
-                raise RuntimeError("No printer logs are available.")
-            for path in paths:
-                self.system.export_usb(disk["id"], "logs", path)
+            result = self.system.export_logs(disk["id"])
+            self.event("Logs saved to USB", result["name"] + "\nYou can now eject the USB drive.", modal=True)
         else:
             path = request["path"]
             if not any(row["path"] == path for row in storage.list_recordings(self.mr)):
