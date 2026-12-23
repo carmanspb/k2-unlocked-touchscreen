@@ -1452,7 +1452,8 @@ class Service:
             records = model.records(status)
             slots = self.cached_presentation(
                 "slots", records,
-                lambda: [dict(rec if rec.get("loaded") else {"loaded": False},
+                # Side RFID can populate the external profile before filament is loaded.
+                lambda: [dict(rec if key == "E" or rec.get("loaded") else {"loaded": False},
                               slot=key, label=model.slot_label(key))
                          for key, rec in records.items()],
             )

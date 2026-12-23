@@ -1650,6 +1650,61 @@ while True:
   self.render('filament',[{'snapshot':wheel}],busy)
   self.assertEqual((self.path/'screen.ppm').read_bytes(),original)
 
+ def test_filament_reel_keeps_black_fill_and_rotates_around_fixed_slot_label(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  spool=next(record for record in data['slots'] if record['slot']=='C')
+  spool.update(color='000000',rfid_percent=100,rfid_identified=True)
+  items,_=self.render('filament',data=data)
+  x,y,w,h=next(item['rect'] for item in items if item['action']=='slot:C')
+  cx,cy=x+w//2,y+(h-166)//2+68
+  reel=(cx-35,cy-35,cx+35,cy+35)
+  hub=(cx-11,cy-9,cx+11,cy+9)
+
+  def crop(bounds):
+   with Image.open(self.path/'screen.ppm') as screen:
+    return screen.crop(bounds)
+
+  def black_pixels():
+   return sum(count for count,rgb in crop(reel).getcolors(70*70) if rgb==(0,0,0))
+
+  full=black_pixels()
+  self.assertGreater(full,0)
+  previous_width=70
+  for level in (50,25,10):
+   spool['rfid_percent']=level
+   self.render('filament',data=data)
+   self.assertAlmostEqual(black_pixels()/full,level/100,delta=0.1)
+   mask=crop(reel).convert('L').point([255]+[0]*255)
+   left,top,right,bottom=mask.getbbox()
+   self.assertLess(right-left,previous_width)
+   self.assertAlmostEqual((left+right-1)/2,35,delta=2)
+   self.assertAlmostEqual((top+bottom-1)/2,35,delta=2)
+   previous_width=right-left
+  spool['rfid_percent']=0
+  self.render('filament',data=data)
+  self.assertEqual(black_pixels(),0)
+
+  data['filament_activity']={'action':'load','slot':'C'}
+  self.render('filament',data=data)
+  initial_reel,initial_hub=crop(reel).tobytes(),crop(hub).tobytes()
+  self.render('filament',[{'advance_ms':200}],data)
+  self.assertNotEqual(crop(reel).tobytes(),initial_reel)
+  self.assertEqual(crop(hub).tobytes(),initial_hub)
+
+  def rotation_at(elapsed):
+   self.render('filament',[{'advance_ms':elapsed-20}],data)
+   return crop(reel).tobytes()
+
+  before,cycle,after=[rotation_at(ms) for ms in (2032,2048,2064)]
+  self.assertNotEqual(before,cycle)
+  self.assertNotEqual(cycle,after)
+  self.assertEqual(after,rotation_at(4112))
+  clockwise=rotation_at(256)
+  data['filament_activity']['action']='unload'
+  self.assertNotEqual(clockwise,rotation_at(256))
+  self.assertEqual(clockwise,rotation_at(1792))
+
  def test_filament_activity_sidebar_is_hidden_only_on_filament_page(self):
   import sys
   sys.path.insert(0,str(ROOT/'developer-tools'))
@@ -2310,6 +2365,7 @@ while True:
   self.assertEqual(commands,[{'action':'start','path':'part.gcode','mapping':{'0':'A'},'calibrate':False}])
 
  def test_no_cfs_and_multiple_cfs_use_correct_layout_variants(self):
+  from PIL import Image
   data=copy.deepcopy(self.data);data['status']['k2_cfs'].update(fitted=False,active_slot=None)
   data['cfs_units']=0
   items,_=self.render('filament',data=data)
@@ -2323,6 +2379,11 @@ while True:
   data=copy.deepcopy(self.data)
   for unit in (2,3):
    for letter in 'ABCD':data['slots'].append(dict(data['slots'][0],slot=str(unit)+letter))
+  holder=next((record for record in data['slots'] if record['slot']=='E'),None)
+  if holder is None:
+   holder={'slot':'E'}
+   data['slots'].append(holder)
+  holder.update(color='933297',type='PLA')
   data['cfs_units']=3
   items,_=self.render('filament',data=data)
   self.assertFalse(any(item['action']=='units' for item in items))
@@ -2332,6 +2393,25 @@ while True:
   self.assertTrue(any(item['action']=='slot:2A' for item in items))
   self.assertFalse(any(item['action']=='slot:A' for item in items))
   self.assert_rect(items,'slot:E',[651,88,126,292])
+  with Image.open(self.path/'screen.ppm') as screen:
+   def rim_rows(center_x):
+    return [y for y in range(180,275) if screen.getpixel((center_x,y))==(144,153,168)]
+   self.assertTrue(rim_rows(164))
+   self.assertEqual(rim_rows(164),rim_rows(714))
+   for center_x in (164,297,430,563):
+    left,top=center_x-14,219
+    ink=screen.crop((left,top,center_x+15,242)).convert('L').point([0]*206+[255]*50)
+    l,t,r,b=ink.getbbox()
+    self.assertAlmostEqual(left+(l+r-1)/2,center_x,delta=1)
+    self.assertAlmostEqual(top+(t+b-1)/2,230.5,delta=1)
+   holder_caption=screen.crop((660,274,768,295)).tobytes()
+  data['slots'].remove(holder)
+  saved=copy.deepcopy(data)
+  saved['slots'].append({
+   'slot':'E','loaded':False,'color':'933297','type':'PA612-CF','rfid_identified':True})
+  self.render('filament',['unit:2',{'snapshot':saved}],data)
+  with Image.open(self.path/'screen.ppm') as screen:
+   self.assertNotEqual(screen.crop((660,274,768,295)).tobytes(),holder_caption)
   self.assertEqual(commands,[])
   items,commands=self.render('filament',['unit:2','edit_slot'],data)
   self.assertTrue(any(item.get('text')=='Slot CFS 2 · A' for item in items) or

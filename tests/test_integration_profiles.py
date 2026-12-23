@@ -198,6 +198,8 @@ class Profiles(unittest.TestCase):
         mr.run_gcode.assert_not_called()
 
     def test_external_rfid_status_identifies_unloaded_editable_spool(self):
+        from service import Service
+
         client = Unlocked()
         box = {
             "data_ready": True,
@@ -217,6 +219,21 @@ class Profiles(unittest.TestCase):
         state["print_stats"] = {"state": "printing"}
         self.assertFalse(action_policy.slot_edit_interlock(
             {"action": "slot_save", "slot": "E"}, state))
+        with tempfile.TemporaryDirectory() as directory:
+            service = Service(Path(directory) / "screen.cfg", mock.Mock())
+            service.status = state
+            projected = next(slot for slot in service.snapshot()["slots"] if slot["slot"] == "E")
+            self.assertFalse(projected["loaded"])
+            self.assertTrue(projected["rfid_identified"])
+            self.assertEqual(projected["type"], "PLA")
+            self.assertEqual(projected["color"], "#9E007E")
+
+            # Older Klipper builds publish the saved material and color without a tag flag.
+            del box["slots"][1]["rfid_identified"]
+            service.status = client.status({"box": box}, state)
+            projected = next(slot for slot in service.snapshot()["slots"] if slot["slot"] == "E")
+            self.assertFalse(projected["rfid_identified"])
+            self.assertEqual(projected["type"], "PLA")
 
     def test_rfid_state_locks_motion_and_keeps_other_untagged_slots_editable(self):
         client = Unlocked()
