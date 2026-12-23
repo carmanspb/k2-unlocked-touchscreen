@@ -420,6 +420,9 @@ class Service:
             return False
         self.error_log_restart_pending = False
         self.error_log_requested_cycle = False
+        # Moonraker retains its wall-clock G-code store across Klipper restarts.
+        # Advance even when RAM history was empty, so fallback cannot replay it.
+        self.last_alert = max(self.last_alert, time.time())
         return self.messages.clear_errors()
 
     def expire_klipper_restart(self):
@@ -3426,13 +3429,14 @@ class Service:
                     for row in store:
                         stamp = float(row.get("time", 0))
                         message = row.get("message", "")
-                        if (
-                            stamp > self.last_alert
-                            and row.get("type") == "response"
-                            and message.startswith("!!")
-                        ):
-                            self.event("Printer error", message[2:].strip(), fault=True)
-                        self.last_alert = max(self.last_alert, stamp)
+                        with self.lock:
+                            if (
+                                stamp > self.last_alert
+                                and row.get("type") == "response"
+                                and message.startswith("!!")
+                            ):
+                                self.event("Printer error", message[2:].strip(), fault=True)
+                            self.last_alert = max(self.last_alert, stamp)
                     alerts_at = now
             except Exception as error:
                 with self.lock:

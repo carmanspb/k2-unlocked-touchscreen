@@ -107,17 +107,21 @@ class RestartLogRetentionTests(unittest.TestCase):
 
     def test_unconfirmed_restart_and_cached_ready_do_not_clear_errors(self):
         self.seed()
+        cursor = self.s.last_alert
         self.s.execute({"action": "restart", "confirm": True})
         self.s.merge_status({"webhooks": {"state": "ready"}})
         self.assertEqual(self.faults(), ["old failure"])
+        self.assertEqual(self.s.last_alert, cursor)
 
     def test_failed_restart_request_does_not_clear_errors(self):
         self.seed()
+        cursor = self.s.last_alert
         self.mr.request.side_effect = RuntimeError("Request rejected")
         with self.assertRaisesRegex(RuntimeError, "Request rejected"):
             self.s.execute({"action": "restart", "confirm": True})
         self.s.merge_status({"webhooks": {"state": "ready"}})
         self.assertEqual(self.faults(), ["old failure"])
+        self.assertEqual(self.s.last_alert, cursor)
 
     def test_failed_startup_preserves_prior_errors_and_the_new_failure(self):
         self.seed()
