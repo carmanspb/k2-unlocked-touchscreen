@@ -2593,6 +2593,30 @@ while True:
   self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
   self.assertFalse(any(item['action'].startswith('files:') for item in items))
 
+ def test_calibration_rerun_opens_existing_wizard_after_backend_success(self):
+  data=copy.deepcopy(self.data)
+  data['first_run']['live_fixture']=True
+  items,_=self.render('calibration',data=data)
+  actions=[i['action'] for i in items]
+  self.assertNotIn('calibrate:mesh',actions)
+  self.assertLess(actions.index('calibrate:setup'),actions.index('calibrate:save'))
+  items,commands=self.render('calibration',['calibrate:setup'],data)
+  self.assertIn({'action':'first_run_restart'},commands)
+  self.assertFalse(any(i['action']=='first_run:start' for i in items))
+  restarted=copy.deepcopy(data)
+  restarted['first_run']['required']=True
+  restarted['result']={'id':1,'action':'first_run_restart','success':True}
+  items,commands=self.render('calibration',['calibrate:setup',{'snapshot':restarted}],data)
+  self.assertTrue(any(i['action']=='first_run:start' for i in items))
+  failed=copy.deepcopy(data)
+  failed['result']={'id':1,'action':'first_run_restart','success':False,'error':'Disk full'}
+  items,_=self.render('calibration',['calibrate:setup',{'snapshot':failed}],data)
+  self.assertFalse(any(i['action']=='first_run:start' for i in items))
+  failed['result']['rejected']=True
+  _,commands=self.render('calibration',['calibrate:setup',{'snapshot':failed},
+                                       'close','calibrate:setup'],data)
+  self.assertEqual(sum(c['action']=='first_run_restart' for c in commands),2)
+
  def test_calibration_grid_never_overlaps_save(self):
   items,_=self.render('calibration')
   rects=[i['rect'] for i in items if i['action'].startswith('calibrate:')]

@@ -1097,7 +1097,7 @@ class Service:
                 blocked = "Compatible hardware override is unavailable"
             if blocked:
                 if action in action_policy.HARDWARE_ACTIONS or action in (
-                    "first_run_calibrate", "first_run_features", "system_reboot", "file"
+                    "first_run_calibrate", "first_run_features", "first_run_restart", "system_reboot", "file"
                 ):
                     # The renderer already shows pending progress after send.
                     # A rejected request never gets a worker/completion, so
@@ -1674,6 +1674,16 @@ class Service:
         action = r.get("action")
         if action == "first_run_features":
             self.apply_first_run_features(r.get("changes"))
+            return
+        if action == "first_run_restart":
+            with self.lock:
+                prefs = dict(self.prefs, first_run_complete=False)
+                preferences.save(self.prefs_path, prefs)
+                self.prefs = prefs
+                self.first_run_required = True
+                self.first_run_state = {"required": True, "stage": "idle",
+                                        "step": 0, "failed": []}
+                self.changed()
             return
         if action == "first_run_finish":
             with self.lock:

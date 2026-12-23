@@ -1443,16 +1443,16 @@ static void calibration_view(void) {
         return;
     if (bed_screw_wizard_enabled())
         button(app.content, "Bed Screw Adjust (Beta)", 0, 376, 330, 84, "screw:open", false);
-    const char *labels[] = {"Home all",          "Z tilt Adjust", "Full bed mesh",
-                            "Input shaping",     "Belt tension",  "Cutter calibration",
+    const char *labels[] = {"Home all",          "Z tilt Adjust",      "Input shaping",
+                            "Belt tension",      "Cutter calibration", "Rerun first setup wizard",
                             "Save configuration"};
-    const char *keys[] = {"home", "tilt", "mesh", "shaper", "belt", "cutter", "save"};
+    const char *keys[] = {"home", "tilt", "shaper", "belt", "cutter", "setup", "save"};
     const char *caps[] = {NULL,
                           "settings.z_tilt",
-                          "settings.bed_mesh",
                           "settings.resonance_tester",
                           "settings.k2_belt_tension",
                           "settings.motor_control",
+                          NULL,
                           NULL};
     bool is_k2_plus = !strcmp(S("platform.model"), "K2 Plus");
     int visible = 0;
@@ -3603,6 +3603,10 @@ bool views_control_key(const char *action, char *key, size_t size) {
     }
     if (!strncmp(a, "restart:", 8)) {
         snprintf(key, size, "%s", !strcmp(a + 8, "firmware") ? "firmware_restart" : "restart");
+        return true;
+    }
+    if (!strcmp(a, "calibrate:setup")) {
+        snprintf(key, size, "first_run_restart");
         return true;
     }
     if (!strcmp(a, "calibrate:save") || !strcmp(a, "screw:open")) {
