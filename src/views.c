@@ -1417,8 +1417,8 @@ static void browser_refresh_layout(lv_obj_t *list, lv_obj_t *row, RefreshRow sta
         lv_obj_set_pos(spinner, icon_center_x - spinner_size / 2,
                        (BROWSER_ROW_HEIGHT - spinner_size) / 2);
         lv_obj_set_size(spinner, spinner_size, spinner_size);
-        lv_obj_set_style_arc_width(spinner, 4, LV_PART_MAIN);
-        lv_obj_set_style_arc_width(spinner, 4, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_width(spinner, 3, LV_PART_MAIN);
+        lv_obj_set_style_arc_width(spinner, 3, LV_PART_INDICATOR);
         lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
         lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
     } else {
