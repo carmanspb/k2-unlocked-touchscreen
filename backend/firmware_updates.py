@@ -201,9 +201,9 @@ def review_rows(items, releases):
 
 
 def install_wait_reason(status, connected, operation=False, *, package=False):
-    if not connected or status.get("webhooks", {}).get("state") != "ready":
-        if package:
-            return "Wait for the current operation to finish before updating." if operation else ""
+    if not connected and package:
+        return "Wait for the current operation to finish before updating." if operation else ""
+    if not package and (not connected or status.get("webhooks", {}).get("state") != "ready"):
         return "Wait for the printer connection and Klipper to be ready."
     state = status.get("print_stats", {}).get("state")
     if state == "printing":

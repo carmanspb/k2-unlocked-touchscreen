@@ -244,6 +244,14 @@ class FirmwareUpdatesTests(unittest.TestCase):
             install("standby")
             command.assert_called_once_with("install", release_id="release-1")
 
+    def test_packages_still_report_known_activity_when_klipper_is_not_ready(self):
+        for state in ("printing", "paused", "error"):
+            with self.subTest(state=state):
+                reason = firmware_updates.install_wait_reason({
+                    "webhooks": {"state": "shutdown"}, "print_stats": {"state": state},
+                }, True, package=True)
+                self.assertTrue(reason)
+
     def test_packages_allow_unavailable_klipper_and_unready_motors(self):
         for connected, status in (
             (False, {}),
