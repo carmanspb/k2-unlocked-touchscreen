@@ -7,7 +7,9 @@ Errors appear when they need attention. Open **Settings → System → Logs** to
 Connect a USB drive and choose **Export logs to USB** to save a ZIP containing
 all log groups from the firmware's `k2-logs` collector. The touchscreen checks
 that the drive is mounted, then shows **Collecting and saving logs** until the
-export finishes. Keep the drive connected while that screen is visible.
+export finishes. Keep the drive connected until saving finishes. During a print
+or a printer alert, progress appears in the sidebar so print controls and
+alerts stay visible.
 
 ![Collecting and saving logs](../../screenshots/log-export.png)
 

@@ -172,12 +172,41 @@ class NativeUI(unittest.TestCase):
  def test_log_export_blocks_navigation_and_restores_logs_page(self):
   busy=copy.deepcopy(self.data)
   busy['operations']=[{'id':1,'action':'export','label':'Saving logs','resources':['storage']}]
-  busy['connected']=False
-  busy['status']['webhooks']['state']='shutdown'
   items,commands=self.render('help',['route:home','export_logs'],busy)
   self.assertEqual((items,commands),([],[]))
   items,_=self.render('help',[{'snapshot':self.data}],busy)
   self.assertIn('export_logs',[i['action'] for i in items])
+
+ def test_log_export_keeps_print_controls_and_fault_recovery_visible(self):
+  busy=copy.deepcopy(self.data)
+  busy['operations']=[{'id':1,'action':'export','label':'Saving logs','resources':['storage']}]
+  for state in ['printing','paused']:
+   with self.subTest(state=state):
+    busy['status']['print_stats']['state']=state
+    items,commands=self.render('home',['cancel_print','confirmed'],busy)
+    self.assertIn('cancel_print',[i['action'] for i in items])
+    control='pause' if state=='printing' else 'resume'
+    self.assertIn(json.dumps({'action':control},separators=(',',':')),[i['action'] for i in items if i['enabled']])
+    self.assertIn({'action':'cancel','confirm':True},commands)
+  fault=copy.deepcopy(self.data)
+  fault['operations']=busy['operations']
+  fault['connected']=False
+  fault['status']['webhooks']={'state':'shutdown','state_message':'Example printer fault'}
+  items,_=self.render('home',[{'snapshot':fault},'route:printer_status'],busy)
+  self.assertIn('restart:firmware',[i['action'] for i in items])
+
+ def test_print_watch_alert_preempts_log_export(self):
+  busy=copy.deepcopy(self.data)
+  busy['operations']=[{'id':1,'action':'export','resources':['storage']}]
+  alert=copy.deepcopy(busy)
+  alert['status']['print_watch']={'failed_prompt_active':True}
+  alert['status']['print_stats']['state']='paused'
+  alert['gcode_prompt']={'id':8,'title':'Print needs attention','detail':'Check the print.',
+    'buttons':[{'label':'Continue print','script':'RESUME'},
+               {'label':'Cancel print','script':'CANCEL_PRINT'}]}
+  items,commands=self.render('help',[{'snapshot':alert},'failed_print_cancel','confirmed'],busy)
+  self.assertIn('failed_print_cancel',[i['action'] for i in items if i['enabled']])
+  self.assertIn({'action':'gcode_prompt_button','id':8,'index':1},commands)
 
  def test_log_export_is_available_without_klipper_or_motor_readiness(self):
   for state,connected in [('shutdown',False),('ready',True)]:
