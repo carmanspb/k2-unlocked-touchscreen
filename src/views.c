@@ -442,13 +442,11 @@ void view_home(void) {
             art = fallback;
         }
         home_image(art, 19, 306);
-        lv_obj_t *status = box(app.content, 0, 325, HOME_MAIN, 56, false);
-        lv_obj_clear_flag(status, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_opa(status, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(status, 0, 0);
-        app.status_label = text(status, "", 0, 0, HOME_MAIN, &font_ui_20, false);
-        lv_label_set_long_mode(app.status_label, LV_LABEL_LONG_DOT);
-        lv_obj_set_style_max_height(app.status_label, 56, 0);
+        lv_obj_t *history =
+            button(app.content, "", HOME_MAIN - 56, 19, 56, 56, "route:history", false);
+        lv_obj_set_style_bg_opa(history, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(history, 0, 0);
+        icon(history, "history", 14, 14, 28, colour("a4aebb"));
         const char *blocked = ui_control_reason("open_files");
         const char *caption = strstr(blocked, "Calibration") ? blocked : "Print a file";
         button_with_icon(app.content, "folder-open", caption, 0, 391, HOME_MAIN, 70, "open_files",
