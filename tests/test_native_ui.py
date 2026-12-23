@@ -1222,10 +1222,10 @@ while True:
   from PIL import Image
   self.service.merge_display_status({})
   endings=[]
-  for duration in (5,300):
-   self.service.merge_display_status({'display_status':{'activity':{
-       'phase':'soaking_bed','duration':duration}}})
-   self.service.merge_display_status({'display_status':{'activity':None}})
+  for duration in ('5 seconds','5 minutes'):
+   self.service.merge_display_status({'display_status':{
+       'message':f'Heat soaking the bed for {duration}'}})
+   self.service.merge_display_status({'display_status':{'message':None}})
    data=self.service.snapshot()
    data['first_run']['required']=False
    self.render('history',data=data)

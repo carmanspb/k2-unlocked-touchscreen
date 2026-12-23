@@ -2347,12 +2347,9 @@ class Service:
                 and eventtime is not None
                 and eventtime < max(self.status_times.values(), default=float("-inf"))
             )
-            # A renewed subscription can report the same activity again.
-            previous_phase = None
-            if (not (remote_reboot or reset_clock)
-                    and self.status.get("webhooks", {}).get("state") == "ready"):
-                previous_activity = self.status.get("display_status", {}).get("activity") or {}
-                previous_phase = previous_activity.get("phase")
+            # A renewed subscription can report the same message again.
+            previous_message = "" if remote_reboot or reset_clock else (
+                model.printer_activity(self.status))
             changed_objects = set()
             if new_epoch or reset_clock:
                 self.messages.reset_connection()
@@ -2435,11 +2432,9 @@ class Service:
             elif "k2_cfs" in delta:
                 self.cfs_slot_notices()
             if changed_objects.intersection(("display_status", "webhooks")):
-                activity = (self.status.get("display_status", {}).get("activity") or {})
-                if activity.get("phase") != previous_phase:
-                    label = model.printer_activity(self.status)
-                    if label:
-                        self.event(label, history_only=True)
+                message = model.printer_activity(self.status)
+                if message and message != previous_message:
+                    self.event(message, history_only=True)
             filename = self.status.get("print_stats", {}).get("filename", "")
             if filename != previous_file and filename != self.platform.get(
                 "preview_file"

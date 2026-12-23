@@ -12,49 +12,38 @@ import test_service
 
 
 class PrinterActivityTests(unittest.TestCase):
-    def test_configured_heat_soak_duration_and_clear(self):
-        status = {"webhooks": {"state": "ready"},
-                  "display_status": {"activity": {"phase": "soaking_bed", "duration": 90}}}
+    def test_shared_display_message_requires_ready_printer(self):
+        status = {"webhooks": {"state": "ready"}, "display_status": {
+            "message": "Heat soaking the bed for 90 seconds",
+        }}
         self.assertEqual(model.printer_activity(status),
                          "Heat soaking the bed for 90 seconds")
-        status["display_status"]["activity"]["duration"] = 300
-        self.assertEqual(model.printer_activity(status),
-                         "Heat soaking the bed for 5 minutes")
-        status["display_status"]["activity"] = None
+        status["webhooks"]["state"] = "shutdown"
         self.assertEqual(model.printer_activity(status), "")
 
 
 class PrinterActivityLogTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
-    def test_status_log_retains_known_activity_transitions(self):
-        self.s.merge_display_status({"display_status": {"activity": {"phase": "homing"}}}, 10)
+    def test_logs_new_messages_during_active_print_without_a_phase_allowlist(self):
+        self.s.merge_display_status({"print_stats": {"state": "printing"}}, 9)
+        self.s.merge_display_status({"display_status": {
+            "activity": {"phase": "future_activity"}, "message": "Homing",
+        }}, 10)
         self.s.merge_display_status({"display_status": {"progress": 0.1}}, 11)
-        self.s.merge_display_status(
-            {**self.s.status}, 12, full=True, new_epoch=True
-        )
-        self.s.merge_display_status(
-            {"display_status": {"activity": {"phase": "soaking_bed", "duration": 300}}}, 13
-        )
-        self.s.merge_display_status({"display_status": {"activity": None}}, 14)
-        self.s.merge_display_status(
-            {"display_status": {"activity": {"phase": "future_activity"}}}, 15
-        )
-        self.s.merge_display_status({"display_status": {"activity": {"phase": "homing"}}}, 16)
-        self.s.merge_display_status(
-            {"display_status": {"activity": {"phase": "idle_shutdown"}}}, 17
-        )
-        self.s.merge_display_status({"display_status": {"activity": None}}, 18)
+        self.s.merge_display_status({**self.s.status}, 12, full=True, new_epoch=True)
+        for time, message in enumerate((
+                "Flushing 42.5 mm of filament", "Flushing 70.0 mm of filament",
+                "Cooling nozzle to 215 °C", None), 13):
+            self.s.merge_display_status({"display_status": {"message": message}}, time)
+            self.assertEqual(self.s.snapshot()["print_stage"], message or "")
 
-        snapshot = self.s.snapshot()
-        self.assertEqual(snapshot["print_stage"], "")
-        self.assertEqual(
-            [event["title"] for event in snapshot["events"]],
-            ["Homing", "Standby", "Heat soaking the bed for 5 minutes",
-             "Homing", "Idle timeout. Motors and heaters are off."],
-        )
-        self.assertFalse(any(event["fault"] for event in snapshot["events"]))
-        self.assertFalse(snapshot["notices"])
+        messages = {event["title"] for event in self.s.snapshot()["events"]}
+        self.assertTrue({"Homing", "Flushing 42.5 mm of filament",
+                         "Flushing 70.0 mm of filament",
+                         "Cooling nozzle to 215 °C"}.issubset(messages))
+        self.assertEqual(sum(event["title"] == "Homing"
+                             for event in self.s.snapshot()["events"]), 1)
 
 
 class ActivityTests(unittest.TestCase):

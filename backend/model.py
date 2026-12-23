@@ -222,65 +222,11 @@ def macro_options(settings, name):
     )
 
 
-PRINTER_ACTIVITIES = {
-    "adjusting_belts": "Adjusting belt tension",
-    "calibrating_heater": "Calibrating heater",
-    "canceling_print": "Canceling print",
-    "chamber_assist": "Using the bed heater to help warm the chamber",
-    "changing_filament": "Changing filament",
-    "cleaning_nozzle": "Cleaning nozzle",
-    "cooling_bed": "Waiting for the bed to cool to print temperature",
-    "cooling_nozzle": "Waiting for the nozzle to cool",
-    "cooling_nozzle_to_probe": "Cooling nozzle before probing",
-    "cutting_filament": "Cutting filament",
-    "finishing_print": "Finishing print",
-    "heating_bed": "Heating the bed",
-    "heating_chamber": "Heating the chamber",
-    "heating_nozzle": "Heating the nozzle",
-    "homing": "Homing",
-    "idle_custom": "Idle timeout. Configured idle actions ran.",
-    "idle_paused": "Idle timeout. Nozzle heater off until you resume.",
-    "idle_shutdown": "Idle timeout. Motors and heaters are off.",
-    "inserting_filament": "Waiting for filament to be inserted",
-    "leveling_bed": "Leveling the bed",
-    "loading_filament": "Loading filament",
-    "measuring_bed": "Measuring the bed surface",
-    "measuring_bed_screws": "Measuring bed screw positions",
-    "measuring_vibrations": "Measuring printer vibrations",
-    "pausing_print": "Pausing print",
-    "preparing_print": "Preparing to print",
-    "probing_z": "Probing the bed to set Z",
-    "purging_filament": "Purging filament",
-    "reheating_to_resume": "Reheating the nozzle to resume",
-    "resuming_print": "Resuming print",
-    "returning_to_print": "Returning to the print",
-    "soaking_bed": "Heat soaking the bed",
-    "stabilizing_bed": "Waiting for bed temperature to stabilize",
-    "unloading_filament": "Unloading filament",
-    "waiting_for_nozzle": "Waiting for the nozzle temperature to stabilize",
-    "waiting_for_temperature": "Waiting for temperature",
-}
-
-
 def printer_activity(status):
     if status.get("webhooks", {}).get("state") != "ready":
         return ""
-    current = status.get("display_status", {}).get("activity") or {}
-    phase = current.get("phase")
-    label = PRINTER_ACTIVITIES.get(phase, "")
-    if phase != "soaking_bed":
-        return label
-    duration = current.get("duration")
-    if not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0:
-        return label
-    seconds = math.ceil(duration)
-    if seconds % 60 == 0:
-        count = seconds // 60
-        unit = "minute" if count == 1 else "minutes"
-    else:
-        count = seconds
-        unit = "second" if count == 1 else "seconds"
-    return f"{label} for {count} {unit}"
+    message = status.get("display_status", {}).get("message")
+    return message.strip() if isinstance(message, str) else ""
 
 
 def filament_activity(status, operations=()):
