@@ -121,6 +121,17 @@ under `thumbnails/` and the backend writes versioned resource files at the
 cache root. If the setting is absent or blank, the backend keeps all generated
 files in `native-screen-cache/` beside the configuration file.
 
+Prepared previews use stable file identities and content hashes, so reopening
+an unchanged file or restarting the backend reuses its existing PNG without
+decoding it again. Browsing keeps 64 warm entries per file tab; selection
+metadata retains only the selected file and the current print. Generated
+thumbnail cleanup coalesces in a background worker and removes obsolete
+revisions and least-recently-used images above 512 files or 64 MiB. Published
+images and in-flight worker results stay protected, so those active references
+can temporarily exceed the disk budget. Cleanup leaves bundled artwork,
+icons, unrelated files and symlinks untouched. Decoding and directory scans
+do not hold the shared printer-state lock.
+
 Moonraker HTTP requests and status streaming go through `backend/moonraker_client.py`.
 The optional `[moonraker_timeouts]` section in `touchscreen.cfg` sets response
 limits in seconds. `read` covers status and file queries, `quick_setting` covers
@@ -133,6 +144,9 @@ The optional screw adjustment uses `bed_adjustment`, `bed_mesh`, and `cleanup`.
 WebSocket. `long_command` defaults to 0, meaning no HTTP response limit for
 calibration and other long G-code. A dropped restart response does not by itself
 mean the printer failed to restart; the status screen keeps watching readiness.
+
+Image headers are checked before decoding; sources above 4,194,304 pixels use
+the existing missing-preview fallback instead of allocating large pixel buffers.
 
 The backend publishes these versioned resource files:
 

@@ -4,6 +4,8 @@ import hashlib
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import struct
+import tempfile
 import time
 import urllib.parse
 from functools import lru_cache
@@ -11,6 +13,8 @@ import re
 from zoneinfo import available_timezones
 
 USB_MOUNT = "/mnt/exUDISK"
+# Bound decoded RGBA/crop buffers, independently of the compressed download size.
+MAX_SOURCE_IMAGE_PIXELS = 2048 * 2048
 _ZONES = None
 
 
@@ -135,6 +139,44 @@ def timezone_presets(script_path="/usr/bin/timezone.sh"):
     return sorted(choices, key=lambda choice: (choice["name"].casefold(), choice["id"]))
 
 
+def image_cache_target(source, cache, name, bounds, lighten, trim):
+    if isinstance(source, (str, Path)):
+        original = Path(source)
+        signature = (
+            str(original.resolve())
+            + ":"
+            + str(original.stat().st_mtime_ns)
+            + ":"
+            + str(bounds)
+            + ":"
+            + str(lighten)
+        )
+    else:
+        signature = (
+            hashlib.sha256(source.getvalue()).hexdigest() + str(bounds) + str(lighten)
+        )
+    if trim:
+        signature += ":trim-alpha"
+    digest = hashlib.sha256(signature.encode()).hexdigest()[:16]
+    return Path(cache) / (name + "-" + digest + ".png")
+
+
+def cached_image_ready(target, bounds):
+    """Only reuse a complete generated PNG header with the expected canvas size."""
+    try:
+        if target.is_symlink():
+            return False
+        with target.open("rb") as stream:
+            header = stream.read(24)
+            stream.seek(-12, os.SEEK_END)
+            ending = stream.read(12)
+        return (header[:16] == b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+                and len(header) == 24 and struct.unpack("!II", header[16:24]) == bounds
+                and ending == b"\x00\x00\x00\x00IEND\xaeB`\x82")
+    except OSError:
+        return False
+
+
 def free_space(path):
     try:
         return "%.1f GB free" % (shutil.disk_usage(path).free / 1e9)
@@ -194,37 +236,39 @@ def import_usb_file(mr, name):
     return mr.upload_file(source, basename, root="gcodes", path="usb_imports")
 
 
+class ImagePixelLimitError(ValueError):
+    """A permanent optional-image rejection, rather than a retryable read error."""
+
+
+def open_bounded_image(source):
+    """Inspect lazy image headers before Pillow allocates their pixel buffers."""
+    from PIL import Image
+
+    try:
+        image = Image.open(source)
+    except Image.DecompressionBombError as error:
+        raise ImagePixelLimitError("Image exceeds the decoded pixel limit") from error
+    if image.width * image.height > MAX_SOURCE_IMAGE_PIXELS:
+        image.close()
+        raise ImagePixelLimitError("Image exceeds the decoded pixel limit")
+    return image
+
+
 def prepare_image(source, cache, name, bounds, lighten=False, trim=False):
     """Decode and scale once in a service worker, never in the UI frame loop."""
     from PIL import Image, ImageChops
 
-    if isinstance(source, (str, Path)):
-        original = Path(source)
-        signature = (
-            str(original.resolve())
-            + ":"
-            + str(original.stat().st_mtime_ns)
-            + ":"
-            + str(bounds)
-            + ":"
-            + str(lighten)
-        )
-    else:
-        signature = (
-            hashlib.sha256(source.getvalue()).hexdigest() + str(bounds) + str(lighten)
-        )
-    if trim:
-        signature += ":trim-alpha"
-    digest = hashlib.sha256(signature.encode()).hexdigest()[:16]
-    target = Path(cache) / (name + "-" + digest + ".png")
+    target = image_cache_target(source, cache, name, bounds, lighten, trim)
     target.parent.mkdir(parents=True, exist_ok=True)
+    if cached_image_ready(target, bounds):
+        # Local signatures include the source timestamp; buffers include its content.
+        target.touch(exist_ok=True)
+        return str(target)
     if isinstance(source, (str, Path)):
         original = Path(source)
-        if target.exists() and target.stat().st_mtime >= original.stat().st_mtime:
-            return str(target)
-        image = Image.open(original)
+        image = open_bounded_image(original)
     else:
-        image = Image.open(source)
+        image = open_bounded_image(source)
     with image:
         image = image.convert("RGBA")
         if trim:
@@ -247,7 +291,14 @@ def prepare_image(source, cache, name, bounds, lighten=False, trim=False):
             ((bounds[0] - image.width) // 2, (bounds[1] - image.height) // 2),
             image,
         )
-        temporary = target.with_suffix(".new.png")
-        canvas.save(temporary)
-        temporary.replace(target)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=target.parent, prefix="." + target.stem + "-",
+                                             suffix=".new.png", delete=False) as stream:
+                temporary = Path(stream.name)
+                canvas.save(stream, format="PNG")
+            temporary.replace(target)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
     return str(target)
