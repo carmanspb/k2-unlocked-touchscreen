@@ -1000,9 +1000,8 @@ static cJSON *filament_holder_record(void) {
 }
 
 static void filament_material_label(lv_obj_t *parent, const char *material, int x, int y, int width,
-                                    bool identified) {
+                                    bool identified, const lv_font_t *font) {
     const int badge = identified ? 20 : 0;
-    const lv_font_t *font = &font_ui_16;
     int room = width - badge - 12;
     if (room <= 0)
         return;
@@ -1038,26 +1037,17 @@ static void filament_view(void) {
         lv_obj_t *tile = button(app.content, "", 0, 110, 673, 247,
                                 read_only ? "rfid_details" : "edit_slot", false);
         centered(text(tile, "Spool holder", 0, 23, 673, &font_ui_24, false));
-        const char *name = jstr(record, "name", "");
         const char *kind = jstr(record, "type", "");
         bool identified = jbool(record, "rfid_identified", false);
-        bool show_name = *name && strcmp(name, kind);
-        int name_width =
-            show_name ? lv_txt_get_width(name, strlen(name), &font_ui_24, 0, LV_TEXT_FLAG_NONE) : 0;
-        int details = *kind ? 126 : 0;
-        details = LV_MAX(details, LV_MIN(name_width, 250));
-        int group_width = 62 + (details ? 28 + details : 0);
+        int material_width =
+            lv_txt_get_width(kind, strlen(kind), &font_ui_22, 0, LV_TEXT_FLAG_NONE);
+        int details = LV_MIN(material_width + (identified ? 20 : 0) + 12, 250);
+        int group_width = 62 + (*kind ? 28 + details : 0);
         int start = (lv_obj_get_width(tile) - group_width) / 2;
         filament_reel(tile, start, 92, 62, jstr(record, "color", "828b98"), record, "E");
-        if (show_name) {
-            lv_obj_t *label =
-                text(tile, name, start + 90, *kind ? 95 : 109, details, &font_ui_24, false);
-            centered(label);
-            lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-        }
         if (*kind)
-            filament_material_label(tile, kind, start + 90, show_name ? 125 : 115, details,
-                                    identified);
+            filament_material_label(tile, kind, start + 90, 92 + (62 - font_ui_22.line_height) / 2,
+                                    details, identified, &font_ui_22);
         icon(tile, read_only ? "chevron-right" : "pencil", 673 - 24 - 20, 247 - 24 - 20, 24,
              colour("a4aebb"));
         if (filament_slot_busy("E")) {
@@ -1215,7 +1205,8 @@ static void filament_view(void) {
         const char *kind = present || external ? jstr(r, "type", "") : "";
         const char *material = *kind ? kind : external ? "" : present ? "Unknown" : "Empty";
         if (*material)
-            filament_material_label(tile, material, 0, content_y + 109, tile_width, identified);
+            filament_material_label(tile, material, 0, content_y + 109, tile_width, identified,
+                                    &font_ui_16);
         if (busy) {
             if (scanning) {
                 lv_obj_t *spinner = filament_spinner(tile, 0, 0, external ? 30 : 52);
