@@ -3779,7 +3779,8 @@ class Service:
                 raise ValueError("The available release changed. Review it again.")
             reason = firmware_updates.install_wait_reason(
                 self.status, self.connected,
-                bool(self.operations or self.busy(self.status) or self.bed_screws.claimed))
+                bool(self.operations or self.bed_screws.claimed or
+                     (self.connected and self.busy(self.status))), package=package)
             if reason:
                 raise ValueError(reason)
             if not package:

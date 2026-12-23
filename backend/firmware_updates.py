@@ -200,8 +200,10 @@ def review_rows(items, releases):
     return [row for row in rows.values() if row is not None]
 
 
-def install_wait_reason(status, connected, operation=False):
+def install_wait_reason(status, connected, operation=False, *, package=False):
     if not connected or status.get("webhooks", {}).get("state") != "ready":
+        if package:
+            return "Wait for the current operation to finish before updating." if operation else ""
         return "Wait for the printer connection and Klipper to be ready."
     state = status.get("print_stats", {}).get("state")
     if state == "printing":
@@ -213,12 +215,12 @@ def install_wait_reason(status, connected, operation=False):
     motor = status.get("motor_control", {})
     if motor.get("is_homing"):
         return "Wait for homing to finish before updating."
-    if motor.get("motor_ready") is False:
+    if not package and motor.get("motor_ready") is False:
         return "Wait for the printer motors to become ready before updating."
     cfs = status.get("k2_cfs", {})
     if cfs.get("change_pending") or (cfs.get("filament_activity") or {}).get("action") in {"load", "unload"}:
         return "Wait for the filament change to finish before updating."
-    if (state not in {"standby", "complete", "cancelled"}
+    if ((not package and state not in {"standby", "complete", "cancelled"})
             or status.get("idle_timeout", {}).get("state") == "Printing" or operation):
         return "Wait for the current operation to finish before updating."
     return ""

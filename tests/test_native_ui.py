@@ -1476,6 +1476,18 @@ while True:
   tap(745,42)
   self.assertNotEqual(await_action('update_check')['request_id'],third['request_id'])
 
+ def test_package_install_uses_popup_validation_instead_of_printer_readiness(self):
+  self.data['software']={'connected':True,'package_id':'set','packages':[
+      {'name':'K2 System','version':'2','installed':'1'}]}
+  for change in [
+      {'motor_control':{'motor_ready':False}},
+      {'webhooks':{'state':'shutdown'}},
+      {'print_stats':{'state':'printing'}}]:
+   data=copy.deepcopy(self.data)
+   data['status'].update(change)
+   items,_=self.render('update',['update_review'],data)
+   self.assertTrue(next(i['enabled'] for i in items if i['action']=='update_install'))
+
  def test_software_install_and_automatic_prompt_wait_for_motor_initialization(self):
   data=copy.deepcopy(self.data)
   data['status']['motor_control']={'motor_ready':False}

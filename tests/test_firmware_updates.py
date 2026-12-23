@@ -244,6 +244,24 @@ class FirmwareUpdatesTests(unittest.TestCase):
             install("standby")
             command.assert_called_once_with("install", release_id="release-1")
 
+    def test_packages_allow_unavailable_klipper_and_unready_motors(self):
+        for connected, status in (
+            (False, {}),
+            (True, {"webhooks": {"state": "shutdown"}}),
+            (True, {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},
+                    "motor_control": {"motor_ready": False}}),
+        ):
+            with self.subTest(connected=connected, status=status):
+                self.service.connected = connected
+                self.service.status = status
+                self.service.publish_packages({"package_id": "set", "packages": [
+                    {"name": "k2-system", "version": "2", "installed": "1"}]})
+                with patch("firmware_updates.command", return_value={}) as command:
+                    self.service.run_software_action({"action": "update_packages", "confirmed": True,
+                                                     "release_id": "set", "request_id": 6})
+                    command.assert_called_once_with("update_packages", package_id="set")
+                self.assertNotIn("error", self.service.software_response)
+
     def test_idle_null_filament_activity_allows_installation(self):
         self.service.status = {
             "webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},

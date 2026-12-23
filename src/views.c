@@ -2787,7 +2787,7 @@ static bool software_action(const char *action) {
                software_idle() && current_offer()) {
         firmware_confirmation();
         software_overlay();
-    } else if (app.update_install && software_idle() && current_offer() &&
+    } else if (app.update_install && (reviewing_package || software_idle()) && current_offer() &&
                (reviewing_package ? !lv_obj_has_flag(app.release_list, LV_OBJ_FLAG_HIDDEN) &&
                                         !strcmp(action, "update_install")
                                   : (!app.release_pages && !firmware_filament_prompt() &&
@@ -2820,7 +2820,8 @@ static void software_overlay(void) {
         const char *reason = !B("software.connected")     ? "Updater unavailable"
                              : B("boot_firmware.pending") ? "Saving boot firmware…"
                              : !current_offer()           ? "This update is no longer available"
-                             : !software_idle()           ? "Installation requires an idle printer"
+                             : !reviewing_package && !software_idle()
+                                 ? "Installation requires an idle printer"
                              : B("software_pending") || *S("software.stage") ? "Update in progress"
                                                                              : "";
         if (*reason)

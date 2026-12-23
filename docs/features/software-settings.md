@@ -15,7 +15,12 @@ Check the nozzle and extruder before choosing **Continue print** or
 
 Before starting an update, the printer automatically saves pending calibration and
 configuration changes without restarting Klipper after you press **Update**.
-If saving fails or cannot be verified, the update stops and the existing popup
-explains why and what to check. Other conditions that block installation, such
+If saving fails, the update stops and the existing popup explains why and what
+to check. Other conditions that block installation, such
 as printing, homing, and filament changes, use the same popup with a specific
 reason. The update itself may still restart services as needed.
+
+Package updates can run while Klipper is unavailable or its motors are still
+starting. When current printer status is available, a known print, paused print,
+print error, homing move, calibration, or filament change stops installation and
+is explained in the existing popup after pressing **Update**.
