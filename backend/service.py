@@ -26,6 +26,7 @@ import urllib.error
 import urllib.parse
 import uuid
 from collections import deque
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path, PurePosixPath
 
@@ -34,6 +35,7 @@ from integrations import select as select_integration
 import gcode_metadata
 from moonraker_client import Moonraker, MoonrakerTimeouts, WebSocket, OBJECTS, SLOT_FIELDS
 import model
+from thumbnail_cache import ThumbnailCache, BROWSER_CACHE_SIZE
 # Features live beside backend/ in source checkouts and installed runtimes.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
@@ -345,6 +347,7 @@ class Service:
         self.thumbnail_cache_path = (
             self.cache_path / "thumbnails" if cache_dir else self.cache_path
         )
+        self.thumbnails = ThumbnailCache(self.thumbnail_cache_path)
         self.resources = ResourceFile(self.cache_path / "screen-resources.json")
         self.catalogue_generation = None
         self.catalogue_presets = {}
@@ -2044,6 +2047,7 @@ class Service:
                         if self.selected_file == path:
                             self.selected_file = ""
                             self.platform.pop("file_thumbnail", None)
+                        self.invalidate_thumbnail_files([path])
         elif action == "file":
             self.load_preview(r)
         elif action == "start":
@@ -2500,6 +2504,7 @@ class Service:
             self.file_signatures.pop(path, None)
             self.platform.get("file_thumbnails", {}).pop(path, None)
             self.metadata.pop(path, None)
+        self.invalidate_thumbnail_files(removed)
         if item.get("root") == "gcodes" and action != "delete_file":
             if not all(key in item for key in ("path", "modified", "size")):
                 self.files_need_refresh = True
@@ -2889,17 +2894,19 @@ class Service:
             self.preview_retry = (key, now + min(60, 3 * 2 ** min(failures, 5)), failures)
 
     def refresh_print_preview(self, filename):
+        with self.thumbnail_job():
+            return self._refresh_print_preview(filename)
+
+    def _refresh_print_preview(self, filename):
         preview = None
         meta = {}
         try:
             meta, embedded = self.read_metadata(filename, retry_errors=True)
             if embedded:
-                preview = storage.prepare_image(
+                preview = self.thumbnails.prepare(
                     io.BytesIO(embedded),
-                    self.thumbnail_cache_path,
                     "print-preview",
                     (446, 236),
-                    trim=True,
                 )
             else:
                 preview = self.prepare_thumbnail(
@@ -2942,6 +2949,44 @@ class Service:
                     raise
         return meta, embedded
 
+    @staticmethod
+    def thumbnail_key(role, path):
+        return role + "-" + hashlib.sha256(path.encode()).hexdigest()[:12]
+
+    @contextmanager
+    def thumbnail_job(self):
+        with self.thumbnails.job():
+            try:
+                yield
+            finally:
+                self.prune_thumbnail_files()
+
+    def prune_thumbnail_files(self, obsolete=()):
+        with self.lock:
+            protected = [self.platform.get(key) for key in ("thumbnail", "file_thumbnail")]
+            for key in ("file_thumbnails", "recording_thumbnails"):
+                protected.extend(self.platform.get(key, {}).values())
+            self.thumbnails.publish(protected)
+        self.thumbnails.request_prune(obsolete)
+
+    def invalidate_thumbnail_files(self, paths):
+        keys = {self.thumbnail_key(role, path) for path in paths if isinstance(path, str)
+                for role in ("file-list", "selected")}
+        self.prune_thumbnail_files(keys)
+
+    def trim_thumbnail_entries(self, recording):
+        signatures = self.recording_signatures if recording else self.file_signatures
+        cache = "recording_thumbnails" if recording else "file_thumbnails"
+        rows = self.platform.get("recordings", []) if recording else self.files
+        first, count = self.recording_window if recording else self.file_window
+        visible = {row["path"] for row in rows[first:first + count]}
+        for path in list(signatures):
+            if len(signatures) <= BROWSER_CACHE_SIZE:
+                break
+            if path not in visible:
+                signatures.pop(path, None)
+                self.platform.get(cache, {}).pop(path, None)
+
     def set_recordings(self, rows):
         self.platform["recordings"] = rows
         self.recording_generation += 1
@@ -2951,10 +2996,16 @@ class Service:
     def prune_thumbnails(self, rows, signatures, cache):
         live = {row["path"]: (row.get("modified"), row.get("size")) for row in rows}
         previews = self.platform.get(cache, {})
+        obsolete = set()
         for path in list(signatures):
             if live.get(path) != signatures[path]:
                 signatures.pop(path, None)
                 previews.pop(path, None)
+                role = "recording" if cache == "recording_thumbnails" else "file-list"
+                obsolete.add(self.thumbnail_key(role, path))
+                if role == "file-list":
+                    obsolete.add(self.thumbnail_key("selected", path))
+        self.prune_thumbnail_files(obsolete)
 
     def request_file_thumbnails(self, first, count, recording=False):
         with self.lock:
@@ -3001,6 +3052,10 @@ class Service:
             raise
 
     def file_thumbnails(self, files, generation=None, recording=False):
+        with self.thumbnail_job():
+            return self._file_thumbnails(files, generation, recording)
+
+    def _file_thumbnails(self, files, generation=None, recording=False):
         epoch = "recording_generation" if recording else "file_generation"
         signatures = self.recording_signatures if recording else self.file_signatures
         cache = "recording_thumbnails" if recording else "file_thumbnails"
@@ -3009,8 +3064,10 @@ class Service:
                 return
             path = item["path"]
             signature = (item.get("modified"), item.get("size"))
-            if signatures.get(path) == signature:
-                continue
+            with self.lock:
+                if signatures.get(path) == signature:
+                    signatures[path] = signatures.pop(path)
+                    continue
             try:
                 ready = self.list_thumbnail(path, recording)
             except Exception:
@@ -3029,6 +3086,7 @@ class Service:
                 else:
                     previews.pop(path, None)
                 signatures[path] = signature
+                self.trim_thumbnail_entries(recording)
                 self.changed()
 
     def list_thumbnail(self, path, recording):
@@ -3079,6 +3137,10 @@ class Service:
             self.file_read["busy"] = False
 
     def load_preview(self, request):
+        with self.thumbnail_job():
+            return self._load_preview(request)
+
+    def _load_preview(self, request):
         path = str(request["path"])
         selection = request.get("selection_id")
         with self.lock:
@@ -3098,12 +3160,14 @@ class Service:
             meta["filaments"] or [{"tool": 0}], self.status
         )
         try:
-            preview = self.browser_thumbnail(path, meta, embedded, f"selected-{selection}", (328, 337))
+            preview = self.browser_thumbnail(path, meta, embedded, self.thumbnail_key("selected", path), (328, 337))
         except (OSError, ValueError):
             preview = None
         with self.lock:
             if self.file_read is not state or self.selected_file != path:
                 return
+            printing = self.status.get("print_stats", {}).get("filename")
+            self.metadata = {key: value for key, value in self.metadata.items() if key == printing}
             self.metadata[path] = meta
             state.update(busy=False, path=path)
             if preview:
@@ -3112,9 +3176,7 @@ class Service:
 
     def browser_thumbnail(self, path, meta, embedded, key, bounds):
         if embedded:
-            return storage.prepare_image(
-                io.BytesIO(embedded), self.thumbnail_cache_path, key, bounds, trim=True
-            )
+            return self.thumbnails.prepare(io.BytesIO(embedded), key, bounds)
         return self.prepare_thumbnail(path, meta, key, bounds, publish=False)
 
     def prepare_thumbnail(self, path, meta, key, bounds, publish=True):
@@ -3139,9 +3201,7 @@ class Service:
         data, _ = self.mr.read_bytes(url, limit=limit + 1, media=True)
         if len(data) > limit:
             raise ValueError("Thumbnail is too large")
-        return storage.prepare_image(
-            io.BytesIO(data), self.thumbnail_cache_path, key, bounds, trim=True
-        )
+        return self.thumbnails.prepare(io.BytesIO(data), key, bounds)
 
     def refresh_network(self):
         if not self.network_lock.acquire(blocking=False):
