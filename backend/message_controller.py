@@ -4,6 +4,9 @@ import time
 
 from gcode_prompts import GcodePrompts
 
+STATUS_HISTORY_LIMIT = 200
+ERROR_HISTORY_LIMIT = 50
+
 
 class MessageController:
     def __init__(self):
@@ -11,6 +14,18 @@ class MessageController:
         self.notices = []
         self.history_id = 0
         self.prompts = GcodePrompts()
+
+    @staticmethod
+    def retained(records):
+        """Keep independent RAM budgets without changing chronological order."""
+        remaining = {False: STATUS_HISTORY_LIMIT, True: ERROR_HISTORY_LIMIT}
+        result = []
+        for record in reversed(records):
+            fault = bool(record.get("fault"))
+            if remaining[fault]:
+                result.append(record)
+                remaining[fault] -= 1
+        return result[::-1]
 
     def event(self, title, detail="", *, fault=False, modal=False, filament_slot=None,
               history_only=False, silent=False):
@@ -28,10 +43,21 @@ class MessageController:
         }
         if filament_slot is not None:
             record["filament_slot"] = filament_slot
-        self.events = (self.events + [record])[-200:]
+        self.events = self.retained(self.events + [record])
         if not history_only and (fault or modal or filament_slot is not None):
-            self.notices.append(record)
+            self.notices = self.retained(self.notices + [record])
         return record
+
+    def clear_errors(self):
+        """A confirmed Klipper restart clears errors, preserving Status history."""
+        events = [item for item in self.events if not item.get("fault")]
+        notices = [item for item in self.notices if not item.get("fault")]
+        if len(events) == len(self.events) and len(notices) == len(self.notices):
+            return False
+        self.events, self.notices = events, notices
+        # Snapshot encoders use this revision to skip unchanged history lists.
+        self.history_id += 1
+        return True
 
     def acknowledge(self, identifier):
         self.notices = [item for item in self.notices if item["id"] != identifier]
