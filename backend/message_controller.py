@@ -42,8 +42,21 @@ class MessageController:
     def clear_filament_slot(self, slot):
         self.notices = [item for item in self.notices if item.get("filament_slot") != slot]
 
-    def response_line(self, line):
-        return self.prompts.response(line)
+    def response_line(self, line, status):
+        previous = self.prompts.current
+        handled = self.prompts.response(line)
+        if line == "// action:prompt_end":
+            # Web dismissal and Klipper resolution send the same event.
+            # Keep Print Watch controls available until status clears the alert.
+            self.prompts.restore_bed_inspection(status.get("bed_inspection", {}))
+            self.prompts.restore_failed_print(status.get("print_watch", {}))
+            restored = self.prompts.current
+            if previous and restored and previous["title"] == restored["title"]:
+                previous_actions = {button["script"] for button in previous["buttons"]}
+                restored_actions = {button["script"] for button in restored["buttons"]}
+                if restored_actions <= previous_actions:
+                    self.prompts.current = previous
+        return handled
 
     def restore_bed_inspection(self, status):
         before = self.prompts.current
