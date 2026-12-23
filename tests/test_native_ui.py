@@ -1483,6 +1483,18 @@ while True:
   tap(745,42)
   self.assertNotEqual(await_action('update_check')['request_id'],third['request_id'])
 
+ def test_package_install_uses_popup_validation_instead_of_printer_readiness(self):
+  self.data['software']={'connected':True,'package_id':'set','packages':[
+      {'name':'K2 System','version':'2','installed':'1'}]}
+  for change in [
+      {'motor_control':{'motor_ready':False}},
+      {'webhooks':{'state':'shutdown'}},
+      {'print_stats':{'state':'printing'}}]:
+   data=copy.deepcopy(self.data)
+   data['status'].update(change)
+   items,_=self.render('update',['update_review'],data)
+   self.assertTrue(next(i['enabled'] for i in items if i['action']=='update_install'))
+
  def test_software_install_and_automatic_prompt_wait_for_motor_initialization(self):
   data=copy.deepcopy(self.data)
   data['status']['motor_control']={'motor_ready':False}
@@ -2179,6 +2191,103 @@ while True:
   _,commands=self.render('bed_debris',data=data,actions=['gcode_prompt_button:0'])
   self.assertEqual(commands,[{'action':'gcode_prompt_button','id':7,'index':0}])
 
+ def test_cleared_alerts_do_not_return_after_failed_package_update(self):
+  for route in ('bed_debris','failed_print','no_extrusion'):
+   with self.subTest(route=route):
+    blocked=copy.deepcopy(self.data)
+    if route=='bed_debris':
+     blocked['status']['bed_inspection']={'blocked':True}
+    else:
+     blocked['status']['print_watch']={
+         'failed_prompt_active' if route=='failed_print' else 'no_extrusion_prompt_active':True}
+    updating=copy.deepcopy(self.data)
+    updating['package_updating']=True
+    failed=copy.deepcopy(self.data)
+    failed['software']={'connected':True,'package_result':'Package update failed'}
+    steps=['route:settings','route:system','route:update',{'snapshot':updating},
+           {'snapshot':failed},'back','back','back']
+    items,commands=self.render(route,steps,blocked)
+    self.assertIn('open_files',{i['action'] for i in items})
+    self.assertFalse({'gcode_prompt_button:0','failed_print_continue'} &
+                     {i['action'] for i in items})
+    self.assertEqual(commands,[])
+
+ def test_replaced_print_alert_is_removed_from_back_history(self):
+  failed=copy.deepcopy(self.data)
+  failed['status']['print_watch']={'failed_prompt_active':True}
+  extrusion=copy.deepcopy(self.data)
+  extrusion['status']['print_watch']={'no_extrusion_prompt_active':True}
+  steps=['route:settings',{'snapshot':extrusion},'route:system',
+         {'snapshot':self.data},'back','back']
+  items,commands=self.render('failed_print',steps,failed)
+  self.assertIn('open_files',{i['action'] for i in items})
+  self.assertNotIn('failed_print_continue',{i['action'] for i in items})
+  self.assertEqual(commands,[])
+
+ def test_inactive_alert_routes_cannot_display_an_action_screen(self):
+  for route in ('bed_debris','failed_print','no_extrusion'):
+   with self.subTest(route=route):
+    items,commands=self.render(actions=['route:'+route])
+    self.assertIn('open_files',{i['action'] for i in items})
+    self.assertFalse({'gcode_prompt_button:0','failed_print_continue'} &
+                     {i['action'] for i in items})
+    self.assertEqual(commands,[])
+
+ def test_ended_gcode_prompt_does_not_close_a_replacement_dialog(self):
+  prompt=copy.deepcopy(self.data)
+  prompt['gcode_prompt']={'id':7,'title':'Check printer','detail':'Check filament',
+                        'buttons':[{'label':'Continue','script':'RESUME'}]}
+  steps=['route:restart','restart:klipper',{'snapshot':self.data}]
+  items,commands=self.render(actions=steps,data=prompt)
+  self.assertIn('confirmed',{i['action'] for i in items})
+  self.assertEqual(commands,[])
+
+ def test_withdrawn_notices_close_their_own_dialog(self):
+  for filament in (False,True):
+   with self.subTest(filament=filament):
+    data=copy.deepcopy(self.data)
+    notice={'id':1,'title':'Operation failed','detail':'Test notice'}
+    if filament:notice['filament_slot']='A'
+    data['notices']=[notice]
+    items,commands=self.render(actions=[{'snapshot':self.data}],data=data)
+    self.assertFalse(any(i['action'].startswith(('notice_ack:','filament_notice:')) for i in items))
+    self.assertEqual(commands,[])
+    replacement=['route:restart','restart:klipper',{'snapshot':self.data}]
+    items,commands=self.render(actions=replacement,data=data)
+    self.assertIn('confirmed',{i['action'] for i in items})
+    self.assertEqual(commands,[])
+
+ def test_reconnected_notifications_with_reused_ids_replace_old_content(self):
+  for key in ('notices','gcode_prompt'):
+   with self.subTest(key=key):
+    data=copy.deepcopy(self.data)
+    message={'id':1,'title':'Old notification','detail':'Old details',
+             'buttons':[{'label':'Continue','script':'RESUME'}]}
+    data[key]=[message] if key=='notices' else message
+    self.render(data=data)
+    original=(self.path/'screen.ppm').read_bytes()
+    changed=copy.deepcopy(data)
+    changed['session']='replacement-backend'
+    message=changed[key][0] if key=='notices' else changed[key]
+    message.update(title='New notification',detail='New details')
+    self.render(actions=[{'snapshot':changed}],data=data)
+    self.assertNotEqual((self.path/'screen.ppm').read_bytes(),original)
+
+ def test_unacknowledged_notice_returns_after_gcode_prompt_ends(self):
+  for filament in (False,True):
+   with self.subTest(filament=filament):
+    data=copy.deepcopy(self.data)
+    notice={'id':1,'title':'Operation failed','detail':'Test notice'}
+    if filament:notice['filament_slot']='A'
+    data['notices']=[notice]
+    prompt=copy.deepcopy(data)
+    prompt['gcode_prompt']={'id':7,'title':'Check printer','detail':'Check filament',
+                          'buttons':[{'label':'Continue','script':'RESUME'}]}
+    items,commands=self.render(actions=[{'snapshot':prompt},{'snapshot':data}],data=data)
+    prefix='filament_notice:' if filament else 'notice_ack:'
+    self.assertTrue(any(i['action'].startswith(prefix) for i in items))
+    self.assertEqual(commands,[])
+
  def test_no_extrusion_prompt_opens_its_screen_and_uses_klipper_buttons(self):
   data=copy.deepcopy(self.data)
   data['status']['print_stats']={'state':'paused','filename':'part.gcode'}
@@ -2592,6 +2701,18 @@ while True:
   items,commands=self.render('restart',['system_reboot','confirmed'],data)
   self.assertFalse(next(i['enabled'] for i in items if i['action']=='system_reboot'))
   self.assertEqual(commands,[])
+
+ def test_system_reboot_is_available_without_klipper_or_applied_hardware(self):
+  self.service.connected=False
+  self.service.status['webhooks']['state']='shutdown'
+  self.service.status['print_stats']['state']='printing'  # Cached before disconnect.
+  self.service.hardware_draft={'dxc2':True}
+  data=self.service.snapshot()
+  data['first_run']['required']=False
+  items,_=self.render('restart',data=data)
+  self.assertTrue(next(i['enabled'] for i in items if i['action']=='system_reboot'))
+  _,commands=self.render('restart',['system_reboot','confirmed'],data)
+  self.assertEqual(commands,[{'action':'system_reboot','confirm':True}])
 
  def test_system_reboot_confirmation_uses_verified_boot_firmware(self):
   data=copy.deepcopy(self.data)

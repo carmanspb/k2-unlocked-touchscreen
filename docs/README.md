@@ -492,6 +492,13 @@ saved or applied by this action. Software-update exclusion, installed-slot
 validation, boot-state checks, write locks, and verified readback remain in place.
 Changing the selection does not restart any service or reboot the printer.
 
+System reboot keeps its confirmation and current boot-firmware information.
+Klipper may be unavailable or not ready. K2 System checks any available activity
+status, saves pending configuration without restarting Klipper when possible,
+and then requests reboot. Unapplied hardware selections do not prevent reboot
+and are not applied by it. Known active operations and software updates still
+block reboot; save failures use the existing reboot error popup.
+
 ## 7. Build and ship the printer package
 
 K2 Unlocked firmware assembly installs the verified Touchscreen release payload.

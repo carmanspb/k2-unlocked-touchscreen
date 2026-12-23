@@ -67,7 +67,7 @@ class K2SystemAdapter:
                                           "transaction": transaction}, timeout=50)
 
     def reboot(self):
-        self._call("system.reboot", {"confirm": True}, timeout=15)
+        self._call("system.reboot", {"confirm": True}, timeout=30)
 
     def bridge_status(self):
         return self._service_status(self.BRIDGE_SERVICE, "Creality Bridge")

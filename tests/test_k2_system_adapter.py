@@ -188,7 +188,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         api.call.assert_not_called()
         with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
             self.s.submit({"action": "system_reboot", "confirm": True})
-        api.call.assert_called_once_with("system.reboot", {"confirm": True}, timeout=15)
+        api.call.assert_called_once_with("system.reboot", {"confirm": True}, timeout=30)
         self.assertTrue(self.s.result["success"])
 
         self.s.status["print_stats"]["state"] = "paused"
@@ -199,17 +199,25 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.assertTrue(self.s.result["rejected"])
         self.assertEqual(self.s.notices[-1]["title"], "Reboot unavailable")
 
-    def test_system_reboot_rechecks_live_print_state(self):
+    def test_system_reboot_reports_the_live_guard_from_k2_system(self):
+        self.s.system.reboot = mock.Mock(side_effect=RuntimeError("Finish or cancel the print before rebooting."))
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "system_reboot", "confirm": True})
+        self.s.system.reboot.assert_called_once()
+        self.assertFalse(self.s.result["success"])
+        self.assertIn("Finish or cancel the print", self.s.result["error"])
+        self.assertEqual(self.s.notices[-1]["title"], "Reboot failed")
+
+    def test_system_reboot_allows_unavailable_klipper_and_unapplied_hardware(self):
+        self.s.connected = False
+        self.s.status["webhooks"]["state"] = "shutdown"
+        self.s.status["print_stats"]["state"] = "printing"  # Stale telemetry.
+        self.s.hardware_draft = {"dxc2": True}
         self.s.system.reboot = mock.Mock()
-        for state in ("printing", "paused"):
-            with self.subTest(state=state):
-                self.state["print_stats"]["state"] = state
-                self.s.status["print_stats"]["state"] = "standby"
-                with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
-                    self.s.submit({"action": "system_reboot", "confirm": True})
-                self.assertFalse(self.s.result["success"])
-                self.assertIn("Unavailable during printing", self.s.result["error"])
-                self.s.system.reboot.assert_not_called()
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "system_reboot", "confirm": True})
+        self.s.system.reboot.assert_called_once()
+        self.assertTrue(self.s.result["success"])
 
     @staticmethod
     def immediate_thread(target, args=(), daemon=True):

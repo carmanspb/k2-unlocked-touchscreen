@@ -16,7 +16,6 @@
 enum { HOME_MAIN = 470, HOME_SIDE_X = 488, HOME_SIDE_W = 190 };
 static bool calibrate_before;
 static uint64_t shown_gcode_prompt_id;
-static bool gcode_prompt_open;
 static bool shown_gcode_prompt_busy;
 static char shown_gcode_prompt_error[256];
 static bool bed_debris_prompt(const cJSON *prompt) {
@@ -2787,7 +2786,7 @@ static bool software_action(const char *action) {
                software_idle() && current_offer()) {
         firmware_confirmation();
         software_overlay();
-    } else if (app.update_install && software_idle() && current_offer() &&
+    } else if (app.update_install && (reviewing_package || software_idle()) && current_offer() &&
                (reviewing_package ? !lv_obj_has_flag(app.release_list, LV_OBJ_FLAG_HIDDEN) &&
                                         !strcmp(action, "update_install")
                                   : (!app.release_pages && !firmware_filament_prompt() &&
@@ -2820,7 +2819,8 @@ static void software_overlay(void) {
         const char *reason = !B("software.connected")     ? "Updater unavailable"
                              : B("boot_firmware.pending") ? "Saving boot firmware…"
                              : !current_offer()           ? "This update is no longer available"
-                             : !software_idle()           ? "Installation requires an idle printer"
+                             : !reviewing_package && !software_idle()
+                                 ? "Installation requires an idle printer"
                              : B("software_pending") || *S("software.stage") ? "Update in progress"
                                                                              : "";
         if (*reason)
@@ -4313,16 +4313,15 @@ static bool show_gcode_prompt(PresentationSurface surface) {
     cJSON *prompt = app.connected && surface != WARNING ? J("gcode_prompt") : NULL;
     if (bed_debris_prompt(prompt) || failed_print_prompt(prompt)) {
         prompt = NULL;
-        if (gcode_prompt_open) {
+        if (app.gcode_prompt_open) {
             close_modal();
-            gcode_prompt_open = false;
         }
     }
     if (cJSON_IsObject(prompt)) {
         uint64_t id = (uint64_t)jnum(prompt, "id", 0);
         bool busy = jbool(prompt, "busy", false);
         const char *error = jstr(prompt, "error", "");
-        if (!gcode_prompt_open || !app.overlay || shown_gcode_prompt_id != id ||
+        if (!app.gcode_prompt_open || !app.overlay || shown_gcode_prompt_id != id ||
             shown_gcode_prompt_busy != busy || strcmp(shown_gcode_prompt_error, error)) {
             char message[1300];
             const char *detail = jstr(prompt, "detail", "");
@@ -4341,13 +4340,12 @@ static bool show_gcode_prompt(PresentationSurface surface) {
             shown_gcode_prompt_id = id;
             shown_gcode_prompt_busy = busy;
             snprintf(shown_gcode_prompt_error, sizeof(shown_gcode_prompt_error), "%s", error);
-            gcode_prompt_open = true;
+            app.gcode_prompt_open = true;
         }
         return true;
     }
-    if (gcode_prompt_open) {
+    if (app.gcode_prompt_open) {
         close_modal();
-        gcode_prompt_open = false;
     }
     return false;
 }
@@ -4395,10 +4393,10 @@ void views_overlay(void) {
             const char *title = jstr(notice, "title", "Notice"),
                        *detail = jstr(notice, "detail", "");
             modal_frame(title, 120, 60, 560, 360, true);
+            app.notice_id = id;
             modal_message(detail);
             char action[180];
             if (*slot) {
-                app.filament_notice_id = id;
                 cJSON *payload = cJSON_CreateObject();
                 cJSON_AddNumberToObject(payload, "id", id);
                 cJSON_AddStringToObject(payload, "slot", slot);

@@ -93,7 +93,7 @@ class FirmwareUpdatesTests(unittest.TestCase):
             call.side_effect = ConnectionResetError()
             self.service.run_software_action({"action": "update_packages", "confirmed": True,
                                               "release_id": "set", "request_id": 2})
-            call.assert_called_once_with("packages.start", {"package_id": "set"}, timeout=6)
+            call.assert_called_once_with("packages.start", {"package_id": "set"}, timeout=15)
             self.assertTrue(self.service.package_updating)
             self.service.publish_packages({"package_result": "Packages updated.", "package_job": "job-1"})
             self.assertFalse(self.service.package_updating)
@@ -234,14 +234,70 @@ class FirmwareUpdatesTests(unittest.TestCase):
             })
 
         with patch("firmware_updates.command") as command:
-            for state in ("printing", "paused", "", "error"):
+            for state, reason in (("printing", "print to finish"), ("paused", "paused print"),
+                                  ("", "current operation"), ("error", "print error")):
                 with self.subTest(state=state):
                     install(state)
-                    self.assertIn("idle", self.service.software_response["error"])
+                    self.assertIn(reason, self.service.software_response["error"])
             install("standby", confirmed=False)
             command.assert_not_called()
             install("standby")
             command.assert_called_once_with("install", release_id="release-1")
+
+    def test_packages_still_report_known_activity_when_klipper_is_not_ready(self):
+        for state in ("printing", "paused", "error"):
+            with self.subTest(state=state):
+                reason = firmware_updates.install_wait_reason({
+                    "webhooks": {"state": "shutdown"}, "print_stats": {"state": state},
+                }, True, package=True)
+                self.assertTrue(reason)
+
+    def test_packages_allow_unavailable_klipper_and_unready_motors(self):
+        for connected, status in (
+            (False, {}),
+            (True, {"webhooks": {"state": "shutdown"}}),
+            (True, {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},
+                    "motor_control": {"motor_ready": False}}),
+        ):
+            with self.subTest(connected=connected, status=status):
+                self.service.connected = connected
+                self.service.status = status
+                self.service.publish_packages({"package_id": "set", "packages": [
+                    {"name": "k2-system", "version": "2", "installed": "1"}]})
+                with patch("firmware_updates.command", return_value={}) as command:
+                    self.service.run_software_action({"action": "update_packages", "confirmed": True,
+                                                     "release_id": "set", "request_id": 6})
+                    command.assert_called_once_with("update_packages", package_id="set")
+                self.assertNotIn("error", self.service.software_response)
+
+    def test_idle_null_filament_activity_allows_installation(self):
+        self.service.status = {
+            "webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},
+            "k2_cfs": {"change_pending": False, "filament_activity": None},
+            "filament_switch_sensor filament_sensor": {"filament_detected": False},
+        }
+        with patch("firmware_updates.command", return_value={"stage": "downloading"}) as command:
+            self.service.run_software_action({"action": "update_install", "confirmed": True,
+                                             "release_id": "release-1", "request_id": 5})
+            command.assert_called_once_with("install", release_id="release-1")
+        self.assertNotIn("error", self.service.software_response)
+
+    def test_pending_save_does_not_block_package_request_and_errors_explain_failure(self):
+        from firmware_updates import SystemAPIError
+        self.service.publish_packages({"package_id": "set", "packages": [
+            {"name": "k2-system", "version": "2", "installed": "1"}]})
+        self.service.status = {"webhooks": {"state": "ready"},
+                               "print_stats": {"state": "standby"},
+                               "configfile": {"save_config_pending": True}}
+        message = "Could not save pending settings. Check the printer console and try again."
+        with patch("firmware_updates.SystemAPI") as api:
+            api.return_value.call.side_effect = SystemAPIError(message, "config_save_failed")
+            self.service.run_software_action({"action": "update_packages", "confirmed": True,
+                                             "release_id": "set", "request_id": 4})
+            api.return_value.call.assert_called_once_with(
+                "packages.start", {"package_id": "set"}, timeout=15)
+        self.assertEqual(self.service.software_response["error"], message)
+        self.assertFalse(self.service.package_updating)
 
     def test_automatic_toggle_is_available_during_printing(self):
         self.service.status = {"print_stats": {"state": "printing"}}

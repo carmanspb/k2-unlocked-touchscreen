@@ -1684,7 +1684,6 @@ class Service:
         if action == "system_reboot":
             if r.get("confirm") is not True:
                 raise ValueError("System reboot requires confirmation")
-            self.fresh(idle=True)
             self.system.reboot()
             return
         spec = action_policy.describe(r)
@@ -3776,17 +3775,12 @@ class Service:
                     raise ValueError("Package updates changed. Review them again.")
             elif release_id != self.software_summary.get("release_id"):
                 raise ValueError("The available release changed. Review it again.")
-            if (
-                not self.connected
-                or self.status.get("webhooks", {}).get("state") != "ready"
-                or self.status.get("print_stats", {}).get("state")
-                not in {"standby", "complete", "cancelled"}
-                or self.status.get("idle_timeout", {}).get("state") == "Printing"
-                or self.operations
-                or self.busy(self.status)
-                or self.bed_screws.claimed
-            ):
-                raise ValueError("Wait until the printer is idle to install")
+            reason = firmware_updates.install_wait_reason(
+                self.status, self.connected,
+                bool(self.operations or self.bed_screws.claimed or
+                     (self.connected and self.busy(self.status))), package=package)
+            if reason:
+                raise ValueError(reason)
             if not package:
                 sensor = self.status.get("filament_switch_sensor filament_sensor") or {}
                 if sensor.get("filament_detected") is True:
