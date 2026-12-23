@@ -36,7 +36,8 @@ static bool hardware_waiting_for_motors;
 static uint32_t motors_wait_started;
 static bool wifi_scan_pending, wifi_scan_seen_busy, hardware_spinner_visible;
 static uint32_t wifi_scan_started;
-static bool finish_waiting, first_launch_done;
+static bool finish_waiting, first_launch_done, restart_waiting;
+static uint64_t restart_result_after;
 static char hardware_error[256];
 static cJSON *cartographer_draft_before;
 static uint64_t wifi_result_after, hardware_result_after, calibration_result_after;
@@ -589,7 +590,32 @@ bool first_run_hardware_spinner_visible(void) {
            hardware_spinner_visible;
 }
 
+static void reopen_setup(void) {
+    screen = WELCOME;
+    wifi_joining = hardware_waiting = hardware_waiting_for_motors = calibration_started = false;
+    finish_waiting = calibration_reported = debris_recovery_pending = false;
+    connection_notice_pending = hardware_confirm_pending = chamber_notice_pending = false;
+    hardware_failure_pending = hardware_failure_notice_pending = false;
+    calibration_failure_notice_pending = hardware_spinner_visible = false;
+    wifi_scan_pending = software_waiting = false;
+    reset_features();
+    first_launch_done = true;
+    ui_route("first_run", true);
+}
+
 void first_run_data(bool session_changed) {
+    if (restart_waiting) {
+        const cJSON *result = new_result("first_run_restart", restart_result_after);
+        if (result || session_changed) {
+            restart_waiting = false;
+            if (result && jbool(result, "success", false))
+                reopen_setup();
+            else
+                ui_notice("Setup could not restart", result ? jstr(result, "error", "Try again")
+                                                            : "Connection changed. Try again");
+        }
+    }
+
     if (session_changed && debris_recovery_pending) {
         debris_recovery_pending = false;
         calibration_started = false;
@@ -751,6 +777,25 @@ void first_run_data(bool session_changed) {
 }
 
 bool first_run_action(const char *action) {
+    if (!strcmp(action, "calibrate:setup")) {
+        const char *reason = ui_control_reason(action);
+        if (*reason) {
+            ui_notice("Setup unavailable", reason);
+            return true;
+        }
+        if (!restart_waiting) {
+            if (simulated_fixture()) {
+                cJSON_ReplaceItemInObject(J("first_run"), "required", cJSON_CreateBool(true));
+                reopen_setup();
+            } else {
+                restart_result_after = (uint64_t)N("result.id");
+                restart_waiting = true;
+                send_setup_request("first_run_restart", false);
+            }
+        }
+        return true;
+    }
+
     bool cartographer_editor = !strcmp(app.route, "cartographer") && app.history_count &&
                                !strcmp(app.history[app.history_count - 1], "first_run");
     if (cartographer_editor &&

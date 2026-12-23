@@ -1652,6 +1652,16 @@ class Service:
         if action == "first_run_features":
             self.apply_first_run_features(r.get("changes"))
             return
+        if action == "first_run_restart":
+            with self.lock:
+                prefs = dict(self.prefs, first_run_complete=False)
+                preferences.save(self.prefs_path, prefs)
+                self.prefs = prefs
+                self.first_run_required = True
+                self.first_run_state = {"required": True, "stage": "idle",
+                                        "step": 0, "failed": []}
+                self.changed()
+            return
         if action == "first_run_finish":
             with self.lock:
                 self.prefs["first_run_complete"] = True
