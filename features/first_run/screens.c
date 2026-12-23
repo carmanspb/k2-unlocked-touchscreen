@@ -243,7 +243,7 @@ static void experimental_view(void) {
     label("The models were trained on images from K2 printers. They are still in beta testing, "
           "so they may miss some cases.",
           47, 69, 674, &font_ui_20, lv_color_hex(0xb5bfcb));
-    label("Want to improve it? Share photos or time-lapses at k2unlock.org.", 47, 129, 674,
+    label("Want to improve it? Share photos or time-lapses at k2unlocked.org.", 47, 129, 674,
           &font_ui_20, lv_color_hex(0xb5bfcb));
     feature_rows(true, 174);
     button_fixed(app.content, "Back", 0, 402, 250, 64, "first_run:features", false);
