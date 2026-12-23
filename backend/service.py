@@ -319,6 +319,8 @@ class Service:
         self.printer_generation = 0
         self.klipper_restart_deadline = None
         self.klipper_restart_seen = False
+        self.error_log_restart_pending = False
+        self.error_log_requested_cycle = False
         self.bed_retry_restart_epoch = 0
         self.settings_refresh_needed = True
         self.timer_preferences_pending = True
@@ -378,11 +380,13 @@ class Service:
             deadline = time.monotonic() + self.timeouts.startup
             self.klipper_restart_deadline = deadline
             self.klipper_restart_seen = False
+            self.error_log_requested_cycle = False
             self.changed()
         try:
             return request(*args)
         except Exception:
             with self.lock:
+                self.error_log_requested_cycle = False
                 if self.klipper_restart_deadline == deadline and not self.klipper_restart_seen:
                     self.klipper_restart_deadline = None
                     self.changed()
@@ -402,11 +406,30 @@ class Service:
         elif state:
             self.klipper_restart_seen = True
 
+    def observe_error_log_restart(self, previous, current, *, new_epoch=False, restarted=False):
+        state = current.get("state")
+        not_ready = {"startup", "error", "shutdown"}
+        if state in not_ready:
+            self.error_log_restart_pending = True
+        confirmed = state == "ready" and (
+            restarted or previous.get("state") in not_ready
+            or (new_epoch and self.error_log_restart_pending)
+        )
+        if not confirmed:
+            return False
+        self.error_log_restart_pending = False
+        self.error_log_requested_cycle = False
+        # Moonraker retains its wall-clock G-code store across Klipper restarts.
+        # Advance even when RAM history was empty, so fallback cannot replay it.
+        self.last_alert = max(self.last_alert, time.time())
+        return self.messages.clear_errors()
+
     def expire_klipper_restart(self):
         with self.lock:
             deadline = self.klipper_restart_deadline
             if deadline is not None and time.monotonic() >= deadline:
                 self.klipper_restart_deadline = None
+                self.error_log_requested_cycle = False
                 self.event("Klipper restart timed out",
                            f"Klipper did not reconnect within {self.timeouts.startup:g} seconds.",
                            fault=True)
@@ -2403,6 +2426,11 @@ class Service:
                     self.status["print_watch"])
             webhooks = self.status.get("webhooks", {})
             if "webhooks" in delta:
+                state_changed |= self.observe_error_log_restart(
+                    previous_webhooks, webhooks, new_epoch=new_epoch,
+                    restarted=remote_reboot or reset_clock or (
+                        new_epoch and self.klipper_restart_deadline is not None
+                        and self.error_log_requested_cycle))
                 restart_pending = self.klipper_restart_deadline is not None
                 self.observe_klipper_restart(previous_webhooks, webhooks)
                 state_changed |= restart_pending != (self.klipper_restart_deadline is not None)
@@ -2553,6 +2581,14 @@ class Service:
                 self.settings_refresh_needed = True
                 if method == "notify_klippy_ready":
                     self.printer_generation += 1
+                    self.observe_error_log_restart(
+                        {}, {"state": "ready"}, new_epoch=True,
+                        restarted=self.klipper_restart_deadline is not None
+                                  and self.error_log_requested_cycle)
+                elif method == "notify_klippy_shutdown":
+                    self.error_log_restart_pending = True
+                elif self.klipper_restart_deadline is not None:
+                    self.error_log_requested_cycle = True
                 if method in ("notify_klippy_shutdown", "notify_klippy_ready"):
                     self.clear_calibration_completion_unknown()
                     self.bed_retry_restart_epoch += 1
@@ -3389,13 +3425,14 @@ class Service:
                     for row in store:
                         stamp = float(row.get("time", 0))
                         message = row.get("message", "")
-                        if (
-                            stamp > self.last_alert
-                            and row.get("type") == "response"
-                            and message.startswith("!!")
-                        ):
-                            self.event("Printer error", message[2:].strip(), fault=True)
-                        self.last_alert = max(self.last_alert, stamp)
+                        with self.lock:
+                            if (
+                                stamp > self.last_alert
+                                and row.get("type") == "response"
+                                and message.startswith("!!")
+                            ):
+                                self.event("Printer error", message[2:].strip(), fault=True)
+                            self.last_alert = max(self.last_alert, stamp)
                     alerts_at = now
             except Exception as error:
                 with self.lock:
