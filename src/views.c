@@ -2866,7 +2866,7 @@ static void firmware_notice(void) {
 
 static bool boot_ready(void) {
     return *S("boot_firmware.id") && !B("boot_firmware.pending") && !B("boot_firmware.checking") &&
-           !B("software_pending") && !*S("software.stage") && software_idle();
+           !B("software_pending") && !B("package_updating") && !*S("software.stage");
 }
 
 static const char *boot_firmware_name(void) {
@@ -2880,7 +2880,7 @@ static void boot_selector(int y) {
     const char *detail = *S("boot_firmware.error")               ? S("boot_firmware.error")
                          : B("boot_firmware.checking")           ? "Checking firmware…"
                          : !value                                ? "Unavailable"
-                         : !ready && !B("boot_firmware.pending") ? "Wait for printer to be idle"
+                         : !ready && !B("boot_firmware.pending") ? "Wait for the software update"
                                                                  : NULL;
     SettingsItem item = {.kind = SETTINGS_ITEM_SELECTOR,
                          .label = "Boot firmware",

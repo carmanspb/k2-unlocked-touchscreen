@@ -485,6 +485,13 @@ python3 developer-tools/render_screenshots.py
 Commit reviewed fixture artwork and documentation screenshots. Do not commit
 `out/`, `node_modules/` or `assets/generated/`.
 
+The default boot firmware selector only saves the next startup choice. It works
+while printing, moving, heating, calibrating, or while Klipper is unavailable.
+Pending calibration and unapplied hardware choices do not block it and are not
+saved or applied by this action. Software-update exclusion, installed-slot
+validation, boot-state checks, write locks, and verified readback remain in place.
+Changing the selection does not restart any service or reboot the printer.
+
 ## 7. Build and ship the printer package
 
 K2 Unlocked firmware assembly installs the verified Touchscreen release payload.
