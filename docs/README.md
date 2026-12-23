@@ -554,6 +554,17 @@ encoding, sending and payload size. High wall time with little CPU time suggests
 scheduling, lock or socket waits; high CPU time suggests expensive computation.
 Stream reconnects and background refresh failures are logged separately.
 
+Touchscreen history stays in backend RAM: up to 200 Status entries and 50 Error
+entries, with independent limits and bounded pending notices. Confirmed Klipper
+restart completion clears Error entries and unread error notices while preserving
+Status history. A non-ready-to-ready transition, a requested restart with an
+observed disconnect/ready cycle, or a remote clock reset followed by ready
+provides confirmation. Ordinary WebSocket and Moonraker-to-Klipper connection
+retries preserve errors. If an external restart's startup is missed and its
+identity is ambiguous, old errors remain available conservatively. Restarting
+the touchscreen backend clears both in-memory histories; diagnostic log files
+are separate.
+
 Routine snapshots are sent at up to five updates per second; incoming commands
 wake the socket loop immediately. A failed peripheral refresh does not invalidate
 a healthy printer stream. Same-host reconnects retain cached settings while
