@@ -336,7 +336,8 @@ class UIReview(unittest.TestCase):
                             data["settings"].pop(capability, None)
                     items, _ = self.render("calibration", data=data)
                     actions = {item["action"] for item in items}
-                    self.assertIn("calibrate:mesh", actions)
+                    self.assertNotIn("calibrate:mesh", actions)
+                    self.assertIn("calibrate:setup", actions)
                     for control in ("tilt", "belt"):
                         self.assertEqual(
                             f"calibrate:{control}" in actions,

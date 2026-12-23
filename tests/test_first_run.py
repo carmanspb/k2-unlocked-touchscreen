@@ -277,6 +277,48 @@ class FirstRunTests(unittest.TestCase):
         self.config.write_text("[screen]\n")
         self.assertFalse(Service(self.config, self.mr).first_run_required)
 
+    def test_restart_setup_persists_and_resets_progress_without_changing_preferences(self):
+        self.service.execute({"action": "first_run_finish"})
+        self.service.prefs["brightness"] = 70
+        self.service.first_run_state.update(stage="complete", step=6, failed=["cutter"])
+        self.service.execute({"action": "first_run_restart"})
+        self.assertEqual(self.service.first_run_state,
+                         {"required": True, "stage": "idle", "step": 0, "failed": []})
+        restored = Service(self.config, self.mr)
+        self.assertTrue(restored.first_run_required)
+        self.assertEqual(restored.prefs["brightness"], 70)
+        self.mr.run_gcode.assert_not_called()
+
+    def test_restart_setup_save_failure_keeps_wizard_complete(self):
+        self.service.execute({"action": "first_run_finish"})
+        with mock.patch("service.preferences.save", side_effect=OSError("Disk full")):
+            with self.assertRaisesRegex(OSError, "Disk full"):
+                self.service.execute({"action": "first_run_restart"})
+        self.assertFalse(self.service.first_run_required)
+        self.assertTrue(self.service.prefs["first_run_complete"])
+
+    def test_restart_setup_rejection_publishes_result_for_pending_renderer(self):
+        self.service.execute({"action": "first_run_finish"})
+        self.assertTrue(self.service.snapshot()["availability"]["first_run_restart"]["enabled"])
+        self.service.status["print_stats"]["state"] = "printing"
+        with self.assertRaises(action_policy.ActionBusy):
+            self.service.submit({"action": "first_run_restart"})
+        result = self.service.screen_snapshot()["result"]
+        self.assertEqual(result["action"], "first_run_restart")
+        self.assertFalse(result["success"])
+        self.assertTrue(result["rejected"])
+        self.assertTrue(self.service.prefs["first_run_complete"])
+        self.assertFalse(self.service.first_run_required)
+
+    def test_restart_setup_is_blocked_during_print_or_operation(self):
+        request = {"action": "first_run_restart"}
+        for state in ("printing", "paused"):
+            status = copy.deepcopy(self.state)
+            status["print_stats"]["state"] = state
+            self.assertTrue(action_policy.reason(request, status, True, []))
+        operation = {"action": "calibrate", "label": "Calibration", "resources": ["motion"]}
+        self.assertTrue(action_policy.reason(request, self.state, True, [operation]))
+
     @mock.patch.object(first_run, "wait_reconnected")
     def test_runs_configured_commands_and_publishes_progress(self, wait):
         first_run.run(self.service)

@@ -764,13 +764,52 @@ while True:
    self.assertNotEqual(screen(),original)
    data['platform'][key]=value
 
- def test_idle_home_has_no_history_button_and_right_column_cfs(self):
+ def test_idle_home_has_history_shortcut_and_right_column_cfs(self):
   items,_=self.render()
-  self.assertFalse(any(i['action']=='route:history' for i in items))
+  self.assert_rect(items,'route:history',[517,19,56,56])
   self.assert_rect(items,'home_filament_strip',[591,289,190,80])
   self.assert_rect(items,'open_files',[103,391,470,70])
   self.assert_rect(items,'home_fans',[691,391,90,70])
   self.assert_rect(items,'{"action":"light"}',[591,391,90,70])
+
+ def test_idle_home_hides_print_messages_during_filament_unload(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['filament_activity']={'action':'unload','slot':'D'}
+  data['print_stage']=''
+  self.render(data=data)
+  with Image.open(self.path/'screen.ppm') as screen: idle=screen.tobytes()
+  data['print_stage']='Heaters are off'
+  self.render(data=data)
+  with Image.open(self.path/'screen.ppm') as screen: self.assertEqual(screen.tobytes(),idle)
+
+ def test_home_history_shortcut_opens_status_log_without_printer_commands(self):
+  self.data['events']=[{'id':1,'title':'Heaters are off','time':1700000000,'fault':False}]
+  items,commands=self.render(actions=[{'tap':[545,47]}])
+  self.assert_rect(items,'route:history',[103,16,337,64])
+  self.assertIn('route:errors',{i['action'] for i in items})
+  self.assertEqual(commands,[])
+
+ def test_print_messages_remain_visible_and_clear_when_returning_to_idle(self):
+  from PIL import Image
+  for state in ('printing','paused'):
+   with self.subTest(state=state):
+    data=copy.deepcopy(self.data)
+    data['status']['print_stats']['state']=state
+    data['print_stage']='Heating the nozzle'
+    items,_=self.render(data=data)
+    self.assert_rect(items,'route:history',[103,289,470,80])
+    with Image.open(self.path/'screen.ppm') as screen: before=screen.crop((103,289,521,369)).tobytes()
+    updated=copy.deepcopy(data);updated['print_stage']='Heaters are off'
+    self.render(actions=[{'snapshot':updated}],data=data)
+    with Image.open(self.path/'screen.ppm') as screen: self.assertNotEqual(screen.crop((103,289,521,369)).tobytes(),before)
+    idle=copy.deepcopy(updated);idle['status']['print_stats']['state']='standby'
+    items,_=self.render(actions=[{'snapshot':idle}],data=data)
+    self.assert_rect(items,'route:history',[517,19,56,56])
+    with Image.open(self.path/'screen.ppm') as screen: returned=screen.tobytes()
+    idle['print_stage']=''
+    self.render(data=idle)
+    with Image.open(self.path/'screen.ppm') as screen: self.assertEqual(screen.tobytes(),returned)
 
  def test_home_projects_remaining_time_from_file_progress(self):
   from PIL import Image
@@ -2562,6 +2601,30 @@ while True:
     self.assertFalse(commands)
     _,commands=self.render(page,actions+(['save_config'] if page=='save' else [])+['confirmed'])
     self.assertEqual(commands,[{'action':'save_config','confirm':True}])
+
+ def test_calibration_rerun_opens_existing_wizard_after_backend_success(self):
+  data=copy.deepcopy(self.data)
+  data['first_run']['live_fixture']=True
+  items,_=self.render('calibration',data=data)
+  actions=[i['action'] for i in items]
+  self.assertNotIn('calibrate:mesh',actions)
+  self.assertLess(actions.index('calibrate:setup'),actions.index('calibrate:save'))
+  items,commands=self.render('calibration',['calibrate:setup'],data)
+  self.assertIn({'action':'first_run_restart'},commands)
+  self.assertFalse(any(i['action']=='first_run:start' for i in items))
+  restarted=copy.deepcopy(data)
+  restarted['first_run']['required']=True
+  restarted['result']={'id':1,'action':'first_run_restart','success':True}
+  items,commands=self.render('calibration',['calibrate:setup',{'snapshot':restarted}],data)
+  self.assertTrue(any(i['action']=='first_run:start' for i in items))
+  failed=copy.deepcopy(data)
+  failed['result']={'id':1,'action':'first_run_restart','success':False,'error':'Disk full'}
+  items,_=self.render('calibration',['calibrate:setup',{'snapshot':failed}],data)
+  self.assertFalse(any(i['action']=='first_run:start' for i in items))
+  failed['result']['rejected']=True
+  _,commands=self.render('calibration',['calibrate:setup',{'snapshot':failed},
+                                       'close','calibrate:setup'],data)
+  self.assertEqual(sum(c['action']=='first_run_restart' for c in commands),2)
 
  def test_calibration_grid_never_overlaps_save(self):
   items,_=self.render('calibration')

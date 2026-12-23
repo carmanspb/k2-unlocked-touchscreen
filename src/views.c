@@ -442,13 +442,11 @@ void view_home(void) {
             art = fallback;
         }
         home_image(art, 19, 306);
-        lv_obj_t *status = box(app.content, 0, 325, HOME_MAIN, 56, false);
-        lv_obj_clear_flag(status, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_opa(status, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(status, 0, 0);
-        app.status_label = text(status, "", 0, 0, HOME_MAIN, &font_ui_20, false);
-        lv_label_set_long_mode(app.status_label, LV_LABEL_LONG_DOT);
-        lv_obj_set_style_max_height(app.status_label, 56, 0);
+        lv_obj_t *history =
+            button(app.content, "", HOME_MAIN - 56, 19, 56, 56, "route:history", false);
+        lv_obj_set_style_bg_opa(history, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(history, 0, 0);
+        icon(history, "history", 14, 14, 28, colour("a4aebb"));
         const char *blocked = ui_control_reason("open_files");
         const char *caption = strstr(blocked, "Calibration") ? blocked : "Print a file";
         button_with_icon(app.content, "folder-open", caption, 0, 391, HOME_MAIN, 70, "open_files",
@@ -1445,16 +1443,16 @@ static void calibration_view(void) {
         return;
     if (bed_screw_wizard_enabled())
         button(app.content, "Bed Screw Adjust (Beta)", 0, 376, 330, 84, "screw:open", false);
-    const char *labels[] = {"Home all",          "Z tilt Adjust", "Full bed mesh",
-                            "Input shaping",     "Belt tension",  "Cutter calibration",
+    const char *labels[] = {"Home all",          "Z tilt Adjust",      "Input shaping",
+                            "Belt tension",      "Cutter calibration", "Rerun first setup wizard",
                             "Save configuration"};
-    const char *keys[] = {"home", "tilt", "mesh", "shaper", "belt", "cutter", "save"};
+    const char *keys[] = {"home", "tilt", "shaper", "belt", "cutter", "setup", "save"};
     const char *caps[] = {NULL,
                           "settings.z_tilt",
-                          "settings.bed_mesh",
                           "settings.resonance_tester",
                           "settings.k2_belt_tension",
                           "settings.motor_control",
+                          NULL,
                           NULL};
     bool is_k2_plus = !strcmp(S("platform.model"), "K2 Plus");
     int visible = 0;
@@ -3604,6 +3602,10 @@ bool views_control_key(const char *action, char *key, size_t size) {
     }
     if (!strncmp(a, "restart:", 8)) {
         snprintf(key, size, "%s", !strcmp(a + 8, "firmware") ? "firmware_restart" : "restart");
+        return true;
+    }
+    if (!strcmp(a, "calibrate:setup")) {
+        snprintf(key, size, "first_run_restart");
         return true;
     }
     if (!strcmp(a, "calibrate:save") || !strcmp(a, "screw:open")) {
