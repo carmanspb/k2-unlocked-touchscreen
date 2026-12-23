@@ -426,7 +426,7 @@ while True:
     else:
      self.assertEqual(len(set(captures)),len(states))
 
- def test_boot_selector_saves_only_a_new_idle_choice_without_restart(self):
+ def test_boot_selector_saves_a_new_choice_without_machine_readiness_or_restart(self):
   data=copy.deepcopy(self.data)
   data['status']['motor_control']={'motor_ready':True}
   data['status']['print_stats']['state']='standby'
@@ -449,9 +449,16 @@ while True:
    items,commands=self.render('system',['boot_select:creality'],data=blocked)
    self.assertEqual(commands,[])
    self.assertFalse(any(i['action'].startswith('boot_select:') for i in items))
-  data['status']['print_stats']['state']='printing'
+  for state in ('printing','paused','error'):
+   data['status']['print_stats']['state']=state
+   data['status']['motor_control']={'motor_ready':False}
+   data['status']['configfile']={'save_config_pending':True}
+   _,commands=self.render('system',['boot_select:creality'],data=data)
+   self.assertEqual(commands,[{'action':'boot_set','id':'creality'}])
+  data['connected']=False
+  data['status']['webhooks']['state']='shutdown'
   _,commands=self.render('system',['boot_select:creality'],data=data)
-  self.assertEqual(commands,[])
+  self.assertEqual(commands,[{'action':'boot_set','id':'creality'}])
 
  def test_boot_saving_sidebar_clears_on_verified_snapshot(self):
   from PIL import Image

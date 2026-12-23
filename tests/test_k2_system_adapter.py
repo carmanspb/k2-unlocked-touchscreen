@@ -269,11 +269,26 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         command.assert_called_once_with("check")
         self.assertEqual(self.s.snapshot()["software_response"], {"request_id": 5, "action": "update_check", "has_packages": False})
 
+    def test_boot_save_does_not_depend_on_machine_state(self):
+        self.s.connected = False
+        self.s.status["webhooks"]["state"] = "shutdown"
+        self.s.status["print_stats"]["state"] = "paused"
+        self.s.status["configfile"] = {"save_config_pending": True}
+        self.s.hardware_draft = {"dxc2": True}
+        self.s.operations[4] = {"action": "calibrate", "resources": {"motion"}, "label": "Calibrating"}
+        self.s.boot_firmware.update(id="unlocked")
+        self.s.system.boot_firmware = mock.Mock(return_value="creality")
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "boot_set", "id": "creality"})
+        self.s.system.boot_firmware.assert_called_once_with("creality")
+        self.assertEqual(self.s.boot_firmware["id"], "creality")
+        self.assertFalse(self.s.boot_firmware["error"])
+
     def test_boot_save_waits_for_detached_package_worker(self):
         self.s.boot_firmware.update(id="unlocked")
         self.s.software_summary["package_updating"] = True
         with mock.patch("service.threading.Thread") as thread:
-            with self.assertRaisesRegex(ValueError, "idle"):
+            with self.assertRaisesRegex(ValueError, "software update"):
                 self.s.submit({"action": "boot_set", "id": "creality"})
             thread.assert_not_called()
         self.assertFalse(self.s.boot_firmware["pending"])

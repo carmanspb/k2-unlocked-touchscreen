@@ -3471,9 +3471,8 @@ class Service:
             if selected is not None:
                 if not state["id"] or selected == state["id"]:
                     return
-                if (self.software_pending or self.package_updating or self.software_summary.get("stage") or
-                        self.operations or model.active(self.status) or model.stopped(self.status)):
-                    raise ValueError("Wait for the printer to be idle.")
+                if self.software_pending or self.package_updating or self.software_summary.get("stage"):
+                    raise ValueError("Wait for the software update to finish.")
             self.boot_firmware = dict(state, id=selected or state["id"], checking=selected is None,
                                       pending=selected is not None, error="")
             self.notify_state()
@@ -3486,7 +3485,7 @@ class Service:
         except (RuntimeError, ValueError):
             confirmed = ""
             if selected is not None:
-                error = "Save failed. Check printer readiness."
+                error = "Save failed. Check the boot state and both installations."
                 # A lost reply can follow a successful write. Read back before enabling retries.
                 try:
                     confirmed = self.system.boot_firmware()
