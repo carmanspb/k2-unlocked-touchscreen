@@ -893,7 +893,7 @@ void ui_confirm(const char *message, const char *command) {
     else if (!strcmp(kind, "calibrate"))
         label = "Start calibration";
     else if (!strcmp(kind, "save_config"))
-        label = "Save and restart";
+        label = "Save configuration";
     button(app.body, label, 306, 282, 230, 56, "confirmed", true);
     cJSON_Delete(parsed);
 }

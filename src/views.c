@@ -3358,11 +3358,10 @@ void views_render(void) {
         setting_submenu(90 + SETTINGS_ROW_PITCH, "Status log", "route:history", NULL, NULL);
         setting_action(90 + 2 * SETTINGS_ROW_PITCH, "Export logs to USB", "export_logs");
     } else if (!strcmp(p, "save")) {
-        if (!ui_unavailable("Saving configuration", "saving configuration and restarting"))
+        if (!ui_unavailable("Saving configuration", "saving configuration"))
             center_message("Save configuration?",
-                           "Saves pending calibration changes and restarts Klipper. Homing will be "
-                           "required afterward.",
-                           "Save and restart", "save_config");
+                           "Saves pending calibration changes without restarting Klipper.",
+                           "Save configuration", "save_config");
     }
 }
 static double temp_value, temp_min, temp_max;
@@ -4077,7 +4076,8 @@ void views_action(const char *a) {
         confirmed("Make sure the bed is clean and the build plate is installed. Start calibration?",
                   r);
     } else if (!strcmp(a, "save_config"))
-        confirmed("Save pending calibration changes and restart Klipper?", request("save_config"));
+        confirmed("Save pending calibration changes without restarting Klipper?",
+                  request("save_config"));
     else if (!strcmp(a, "system_reboot")) {
         const char *firmware = boot_firmware_name();
         char message[160];

@@ -98,7 +98,7 @@ class ServiceTests(unittest.TestCase):
                 self.mr.run_gcode.assert_not_called()
 
     def test_screen_restart_ignores_expected_disconnect_until_klipper_is_ready(self):
-        for action in ("restart", "firmware_restart", "save_config"):
+        for action in ("restart", "firmware_restart"):
             with self.subTest(action=action):
                 self.s.execute({"action": action, "confirm": True})
                 self.s.merge_display_status({"webhooks": {"state": "ready"}})
@@ -1178,9 +1178,18 @@ class ServiceTests(unittest.TestCase):
         self.run_action("restart", confirm=True)
         self.mr.request.assert_called_with("/printer/restart", {})
 
-    def test_save_config_uses_client_without_a_second_reconnect_wait(self):
-        self.run_action("save_config", confirm=True)
-        self.mr.run_gcode.assert_called_with("SAVE_CONFIG")
+    def test_save_config_saves_without_restart_or_reconnect_wait(self):
+        with mock.patch.object(self.s, "request_klipper_restart") as restart:
+            self.run_action("save_config", confirm=True)
+        self.mr.run_gcode.assert_called_once_with("SAVE_CONFIG RESTART=0")
+        restart.assert_not_called()
+        self.assertIsNone(self.s.klipper_restart_deadline)
+
+    def test_save_config_reports_write_failure_without_restart(self):
+        self.mr.run_gcode.side_effect = RuntimeError("Unable to write config file")
+        with self.assertRaisesRegex(RuntimeError, "Unable to write config file"):
+            self.run_action("save_config", confirm=True)
+        self.assertIsNone(self.s.klipper_restart_deadline)
 
     def test_lost_calibration_response_blocks_retry_as_unconfirmed(self):
         import first_run

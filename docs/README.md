@@ -425,6 +425,10 @@ the list says **Release to refresh**. The row shows a spinner during the read
 and collapses when the updated list is ready. Failed startup reads retry after
 30 seconds while retaining cached files.
 
+The **Save configuration** action writes pending calibration changes with
+`SAVE_CONFIG RESTART=0`, preserving the current Klipper session. Initial setup
+still saves and restarts Klipper before checking initialization.
+
 ## 5. Verify the change
 
 Build the host target first; native tests skip themselves when the binary is

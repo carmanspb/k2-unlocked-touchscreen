@@ -163,7 +163,7 @@ def run(service):
     final_stage = "complete"
     if save_needed:
         try:
-            run_command(service, service.action_command("config.save"))
+            run_command(service, service.action_command("config.save_and_restart"))
             publish(service, "reconnecting", completed_steps, failed, errors, steps)
             wait_reconnected(service)
         except Exception as error:
