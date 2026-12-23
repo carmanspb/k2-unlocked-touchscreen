@@ -2527,18 +2527,7 @@ class Service:
             params = message.get("params") or []
             line = params[0] if params else ""
             with self.lock:
-                # A web client can dismiss its dialog while homing is still
-                # blocked. Only Klipper status releases the panel interlock.
-                inspection = self.status.get("bed_inspection", {})
-                previous = self.gcode_prompts.current
-                prompt_response = self.messages.response_line(line)
-                if line == "// action:prompt_end" and inspection.get("blocked"):
-                    if (previous and previous.get("busy") and any(
-                            button["script"] == "RETRY_BED_INSPECTION"
-                            for button in previous["buttons"])):
-                        self.gcode_prompts.current = previous
-                    else:
-                        self.messages.restore_bed_inspection(inspection)
+                prompt_response = self.messages.response_line(line, self.status)
                 if prompt_response:
                     self.changed()
                     if self.gcode_prompts.current:
