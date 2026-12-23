@@ -2,6 +2,7 @@
 
 import copy
 import io
+import json
 import unittest
 import urllib.error
 from unittest import mock
@@ -231,8 +232,13 @@ class PullRefreshUITests(unittest.TestCase):
                 for steps in ([], scroll_down, scroll_down + scroll_up):
                     items, commands = self.render(page, steps, data)
                     self.assertEqual(commands, [])
+                    # Recycled row containers change their child order. Track
+                    # one file's position rather than the first physical widget.
+                    path = "4.gcode" if page == "files" else "4.mp4"
                     first_rows.append(next(
-                        item["rect"][1] for item in items if item["action"].startswith("file_delete:")
+                        item["rect"][1] for item in items
+                        if item["action"].startswith("file_delete:")
+                        and json.loads(item["action"].split(":", 1)[1])["path"] == path
                     ))
                 top, down, up = first_rows
                 self.assertLess(down, up)

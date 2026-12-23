@@ -36,11 +36,25 @@ Executing an action still validates fresh printer state and configuration.
 
 The initial file list contains no eagerly generated thumbnails. The renderer
 requests seven rows at a time (visible rows plus a small lookahead), updating the
-window after scrolling. A single coalescing worker prepares those images and
+window as the scroll position changes. A single coalescing worker prepares those images and
 keeps unchanged previews. Moonraker file notifications update individual entries;
 directory changes, reconnects and manual refreshes reconcile the complete list.
 Events received during a listing request are replayed before publishing it.
 Opening either file tab refreshes its listing in the background.
+
+The native file and timelapse browsers recycle eight row containers as they
+scroll, retaining the full list's scroll range without creating offscreen widgets.
+Thumbnail arrivals update the affected row without rebuilding the list or
+interrupting a drag.
+
+Compare two host builds with the same synthetic large libraries:
+
+```sh
+python3 developer-tools/benchmark_file_browser.py --baseline /path/to/previous-screen --output out/file-browser-benchmark.json
+```
+
+The report includes process CPU, peak RSS, time to the first snapshot, and
+whether the visible pixels match. These are host measurements, not printer timings.
 
 The backend reads Ethernet link and IPv4 address through the K2 System API,
 along with Wi-Fi connection state and signal strength. It refreshes network

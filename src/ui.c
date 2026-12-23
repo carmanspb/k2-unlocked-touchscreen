@@ -100,6 +100,17 @@ static void bind(lv_obj_t *object, const char *action) {
         lv_obj_add_event_cb(object, action_event, LV_EVENT_ALL, copy);
     }
 }
+void ui_button_action(lv_obj_t *object, const char *action) {
+    lv_obj_remove_event_cb(object, action_event);
+    free(lv_obj_get_user_data(object));
+    lv_obj_set_user_data(object, NULL);
+    bind(object, action);
+    lv_obj_clear_state(object, LV_STATE_DISABLED | LV_STATE_USER_1);
+    bool blocked = !action || !*action || *ui_control_reason(action);
+    if (blocked)
+        lv_obj_add_state(object, LV_STATE_DISABLED | LV_STATE_USER_1);
+    lv_obj_set_style_opa(object, blocked ? 100 : 255, 0);
+}
 lv_obj_t *box(lv_obj_t *parent, int x, int y, int width, int height, bool selected) {
     lv_obj_t *o = lv_obj_create(parent);
     lv_obj_remove_style_all(o);

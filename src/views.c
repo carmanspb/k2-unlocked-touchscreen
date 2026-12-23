@@ -18,6 +18,7 @@ static bool calibrate_before;
 static uint64_t shown_gcode_prompt_id;
 static bool shown_gcode_prompt_busy;
 static char shown_gcode_prompt_error[256];
+static void browser_window_refresh(void);
 static bool bed_debris_prompt(const cJSON *prompt) {
     cJSON *button;
     cJSON_ArrayForEach(button,
@@ -498,6 +499,7 @@ void view_home(void) {
     lv_obj_align(lv_obj_get_child(fans, -1), LV_ALIGN_CENTER, 0, 0);
 }
 void views_refresh(void) {
+    browser_window_refresh();
     printer_spools_refresh();
     for (int i = 0; i < 4; i++) {
         if (!app.cfs_dots[i])
@@ -1489,7 +1491,22 @@ enum {
     BROWSER_ROW_HEIGHT = 78,
     BROWSER_ROW_SPACING = 10,
     BROWSER_ROW_STRIDE = BROWSER_ROW_HEIGHT + BROWSER_ROW_SPACING,
+    BROWSER_WINDOW_ROWS = 8,
 };
+
+typedef struct {
+    lv_obj_t *card, *open, *content, *save, *remove;
+    cJSON *item;
+    char *thumbnail;
+} BrowserRow;
+static struct {
+    lv_obj_t *list;
+    const cJSON *source;
+    const cJSON **items;
+    int count, reported_first;
+    bool recording;
+    BrowserRow rows[BROWSER_WINDOW_ROWS];
+} browser;
 
 void files_window_report(lv_obj_t *list) {
     if (app.fixture || !app.service_link ||
@@ -1498,6 +1515,9 @@ void files_window_report(lv_obj_t *list) {
     int first = lv_obj_get_scroll_y(list) / BROWSER_ROW_STRIDE;
     if (first < 0)
         first = 0;
+    if (browser.list != list || first == browser.reported_first)
+        return;
+    browser.reported_first = first;
     cJSON *request = cJSON_CreateObject();
     cJSON_AddStringToObject(request, "action", "file_window");
     cJSON_AddNumberToObject(request, "first", first);
@@ -1591,6 +1611,10 @@ static void browser_scroll_event(lv_event_t *event) {
     } else if (code == LV_EVENT_SCROLL_END) {
         files_window_report(list);
     }
+    if (code == LV_EVENT_SCROLL || code == LV_EVENT_SCROLL_END) {
+        browser_window_refresh();
+        files_window_report(list);
+    }
 }
 
 static void browser_modified(lv_obj_t *parent, const cJSON *item, int x, int y, int width) {
@@ -1612,24 +1636,12 @@ static char *browser_action(const char *prefix, const char *kind, const char *pa
     return action;
 }
 
-static void browser_row(lv_obj_t *list, const cJSON *item, int y, bool recording) {
+static void browser_row_content(lv_obj_t *b, const cJSON *item, const char *thumbnail,
+                                bool recording) {
     const char *path = jstr(item, "path", "");
     int width = recording ? 502 : 586;
-    lv_obj_t *card = box(list, 0, y, BROWSER_ROW_WIDTH, BROWSER_ROW_HEIGHT, false);
-    lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_border_width(card, 0, 0);
-    lv_obj_t *b = card;
-    if (!recording) {
-        char *open = browser_action("file_open:", "file", path);
-        b = button(list, "", 0, y, width, BROWSER_ROW_HEIGHT, open, false);
-        lv_obj_add_flag(b, LV_OBJ_FLAG_EVENT_BUBBLE);
-        lv_obj_set_style_bg_opa(b, 0, 0);
-        lv_obj_set_style_border_width(b, 0, 0);
-        free(open);
-    }
-    cJSON *thumbs = J(recording ? "platform.recording_thumbnails" : "platform.file_thumbnails");
-    cJSON *thumb = cJSON_GetObjectItemCaseSensitive(thumbs, path);
-    if (cJSON_IsString(thumb) && ui_image_fit(b, thumb->valuestring, 12, 9, 96, 60)) {
+    lv_obj_clean(b);
+    if (*thumbnail && ui_image_fit(b, thumbnail, 12, 9, 96, 60)) {
         lv_obj_t *image = lv_obj_get_child(b, -1);
         lv_obj_t *well = box(b, 12, 9, 96, 60, false);
         lv_obj_clear_flag(well, LV_OBJ_FLAG_CLICKABLE);
@@ -1644,14 +1656,137 @@ static void browser_row(lv_obj_t *list, const cJSON *item, int y, bool recording
     lv_label_set_long_mode(filename, LV_LABEL_LONG_DOT);
     lv_obj_set_height(filename, 26);
     browser_modified(b, item, 120, 44, width - 136);
-    if (recording) {
-        char *action = browser_action("", "export_recording", path);
-        list_action(list, "save", 516, y + 7, action);
+}
+
+static void browser_row_create(BrowserRow *row, bool recording) {
+    row->card = box(browser.list, 0, 0, BROWSER_ROW_WIDTH, BROWSER_ROW_HEIGHT, false);
+    lv_obj_clear_flag(row->card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(row->card, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_style_border_width(row->card, 0, 0);
+    if (!recording) {
+        row->open = button(row->card, "", 0, 0, 586, BROWSER_ROW_HEIGHT, "", false);
+        lv_obj_add_flag(row->open, LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_set_style_bg_opa(row->open, 0, 0);
+        lv_obj_set_style_border_width(row->open, 0, 0);
+    }
+    row->content = lv_obj_create(row->open ? row->open : row->card);
+    lv_obj_remove_style_all(row->content);
+    lv_obj_set_size(row->content, recording ? 502 : 586, BROWSER_ROW_HEIGHT);
+    lv_obj_clear_flag(row->content, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    if (recording)
+        row->save = list_action(row->card, "save", 516, 7, "");
+    row->remove = list_action(row->card, "trash-2", 600, 7, "");
+}
+
+static void browser_row_bind(BrowserRow *row, const cJSON *item) {
+    const char *path = jstr(item, "path", "");
+    if (row->open) {
+        char *action = browser_action("file_open:", "file", path);
+        ui_button_action(row->open, action);
         free(action);
     }
-    char *action = browser_action("file_delete:", recording ? "delete_recording" : "file", path);
-    list_action(list, "trash-2", 600, y + 7, action);
+    if (row->save) {
+        char *action = browser_action("", "export_recording", path);
+        ui_button_action(row->save, action);
+        free(action);
+    }
+    char *action =
+        browser_action("file_delete:", browser.recording ? "delete_recording" : "file", path);
+    ui_button_action(row->remove, action);
     free(action);
+}
+
+static void browser_row_update(BrowserRow *row, const cJSON *item, int index) {
+    lv_obj_clear_flag(row->card, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_y(row->card, index * BROWSER_ROW_STRIDE);
+    bool changed = !json_equal(row->item, item);
+    const cJSON *thumbs =
+        J(browser.recording ? "platform.recording_thumbnails" : "platform.file_thumbnails");
+    /* Filenames can contain dots, so look them up as object keys, not paths. */
+    const cJSON *image = cJSON_GetObjectItemCaseSensitive(thumbs, jstr(item, "path", ""));
+    const char *thumbnail = cJSON_IsString(image) ? image->valuestring : "";
+    if (!changed && row->thumbnail && !strcmp(row->thumbnail, thumbnail))
+        return;
+    if (changed) {
+        browser_row_bind(row, item);
+        cJSON_Delete(row->item);
+        row->item = cJSON_Duplicate(item, true);
+    }
+    free(row->thumbnail);
+    row->thumbnail = strdup(thumbnail);
+    browser_row_content(row->content, item, thumbnail, browser.recording);
+}
+
+static void browser_source_index(const cJSON *source) {
+    browser.source = source;
+    browser.count = cJSON_GetArraySize(source);
+    const cJSON **items =
+        realloc(browser.items, (browser.count ? browser.count : 1) * sizeof(*browser.items));
+    if (!items)
+        exit(EXIT_FAILURE);
+    browser.items = items;
+    const cJSON *item;
+    int index = 0;
+    cJSON_ArrayForEach(item, source) browser.items[index++] = item;
+}
+
+static void browser_row_hide(BrowserRow *row) {
+    if (lv_obj_has_flag(row->card, LV_OBJ_FLAG_HIDDEN))
+        return;
+    lv_obj_add_flag(row->card, LV_OBJ_FLAG_HIDDEN);
+    if (row->open)
+        ui_button_action(row->open, "");
+    if (row->save)
+        ui_button_action(row->save, "");
+    ui_button_action(row->remove, "");
+    cJSON_Delete(row->item);
+    row->item = NULL;
+}
+
+static void browser_window_refresh(void) {
+    if (!browser.list || strcmp(app.route, browser.recording ? "recordings" : "files"))
+        return;
+    const cJSON *source = J(browser.recording ? "platform.recordings" : "files");
+    if (browser.source != source) {
+        /* An equal full snapshot can replace the array without invalidating the
+         * view. Index its new nodes; changed listings wait for the normal render. */
+        if (app.dirty)
+            return;
+        browser_source_index(source);
+    }
+    int first = lv_obj_get_scroll_y(browser.list) / BROWSER_ROW_STRIDE - 1;
+    if (first < 0)
+        first = 0;
+    for (int slot = 0; slot < BROWSER_WINDOW_ROWS; slot++) {
+        int index = first + slot;
+        BrowserRow *row = &browser.rows[index % BROWSER_WINDOW_ROWS];
+        if (index < browser.count)
+            browser_row_update(row, browser.items[index], index);
+        else
+            browser_row_hide(row);
+    }
+}
+
+static void browser_deleted(lv_event_t *event) {
+    if (lv_event_get_target(event) != browser.list)
+        return;
+    for (unsigned i = 0; i < BROWSER_WINDOW_ROWS; i++) {
+        cJSON_Delete(browser.rows[i].item);
+        free(browser.rows[i].thumbnail);
+    }
+    free(browser.items);
+    memset(&browser, 0, sizeof(browser));
+}
+
+static void browser_window_create(lv_obj_t *list, bool recording) {
+    browser.list = list;
+    browser.recording = recording;
+    browser.reported_first = -1;
+    browser_source_index(J(recording ? "platform.recordings" : "files"));
+    for (unsigned i = 0; i < BROWSER_WINDOW_ROWS; i++)
+        browser_row_create(&browser.rows[i], recording);
+    lv_obj_add_event_cb(list, browser_deleted, LV_EVENT_DELETE, NULL);
+    browser_window_refresh();
 }
 
 static void files_view(bool recording) {
@@ -1669,12 +1804,13 @@ static void files_view(bool recording) {
                                     : REFRESH_HIDDEN,
                            error);
     lv_obj_add_event_cb(list, browser_scroll_event, LV_EVENT_ALL, row);
-    cJSON *item;
-    int y = 0;
-    cJSON_ArrayForEach(item, J(recording ? "platform.recordings" : "files")) {
-        browser_row(list, item, y, recording);
-        y += BROWSER_ROW_STRIDE;
-    }
+    browser_window_create(list, recording);
+    int y = browser.count * BROWSER_ROW_STRIDE;
+    /* A transparent end marker keeps the complete scroll range without widgets
+     * for every file. Row containers stay alive while LVGL owns a drag target. */
+    lv_obj_t *extent = box(list, 0, y > 0 ? y - BROWSER_ROW_SPACING - 1 : 0, 1, 1, false);
+    lv_obj_clear_flag(extent, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_opa(extent, LV_OPA_TRANSP, 0);
     if (y < BROWSER_LIST_BOTTOM - BROWSER_LIST_TOP) {
         /* LVGL needs overflow to start elastic scrolling on a short or empty list. */
         lv_obj_t *end = box(list, 0, 0, 1, 1, false);
