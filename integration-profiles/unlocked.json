@@ -90,6 +90,9 @@
       "gcode": "SAVE_CONFIG RESTART=0"
     },
     "config.save": {
+      "gcode": "SAVE_CONFIG RESTART=0"
+    },
+    "config.save_and_restart": {
       "gcode": "SAVE_CONFIG"
     },
     "printer.idle_timeout": {

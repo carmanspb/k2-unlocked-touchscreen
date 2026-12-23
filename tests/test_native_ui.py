@@ -2689,6 +2689,15 @@ while True:
   self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
   self.assertFalse(any(item['action'].startswith('files:') for item in items))
 
+ def test_save_configuration_confirms_without_restart(self):
+  for page,actions in [('save',[]),('calibration',['save_config'])]:
+   with self.subTest(page=page):
+    items,commands=self.render(page,actions)
+    self.assertIn('confirmed' if page=='calibration' else 'save_config',{i['action'] for i in items})
+    self.assertFalse(commands)
+    _,commands=self.render(page,actions+(['save_config'] if page=='save' else [])+['confirmed'])
+    self.assertEqual(commands,[{'action':'save_config','confirm':True}])
+
  def test_calibration_rerun_opens_existing_wizard_after_backend_success(self):
   data=copy.deepcopy(self.data)
   data['first_run']['live_fixture']=True
