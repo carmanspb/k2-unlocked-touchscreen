@@ -126,6 +126,7 @@ def main():
             ("objects", "objects", "printing", []),
             ("history", "history", "idle", []),
             ("errors", "errors", "idle", []),
+            ("log-export", "help", "log-export", []),
             ("error", "home", "error", []),
             ("notice", "home", "notice", []),
             ("loading", "home", "loading", []),

@@ -186,6 +186,9 @@ class K2SystemAdapter:
             return self._call("timelapse.get")
         return self._call("timelapse.set", {"enabled": enabled})
 
+    def export_logs(self, drive_id):
+        return self._call("usb.logs", {"id": drive_id}, timeout=605)
+
     def export_usb(self, drive_id, kind, name):
         self._call("usb.export", {"id": drive_id, "kind": kind, "name": name},
                    timeout=50)

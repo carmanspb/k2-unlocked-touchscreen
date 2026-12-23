@@ -58,7 +58,11 @@ class SidebarActivity(unittest.TestCase):
         for action in actions:
             with self.subTest(action=action):
                 items, _ = self.render("heat", data=self.state(action))
-                self.assertTrue(self.badge(items))
+                if action == "export":
+                    # Log collection owns a full-screen waiting view.
+                    self.assertEqual(items, [])
+                else:
+                    self.assertTrue(self.badge(items))
 
     def test_idle_instant_setters_and_unknown_operations_have_no_badge(self):
         for action in (

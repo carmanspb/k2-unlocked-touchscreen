@@ -157,13 +157,6 @@ def list_recordings(mr):
     )
 
 
-def exportable_logs(mr):
-    """Names of printer logs that K2 System can export through Moonraker."""
-    rows = request_json(mr, "/server/files/list?root=logs")
-    return [row["path"] for row in rows
-            if row.get("path") in ("klippy.log", "moonraker.log")]
-
-
 def list_usb_files():
     root = Path(USB_MOUNT)
     if not os.path.ismount(root):

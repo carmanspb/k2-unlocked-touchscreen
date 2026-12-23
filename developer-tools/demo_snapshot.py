@@ -185,6 +185,7 @@ SCENARIOS = (
     "shutdown",
     "calibrating",
     "refreshing-files",
+    "log-export",
     "wifi-scanning",
     "wifi-connecting",
     "usb-ejected",
@@ -465,6 +466,8 @@ def preview_scenario(name="idle", printing=False):
     if name == "printing-no-preview":
         data = preview_scenario("printing")
         data["platform"].pop("thumbnail", None)
+    if name == "log-export":
+        data["operations"] = [{"id": 1, "action": "export", "label": "Saving logs", "resources": ["storage"]}]
     if name == "refreshing-files":
         data["files_refresh"] = {"busy": True, "error": ""}
     if name == "calibrating":

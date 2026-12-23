@@ -12,6 +12,7 @@ POLICY(PRINTER_LOST, WARNING, "Printer\nunavailable", "Printer unavailable", "Pr
 POLICY(FIRMWARE_UPDATE, EXCEPTION, "", "Updating firmware", "The screen may go dark during the update\nKeep your printer on until it finishes")
 POLICY(PACKAGE_UPDATE, EXCEPTION, "", "Updating packages", "The screen may pause as services restart\nKeep your printer on until the update finishes")
 POLICY(PACKAGE_COMPLETE, EXCEPTION, "", "You are all set!", "Packages have been updated")
+POLICY(LOG_EXPORT, EXCEPTION, "", "Collecting and saving logs", "Keep the USB drive connected until saving finishes.")
 POLICY(BACKEND_LOST, EXCEPTION, "", "Touchscreen service unavailable", "Trying to reconnect…")
 POLICY(HARDWARE_WORKFLOW, EXCLUSIVE, "", "", "")
 POLICY(WIZARD, EXCLUSIVE, "", "", "")
