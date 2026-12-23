@@ -92,6 +92,43 @@ class PromptServiceTests(unittest.TestCase):
                                               "failed_prompt_active": False}}, 11)
         self.assertIsNone(self.s.snapshot()["gcode_prompt"])
 
+    def test_web_close_keeps_print_watch_actions_until_klipper_resolves_alert(self):
+        for flag, title, script in (
+            ("failed_prompt_active", "Print needs attention", "RESUME"),
+            ("no_extrusion_prompt_active", "Filament may not be extruding", "CANCEL_PRINT"),
+        ):
+            with self.subTest(flag=flag):
+                self.s.merge_display_status({
+                    "print_watch": {"print_active": True,
+                                    "failed_prompt_active": flag == "failed_prompt_active",
+                                    "no_extrusion_prompt_active": flag == "no_extrusion_prompt_active"},
+                    "print_stats": {"state": "paused"},
+                })
+                close = {"method": "notify_gcode_response",
+                         "params": ["// action:prompt_end"]}
+                prompt = self.s.snapshot()["gcode_prompt"]
+                self.s.stream_message(close)
+                self.assertEqual(self.s.snapshot()["gcode_prompt"], prompt)
+                index = next(i for i, button in enumerate(prompt["buttons"])
+                             if button["script"] == script)
+                request = {"action": "gcode_prompt_button", "id": prompt["id"], "index": index}
+                with mock.patch("service.threading.Thread") as thread:
+                    self.s.submit(request)
+                    self.s.stream_message(close)
+                    active = self.s.snapshot()["gcode_prompt"]
+                    self.assertEqual(active["title"], title)
+                    self.assertTrue(active["busy"])
+                    self.assertEqual(active["id"], prompt["id"])
+                    self.s.submit(request)
+                    thread.assert_called_once()
+                self.s.run_gcode_prompt_button(*thread.call_args.kwargs["args"])
+                self.mr.run_gcode.assert_called_once_with(script)
+                self.mr.run_gcode.reset_mock()
+                self.s.merge_display_status({"print_watch": {flag: False}})
+                self.assertIsNone(self.s.snapshot()["gcode_prompt"])
+                self.s.stream_message(close)
+                self.assertIsNone(self.s.snapshot()["gcode_prompt"])
+
     def test_response_status_and_retry_use_moonraker(self):
         self.assertEqual(self.s.subscription_objects()["bed_inspection"],
                          ["blocked", "reason"])

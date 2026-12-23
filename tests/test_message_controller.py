@@ -44,12 +44,12 @@ class MessageControllerTests(unittest.TestCase):
                      "// action:prompt_text Inspect the machine.",
                      "// action:prompt_button Retry|RETRY_TEST|primary",
                      "// action:prompt_show"):
-            messages.prompts.response(line)
+            messages.response_line(line, {})
         prompt = messages.model({}, True)["active"][0]
         self.assertEqual(prompt["source"], "klipper")
         self.assertEqual(prompt["severity"], "action_required")
         self.assertEqual(prompt["clear_when"], "prompt_end")
-        messages.prompts.response("// action:prompt_end")
+        messages.response_line("// action:prompt_end", {})
         self.assertEqual(messages.model({}, True)["active"], [])
 
 
