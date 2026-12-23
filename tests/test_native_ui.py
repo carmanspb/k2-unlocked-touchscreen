@@ -2573,6 +2573,10 @@ while True:
   failed['result']={'id':1,'action':'first_run_restart','success':False,'error':'Disk full'}
   items,_=self.render('calibration',['calibrate:setup',{'snapshot':failed}],data)
   self.assertFalse(any(i['action']=='first_run:start' for i in items))
+  failed['result']['rejected']=True
+  _,commands=self.render('calibration',['calibrate:setup',{'snapshot':failed},
+                                       'close','calibrate:setup'],data)
+  self.assertEqual(sum(c['action']=='first_run_restart' for c in commands),2)
 
  def test_calibration_grid_never_overlaps_save(self):
   items,_=self.render('calibration')
