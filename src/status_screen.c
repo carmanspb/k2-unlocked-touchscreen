@@ -17,13 +17,14 @@ static void package_artwork(void) {
 
 void status_screen_progress(const char *title, const PresentationPolicy *policy) {
     bool reboot = policy->stage == PRESENTATION_SYSTEM_REBOOT;
-    const int center_x = reboot ? WIDTH / 2 : 564, center_y = HEIGHT / 2;
+    bool logs = policy->stage == PRESENTATION_LOG_EXPORT;
+    const int center_x = reboot || logs ? WIDTH / 2 : 564, center_y = HEIGHT / 2;
     bool complete = policy->stage == PRESENTATION_PACKAGE_COMPLETE;
     bool packages = complete || policy->stage == PRESENTATION_PACKAGE_UPDATE ||
                     policy->stage == PRESENTATION_FIRMWARE_UPDATE;
     if (packages) {
         package_artwork();
-    } else if (!reboot) {
+    } else if (!reboot && !logs) {
         status_image("status-touchscreen-base", 44, center_y - 83, 282, 166);
         status_image("status-connection-overlay", 185 - 58, center_y - 33, 116, 66);
     }

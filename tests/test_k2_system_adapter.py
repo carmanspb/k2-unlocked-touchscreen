@@ -60,6 +60,11 @@ class K2SystemAdapterTests(unittest.TestCase):
             mock.call("backlight.set", {"on": False}),
         ])
 
+    def test_log_archive_request_and_timeout(self):
+        self.api.call.return_value = {"name": "K2-test-logs.zip", "bytes": 123}
+        self.assertEqual(self.system.export_logs("selected"), self.api.call.return_value)
+        self.api.call.assert_called_once_with("usb.logs", {"id": "selected"}, timeout=605)
+
     def test_service_messages_are_preserved_for_all_error_codes(self):
         for code in ("mount_failed", "unsupported_filesystem", "ambiguous_volume",
                      "rollback_failed", "invalid_params", "future_service_error"):
@@ -568,13 +573,46 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.assertEqual(self.s.platform["free"], 321)
         self.assertNotEqual(self.s.static_platform_at, float("-inf"))
 
-    def test_export_uses_service_and_printer_log_names(self):
+    def test_export_collects_one_archive_through_system_service(self):
         self.s.system.usb_drive = mock.Mock(return_value={"id": "selected", "mounted": True})
-        self.s.system.export_usb = mock.Mock()
-        with mock.patch("storage.exportable_logs", return_value=["klippy.log", "moonraker.log"]):
-            self.s.execute({"action": "export", "kind": "logs"})
-        self.assertEqual(self.s.notices, [])
-        self.assertEqual(self.s.system.export_usb.call_args_list, [
-            mock.call("selected", "logs", "klippy.log"),
-            mock.call("selected", "logs", "moonraker.log"),
-        ])
+        self.s.system.export_logs = mock.Mock(return_value={"name": "K2-test-logs.zip", "bytes": 123})
+        self.s.execute({"action": "export", "kind": "logs"})
+        self.s.system.export_logs.assert_called_once_with("selected")
+        self.assertEqual(self.s.notices[-1]["title"], "Logs saved to USB")
+        self.assertIn("K2-test-logs.zip", self.s.notices[-1]["detail"])
+
+    def test_log_export_requires_a_live_mounted_drive(self):
+        self.s.system.export_logs = mock.Mock()
+        for disk in (None, {"id": "selected", "mounted": False}):
+            with self.subTest(disk=disk):
+                self.s.system.usb_drive = mock.Mock(return_value=disk)
+                with self.assertRaisesRegex(RuntimeError, "Mount a USB drive"):
+                    self.s.execute({"action": "export", "kind": "logs"})
+        self.s.system.export_logs.assert_not_called()
+
+    def test_log_export_failure_retires_operation_and_shows_error(self):
+        self.s.system.usb_drive = mock.Mock(return_value={"id": "selected", "mounted": True})
+        self.s.system.export_logs = mock.Mock(side_effect=RuntimeError("USB drive removed"))
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "export", "kind": "logs"})
+        self.assertFalse(self.s.operations)
+        self.assertFalse(self.s.result["success"])
+        self.assertEqual(self.s.notices[-1]["detail"], "USB drive removed")
+        self.assertFalse(any(row["title"] == "Logs saved to USB" for row in self.s.notices))
+
+    def test_log_export_does_not_require_klipper_idle_or_motor_readiness(self):
+        self.s.system.usb_drive = mock.Mock(return_value={"id": "selected", "mounted": True})
+        self.s.system.export_logs = mock.Mock(return_value={"name": "logs.zip", "bytes": 123})
+        for connected, state, print_state in ((False, "shutdown", "standby"),
+                                              (True, "ready", "printing"),
+                                              (True, "ready", "paused")):
+            with self.subTest(connected=connected, state=state, print_state=print_state):
+                self.s.connected = connected
+                self.s.status["webhooks"]["state"] = state
+                self.s.status["print_stats"]["state"] = print_state
+                self.s.status["motor_control"] = {"motor_ready": False}
+                self.s.status["toolhead"]["homed_axes"] = ""
+                with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+                    self.s.submit({"action": "export", "kind": "logs"})
+                self.assertTrue(self.s.result["success"], self.s.result)
+        self.assertEqual(self.s.system.export_logs.call_count, 3)

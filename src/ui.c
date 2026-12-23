@@ -247,8 +247,7 @@ const char *ui_control_reason(const char *action) {
         (!strcmp(action, "home_filament_strip") || !strcmp(action, "home_fans") ||
          (!strncmp(action, "hardware_preview:", 17) && strcmp(action, "hardware_preview:cancel"))))
         return "Clear the bed and retry homing";
-    if (!presentation_printer_ready() &&
-        (!strcmp(action, "home_filament_strip") || !strcmp(action, "export_logs")))
+    if (!presentation_printer_ready() && !strcmp(action, "home_filament_strip"))
         return "Printer unavailable";
     if ((!strcmp(action, "open_files") || !strcmp(action, "route:files") ||
          !strcmp(action, "home_fans")) &&
@@ -275,7 +274,7 @@ const char *ui_control_reason(const char *action) {
         (!strcmp(key, "light") || !strcmp(key, "pause") || !strcmp(key, "resume") ||
          !strcmp(key, "cancel") || !strcmp(key, "timelapse") || !strcmp(key, "recordings") ||
          !strcmp(key, "delete_recording") || !strcmp(key, "export_recording") ||
-         !strcmp(key, "export") || !strcmp(key, "file_window")))
+         !strcmp(key, "file_window")))
         return "Printer unavailable";
     if (!strcmp(key, "export_recording") && !B("platform.usb.mounted"))
         return "Mount a USB drive before exporting files";
@@ -1744,7 +1743,7 @@ static const ActivitySpec activities[] = {{"home", "Homing"},
                                           {"export_recording", "Exporting"},
                                           {"delete_file", "Deleting\nfile"},
                                           {"delete_recording", "Deleting\nvideo"},
-                                          {"export", "Exporting\nfiles"},
+                                          {"export", "Collecting\nlogs"},
                                           {"usb_eject", "Ejecting\nUSB"},
                                           {"usb_format", "Formatting\nUSB"},
                                           {"start", "Starting\nprint"},
@@ -1846,6 +1845,9 @@ static void navigation(void) {
     if (policy->surface == EXCLUSIVE || policy->surface == EXCEPTION)
         return;
     app.nav = lv_obj_create(app.screen);
+    /* Background updates may rebuild navigation while a modal owns the screen. */
+    if (app.overlay)
+        lv_obj_move_foreground(app.overlay);
     lv_obj_remove_style_all(app.nav);
     lv_obj_set_pos(app.nav, 0, 0);
     lv_obj_set_size(app.nav, 84, 480);

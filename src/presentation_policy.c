@@ -124,11 +124,18 @@ const PresentationPolicy *presentation_policy(void) {
         return &policies[PRESENTATION_PACKAGE_UPDATE];
     if (!app.service_link && app.ever_service)
         return &policies[PRESENTATION_BACKEND_LOST];
+    PresentationStage stage = printer_stage();
+    cJSON *operation;
+    cJSON_ArrayForEach(operation, J("operations")) {
+        if (!strcmp(jstr(operation, "action", ""), "export") && stage != PRESENTATION_PRINTING &&
+            stage != PRESENTATION_PRINTER_LOST && !presentation_failed_print_active() &&
+            !B("status.bed_inspection.blocked"))
+            return &policies[PRESENTATION_LOG_EXPORT];
+    }
     if (app.service_link && cartographer_screen_active())
         return &policies[PRESENTATION_HARDWARE_WORKFLOW];
     if (bed_screw_navigation_locked())
         return &policies[PRESENTATION_WIZARD];
-    PresentationStage stage = printer_stage();
     if (app.packages_complete && stage == PRESENTATION_READY && !presentation_failed_print_active())
         return &policies[PRESENTATION_PACKAGE_COMPLETE];
     return &policies[stage];
@@ -172,6 +179,7 @@ bool presentation_allows_command(const char *name) {
                                         "first_run_features_refresh",
                                         "preference",
                                         "timezone",
+                                        "export",
                                         "usb_eject",
                                         "usb_format",
                                         "ack",

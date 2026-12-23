@@ -169,6 +169,65 @@ class NativeUI(unittest.TestCase):
   for index,action in enumerate(rows):
    self.assertEqual(rects[action],[103,88+94*index,674,78])
 
+ def test_log_export_blocks_navigation_and_restores_logs_page(self):
+  busy=copy.deepcopy(self.data)
+  busy['operations']=[{'id':1,'action':'export','label':'Saving logs','resources':['storage']}]
+  items,commands=self.render('help',['route:home','export_logs'],busy)
+  self.assertEqual((items,commands),([],[]))
+  items,_=self.render('help',[{'snapshot':self.data}],busy)
+  self.assertIn('export_logs',[i['action'] for i in items])
+
+ def test_log_export_keeps_print_controls_and_fault_recovery_visible(self):
+  busy=copy.deepcopy(self.data)
+  busy['operations']=[{'id':1,'action':'export','label':'Saving logs','resources':['storage']}]
+  for state in ['printing','paused']:
+   with self.subTest(state=state):
+    busy['status']['print_stats']['state']=state
+    items,commands=self.render('home',['cancel_print','confirmed'],busy)
+    self.assertIn('cancel_print',[i['action'] for i in items])
+    control='pause' if state=='printing' else 'resume'
+    self.assertIn(json.dumps({'action':control},separators=(',',':')),[i['action'] for i in items if i['enabled']])
+    self.assertIn({'action':'cancel','confirm':True},commands)
+  fault=copy.deepcopy(self.data)
+  fault['operations']=busy['operations']
+  fault['connected']=False
+  fault['status']['webhooks']={'state':'shutdown','state_message':'Example printer fault'}
+  items,_=self.render('home',[{'snapshot':fault},'route:printer_status'],busy)
+  self.assertIn('restart:firmware',[i['action'] for i in items])
+
+ def test_print_watch_alert_preempts_log_export(self):
+  busy=copy.deepcopy(self.data)
+  busy['operations']=[{'id':1,'action':'export','resources':['storage']}]
+  alert=copy.deepcopy(busy)
+  alert['status']['print_watch']={'failed_prompt_active':True}
+  alert['status']['print_stats']['state']='paused'
+  alert['gcode_prompt']={'id':8,'title':'Print needs attention','detail':'Check the print.',
+    'buttons':[{'label':'Continue print','script':'RESUME'},
+               {'label':'Cancel print','script':'CANCEL_PRINT'}]}
+  items,commands=self.render('help',[{'snapshot':alert},'failed_print_cancel','confirmed'],busy)
+  self.assertIn('failed_print_cancel',[i['action'] for i in items if i['enabled']])
+  self.assertIn({'action':'gcode_prompt_button','id':8,'index':1},commands)
+
+ def test_log_export_is_available_without_klipper_or_motor_readiness(self):
+  for state,connected in [('shutdown',False),('ready',True)]:
+   with self.subTest(state=state):
+    data=copy.deepcopy(self.data)
+    data['connected']=connected
+    data['status']['webhooks']['state']=state
+    data['status']['motor_control']={'motor_ready':False}
+    items,commands=self.render('help',['export_logs'],data)
+    self.assertIn('export_logs',[i['action'] for i in items if i['enabled']])
+    self.assertIn({'action':'export','kind':'logs'},commands)
+
+ def test_log_export_completion_notice_waits_until_progress_finishes(self):
+  busy=copy.deepcopy(self.data)
+  busy['operations']=[{'id':1,'action':'export','resources':['storage']}]
+  busy['notices']=[{'id':1,'title':'Logs saved to USB','detail':'K2-test-logs.zip','fault':False}]
+  done=copy.deepcopy(busy)
+  done['operations']=[]
+  items,_=self.render('help',[{'snapshot':done}],busy)
+  self.assertIn('notice_ack:1',[i['action'] for i in items])
+
  def test_package_update_blocks_navigation_until_finished(self):
   self.data['software']={'connected':True,'package_id':'set-1','packages':[
       {'name':'Camera','version':'2.0','installed':'1.0'}]}
@@ -1434,6 +1493,43 @@ while True:
   _,commands=self.render('networks',steps)
   joins=[command for command in commands if command['action']=='wifi_join']
   self.assertEqual(joins,[{'action':'wifi_join','ssid':'Demo network','password':'abcdefgh'}])
+
+ def test_keyboard_keeps_sidebar_below_modal_during_background_updates(self):
+  from PIL import Image
+  select='wifi_select:{"ssid":"Demo network","secured":true}'
+  self.render('networks',[select])
+  with Image.open(self.path/'screen.ppm') as image: before=image.tobytes()
+  active=copy.deepcopy(self.data)
+  active['operations']=[{'id':40,'action':'files','resources':[],
+                         'label':'Reading files','interrupt':False}]
+  for snapshots in ([active],[active,self.data]):
+   with self.subTest(updates=len(snapshots)):
+    items,commands=self.render('networks',[select]+[{'snapshot':s} for s in snapshots])
+    self.assertIn('key_done',{item['action'] for item in items})
+    self.assertEqual(commands,[])
+    with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.tobytes(),before)
+  steps=[select,{'snapshot':active},{'tap':[43,80]},'key:abcdefgh','key_done']
+  _,commands=self.render('networks',steps)
+  self.assertEqual([c for c in commands if c['action']=='wifi_join'],
+                   [{'action':'wifi_join','ssid':'Demo network','password':'abcdefgh'}])
+  items,_=self.render('networks',[select,{'snapshot':active},'close'])
+  self.assertIn('route:history',{item['action'] for item in items})
+  items,_=self.render('networks',[select,{'snapshot':active},'close',{'snapshot':self.data}])
+  self.assertNotIn('route:history',{item['action'] for item in items})
+
+ def test_confirmation_outside_tap_cannot_activate_refreshed_sidebar(self):
+  active=copy.deepcopy(self.data)
+  active['operations']=[{'id':40,'action':'files','resources':[],
+                         'label':'Reading files','interrupt':False}]
+  steps=['system_reboot',{'snapshot':active},{'tap':[43,80]}]
+  items,commands=self.render('restart',steps)
+  actions={item['action'] for item in items}
+  self.assertNotIn('confirmed',actions)
+  self.assertIn('restart:klipper',actions)
+  self.assertNotIn('open_files',actions)
+  self.assertEqual(commands,[])
+  items,_=self.render('restart',steps+[{'tap':[43,80]}])
+  self.assertIn('open_files',{item['action'] for item in items})
 
  def test_software_update_responses_complete_during_startup_and_fault(self):
   import socket
