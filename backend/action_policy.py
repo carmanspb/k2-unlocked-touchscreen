@@ -51,27 +51,26 @@ ACTIONS = {
     "micro_swiss": rule("Changing Micro Swiss FlowTech", {"*"}, idle=True),
     "dxc2": rule("Changing DXC2 extruder", {"*"}, idle=True),
     "cartographer": rule("Changing Cartographer", {"*"}, idle=True),
-    "home": rule("Homing", MACHINE | {"fan:part"}, idle=True, report=True),
+    "home": rule("Homing", MACHINE | {"fan:part"}, idle=True),
     "jog": rule("Moving", {"motion"}, idle=True),
     "position": rule("Moving", {"motion"}, idle=True),
     "home_files": rule("Choosing a print"),
     "move_step": rule("Selecting movement distance", {"motion"}, idle=True),
     "motors": rule("Changing motor state", {"motion", "filament"}, idle=True),
     "extrude": rule("Moving filament", MACHINE, idle=True),
-    "load": rule("Loading filament", MACHINE | {"fan:part"}, pause=True, report=True),
+    "load": rule("Loading filament", MACHINE | {"fan:part"}, pause=True),
     "unload": rule(
-        "Unloading filament", MACHINE | {"fan:part"}, pause=True, report=True
+        "Unloading filament", MACHINE | {"fan:part"}, pause=True
     ),
     "rfid_refresh": rule("Reading RFID", MACHINE, pause=True),
     "calibrate": rule(
-        "Calibrating", MACHINE | FANS | {"bed", "chamber"}, idle=True, report=True
+        "Calibrating", MACHINE | FANS | {"bed", "chamber"}, idle=True
     ),
     "calibration_result": rule("Saving calibration", MACHINE, idle=True),
     "start": rule(
         "Starting print",
         MACHINE | {"bed", "chamber", "fan:part", "file"},
         idle=True,
-        report=True,
     ),
     "mesh_profile": rule("Updating mesh profile", MACHINE, idle=True, report=True),
     "save_config": rule("Saving configuration", {"*"}, idle=True, report=True),
@@ -105,7 +104,7 @@ ACTIONS = {
     "wifi_join": rule("Connecting to Wi-Fi", {"network"}, ready=False, report=True),
     "pause": rule("Pausing", {"interrupt"}, interrupt=True),
     "resume": rule("Resuming", {"interrupt"}, interrupt=True),
-    "cancel": rule("Stopping print", {"interrupt"}, interrupt=True, report=True),
+    "cancel": rule("Stopping print", {"interrupt"}, interrupt=True),
     "restart": rule(
         "Restarting printer control", {"interrupt"}, ready=False, interrupt=True
     ),
@@ -113,7 +112,7 @@ ACTIONS = {
         "Restarting controller firmware", {"interrupt"}, ready=False, interrupt=True
     ),
     "system_reboot": rule("Rebooting system", {"*"}, idle=True, ready=False),
-    "plr": rule("Recovering print", MACHINE | {"bed", "chamber"}, report=True),
+    "plr": rule("Recovering print", MACHINE | {"bed", "chamber"}),
 }
 
 
