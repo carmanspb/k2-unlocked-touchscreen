@@ -200,13 +200,37 @@ def review_rows(items, releases):
     return [row for row in rows.values() if row is not None]
 
 
+def install_wait_reason(status, connected, operation=False):
+    if not connected or status.get("webhooks", {}).get("state") != "ready":
+        return "Wait for the printer connection and Klipper to be ready."
+    state = status.get("print_stats", {}).get("state")
+    if state == "printing":
+        return "Wait for the print to finish before updating."
+    if state == "paused":
+        return "Finish or cancel the paused print before updating."
+    if state == "error":
+        return "Clear the print error before updating."
+    motor = status.get("motor_control", {})
+    if motor.get("is_homing"):
+        return "Wait for homing to finish before updating."
+    if motor.get("motor_ready") is False:
+        return "Wait for the printer motors to become ready before updating."
+    cfs = status.get("k2_cfs", {})
+    if cfs.get("change_pending") or cfs.get("filament_activity", {}).get("action") in {"load", "unload"}:
+        return "Wait for the filament change to finish before updating."
+    if (state not in {"standby", "complete", "cancelled"}
+            or status.get("idle_timeout", {}).get("state") == "Printing" or operation):
+        return "Wait for the current operation to finish before updating."
+    return ""
+
+
 def command(action, **fields):
     methods = {"update_packages": "packages.start", "check": "packages.check",
                "status": "packages.status", "set_automatic": "packages.automatic"}
     if action in methods:
         try:
             return SystemAPI().call(methods[action], fields or None,
-                                    timeout=48 if action == "check" else 6)
+                                    timeout=48 if action == "check" else 15 if action == "update_packages" else 6)
         except SystemAPIError as error:
             raise ValueError(str(error)) from error
         except (OSError, RuntimeError, ValueError) as error:

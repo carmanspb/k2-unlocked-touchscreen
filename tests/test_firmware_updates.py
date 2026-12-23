@@ -93,7 +93,7 @@ class FirmwareUpdatesTests(unittest.TestCase):
             call.side_effect = ConnectionResetError()
             self.service.run_software_action({"action": "update_packages", "confirmed": True,
                                               "release_id": "set", "request_id": 2})
-            call.assert_called_once_with("packages.start", {"package_id": "set"}, timeout=6)
+            call.assert_called_once_with("packages.start", {"package_id": "set"}, timeout=15)
             self.assertTrue(self.service.package_updating)
             self.service.publish_packages({"package_result": "Packages updated.", "package_job": "job-1"})
             self.assertFalse(self.service.package_updating)
@@ -234,14 +234,32 @@ class FirmwareUpdatesTests(unittest.TestCase):
             })
 
         with patch("firmware_updates.command") as command:
-            for state in ("printing", "paused", "", "error"):
+            for state, reason in (("printing", "print to finish"), ("paused", "paused print"),
+                                  ("", "current operation"), ("error", "print error")):
                 with self.subTest(state=state):
                     install(state)
-                    self.assertIn("idle", self.service.software_response["error"])
+                    self.assertIn(reason, self.service.software_response["error"])
             install("standby", confirmed=False)
             command.assert_not_called()
             install("standby")
             command.assert_called_once_with("install", release_id="release-1")
+
+    def test_pending_save_does_not_block_package_request_and_errors_explain_failure(self):
+        from firmware_updates import SystemAPIError
+        self.service.publish_packages({"package_id": "set", "packages": [
+            {"name": "k2-system", "version": "2", "installed": "1"}]})
+        self.service.status = {"webhooks": {"state": "ready"},
+                               "print_stats": {"state": "standby"},
+                               "configfile": {"save_config_pending": True}}
+        message = "Could not save pending settings. Check the printer console and try again."
+        with patch("firmware_updates.SystemAPI") as api:
+            api.return_value.call.side_effect = SystemAPIError(message, "config_save_failed")
+            self.service.run_software_action({"action": "update_packages", "confirmed": True,
+                                             "release_id": "set", "request_id": 4})
+            api.return_value.call.assert_called_once_with(
+                "packages.start", {"package_id": "set"}, timeout=15)
+        self.assertEqual(self.service.software_response["error"], message)
+        self.assertFalse(self.service.package_updating)
 
     def test_automatic_toggle_is_available_during_printing(self):
         self.service.status = {"print_stats": {"state": "printing"}}

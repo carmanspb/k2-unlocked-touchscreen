@@ -12,3 +12,10 @@ Extrusion failure detection to monitor prints that use CFS. A suspected
 shortfall pauses the job and opens **Filament may not be extruding**.
 Check the nozzle and extruder before choosing **Continue print** or
 **Cancel print**.
+
+Before starting an update, the printer automatically saves pending calibration and
+configuration changes without restarting Klipper after you press **Update**.
+If saving fails or cannot be verified, the update stops and the existing popup
+explains why and what to check. Other conditions that block installation, such
+as printing, homing, and filament changes, use the same popup with a specific
+reason. The update itself may still restart services as needed.
