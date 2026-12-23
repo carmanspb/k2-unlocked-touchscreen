@@ -1846,6 +1846,9 @@ static void navigation(void) {
     if (policy->surface == EXCLUSIVE || policy->surface == EXCEPTION)
         return;
     app.nav = lv_obj_create(app.screen);
+    /* Background updates may rebuild navigation while a modal owns the screen. */
+    if (app.overlay)
+        lv_obj_move_foreground(app.overlay);
     lv_obj_remove_style_all(app.nav);
     lv_obj_set_pos(app.nav, 0, 0);
     lv_obj_set_size(app.nav, 84, 480);
