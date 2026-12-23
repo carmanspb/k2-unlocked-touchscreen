@@ -40,7 +40,7 @@ window after scrolling. A single coalescing worker prepares those images and
 keeps unchanged previews. Moonraker file notifications update individual entries;
 directory changes, reconnects and manual refreshes reconcile the complete list.
 Events received during a listing request are replayed before publishing it.
-Opening Files reuses the listing while its event stream is healthy.
+Opening either file tab refreshes its listing in the background.
 
 The backend reads Ethernet link and IPv4 address through the K2 System API,
 along with Wi-Fi connection state and signal strength. It refreshes network
@@ -417,14 +417,13 @@ not restart on each wheel or status update.
 
 ### File-list refresh lifecycle
 
-The backend preloads files after its first ready connection. Entering Files from
-another section requests a background refresh while retaining the visible list.
-Returning from file details or filament mapping reuses that list. Automatic
-requests reuse a successful refresh for 15 seconds and coalesce while a read is
-in progress. To request a new read on either Files tab, pull down from the top
-of the list and release when the sidebar prompts you. The sidebar shows refresh
-progress while the cached files remain available. Failed startup reads retry
-after 30 seconds without clearing cached files.
+The backend preloads files after its first ready connection. Every entry into
+Print Files or Timelapses starts a refresh, including when returning from a file
+preview. Requests coalesce while a read is in progress and cached rows remain
+visible. Pull down from the top of either list and release when the row above
+the list says **Release to refresh**. The row shows a spinner during the read
+and collapses when the updated list is ready. Failed startup reads retry after
+30 seconds while retaining cached files.
 
 ## 5. Verify the change
 

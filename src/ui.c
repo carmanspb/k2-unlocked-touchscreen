@@ -15,7 +15,17 @@ static lv_obj_t *number_label, *number_set;
 static void number_validate(void);
 static char modal_kind[32];
 static bool rebuild;
-static BrowserPull browser_pull;
+static bool browser_refresh_pending;
+static bool browser_pull_submitting;
+
+static bool browser_page(void) {
+    return !strcmp(app.route, "files") || !strcmp(app.route, "recordings");
+}
+
+bool ui_browser_refreshing(bool recording) {
+    return browser_refresh_pending ||
+           B(recording ? "recordings_refresh.busy" : "files_refresh.busy");
+}
 static lv_obj_t *current_scroll;
 void ui_track_scroll(lv_obj_t *object) {
     current_scroll = object;
@@ -174,6 +184,8 @@ static void restart_end(bool expired) {
 static void command_sent(const char *command) {
     cJSON *r = cJSON_Parse(command);
     cartographer_sent(r);
+    if (browser_pull_submitting)
+        browser_refresh_pending = true;
     const char *a = jstr(r, "action", "");
     if (!strcmp(a, "restart") || !strcmp(a, "firmware_restart") || !strcmp(a, "system_reboot"))
         restart_begin(a);
@@ -200,6 +212,7 @@ void ui_transport_lost(void) {
     app.software_waiting = 0;
     app.update_disconnect_at = lv_tick_get();
     app.service_link = false;
+    browser_refresh_pending = false;
     app.initial_screen_pending = false;
     app.rendered = false;
     close_modal();
@@ -1133,14 +1146,14 @@ static bool unread_printer_error(void) {
 
 static bool automatic_recovery;
 
-void ui_refresh_browser(bool recording, bool automatic) {
+void ui_refresh_browser(bool recording, bool show_immediately) {
     cJSON *request = cJSON_CreateObject();
     cJSON_AddStringToObject(request, "action", recording ? "recordings" : "files");
     if (!recording)
         cJSON_AddStringToObject(request, "source", "gcodes");
-    if (automatic)
-        cJSON_AddBoolToObject(request, "automatic", true);
+    browser_pull_submitting = show_immediately;
     ui_send(request);
+    browser_pull_submitting = false;
 }
 
 void ui_route(const char *route, bool back) {
@@ -1161,17 +1174,15 @@ void ui_route(const char *route, bool back) {
     if (!strcmp(route, "filament") && strcmp(app.route, "filament") && !editing)
         app.select_feeding_cfs = true;
     close_modal();
-    browser_pull = BROWSER_PULL_NONE;
+    bool route_changed = strcmp(route, app.route) != 0;
+    if (route_changed)
+        browser_refresh_pending = false;
     bool switch_file_tabs = (!strcmp(route, "files") && !strcmp(app.route, "recordings")) ||
                             (!strcmp(route, "recordings") && !strcmp(app.route, "files"));
     if (!back && !switch_file_tabs && strcmp(route, app.route) && app.history_count < 80)
         snprintf(app.history[app.history_count++], 48, "%s", app.route);
     if (!strcmp(route, "timezone") && strcmp(app.route, "timezone"))
         app.timezone_draft[0] = '\0';
-    bool enter_files = !back && !strcmp(route, "files") && strcmp(app.route, "files") &&
-                       strcmp(app.route, "file") && strncmp(app.route, "mapping", 7);
-    bool enter_recordings =
-        !back && !strcmp(route, "recordings") && strcmp(app.route, "recordings");
     if (strcmp(route, "file"))
         app.preview_waiting = false;
     tune_entry_pending = app.rendered && !strcmp(route, "tune") && strcmp(app.route, "tune") &&
@@ -1185,8 +1196,8 @@ void ui_route(const char *route, bool back) {
         cJSON_AddStringToObject(request, "action", "ack_errors");
         ui_send(request);
     }
-    if (enter_files || enter_recordings)
-        ui_refresh_browser(enter_recordings, true);
+    if (route_changed && browser_page() && (app.rendered || (!app.fixture && app.service_link)))
+        ui_refresh_browser(!strcmp(app.route, "recordings"), false);
     const char *controls[] = {"move", "heat", "fans", "filament", "tune", "calibration"};
     const char *settings[] = {"settings", "network", "storage", "software", "hardware", "system"};
     for (int i = 0; i < 6; i++)
@@ -1435,6 +1446,15 @@ void ui_data(cJSON *data) {
         app.dirty = true;
     bool was_bed_blocked = B("status.bed_inspection.blocked");
     const char *previous_alert = presentation_print_alert_route();
+    if (browser_refresh_pending) {
+        const char *key = !strcmp(app.route, "recordings") ? "recordings_refresh" : "files_refresh";
+        const cJSON *next = json_update_value(app.data, data, key);
+        if (session_changed || jbool(next, "busy", false) ||
+            jnum(next, "revision", 0) != jnum(J(key), "revision", 0)) {
+            browser_refresh_pending = false;
+            app.dirty = true;
+        }
+    }
     app.data = json_update(app.data, data);
     data = app.data;
     if (had_update != ui_update_available() || activity_changed || refresh_changed ||
@@ -1499,6 +1519,8 @@ void ui_data(cJSON *data) {
     }
     if (!previous_link || !patch)
         report_visible_page();
+    if (!previous_link && !app.fixture && app.service_link && browser_page())
+        ui_refresh_browser(!strcmp(app.route, "recordings"), false);
     app.ever_service = true;
     ConnectionMode actual = presentation_connection_state();
     if (app.restart_waiting) {
@@ -1741,10 +1763,19 @@ static int activity_priority(const ActivitySpec *spec) {
         return 3;
     return !strcmp(action, "files") || !strcmp(action, "recordings") ? 1 : 2;
 }
+static bool sidebar_shows_activity(const ActivitySpec *activity) {
+    return activity && (!browser_page() || (strcmp(activity->action, "files") &&
+                                            strcmp(activity->action, "recordings")));
+}
+
 static const ActivitySpec *sidebar_activity(void) {
-    const ActivitySpec *selected = B("files_refresh.busy") ? activity_spec("files") : NULL;
-    if (B("recordings_refresh.busy") && (!selected || !strcmp(app.route, "recordings")))
-        selected = activity_spec("recordings");
+    const ActivitySpec *selected = NULL;
+    if (!browser_page()) {
+        if (B("files_refresh.busy"))
+            selected = activity_spec("files");
+        else if (B("recordings_refresh.busy"))
+            selected = activity_spec("recordings");
+    }
     if (B("wifi.busy")) {
         const char *message = S("wifi.message");
         const ActivitySpec *network = !strncmp(message, "Scanning", 8) ? activity_spec("wifi_scan")
@@ -1757,13 +1788,15 @@ static const ActivitySpec *sidebar_activity(void) {
     cJSON *operations = J("operations"), *op;
     cJSON_ArrayForEach(op, operations) {
         const ActivitySpec *spec = activity_spec(jstr(op, "action", ""));
-        if (spec && (!selected || activity_priority(spec) > activity_priority(selected)))
+        if (sidebar_shows_activity(spec) &&
+            (!selected || activity_priority(spec) > activity_priority(selected)))
             selected = spec;
     }
     /* Older snapshots may only have the single-operation mirror. */
     if (!cJSON_GetArraySize(operations)) {
         const ActivitySpec *spec = activity_spec(jstr(J("operation"), "action", ""));
-        if (spec && (!selected || activity_priority(spec) > activity_priority(selected)))
+        if (sidebar_shows_activity(spec) &&
+            (!selected || activity_priority(spec) > activity_priority(selected)))
             selected = spec;
     }
     const ActivitySpec *filament = activity_spec(S("filament_activity.action"));
@@ -1838,22 +1871,14 @@ static void navigation(void) {
         !warning && !bed_blocked && app.connected && presentation_failed_print_active();
     bool progress = policy->surface == PROGRESS;
     bool error_warning = !warning && !bed_blocked && !failed_print && unread_printer_error();
-    bool files = !strcmp(app.route, "files"), recordings = !strcmp(app.route, "recordings");
-    bool refresh_failed = !activity && ((files && *S("files_refresh.error")) ||
-                                        (recordings && *S("recordings_refresh.error")));
-    bool pulling = browser_pull != BROWSER_PULL_NONE && (files || recordings);
-    if (!warning && !bed_blocked && !failed_print && !error_warning && !progress && !activity &&
-        !pulling && !refresh_failed)
+    if (!warning && !bed_blocked && !failed_print && !error_warning && !progress && !activity)
         return;
     const char *caption = warning         ? policy->caption
                           : bed_blocked   ? "Bed\nblocked"
                           : failed_print  ? "Print\nissue"
                           : error_warning ? "Printer\nerror"
                           : progress      ? policy->caption
-                          : pulling ? (browser_pull == BROWSER_PULL_READY ? "Release to\nrefresh"
-                                                                          : "Pull to\nrefresh")
-                          : refresh_failed ? "Refresh\nfailed"
-                                           : activity->caption;
+                                          : activity->caption;
     lv_obj_t *control =
         button_fixed(app.nav, "", 4, 391, 76, 70,
                      warning         ? "route:printer_status"
@@ -1862,19 +1887,16 @@ static void navigation(void) {
                                             ? "route:no_extrusion"
                                             : "route:failed_print")
                      : error_warning ? "route:errors"
-                     : progress || pulling || refresh_failed ? NULL
-                                                             : "route:history",
+                     : progress      ? NULL
+                                     : "route:history",
                      false);
     lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(control, 0, 0);
-    if (progress || pulling || refresh_failed)
+    if (progress)
         lv_obj_set_style_opa(control, LV_OPA_COVER, 0);
     if (warning || bed_blocked || failed_print || error_warning) {
         icon(control, warning ? "printer-unavailable" : "warning", 22, 0, 32,
              lv_color_hex(bed_blocked || failed_print ? 0xe6a75e : 0xe44747));
-    } else if (pulling || refresh_failed) {
-        icon(control, refresh_failed && !pulling ? "warning" : "refresh-cw", 24, 3, 28,
-             browser_pull == BROWSER_PULL_READY ? app.accent : muted);
     } else {
         lv_obj_t *spinner = lv_spinner_create(control, 1000, 60);
         lv_obj_set_pos(spinner, 26, 6);
@@ -1889,13 +1911,6 @@ static void navigation(void) {
     lv_obj_set_height(label, 32);
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-}
-
-void ui_browser_pull(BrowserPull pull) {
-    if (browser_pull == pull)
-        return;
-    browser_pull = pull;
-    navigation();
 }
 
 static void status_message_panel(const char *title, const char *detail, const char *source) {
@@ -2054,8 +2069,6 @@ void ui_tick(void) {
     if (presentation_policy()->surface == EXCEPTION && app.overlay)
         close_modal();
     bool pressing = platform_pressed();
-    if (!pressing && browser_pull != BROWSER_PULL_NONE)
-        ui_browser_pull(BROWSER_PULL_NONE);
     if (app.nav_dirty && !pressing && app.nav && (!app.dirty || app.overlay)) {
         navigation();
         app.nav_dirty = false;

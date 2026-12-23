@@ -1377,33 +1377,85 @@ void files_window_report(lv_obj_t *list) {
     free(raw);
     cJSON_Delete(request);
 }
-static bool browser_refresh_busy(bool recording) {
-    return B(recording ? "recordings_refresh.busy" : "files_refresh.busy");
-}
+enum {
+    BROWSER_PULL_DISTANCE = 20,
+    BROWSER_LIST_TOP = 90,
+    BROWSER_LIST_BOTTOM = 470,
+    BROWSER_REFRESH_HEIGHT = 44,
+};
+typedef enum {
+    REFRESH_HIDDEN,
+    REFRESH_PULL,
+    REFRESH_READY,
+    REFRESH_LOADING,
+    REFRESH_ERROR
+} RefreshRow;
 
-enum { BROWSER_PULL_DISTANCE = 20, BROWSER_LIST_BOTTOM = 470 };
+static void browser_refresh_layout(lv_obj_t *list, lv_obj_t *row, RefreshRow state,
+                                   const char *error) {
+    int top = BROWSER_LIST_TOP + (state == REFRESH_HIDDEN ? 0 : BROWSER_REFRESH_HEIGHT);
+    lv_obj_set_y(list, top);
+    lv_obj_set_height(list, BROWSER_LIST_BOTTOM - top);
+    lv_obj_clean(row);
+    if (state == REFRESH_HIDDEN) {
+        lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_HIDDEN);
+    const char *caption = state == REFRESH_LOADING ? "Refreshing…"
+                          : state == REFRESH_READY ? "Release to refresh"
+                          : state == REFRESH_ERROR ? error
+                                                   : "Pull to refresh";
+    int x = 16;
+    if (state == REFRESH_LOADING) {
+        lv_obj_t *spinner = lv_spinner_create(row, 1000, 60);
+        lv_obj_set_pos(spinner, x, 11);
+        lv_obj_set_size(spinner, 22, 22);
+        lv_obj_set_style_arc_width(spinner, 3, LV_PART_MAIN);
+        lv_obj_set_style_arc_width(spinner, 3, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
+        lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
+        x += 32;
+    }
+    lv_obj_t *label = text(row, caption, x, 12, 650 - x, &font_ui_16, state == REFRESH_PULL);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(label, 22);
+}
 
 static void browser_scroll_event(lv_event_t *event) {
     static bool started_at_top;
+    static RefreshRow gesture;
     lv_obj_t *list = lv_event_get_current_target(event);
-    bool recording = lv_event_get_user_data(event) != NULL;
+    lv_obj_t *row = lv_event_get_user_data(event);
+    bool recording = !strcmp(app.route, "recordings");
+    const char *error = S(recording ? "recordings_refresh.error" : "files_refresh.error");
     lv_event_code_t code = lv_event_get_code(event);
     lv_indev_t *input = lv_indev_get_act();
     bool scrolling = input && lv_indev_get_scroll_obj(input) == list;
     int pull = -lv_obj_get_scroll_y(list);
+    RefreshRow idle = *error ? REFRESH_ERROR : REFRESH_HIDDEN;
     if (code == LV_EVENT_PRESSED) {
-        started_at_top = pull >= 0 && !browser_refresh_busy(recording);
+        started_at_top = pull >= 0 && !ui_browser_refreshing(recording);
+        gesture = idle;
     } else if (code == LV_EVENT_SCROLL && started_at_top && scrolling && platform_pressed()) {
-        ui_browser_pull(pull >= BROWSER_PULL_DISTANCE ? BROWSER_PULL_READY
-                        : pull >= 4                   ? BROWSER_PULL_ACTIVE
-                                                      : BROWSER_PULL_NONE);
+        RefreshRow next = pull >= BROWSER_PULL_DISTANCE ? REFRESH_READY
+                          : pull >= 4                   ? REFRESH_PULL
+                                                        : idle;
+        if (next != gesture) {
+            browser_refresh_layout(list, row, next, error);
+            gesture = next;
+        }
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-        bool refresh = code == LV_EVENT_RELEASED && started_at_top && scrolling &&
-                       pull >= BROWSER_PULL_DISTANCE && !browser_refresh_busy(recording);
+        if (!started_at_top)
+            return;
+        bool refresh = code == LV_EVENT_RELEASED && scrolling && pull >= BROWSER_PULL_DISTANCE &&
+                       !ui_browser_refreshing(recording);
         started_at_top = false;
-        ui_browser_pull(BROWSER_PULL_NONE);
         if (refresh)
-            ui_refresh_browser(recording, false);
+            ui_refresh_browser(recording, true);
+        RefreshRow next = ui_browser_refreshing(recording) ? REFRESH_LOADING : idle;
+        if (next != gesture)
+            browser_refresh_layout(list, row, next, error);
     } else if (code == LV_EVENT_SCROLL_END) {
         files_window_report(list);
     }
@@ -1472,27 +1524,32 @@ static void browser_row(lv_obj_t *list, const cJSON *item, int y, bool recording
 
 static void files_view(bool recording) {
     ui_file_tabs(recording);
-    const int top = 90;
     const char *error = S(recording ? "recordings_refresh.error" : "files_refresh.error");
-    lv_obj_t *list = scroll_area(top, BROWSER_LIST_BOTTOM);
-    lv_obj_add_event_cb(list, browser_scroll_event, LV_EVENT_ALL, recording ? list : NULL);
+    bool loading = ui_browser_refreshing(recording);
+    lv_obj_t *row = box(app.content, 0, BROWSER_LIST_TOP, 674, BROWSER_REFRESH_HEIGHT, false);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *list = scroll_area(BROWSER_LIST_TOP, BROWSER_LIST_BOTTOM);
+    browser_refresh_layout(list, row,
+                           loading  ? REFRESH_LOADING
+                           : *error ? REFRESH_ERROR
+                                    : REFRESH_HIDDEN,
+                           error);
+    lv_obj_add_event_cb(list, browser_scroll_event, LV_EVENT_ALL, row);
     cJSON *item;
     int y = 0;
     cJSON_ArrayForEach(item, J(recording ? "platform.recordings" : "files")) {
         browser_row(list, item, y, recording);
         y += 88;
     }
-    if (y < BROWSER_LIST_BOTTOM - top) {
+    if (y < BROWSER_LIST_BOTTOM - BROWSER_LIST_TOP) {
         /* LVGL needs overflow to start elastic scrolling on a short or empty list. */
-        lv_obj_t *end = box(list, 0, BROWSER_LIST_BOTTOM - top, 1, 1, false);
+        lv_obj_t *end = box(list, 0, BROWSER_LIST_BOTTOM - BROWSER_LIST_TOP, 1, 1, false);
         lv_obj_clear_flag(end, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_opa(end, LV_OPA_TRANSP, 0);
         lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
     }
-    if (!y && !browser_refresh_busy(recording)) {
-        const char *empty = *error      ? error
-                            : recording ? "No finalized timelapses"
-                                        : "No print files";
+    if (!y && !loading && !*error) {
+        const char *empty = recording ? "No finalized timelapses" : "No print files";
         text(list, empty, 14, 40, 620, &font_ui_20, true);
     }
 }

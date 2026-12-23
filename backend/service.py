@@ -271,6 +271,7 @@ class Service:
         self.spool_deadline = None
         self.file_read = {"busy": False, "path": ""}
         self.recordings_refresh = {"busy": False, "error": ""}
+        self.browser_refresh_revision = {"files": 0, "recordings": 0}
         self.recordings_changed = False
         self.files_preloaded = False
         self.files_refreshed_at = None
@@ -1257,6 +1258,8 @@ class Service:
 
     def finish_browser_refresh(self, action, error):
         with self.lock:
+            # A fast refresh can finish before the busy snapshot reaches the screen.
+            self.browser_refresh_revision[action] += 1
             retry = False
             if action == "recordings":
                 self.recordings_refresh = {"busy": False, "error": error}
@@ -1555,10 +1558,13 @@ class Service:
                 "files_refresh": {
                     "busy": self.files_refreshing,
                     "error": self.files_error,
+                    "revision": self.browser_refresh_revision["files"],
                 },
                 "file": self.selected_file,
                 "file_read": dict(self.file_read),
-                "recordings_refresh": dict(self.recordings_refresh),
+                "recordings_refresh": dict(
+                    self.recordings_refresh, revision=self.browser_refresh_revision["recordings"]
+                ),
                 "metadata": self.metadata.get(self.selected_file, {}),
                 "source": self.files_source,
                 "wifi": self.cached_presentation(

@@ -33,7 +33,7 @@ class RecordingServiceTests(unittest.TestCase):
             thread.assert_called_once()
             thread.call_args.kwargs["target"](*thread.call_args.kwargs["args"])
         self.assertEqual(self.s.platform["recordings"], [rows[0], rows[3]])
-        self.assertFalse(self.s.snapshot()["recordings_refresh"]["busy"])
+        self.assertEqual(self.s.snapshot()["recordings_refresh"], {"busy": False, "error": "", "revision": 1})
 
     def test_file_notification_refreshes_visible_recordings(self):
         self.s.visible_page = "recordings"
@@ -138,6 +138,7 @@ class RecordingUITests(unittest.TestCase):
         data["platform"].update(recordings=[{"path": "old.mp4"}], usb={"mounted": True})
         newer = copy.deepcopy(data)
         newer["platform"]["recordings"].insert(0, {"path": "new.mp4"})
+        newer["recordings_refresh"]["revision"] += 1
         self.render("recordings", data=newer)
         bounds = (110, 95, 213, 160)
         fallback = Image.open(self.path / "screen.ppm").crop(bounds)
@@ -182,23 +183,51 @@ class PullRefreshUITests(unittest.TestCase):
                 _, commands = self.render(page, pull(distance=22))
                 self.assertEqual(commands, [])
 
-    def test_pull_hint_and_busy_indicator_use_sidebar(self):
+    def test_pull_prompt_and_loading_share_a_row_above_each_list(self):
         sidebar = (0, 389, 84, 474)
-        self.render("files")
-        idle = Image.open(self.path / "screen.ppm").crop(sidebar)
-        self.render("files", pull(release=False))
-        armed = Image.open(self.path / "screen.ppm").crop(sidebar)
-        self.assertIsNotNone(ImageChops.difference(idle, armed).getbbox())
-        _, commands = self.render("files", pull() + [{"advance_ms": 1000}])
-        after = Image.open(self.path / "screen.ppm").crop(sidebar)
-        self.assertIsNone(ImageChops.difference(idle, after).getbbox())
-        self.assertEqual(commands, [{"action": "files", "source": "gcodes"}])
-        data = copy.deepcopy(self.data)
-        data["files_refresh"] = {"busy": True, "error": ""}
-        _, commands = self.render("files", pull(), data)
-        busy = Image.open(self.path / "screen.ppm").crop(sidebar)
-        self.assertIsNotNone(ImageChops.difference(busy, idle).getbbox())
-        self.assertEqual(commands, [])
+        header = (103, 90, 777, 134)
+        for page, request, row_action in (
+            ("files", {"action": "files", "source": "gcodes"}, "file_open:"),
+            ("recordings", {"action": "recordings"}, '{"action":"export_recording"'),
+        ):
+            with self.subTest(page=page):
+                data = copy.deepcopy(self.data)
+                data["platform"]["recordings"] = [{"path": "old.mp4"}]
+                idle_items, _ = self.render(page, data=data)
+                idle = Image.open(self.path / "screen.ppm").copy()
+                _, commands = self.render(page, pull(release=False), data)
+                armed = Image.open(self.path / "screen.ppm").copy()
+                self.assertEqual(commands, [])
+                _, commands = self.render(page, pull(), data)
+                released = Image.open(self.path / "screen.ppm").copy()
+                self.assertEqual(commands, [request])
+                for screen in (armed, released):
+                    self.assertIsNone(ImageChops.difference(idle.crop(sidebar), screen.crop(sidebar)).getbbox())
+                    self.assertIsNotNone(ImageChops.difference(idle.crop(header), screen.crop(header)).getbbox())
+                self.assertIsNotNone(ImageChops.difference(armed.crop(header), released.crop(header)).getbbox())
+
+                busy = copy.deepcopy(data)
+                busy[page + "_refresh"]["busy"] = True
+                steps = pull() + [{"snapshot": busy}] + pull(start=154) + [{"advance_ms": 1000}]
+                busy_items, commands = self.render(page, steps, data)
+                self.assertEqual(commands, [request])
+                idle_y = next(i["rect"][1] for i in idle_items if i["action"].startswith(row_action))
+                busy_y = next(i["rect"][1] for i in busy_items if i["action"].startswith(row_action))
+                self.assertEqual(busy_y - idle_y, 44)
+
+    def test_fast_empty_refresh_collapses_the_row_without_a_busy_snapshot(self):
+        for page in ("files", "recordings"):
+            with self.subTest(page=page):
+                data = copy.deepcopy(self.data)
+                data["files"] = []
+                data["platform"]["recordings"] = []
+                self.render(page, data=data)
+                idle = Image.open(self.path / "screen.ppm").copy()
+                complete = copy.deepcopy(data)
+                complete[page + "_refresh"]["revision"] += 1
+                self.render(page, pull() + [{"snapshot": complete}, {"advance_ms": 1000}], data)
+                after = Image.open(self.path / "screen.ppm")
+                self.assertIsNone(ImageChops.difference(idle, after).getbbox())
 
     def test_scroll_from_below_the_top_does_not_refresh(self):
         data = copy.deepcopy(self.data)
