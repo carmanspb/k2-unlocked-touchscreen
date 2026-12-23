@@ -2442,7 +2442,7 @@ while True:
   data['operation']={'id':1,'action':'files','label':'Reading files'}
   busy,_=self.render('files',data=data)
   row=lambda items:next(item['rect'] for item in items if item['action'].startswith('file_open:'))
-  self.assertEqual(row(busy)[1]-row(idle)[1],44)
+  self.assertEqual(row(busy)[1]-row(idle)[1],row(idle)[3]+10)
   data['operation']=None
   items,commands=self.render('files',[{'snapshot':data},{'tap':[43,117]}],data=self.data)
   self.assertTrue(any(i['action']=='open_files' for i in items))

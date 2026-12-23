@@ -1360,11 +1360,21 @@ static lv_obj_t *list_action(lv_obj_t *list, const char *name, int x, int y, con
     lv_obj_set_style_border_width(control, 0, LV_STATE_DEFAULT);
     return control;
 }
+enum {
+    BROWSER_PULL_DISTANCE = 20,
+    BROWSER_LIST_TOP = 90,
+    BROWSER_LIST_BOTTOM = 470,
+    BROWSER_ROW_WIDTH = 673,
+    BROWSER_ROW_HEIGHT = 78,
+    BROWSER_ROW_SPACING = 10,
+    BROWSER_ROW_STRIDE = BROWSER_ROW_HEIGHT + BROWSER_ROW_SPACING,
+};
+
 void files_window_report(lv_obj_t *list) {
     if (app.fixture || !app.service_link ||
         (strcmp(app.route, "files") && strcmp(app.route, "recordings")))
         return;
-    int first = lv_obj_get_scroll_y(list) / 88;
+    int first = lv_obj_get_scroll_y(list) / BROWSER_ROW_STRIDE;
     if (first < 0)
         first = 0;
     cJSON *request = cJSON_CreateObject();
@@ -1377,12 +1387,6 @@ void files_window_report(lv_obj_t *list) {
     free(raw);
     cJSON_Delete(request);
 }
-enum {
-    BROWSER_PULL_DISTANCE = 20,
-    BROWSER_LIST_TOP = 90,
-    BROWSER_LIST_BOTTOM = 470,
-    BROWSER_REFRESH_HEIGHT = 44,
-};
 typedef enum {
     REFRESH_HIDDEN,
     REFRESH_PULL,
@@ -1393,7 +1397,7 @@ typedef enum {
 
 static void browser_refresh_layout(lv_obj_t *list, lv_obj_t *row, RefreshRow state,
                                    const char *error) {
-    int top = BROWSER_LIST_TOP + (state == REFRESH_HIDDEN ? 0 : BROWSER_REFRESH_HEIGHT);
+    int top = BROWSER_LIST_TOP + (state == REFRESH_HIDDEN ? 0 : BROWSER_ROW_STRIDE);
     lv_obj_set_y(list, top);
     lv_obj_set_height(list, BROWSER_LIST_BOTTOM - top);
     lv_obj_clean(row);
@@ -1406,20 +1410,23 @@ static void browser_refresh_layout(lv_obj_t *list, lv_obj_t *row, RefreshRow sta
                           : state == REFRESH_READY ? "Release to refresh"
                           : state == REFRESH_ERROR ? error
                                                    : "Pull to refresh";
-    int x = 16;
+    const int icon_size = 28, icon_x = 46, icon_y = (BROWSER_ROW_HEIGHT - icon_size) / 2;
     if (state == REFRESH_LOADING) {
         lv_obj_t *spinner = lv_spinner_create(row, 1000, 60);
-        lv_obj_set_pos(spinner, x, 11);
-        lv_obj_set_size(spinner, 22, 22);
+        lv_obj_set_pos(spinner, icon_x, icon_y);
+        lv_obj_set_size(spinner, icon_size, icon_size);
         lv_obj_set_style_arc_width(spinner, 3, LV_PART_MAIN);
         lv_obj_set_style_arc_width(spinner, 3, LV_PART_INDICATOR);
         lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
         lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
-        x += 32;
+    } else {
+        icon(row, "refresh-cw", icon_x, icon_y, icon_size, colour("a4aebb"));
     }
-    lv_obj_t *label = text(row, caption, x, 12, 650 - x, &font_ui_16, state == REFRESH_PULL);
+    const int label_x = 120, label_height = 26;
+    lv_obj_t *label = text(row, caption, label_x, (BROWSER_ROW_HEIGHT - label_height) / 2,
+                           BROWSER_ROW_WIDTH - label_x - 16, &font_ui_18, state == REFRESH_PULL);
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-    lv_obj_set_height(label, 22);
+    lv_obj_set_height(label, label_height);
 }
 
 static void browser_scroll_event(lv_event_t *event) {
@@ -1483,13 +1490,13 @@ static char *browser_action(const char *prefix, const char *kind, const char *pa
 static void browser_row(lv_obj_t *list, const cJSON *item, int y, bool recording) {
     const char *path = jstr(item, "path", "");
     int width = recording ? 502 : 586;
-    lv_obj_t *card = box(list, 0, y, 673, 78, false);
+    lv_obj_t *card = box(list, 0, y, BROWSER_ROW_WIDTH, BROWSER_ROW_HEIGHT, false);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_border_width(card, 0, 0);
     lv_obj_t *b = card;
     if (!recording) {
         char *open = browser_action("file_open:", "file", path);
-        b = button(list, "", 0, y, width, 78, open, false);
+        b = button(list, "", 0, y, width, BROWSER_ROW_HEIGHT, open, false);
         lv_obj_add_flag(b, LV_OBJ_FLAG_EVENT_BUBBLE);
         lv_obj_set_style_bg_opa(b, 0, 0);
         lv_obj_set_style_border_width(b, 0, 0);
@@ -1526,8 +1533,10 @@ static void files_view(bool recording) {
     ui_file_tabs(recording);
     const char *error = S(recording ? "recordings_refresh.error" : "files_refresh.error");
     bool loading = ui_browser_refreshing(recording);
-    lv_obj_t *row = box(app.content, 0, BROWSER_LIST_TOP, 674, BROWSER_REFRESH_HEIGHT, false);
+    lv_obj_t *row =
+        box(app.content, 0, BROWSER_LIST_TOP, BROWSER_ROW_WIDTH, BROWSER_ROW_HEIGHT, false);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_border_width(row, 0, 0);
     lv_obj_t *list = scroll_area(BROWSER_LIST_TOP, BROWSER_LIST_BOTTOM);
     browser_refresh_layout(list, row,
                            loading  ? REFRESH_LOADING
@@ -1539,11 +1548,12 @@ static void files_view(bool recording) {
     int y = 0;
     cJSON_ArrayForEach(item, J(recording ? "platform.recordings" : "files")) {
         browser_row(list, item, y, recording);
-        y += 88;
+        y += BROWSER_ROW_STRIDE;
     }
     if (y < BROWSER_LIST_BOTTOM - BROWSER_LIST_TOP) {
         /* LVGL needs overflow to start elastic scrolling on a short or empty list. */
-        lv_obj_t *end = box(list, 0, BROWSER_LIST_BOTTOM - BROWSER_LIST_TOP, 1, 1, false);
+        lv_obj_t *end = box(list, 0, 0, 1, 1, false);
+        lv_obj_align(end, LV_ALIGN_BOTTOM_LEFT, 0, 1);
         lv_obj_clear_flag(end, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_opa(end, LV_OPA_TRANSP, 0);
         lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);

@@ -185,7 +185,7 @@ class PullRefreshUITests(unittest.TestCase):
 
     def test_pull_prompt_and_loading_share_a_row_above_each_list(self):
         sidebar = (0, 389, 84, 474)
-        header = (103, 90, 777, 134)
+        header = (103, 90, 776, 168)
         for page, request, row_action in (
             ("files", {"action": "files", "source": "gcodes"}, "file_open:"),
             ("recordings", {"action": "recordings"}, '{"action":"export_recording"'),
@@ -204,16 +204,39 @@ class PullRefreshUITests(unittest.TestCase):
                 for screen in (armed, released):
                     self.assertIsNone(ImageChops.difference(idle.crop(sidebar), screen.crop(sidebar)).getbbox())
                     self.assertIsNotNone(ImageChops.difference(idle.crop(header), screen.crop(header)).getbbox())
+                    self.assertEqual(screen.getpixel((490, 167)), idle.getpixel((490, 167)))
+                    self.assertEqual(screen.getpixel((490, 168)), idle.getpixel((490, 168)))
                 self.assertIsNotNone(ImageChops.difference(armed.crop(header), released.crop(header)).getbbox())
 
                 busy = copy.deepcopy(data)
                 busy[page + "_refresh"]["busy"] = True
-                steps = pull() + [{"snapshot": busy}] + pull(start=154) + [{"advance_ms": 1000}]
+                steps = pull() + [{"snapshot": busy}] + pull(start=202) + [{"advance_ms": 1000}]
                 busy_items, commands = self.render(page, steps, data)
                 self.assertEqual(commands, [request])
                 idle_y = next(i["rect"][1] for i in idle_items if i["action"].startswith(row_action))
                 busy_y = next(i["rect"][1] for i in busy_items if i["action"].startswith(row_action))
-                self.assertEqual(busy_y - idle_y, 44)
+                self.assertEqual(busy_y - idle_y, 88)
+
+    def test_long_lists_scroll_in_both_directions_while_refreshing(self):
+        for page in ("files", "recordings"):
+            with self.subTest(page=page):
+                data = copy.deepcopy(self.data)
+                data["files"] = [{"path": f"{n}.gcode"} for n in range(20)]
+                data["platform"]["recordings"] = [{"path": f"{n}.mp4"} for n in range(20)]
+                data[page + "_refresh"]["busy"] = True
+                settle = [{"advance_ms": 1600}]
+                scroll_down = pull(start=385, distance=-170) + settle
+                scroll_up = pull(start=210, distance=90) + settle
+                first_rows = []
+                for steps in ([], scroll_down, scroll_down + scroll_up):
+                    items, commands = self.render(page, steps, data)
+                    self.assertEqual(commands, [])
+                    first_rows.append(next(
+                        item["rect"][1] for item in items if item["action"].startswith("file_delete:")
+                    ))
+                top, down, up = first_rows
+                self.assertLess(down, up)
+                self.assertLess(up, top)
 
     def test_fast_empty_refresh_collapses_the_row_without_a_busy_snapshot(self):
         for page in ("files", "recordings"):
