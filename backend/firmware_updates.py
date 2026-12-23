@@ -216,7 +216,7 @@ def install_wait_reason(status, connected, operation=False):
     if motor.get("motor_ready") is False:
         return "Wait for the printer motors to become ready before updating."
     cfs = status.get("k2_cfs", {})
-    if cfs.get("change_pending") or cfs.get("filament_activity", {}).get("action") in {"load", "unload"}:
+    if cfs.get("change_pending") or (cfs.get("filament_activity") or {}).get("action") in {"load", "unload"}:
         return "Wait for the filament change to finish before updating."
     if (state not in {"standby", "complete", "cancelled"}
             or status.get("idle_timeout", {}).get("state") == "Printing" or operation):

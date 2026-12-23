@@ -244,6 +244,18 @@ class FirmwareUpdatesTests(unittest.TestCase):
             install("standby")
             command.assert_called_once_with("install", release_id="release-1")
 
+    def test_idle_null_filament_activity_allows_installation(self):
+        self.service.status = {
+            "webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},
+            "k2_cfs": {"change_pending": False, "filament_activity": None},
+            "filament_switch_sensor filament_sensor": {"filament_detected": False},
+        }
+        with patch("firmware_updates.command", return_value={"stage": "downloading"}) as command:
+            self.service.run_software_action({"action": "update_install", "confirmed": True,
+                                             "release_id": "release-1", "request_id": 5})
+            command.assert_called_once_with("install", release_id="release-1")
+        self.assertNotIn("error", self.service.software_response)
+
     def test_pending_save_does_not_block_package_request_and_errors_explain_failure(self):
         from firmware_updates import SystemAPIError
         self.service.publish_packages({"package_id": "set", "packages": [
