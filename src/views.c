@@ -1410,17 +1410,21 @@ static void browser_refresh_layout(lv_obj_t *list, lv_obj_t *row, RefreshRow sta
                           : state == REFRESH_READY ? "Release to refresh"
                           : state == REFRESH_ERROR ? error
                                                    : "Pull to refresh";
-    const int icon_size = 28, icon_x = 46, icon_y = (BROWSER_ROW_HEIGHT - icon_size) / 2;
+    const int icon_center_x = 60;
     if (state == REFRESH_LOADING) {
+        const int spinner_size = 36;
         lv_obj_t *spinner = lv_spinner_create(row, 1000, 60);
-        lv_obj_set_pos(spinner, icon_x, icon_y);
-        lv_obj_set_size(spinner, icon_size, icon_size);
-        lv_obj_set_style_arc_width(spinner, 3, LV_PART_MAIN);
-        lv_obj_set_style_arc_width(spinner, 3, LV_PART_INDICATOR);
+        lv_obj_set_pos(spinner, icon_center_x - spinner_size / 2,
+                       (BROWSER_ROW_HEIGHT - spinner_size) / 2);
+        lv_obj_set_size(spinner, spinner_size, spinner_size);
+        lv_obj_set_style_arc_width(spinner, 4, LV_PART_MAIN);
+        lv_obj_set_style_arc_width(spinner, 4, LV_PART_INDICATOR);
         lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
         lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
     } else {
-        icon(row, "refresh-cw", icon_x, icon_y, icon_size, colour("a4aebb"));
+        const int icon_size = 28;
+        icon(row, "refresh-cw", icon_center_x - icon_size / 2, (BROWSER_ROW_HEIGHT - icon_size) / 2,
+             icon_size, colour("a4aebb"));
     }
     const int label_x = 120, label_height = 26;
     lv_obj_t *label = text(row, caption, label_x, (BROWSER_ROW_HEIGHT - label_height) / 2,
