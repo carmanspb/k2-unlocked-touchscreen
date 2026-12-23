@@ -95,14 +95,14 @@ class SidebarActivity(unittest.TestCase):
             items, _ = self.render("home", data=data)
             self.assertFalse(self.badge(items))
 
-    def test_background_file_refresh_appears_and_clears_on_any_page(self):
+    def test_background_file_refresh_uses_sidebar_outside_browser(self):
         idle = self.state()
         busy = self.state()
         busy["files_refresh"] = {"busy": True, "error": ""}
-        for page in ("home", "heat", "files"):
+        for page in ("home", "heat", "files", "recordings"):
             with self.subTest(page=page):
                 items, _ = self.render(page, [{"snapshot": busy}], data=idle)
-                self.assertTrue(self.badge(items))
+                self.assertEqual(self.badge(items), page in {"home", "heat"})
                 items, _ = self.render(page, [{"snapshot": idle}], data=busy)
                 self.assertFalse(self.badge(items))
         busy["status"]["print_stats"]["state"] = "printing"
@@ -149,13 +149,13 @@ class SidebarActivity(unittest.TestCase):
         self.assertTrue(self.badge(items))
         self.assertEqual(first.tobytes(), later.tobytes())
 
-    def test_files_page_prioritizes_refresh_over_unrelated_printer_work(self):
-        data = self.state()
-        data["files_refresh"] = {"busy": True, "error": ""}
+    def test_inline_refresh_leaves_sidebar_available_for_printer_work(self):
+        data = self.state("load")
         self.render("files", data=data)
-        first = Image.open(self.path / "screen.ppm").crop((4, 427, 80, 461)).copy()
-        op = {"id": 1, "action": "load"}
-        data.update(operation=op, operations=[op])
-        self.render("files", data=data)
-        later = Image.open(self.path / "screen.ppm").crop((4, 427, 80, 461))
-        self.assertEqual(first.tobytes(), later.tobytes())
+        sidebar = (4, 427, 80, 461)
+        first = Image.open(self.path / "screen.ppm").crop(sidebar)
+        data["files_refresh"]["busy"] = True
+        items, _ = self.render("files", data=data)
+        busy = Image.open(self.path / "screen.ppm").crop(sidebar)
+        self.assertTrue(self.badge(items))
+        self.assertEqual(first.tobytes(), busy.tobytes())

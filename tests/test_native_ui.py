@@ -961,12 +961,12 @@ while True:
   tabs=[item['action'] for item in files if item['action'].startswith('route:')
         and item['rect'][0]>=103 and item['rect'][1]==16]
   self.assertEqual(tabs,['route:files','route:recordings'])
-  self.assertEqual(commands,[{'action':'files','source':'gcodes','automatic':True}])
+  self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
   recordings,commands=self.render('files',['route:recordings'])
   self.assertTrue(any(item['action']=='route:recordings' for item in recordings))
-  self.assertEqual(commands,[{'action':'recordings','automatic':True}])
+  self.assertEqual(commands,[{'action':'recordings'}])
   _,commands=self.render('recordings',['route:files'])
-  self.assertEqual(commands,[{'action':'files','source':'gcodes','automatic':True}])
+  self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
   software,_=self.render('software')
   general,_=self.render('settings')
   self.assertTrue(any(item['action']=='toggle_timelapse' for item in general))
@@ -2112,7 +2112,7 @@ while True:
   awake=copy.deepcopy(data);awake['platform']['asleep']=False
   items,commands=self.render(data=data,actions=[{'tap':[43,281]},{'snapshot':awake},{'tap':[43,281]}])
   self.assertTrue(any(i['action'].startswith('file_open:') for i in items))
-  self.assertEqual(commands,[{'action':'files','source':'gcodes','automatic':True}])
+  self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
 
  def test_temperature_layout_is_aligned_for_off_and_numeric_targets(self):
   for heater in ('extruder','heater_bed','chamber'):
@@ -2435,7 +2435,7 @@ while True:
  def test_sidebar_files_refreshes_printer_storage(self):
   data=copy.deepcopy(self.data);data['source']='usb';data['platform']['usb']={'mounted':True}
   items,commands=self.render('home',['route:files'],data)
-  self.assertEqual(commands,[{'action':'files','source':'gcodes','automatic':True}])
+  self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
   self.assertFalse(any(item['action'].startswith('files:') for item in items))
 
  def test_calibration_grid_never_overlaps_save(self):
@@ -2506,28 +2506,27 @@ while True:
   _,commands=self.render('timezone',['timezone_pick:Europe/Athens']+drag,data=data)
   self.assertEqual(commands,[])
 
- def test_file_list_refreshes_on_entry_but_not_on_backtracking(self):
+ def test_file_lists_refresh_once_on_each_entry(self):
+  files={'action':'files','source':'gcodes'}
+  recordings={'action':'recordings'}
   _,commands=self.render('home',['route:files','route:file','back'])
-  refreshes=[c for c in commands if c['action']=='files']
-  self.assertEqual(len(refreshes),1)
-  self.assertTrue(refreshes[0]['automatic'])
-  _,commands=self.render('home',['route:files','route:home','route:files'])
-  self.assertEqual(len([c for c in commands if c['action']=='files']),2)
-  _,commands=self.render('files',['route:file','route:files'])
-  self.assertFalse(any(c['action']=='files' for c in commands))
+  self.assertEqual(commands,[files,files])
+  _,commands=self.render('home',['route:files','route:recordings','route:home','route:recordings','route:files'])
+  self.assertEqual(commands,[files,recordings,recordings,files])
+  _,commands=self.render('files',['route:file','route:files','route:files'])
+  self.assertEqual(commands,[files])
 
  def test_files_refresh_keeps_list_visible_and_navigation_available(self):
-  from PIL import Image
-  self.render('files');before=Image.open(self.path/'screen.ppm').crop((103,90,781,390)).copy()
-  data=copy.deepcopy(self.data);data['files_refresh']={'busy':True,'error':''}
+  idle,_=self.render('files')
+  data=copy.deepcopy(self.data);data['files_refresh']['busy']=True
   data['operation']={'id':1,'action':'files','label':'Reading files'}
-  self.render('files',data=data)
-  after=Image.open(self.path/'screen.ppm').crop((103,90,781,390))
-  self.assertEqual(before.tobytes(),after.tobytes())
+  busy,_=self.render('files',data=data)
+  row=lambda items:next(item['rect'] for item in items if item['action'].startswith('file_open:'))
+  self.assertEqual(row(busy)[1]-row(idle)[1],row(idle)[3]+10)
   data['operation']=None
   items,commands=self.render('files',[{'snapshot':data},{'tap':[43,117]}],data=self.data)
   self.assertTrue(any(i['action']=='open_files' for i in items))
-  self.assertTrue(all(c['action']=='files' for c in commands))
+  self.assertEqual(commands,[])
 
  def test_long_file_list_does_not_wrap_coordinates(self):
   data=copy.deepcopy(self.data);data['files']=[{'path':str(i)+'.gcode','modified':1} for i in range(150)]
