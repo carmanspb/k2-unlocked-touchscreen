@@ -265,7 +265,7 @@ sh developer-tools/preview.sh --list
 | `multi-cfs` | Four units and sixteen spools |
 | `cfs-loading`, `cfs-unloading`, `cfs-loading-home` | Shared spool activity and the Home colour-ring indicator |
 | `cfs-print-loading`, `cfs-print-unloading` | Driver-reported tool-change phases during printing |
-| `multi-cfs-loading`, `cfs-load-failed` | Busy unit navigation and a failed load with no stale spinner |
+| `multi-cfs-loading`, `cfs-load-failed` | Unit navigation during loading and a failed load with no stale animation |
 | `mesh`, `mesh-flat`, `mesh-empty`, `mesh-unloaded` | Rotatable sample mesh, flat surface, no data, and saved profiles with no active mesh |
 | `mesh-delete` | Inline saved-profile delete confirmation |
 | `mesh-empty-printing`, `mesh-empty-busy` | No saved or active mesh during a print or calibration |
@@ -438,10 +438,12 @@ visible if a CFS unit goes offline during an operation.
 
 Home, spool tiles, unit selectors, mapping controls and contextual sidebar status
 consume the same field. Home uses an animated colour ring and a short sidebar
-status. The Filament page shows text on the affected tile and suppresses the
-duplicate sidebar status. Other pages retain the sidebar status. Resource policy blocks conflicting edits while navigation
-stays available. View signatures ignore unrelated CFS telemetry so spinners do
-not restart on each wheel or status update.
+status. The Filament page rotates the affected spool during loading, unloading
+and RFID reads. Empty slots and unit tabs stay static. Load and unload activity
+also shows text on the affected tile and suppresses the duplicate sidebar status.
+RFID reads retain the sidebar status. Resource policy blocks conflicting edits
+while navigation stays available. View signatures ignore unrelated CFS telemetry
+so animations do not restart on each wheel or status update.
 
 ### File-list refresh lifecycle
 

@@ -1116,11 +1116,6 @@ static void filament_view(void) {
             lv_obj_t *tab = button(app.content, "", i * (tab_width + 8), 88, tab_width, 56, action,
                                    !strcmp(app.cfs_unit, groups[i]));
             centered(text(tab, label, 2, 5, tab_width - 4, &font_ui_16, false));
-            char busy_unit[16];
-            slot_unit(S("filament_activity.slot"), busy_unit, sizeof(busy_unit));
-            if (*filament_activity_label() && *S("filament_activity.slot") &&
-                strcmp(S("filament_activity.slot"), "E") && !strcmp(groups[i], busy_unit))
-                filament_spinner(tab, tab_width - 22, 10, 14);
             int dot_index = 0;
             cJSON *record;
             cJSON_ArrayForEach(record, J("slots")) {
@@ -1213,10 +1208,7 @@ static void filament_view(void) {
             filament_material_label(tile, material, 0, content_y + 109, tile_width, identified,
                                     &font_ui_16);
         if (busy) {
-            if (scanning && !show_reel) {
-                lv_obj_t *spinner = filament_spinner(tile, 0, 0, external ? 30 : 52);
-                lv_obj_align_to(spinner, spool, LV_ALIGN_CENTER, 0, 0);
-            } else if (!scanning)
+            if (!scanning)
                 centered(text(tile, filament_activity_label(), 2, content_y + 140, tile_width - 4,
                               &font_ui_14, false));
         } else if (feeding_slot(slot))

@@ -1793,6 +1793,45 @@ while True:
   self.assertTrue(next(i['enabled'] for i in items if i['action']=='edit_slot'))
   self.assertEqual(commands,[])
 
+ def test_filament_activity_keeps_unit_tabs_and_empty_rfid_slot_static(self):
+  import sys
+  sys.path.insert(0,str(ROOT/'developer-tools'))
+  import demo_snapshot
+  from PIL import Image
+  data=demo_snapshot.preview_case('multi-cfs-loading')
+  for action in ('load','unload','rfid_refresh'):
+   with self.subTest(action=action):
+    data['filament_activity']={'action':action,'slot':'2B'}
+    items,commands=self.render('filament',['unit:2'],data)
+    tabs=[item['rect'] for item in items if item['action'].startswith('unit:')]
+    def tab_pixels():
+     with Image.open(self.path/'screen.ppm') as screen:
+      return [screen.crop((x,y,x+w,y+h)).tobytes() for x,y,w,h in tabs]
+    initial=tab_pixels()
+    self.render('filament',['unit:2',{'advance_ms':200}],data)
+    self.assertEqual(tab_pixels(),initial)
+    self.assertEqual(commands,[])
+  next(slot for slot in data['slots'] if slot['slot']=='2B')['loaded']=False
+  data['filament_activity']=None
+  items,_=self.render('filament',['unit:2'],data)
+  x,y,w,h=next(item['rect'] for item in items if item['action']=='slot:2B')
+  cx,cy=x+w//2,y+(h-166)//2+68
+  bounds=(cx-35,cy-35,cx+35,cy+35)
+  with Image.open(self.path/'screen.ppm') as screen:
+   empty=screen.crop(bounds).tobytes()
+  data['filament_activity']={'action':'rfid_refresh','slot':'2B'}
+  for elapsed in (0,200):
+   items,commands=self.render('filament',['unit:2',{'advance_ms':elapsed}],data)
+   self.assert_rect(items,'route:history',[4,391,76,70])
+   with Image.open(self.path/'screen.ppm') as screen:
+    self.assertEqual(screen.crop(bounds).tobytes(),empty)
+    sidebar=screen.crop((4,391,80,461)).tobytes()
+   if elapsed==0:
+    initial_sidebar=sidebar
+   else:
+    self.assertNotEqual(sidebar,initial_sidebar)
+   self.assertEqual(commands,[])
+
  def test_cfs_telemetry_does_not_restart_the_busy_animation(self):
   import sys
   sys.path.insert(0,str(ROOT/'developer-tools'))
@@ -1881,9 +1920,9 @@ while True:
   x,y,w,h=next(i['rect'] for i in idle if i['action']=='slot:C')
   cx=x+w//2
   cy=y+(h-166)//2+68
-  ring=(cx-27,cy-27,cx+27,cy+27)
+  reel=(cx-27,cy-27,cx+27,cy+27)
   with Image.open(self.path/'screen.ppm') as screen:
-   idle_ring=screen.crop(ring).tobytes()
+   idle_reel=screen.crop(reel).tobytes()
   home,_=self.render('home',data=data)
   x,y,w,h=next(i['rect'] for i in home if i['action']=='home_filament_strip')
   strip=(x,y,x+w,y+h)
@@ -1895,21 +1934,21 @@ while True:
   refresh=next(i['rect'] for i in idle if i['action']=='rfid_refresh:C')
   self.assert_rect(busy,'rfid_refresh:C',refresh)
   with Image.open(self.path/'screen.ppm') as screen:
-   self.assertNotEqual(screen.crop(ring).tobytes(),idle_ring)
+   self.assertNotEqual(screen.crop(reel).tobytes(),idle_reel)
   self.assertEqual(commands,[])
   with Image.open(self.path/'screen.ppm') as screen:
-   scanning_ring=screen.crop(ring).tobytes()
+   scanning_reel=screen.crop(reel).tobytes()
   for identified in (False,True):
    with self.subTest(identified=identified):
     next(r for r in data['slots'] if r['slot']=='C')['rfid_identified']=identified
     data['filament_activity']['action']='load'
     self.render('filament',data=data)
     with Image.open(self.path/'screen.ppm') as screen:
-     self.assertEqual(screen.crop(ring).tobytes(),scanning_ring)
+     self.assertEqual(screen.crop(reel).tobytes(),scanning_reel)
     data['filament_activity']['action']='rfid_refresh'
     self.render('filament',[{'advance_ms':200}],data)
     with Image.open(self.path/'screen.ppm') as screen:
-     self.assertNotEqual(screen.crop(ring).tobytes(),scanning_ring)
+     self.assertNotEqual(screen.crop(reel).tobytes(),scanning_reel)
   self.render('home',data=data)
   with Image.open(self.path/'screen.ppm') as screen:
    self.assertNotEqual(screen.crop(strip).tobytes(),idle_strip)
