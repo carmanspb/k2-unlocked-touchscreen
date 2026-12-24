@@ -1,5 +1,10 @@
 # Native touchscreen developer guide
 
+For printer setup, see the [installation guide](https://k2unlocked.org/install.html)
+([Markdown source](https://github.com/carmanspb/k2-unlocked/blob/861d4722cb1ac5912631e554466ae149f7eb07d3/site/content/get-k2-unlocked/02-install.md)).
+For touchscreen use, see the [touchscreen features](https://k2unlocked.org/features/touchscreen/index.html)
+([Markdown source](https://github.com/carmanspb/k2-unlocked/blob/861d4722cb1ac5912631e554466ae149f7eb07d3/site/content/features/03-touchscreen/overview.md)).
+
 This guide covers building, changing and testing the native touchscreen, then
 shipping the matching printer binary. All commands run from the repository root.
 Use `out/` for local outputs; it is ignored by Git.
@@ -528,8 +533,10 @@ python3 developer-tools/build_fixtures.py
 python3 developer-tools/render_screenshots.py
 ```
 
-Commit reviewed fixture artwork and documentation screenshots. Do not commit
-`out/`, `node_modules/` or `assets/generated/`.
+The renderer writes to `out/generated-screenshots/` by default. Review the
+captures there and copy the ones you want to publish into `screenshots/`.
+Generated previews are ignored by Git. Commit reviewed fixture artwork and
+documentation screenshots.
 
 The default boot firmware selector only saves the next startup choice. It works
 while printing, moving, heating, calibrating, or while Klipper is unavailable.
@@ -722,8 +729,8 @@ sh developer-tools/preview.sh --case software-printing
 sh developer-tools/preview.sh --case software-notification
 ```
 
-In **software-available**, open [Package updates](features/images/package-review.png).
-Tap a row with an arrow to read its [release notes](features/images/package-notes.png).
+In **software-available**, open [Package updates](../screenshots/updates/package-review.png).
+Tap a row with an arrow to read its [release notes](../screenshots/updates/package-notes.png).
 Packages from one repository release share a row. Tap it to see each
 affected service, its version change and the shared release notes. Different
 release tags stay separate. A single update keeps its individual row.
@@ -748,10 +755,10 @@ If the extruder sensor detects filament, **Go to Filament** opens the unload
 controls. Confirmation waits for the sensor to report an empty path and any
 filament change to finish. The full-screen update view blocks controls from
 confirmation through download and restart. Run **software-release** to preview
-the [confirmation](features/images/firmware-confirmation.png) with an empty extruder.
+the [confirmation](../screenshots/updates/firmware-confirmation.png) with an empty extruder.
 It warns that a full update removes extra software and local system changes.
-See the [filament prompt](features/images/firmware-filament.png) and
-[download screen](features/images/firmware-download.png).
+See the [filament prompt](../screenshots/updates/firmware-filament.png) and
+[download screen](../screenshots/updates/firmware-download.png).
 If a check fails, any offer from the other channel remains available.
 
 Deploy the matching K2 System package before this touchscreen build. On older
@@ -759,7 +766,7 @@ K2 System versions the update controls show the updater as unavailable.
 The renderer retains the update screen for up to 15 seconds during a backend
 restart. While the renderer itself is stopped, the spinner cannot animate.
 The first active update snapshot can display before Klipper is ready.
-After a successful update, the [confirmation screen](features/images/packages-updated.png)
+After a successful update, the [confirmation screen](../screenshots/updates/packages-updated.png)
 says **You are all set!** and **Packages have been updated**.
 Tap **OK** to return to Home.
 If a restart or a service check is needed, read the instructions in
