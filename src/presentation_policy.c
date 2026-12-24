@@ -43,7 +43,8 @@ ConnectionMode presentation_connection_state(void) {
 }
 ConnectionMode ui_connection_mode(void) {
     ConnectionMode mode = presentation_connection_state();
-    if ((app.restart_waiting || (mode == CONNECTION_STARTING && app.restart_expired)) &&
+    if ((app.restart_waiting || B("klipper_restarting") ||
+         (mode == CONNECTION_STARTING && app.restart_expired)) &&
         mode != CONNECTION_SERVICE_LOST)
         return CONNECTION_LOST;
     return mode;
@@ -67,7 +68,7 @@ bool bed_screw_navigation_locked(void) {
 bool presentation_printer_ready(void) {
     return app.connected && !strcmp(S("status.webhooks.state"), "ready") &&
            cJSON_GetArraySize(J("settings")) > 0 && cJSON_GetArraySize(J("heaters")) > 0 &&
-           !app.restart_waiting;
+           !app.restart_waiting && !B("klipper_restarting");
 }
 
 bool presentation_motors_pending(void) {
@@ -79,6 +80,8 @@ static PresentationStage printer_stage(void) {
     const char *state = S("status.webhooks.state");
     if (app.restart_waiting && !app.restart_expired && !presentation_motors_pending())
         return PRESENTATION_RESTARTING;
+    if (B("klipper_restarting") && !app.restart_waiting)
+        return PRESENTATION_EXPECTED_RESTART;
     if (!strcmp(state, "error") || !strcmp(state, "shutdown"))
         return PRESENTATION_PRINTER_LOST;
     if (presentation_motors_pending())
@@ -93,24 +96,54 @@ bool presentation_firmware_recovery(void) {
     return app.service_link && printer_stage() == PRESENTATION_PRINTER_LOST;
 }
 
+const char *presentation_print_alert_route(void) {
+    if (B("status.print_watch.no_extrusion_prompt_active") ||
+        !strcmp(S("gcode_prompt.title"), "Filament may not be extruding"))
+        return "no_extrusion";
+    if (B("status.print_watch.failed_prompt_active") ||
+        !strcmp(S("gcode_prompt.title"), "Print needs attention"))
+        return "failed_print";
+    return "";
+}
+
 bool presentation_failed_print_active(void) {
-    return B("status.print_watch.failed_prompt_active") ||
-           !strcmp(S("gcode_prompt.title"), "Print needs attention");
+    return *presentation_print_alert_route() != 0;
+}
+
+bool presentation_no_extrusion_pause(void) {
+    return app.paused && (B("status.print_watch.no_extrusion_parking") ||
+                          !strcmp(presentation_print_alert_route(), "no_extrusion"));
 }
 
 const PresentationPolicy *presentation_policy(void) {
+    if (app.restart_waiting && !strcmp(app.restart_action, "system_reboot"))
+        return &policies[PRESENTATION_SYSTEM_REBOOT];
+    if (app.firmware_reconnecting || (app.service_link && B("firmware_updating")))
+        return &policies[PRESENTATION_FIRMWARE_UPDATE];
     if (app.service_link && (!strcmp(app.route, "first_run") ||
                              (B("first_run.required") && !strcmp(app.route, "bed_debris"))))
         return &policies[PRESENTATION_WIZARD];
     /* On first boot the splash owns the framebuffer until a backend snapshot
      * selects the wizard or normal screen. Reconnects use our own error view. */
+    if (app.update_reconnecting || (app.service_link && B("package_updating")))
+        return &policies[PRESENTATION_PACKAGE_UPDATE];
     if (!app.service_link && app.ever_service)
         return &policies[PRESENTATION_BACKEND_LOST];
+    PresentationStage stage = printer_stage();
+    cJSON *operation;
+    cJSON_ArrayForEach(operation, J("operations")) {
+        if (!strcmp(jstr(operation, "action", ""), "export") && stage != PRESENTATION_PRINTING &&
+            stage != PRESENTATION_PRINTER_LOST && !presentation_failed_print_active() &&
+            !B("status.bed_inspection.blocked"))
+            return &policies[PRESENTATION_LOG_EXPORT];
+    }
     if (app.service_link && cartographer_screen_active())
         return &policies[PRESENTATION_HARDWARE_WORKFLOW];
     if (bed_screw_navigation_locked())
         return &policies[PRESENTATION_WIZARD];
-    return &policies[printer_stage()];
+    if (app.packages_complete && stage == PRESENTATION_READY && !presentation_failed_print_active())
+        return &policies[PRESENTATION_PACKAGE_COMPLETE];
+    return &policies[stage];
 }
 
 static bool listed(const char *value, const char *const *entries, size_t count) {
@@ -134,22 +167,42 @@ bool presentation_blocks_page(const char *route) {
     for (size_t i = 0; i < sizeof(pages) / sizeof(*pages); i++) {
         if (!strcmp(route, pages[i].route))
             return B("status.bed_inspection.blocked") ||
-                   (presentation_failed_print_active() && strcmp(route, "objects")) ||
+                   ((presentation_failed_print_active() || presentation_no_extrusion_pause()) &&
+                    strcmp(route, "objects") &&
+                    !(presentation_no_extrusion_pause() && !strcmp(route, "move"))) ||
                    !presentation_printer_ready() ||
                    (pages[i].scope == MOTORS && presentation_motors_pending());
     }
     return false;
 }
 
-bool presentation_allows_command(const char *name) {
-    static const char *const local[] = {
-        "wifi_scan",          "wifi_join",        "first_run_finish",
-        "first_run_features", "preference",       "timezone",
-        "usb_eject",          "usb_format",       "ack",
-        "ack_errors",         "update_inventory", "update_check",
-        "update_details",     "update_automatic", "bridge_set",
-        "bridge_register",    "bridge_delete",    "bridge_print_set",
-        "bridge_cloud_set",   "webui_set",        "ssh_set"};
+bool presentation_allows_command(const char *name, const char *argument) {
+    static const char *const local[] = {"boot_set",
+                                        "system_reboot",
+                                        "wifi_scan",
+                                        "wifi_join",
+                                        "first_run_finish",
+                                        "first_run_features",
+                                        "first_run_features_refresh",
+                                        "preference",
+                                        "timezone",
+                                        "export",
+                                        "usb_eject",
+                                        "usb_format",
+                                        "ack",
+                                        "ack_errors",
+                                        "update_seen",
+                                        "update_check",
+                                        "update_details",
+                                        "update_automatic",
+                                        "bridge_set",
+                                        "bridge_register",
+                                        "bridge_delete",
+                                        "bridge_print_set",
+                                        "bridge_cloud_set",
+                                        "webui_set",
+                                        "print_watch_set",
+                                        "ssh_set"};
     static const char *const motor[] = {"home",
                                         "jog",
                                         "position",
@@ -176,8 +229,17 @@ bool presentation_allows_command(const char *name) {
         return true;
     if (B("status.bed_inspection.blocked") && strcmp(name, "cancel"))
         return false;
-    if (presentation_failed_print_active() && strcmp(name, "exclude") && strcmp(name, "cancel") &&
-        strcmp(name, "light"))
+    const bool nozzle_adjust = !strcmp(name, "temperature") && !strcmp(argument, "extruder");
+    const bool xy = (!strcmp(name, "jog") || !strcmp(name, "position")) &&
+                    (!strcmp(argument, "X") || !strcmp(argument, "Y"));
+    const bool test_filament =
+        presentation_no_extrusion_pause() &&
+        (nozzle_adjust || (!B("status.print_watch.no_extrusion_parking") &&
+                           B("status.print_watch.no_extrusion_service_ready") &&
+                           (xy || !strcmp(name, "extrude") || !strcmp(name, "move_step"))));
+    if ((presentation_failed_print_active() || presentation_no_extrusion_pause()) &&
+        strcmp(name, "exclude") && strcmp(name, "cancel") && strcmp(name, "light") &&
+        !test_filament)
         return false;
     return presentation_printer_ready() &&
            (!presentation_motors_pending() || !listed(name, motor, sizeof(motor) / sizeof(*motor)));

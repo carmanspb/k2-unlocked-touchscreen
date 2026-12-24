@@ -7,13 +7,20 @@ import time
 
 _MESSAGES = {
     "registration_failed": "Registration failed. Check the .tk file and internet connection.",
-    "cleanup_needed": "Registered. Remove the imported .tk file from the configuration folder.",
+    "cleanup_needed": "The printer could not confirm deletion of the key file.",
     "settings_failed": "Could not save Bridge settings.",
     "credentials_invalid": "The saved Cloud registration is invalid.",
     "delete_failed": "Could not remove the local Cloud registration.",
     "already_registered": "This printer is already registered.",
     "print_start_failed": "Could not start Creality Print. Check the LAN settings.",
     "cloud_start_failed": "Could not start Creality Cloud. Check the registration and Cloud settings.",
+}
+
+
+_KEY_ERRORS = {
+    "missing": "Copy one .tk file beside creality-bridge.cfg, then try again.",
+    "multiple": "Leave only one .tk file beside creality-bridge.cfg, then try again.",
+    "unavailable": "Could not check the registration key. Try again.",
 }
 
 
@@ -67,6 +74,14 @@ class BridgeClient:
             raise RuntimeError("Invalid Bridge status.")
         error = state.get("error", "")
         message = _MESSAGES.get(error, "Bridge command failed.") if error else ""
+        if command == "register" and error == "registration_failed":
+            message = _KEY_ERRORS.get(registration["key_status"], message)
+        if (command == "register" and error in ("", "cleanup_needed")
+                and registration["registered"] and not state["cloud_enabled"]):
+            activated = self.controls("bridge_cloud_set", True)
+            activation_error = activated["registration"]["error"]
+            activated["registration"]["error"] = "\n\n".join(filter(None, (message, activation_error)))
+            return activated
         return {"print_enabled": state["print_enabled"], "cloud_enabled": state["cloud_enabled"],
                 "registration": {"registered": registration["registered"],
                                  "key_status": registration["key_status"], "error": message}}

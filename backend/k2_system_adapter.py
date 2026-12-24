@@ -12,24 +12,6 @@ class K2SystemAdapter:
     BRIDGE_SERVICE = "k2-creality-bridge"
     SSH_SERVICE = "dropbear"
 
-    def print_watch_state(self, feature):
-        if feature not in ("bed_debris", "failed_print"):
-            raise ValueError("Unsupported Print Watch feature")
-        state = self._call("print_watch.get", {"feature": feature}, timeout=4)
-        if (state.get("feature") != feature or type(state.get("available")) is not bool
-                or type(state.get("enabled")) is not bool):
-            raise RuntimeError("K2 System returned an invalid Print Watch state.")
-        return state
-
-    def set_print_watch(self, feature, enabled):
-        if feature not in ("bed_debris", "failed_print") or type(enabled) is not bool:
-            raise ValueError("Invalid Print Watch setting")
-        state = self._call("print_watch.set", {"feature": feature, "enabled": enabled}, timeout=5)
-        if (state.get("feature") != feature or state.get("available") is not True
-                or state.get("enabled") is not enabled):
-            raise RuntimeError("Print Watch did not apply the requested setting.")
-        return state
-
     def __init__(self, api=None):
         self.api = api or SystemAPI()
 
@@ -84,6 +66,9 @@ class K2SystemAdapter:
         return self._call("service.set", {"id": "k2-klipper", "action": "restart",
                                           "transaction": transaction}, timeout=50)
 
+    def reboot(self):
+        self._call("system.reboot", {"confirm": True}, timeout=30)
+
     def bridge_status(self):
         return self._service_status(self.BRIDGE_SERVICE, "Creality Bridge")
 
@@ -132,6 +117,19 @@ class K2SystemAdapter:
                         "Check its service status."
                     ) from rollback_error
             raise error
+
+    def boot_firmware(self, selected=None):
+        choices = ("unlocked", "creality")
+        if selected is None:
+            result = self._call("boot.get", timeout=48)
+        elif selected in choices:
+            result = self._call("boot.set", {"id": selected}, timeout=48)
+        else:
+            raise ValueError("Choose K2 Unlocked or Creality.")
+        if (result.get("id") not in choices or result.get("running") not in choices
+                or (selected is not None and result["id"] != selected)):
+            raise RuntimeError("K2 System could not verify the boot firmware.")
+        return result["id"]
 
     def web_selection(self):
         selected = self._call("web.get", timeout=3).get("id")
@@ -183,6 +181,14 @@ class K2SystemAdapter:
     def format_usb(self, drive_id):
         self._call("usb.format", {"id": drive_id, "confirm": True}, timeout=50)
 
+    def timelapse(self, enabled=None):
+        if enabled is None:
+            return self._call("timelapse.get")
+        return self._call("timelapse.set", {"enabled": enabled})
+
+    def export_logs(self, drive_id):
+        return self._call("usb.logs", {"id": drive_id}, timeout=605)
+
     def export_usb(self, drive_id, kind, name):
         self._call("usb.export", {"id": drive_id, "kind": kind, "name": name},
                    timeout=50)
@@ -219,29 +225,28 @@ class Wifi:
             return {}
 
     def scan(self):
+        # The service already owns a worker and the network reservation. Keep
+        # both until K2 System finishes so another scan/join cannot overtake it.
         self.busy, self.message = True, "Scanning..."
         self.on_change()
-
-        def run():
-            try:
-                result = self.system.wifi_scan()
-                best = {}
-                for network in result["networks"]:
-                    ssid = network["ssid"]
-                    signal = network["signal"]
-                    secured = any(flag in network["flags"] for flag in ("WPA", "WEP", "SAE"))
-                    if ssid and (ssid not in best or signal > best[ssid][1]):
-                        best[ssid] = (ssid, signal, secured)
-                self.networks = sorted(best.values(), key=lambda network: -network[1])
-                self.message = "%d networks found" % len(self.networks)
-            except (OSError, ValueError, RuntimeError, KeyError) as error:
-                self.networks = []
-                self.message = str(error)
-            finally:
-                self.busy = False
-                self.on_change()
-
-        threading.Thread(target=run, daemon=True).start()
+        try:
+            result = self.system.wifi_scan()
+            best = {}
+            for network in result["networks"]:
+                ssid = network["ssid"]
+                signal = network["signal"]
+                secured = any(flag in network["flags"] for flag in ("WPA", "WEP", "SAE"))
+                if ssid and (ssid not in best or signal > best[ssid][1]):
+                    best[ssid] = (ssid, signal, secured)
+            self.networks = sorted(best.values(), key=lambda network: -network[1])
+            self.message = "%d networks found" % len(self.networks)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
+            self.networks = []
+            self.message = str(error)
+            raise
+        finally:
+            self.busy = False
+            self.on_change()
 
     def connect(self, ssid, password, on_done=None):
         self.busy, self.message = True, "Connecting to %s..." % ssid

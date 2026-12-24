@@ -6,7 +6,7 @@
 
 typedef struct {
     const char *routes;
-    const char *inputs[12];
+    const char *inputs[13];
 } ViewSpec;
 static const ViewSpec views[] = {
     {"home",
@@ -24,10 +24,9 @@ static const ViewSpec views[] = {
      {"slots", "materials", "metadata", "cfs_units", "status.k2_cfs.online", "status.k2_cfs.fitted",
       "status.k2_cfs.active_slot", "status.box.boxes",
       "status.filament_switch_sensor filament_sensor", "platform.file_thumbnail",
-      "filament_activity", "status.k2_cfs.rfid_supported"}},
-    {"files|file",
-     {"files", "files_refresh", "metadata", "file", "file_read", "platform.file_thumbnail",
-      "platform.file_thumbnails", "slots", "settings"}},
+      "filament_activity", "status.k2_cfs.rfid_supported", "status.k2_cfs.print_locked_slots"}},
+    {"files", {"files", "files_refresh", "settings"}},
+    {"file", {"metadata", "file", "file_read", "platform.file_thumbnail", "slots", "settings"}},
     {"refill_sequence", {"refill", "slots"}},
     {"settings|display|timers|refill",
      {"prefs", "refill", "settings", "cfs_units", "status.k2_cfs.fitted", "platform.timelapse"}},
@@ -40,18 +39,26 @@ static const ViewSpec views[] = {
      {"wifi.networks", "wifi.wpa_state", "platform.printer_image", "hardware_draft", "cartographer",
       "dxc2", "micro_swiss", "first_run.z_align", "software_controls"}},
     {"network|ethernet|wifi|networks", {"wifi", "platform.interfaces"}},
-    {"recordings|storage|usb",
-     {"platform.timelapse", "platform.recordings", "platform.usb", "platform.usb_free",
-      "platform.free"}},
+    {"recordings", {"platform.recordings", "recordings_refresh", "platform.usb"}},
+    {"storage|usb", {"platform.usb", "platform.usb_free", "platform.free"}},
     {"machine", {"platform.model", "platform.serial"}},
-    {"system|language|help|restart|save",
+    {"system",
+     {"software.release_id", "software.packages", "boot_firmware", "software_pending",
+      "software.stage", "status.motor_control.motor_ready", "operations",
+      "status.print_stats.state", "status.k2_cfs.change_pending", "status.idle_timeout.state",
+      "bed_screws.active"}},
+    {"restart",
+     {"platform", "settings", "model", "software.release_id", "status.toolhead.homed_axes",
+      "status.motor_control.motor_ready", "boot_firmware"}},
+    {"language|help|save",
      {"platform", "settings", "model", "software.release_id", "status.toolhead.homed_axes",
       "status.motor_control.motor_ready"}},
-    {"software|update",
-     {"software", "software_controls", "software_pending", "operations", "status.print_stats.state",
-      "status.k2_cfs.change_pending", "status.idle_timeout.state", "bed_screws.active"}},
-    {"timezone", {"prefs.timezone", "platform.timezone", "timezone_presets"}},
-    {"calibration", {"settings", "bed_screws.enabled"}},
+    {"software|update|installed",
+     {"software", "software_controls", "software_pending", "boot_firmware.pending", "operations",
+      "status.print_stats.state", "status.k2_cfs.change_pending", "status.idle_timeout.state",
+      "bed_screws.active"}},
+    {"timezone", {"platform.timezone", "timezone_presets"}},
+    {"calibration", {"settings", "bed_screws.enabled", "platform.model"}},
     {"history|errors", {"events", "operations"}},
     {"tune",
      {"status.gcode_move.speed_factor", "status.gcode_move.extrude_factor",
@@ -83,7 +90,8 @@ bool ui_view_changed(const cJSON *previous, const cJSON *current) {
         if (!contains(views[i].routes, app.route))
             continue;
         found = true;
-        for (unsigned n = 0; n < 12 && views[i].inputs[n]; n++) {
+        for (unsigned n = 0;
+             n < sizeof(views[i].inputs) / sizeof(views[i].inputs[0]) && views[i].inputs[n]; n++) {
             const char *key = views[i].inputs[n];
             if (!json_equal(jget(previous, key), json_update_value(previous, current, key)))
                 return true;

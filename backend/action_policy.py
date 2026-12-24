@@ -31,17 +31,21 @@ class ActionSpec:
     requires_ready: bool
     interrupt: bool
     report_completion: bool
+    requires_print_pause: bool
 
 
-def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report=False):
-    return ActionSpec(label, frozenset(resources), idle, ready, interrupt, report)
+def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report=False, pause=False):
+    return ActionSpec(label, frozenset(resources), idle, ready, interrupt, report, pause)
 
 
 HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss", "hardware_apply")
+SLOT_WRITES = ("slot_save", "slot_clear")
+JOG_ACTIONS = frozenset({"jog", "position"})
 
 
 ACTIONS = {
-    "first_run_features": rule("Applying software settings", {"preferences"}, ready=False),
+    "first_run_features": rule("Applying software settings", {"preferences", "timelapse"}, ready=False),
+    "first_run_restart": rule("Restarting initial setup", {"*"}, idle=True),
     "first_run_finish": rule("Finishing initial setup", {"preferences"}, ready=False),
     "first_run_calibrate": rule("Initial calibration", {"*"}, idle=True),
     "hardware_apply": rule("Applying hardware settings", {"*"}, idle=True),
@@ -49,32 +53,31 @@ ACTIONS = {
     "micro_swiss": rule("Changing Micro Swiss FlowTech", {"*"}, idle=True),
     "dxc2": rule("Changing DXC2 extruder", {"*"}, idle=True),
     "cartographer": rule("Changing Cartographer", {"*"}, idle=True),
-    "home": rule("Homing", MACHINE | {"fan:part"}, idle=True, report=True),
+    "home": rule("Homing", MACHINE | {"fan:part"}, idle=True),
     "jog": rule("Moving", {"motion"}, idle=True),
     "position": rule("Moving", {"motion"}, idle=True),
     "home_files": rule("Choosing a print"),
     "move_step": rule("Selecting movement distance", {"motion"}, idle=True),
     "motors": rule("Changing motor state", {"motion", "filament"}, idle=True),
     "extrude": rule("Moving filament", MACHINE, idle=True),
-    "load": rule("Loading filament", MACHINE | {"fan:part"}, idle=True, report=True),
+    "load": rule("Loading filament", MACHINE | {"fan:part"}, pause=True),
     "unload": rule(
-        "Unloading filament", MACHINE | {"fan:part"}, idle=True, report=True
+        "Unloading filament", MACHINE | {"fan:part"}, pause=True
     ),
-    "rfid_refresh": rule("Reading RFID", MACHINE, idle=True),
+    "rfid_refresh": rule("Reading RFID", MACHINE, pause=True),
     "calibrate": rule(
-        "Calibrating", MACHINE | FANS | {"bed", "chamber"}, idle=True, report=True
+        "Calibrating", MACHINE | FANS | {"bed", "chamber"}, idle=True
     ),
     "calibration_result": rule("Saving calibration", MACHINE, idle=True),
     "start": rule(
         "Starting print",
         MACHINE | {"bed", "chamber", "fan:part", "file"},
         idle=True,
-        report=True,
     ),
     "mesh_profile": rule("Updating mesh profile", MACHINE, idle=True, report=True),
     "save_config": rule("Saving configuration", {"*"}, idle=True, report=True),
-    "slot_clear": rule("Resetting filament", {"filament"}, idle=True),
-    "slot_save": rule("Saving filament", {"filament"}, idle=True),
+    "slot_clear": rule("Resetting filament", {"filament"}),
+    "slot_save": rule("Saving filament", {"filament"}),
     "temperature": rule("Setting temperature"),
     "fan": rule("Setting fan"),
     "light": rule("Changing light", {"light"}),
@@ -87,8 +90,11 @@ ACTIONS = {
     ),
     "delete_file": rule("Deleting file", {"storage"}, report=True),
     "file": rule("Reading file", ready=False),
-    "recordings": rule("Reading recordings", {"recordings"}, ready=False),
-    "export": rule("Exporting", {"storage"}, ready=False, report=True),
+    "recordings": rule("Reading recordings", ready=False),
+    "export_recording": rule(
+        "Exporting recording", {"storage", "recordings"}, ready=False, report=True
+    ),
+    "export": rule("Saving logs", {"storage"}, ready=False),
     "usb_format": rule(
         "Formatting USB", {"storage"}, idle=True, ready=False, report=True
     ),
@@ -100,14 +106,15 @@ ACTIONS = {
     "wifi_join": rule("Connecting to Wi-Fi", {"network"}, ready=False, report=True),
     "pause": rule("Pausing", {"interrupt"}, interrupt=True),
     "resume": rule("Resuming", {"interrupt"}, interrupt=True),
-    "cancel": rule("Stopping print", {"interrupt"}, interrupt=True, report=True),
+    "cancel": rule("Stopping print", {"interrupt"}, interrupt=True),
     "restart": rule(
         "Restarting printer control", {"interrupt"}, ready=False, interrupt=True
     ),
     "firmware_restart": rule(
         "Restarting controller firmware", {"interrupt"}, ready=False, interrupt=True
     ),
-    "plr": rule("Recovering print", MACHINE | {"bed", "chamber"}, report=True),
+    "system_reboot": rule("Rebooting system", {"*"}, idle=True, ready=False),
+    "plr": rule("Recovering print", MACHINE | {"bed", "chamber"}),
 }
 
 
@@ -140,7 +147,6 @@ def describe(request):
         spec = replace(
             spec,
             resources=spec.resources | {"filament"},
-            idle_only=True,
             requires_ready=True,
         )
     if action in ("start", "file", "delete_file") and request.get("path"):
@@ -160,10 +166,62 @@ def motor_interlock(request, status):
     return ""
 
 
-def reason(request, status, connected, operations):
+def print_pause_interlock(spec, status):
+    if spec.requires_print_pause and status.get("print_stats", {}).get("state") == "printing":
+        return "Pause the print before changing filament or scanning RFID."
+    return ""
+
+
+def slot_edit_interlock(request, status):
+    if request.get("action") not in SLOT_WRITES:
+        return ""
+    state = status.get("print_stats", {}).get("state")
+    if state == "printing":
+        return "Pause the print before editing filament details."
+    if state != "paused":
+        return ""
+    slot = request.get("slot")
+    locked = status.get("k2_cfs", {}).get("print_locked_slots")
+    if locked is None or slot not in status.get("hark_cfs_slots", {}).get("slots", {}):
+        return "Filament editing requires confirmed slot assignments during a print"
+    if slot in locked:
+        return "This slot is assigned to the current print"
+    return ""
+
+
+def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
+    state = status.get("print_stats", {}).get("state")
+    watch = status.get("print_watch") or {}
+    action = request.get("action")
+    if state == "paused" and (watch.get("no_extrusion_prompt_active") is True
+                              or watch.get("no_extrusion_parking") is True):
+        if action == "temperature" and request.get("heater") != "extruder":
+            return "Only nozzle temperature can be adjusted during this pause"
+        if (action in ("extrude", "move_step")
+                or (action in ("jog", "position")
+                    and str(request.get("axis", "")).lower() in ("x", "y"))):
+            if (watch.get("no_extrusion_prompt_active") is True
+                    and watch.get("no_extrusion_service_ready") is True
+                    and status.get("toolhead", {}).get("homed_axes") == "xyz"):
+                return ""
+            return "Wait until the printer has parked with enough bed clearance"
+    if spec.idle_only and (
+        state == "printing" or (state == "paused" and not bed_inspection_retry)
+    ):
+        return "Unavailable during printing"
+    return ""
+
+
+def reason(request, status, connected, operations, *, bed_inspection_retry=False):
     spec = describe(request)
     operations = tuple(operations)
-    if status.get("bed_inspection", {}).get("blocked") and spec.requires_ready and request.get("action") != "cancel":
+    if request.get("action") == "system_reboot" and not connected:
+        # Disconnected telemetry may describe a print that has already ended.
+        # K2 System independently checks current activity before rebooting.
+        status = {}
+    if (status.get("bed_inspection", {}).get("blocked")
+            and spec.requires_ready and request.get("action") != "cancel"
+            and not bed_inspection_retry):
         return "Clear the bed and retry homing"
     if any(op.get("action") == "calibration_completion_unknown" for op in operations):
         if request.get("action") in ("first_run_finish", "ack", "ack_errors"):
@@ -186,7 +244,8 @@ def reason(request, status, connected, operations):
         return (
             "Restart in progress"
             if any(
-                op.get("action") in ("restart", "firmware_restart") for op in operations
+                op.get("action") in ("restart", "firmware_restart", "system_reboot")
+                for op in operations
             )
             else ""
         )
@@ -221,8 +280,9 @@ def reason(request, status, connected, operations):
     homed = set((status.get("toolhead", {}).get("homed_axes") or ""))
     if request.get("action") == "move_step" and not (
         "z" in homed or {"x", "y"} <= homed
+        or status.get("extruder", {}).get("can_extrude", False)
     ):
-        return "Home the printer first"
+        return "Home the printer or heat the nozzle first"
     if (
         not spec.interrupt
         and sum(not op.get("interrupt", False) for op in operations) >= MAX_ACTIONS
@@ -250,9 +310,15 @@ def reason(request, status, connected, operations):
         and request["path"] == status.get("print_stats", {}).get("filename")
     ):
         return "Cannot delete the file being printed"
-    if spec.idle_only:
-        if status.get("print_stats", {}).get("state") in ("printing", "paused"):
-            return "Unavailable during printing"
+    activity_reason = activity_interlock(request, spec, status, bed_inspection_retry=bed_inspection_retry)
+    if activity_reason:
+        return activity_reason
+    pause_reason = print_pause_interlock(spec, status)
+    if pause_reason:
+        return pause_reason
+    slot_reason = slot_edit_interlock(request, status)
+    if slot_reason:
+        return slot_reason
     move = status.get("gcode_move", {})
     if request.get("action") in ("jog", "position") and request.get("axis"):
         if any(len(move.get(key, [])) < 3 for key in ("position", "gcode_position")):
@@ -260,28 +326,36 @@ def reason(request, status, connected, operations):
     if request.get("action") == "tune" and any(key not in move for key in ("speed_factor", "extrude_factor", "homing_origin")):
         return "Waiting for tuning update"
     action = request.get("action")
-    slot_write = action in ("slot_save", "slot_clear")
+    slot_write = action in SLOT_WRITES
+    idle_jog = status.get("print_stats", {}).get("state") not in ("printing", "paused")
     cfs = status.get("k2_cfs", {})
     scan = cfs.get("filament_activity") or {}
     if scan.get("action") == "rfid_refresh":
         if slot_write:
             if request.get("slot") and request["slot"] == scan.get("slot"):
-                return "Wait for this slot’s RFID scan to finish"
-        elif not spec.interrupt and (spec.resources & MACHINE or "*" in spec.resources):
+                return "Wait for this slot's RFID scan to finish"
+        elif (not (idle_jog and action in JOG_ACTIONS) and not spec.interrupt
+              and (spec.resources & MACHINE or "*" in spec.resources)):
             return "Wait for the RFID scan to finish"
     if (
         (
             cfs.get("change_pending")
             or scan.get("action") in ("load", "unload")
         )
-        and (spec.resources & MACHINE or action == "first_run_calibrate")
+        and (slot_write or spec.resources & MACHINE or action == "first_run_calibrate")
         and not spec.interrupt
     ):
         return "Wait for the filament change to finish"
     for operation in operations:
-        if slot_write and operation.get("action") == "rfid_refresh":
+        running = operation.get("action")
+        if (idle_jog and ((action in JOG_ACTIONS and running == "rfid_refresh")
+                          or (action == "rfid_refresh" and running in JOG_ACTIONS))
+                or slot_write and running == "home"
+                or action == "home" and running in SLOT_WRITES):
+            continue
+        if slot_write and running == "rfid_refresh":
             if request.get("slot") and request["slot"] == operation.get("slot"):
-                return "Wait for this slot’s RFID scan to finish"
+                return "Wait for this slot's RFID scan to finish"
             continue
         held = set(operation["resources"])
         # Explicit restart/print-interruption commands must not wait behind a
@@ -308,6 +382,9 @@ def controls(status=None):
         "action": "delete_file",
         "path": (status or {}).get("print_stats", {}).get("filename", ""),
     }
+    for slot in (status or {}).get("hark_cfs_slots", {}).get("slots", {}):
+        for action in SLOT_WRITES:
+            result[action + ":" + slot] = {"action": action, "slot": slot}
     result.update(
         {
             "temperature:" + h: {"action": "temperature", "heater": h}
@@ -347,7 +424,12 @@ def display_telemetry(page, status, connected):
     Operation locks do not hide progress of an already running jog or home.
     Commands still fetch and validate a fresh, full printer snapshot.
     """
-    motion = page == "move" and not reason({"action": "jog"}, status, connected, ())
+    # Step selection has the same motion admission rules as a recovery jog
+    # without depending on the coordinates this subscription supplies.
+    motion = page == "move" and (
+        not reason({"action": "jog"}, status, connected, ())
+        or not reason({"action": "move_step"}, status, connected, ())
+    )
     tuning = page == "tune" and connected and status.get("print_stats", {}).get("state") in ("printing", "paused")
     return bool(motion), bool(tuning)
 
@@ -355,11 +437,15 @@ def display_telemetry(page, status, connected):
 def availability_inputs(status, connected, operations):
     """Only fields read by controls/reason; telemetry alone cannot change policy."""
     cfs = status.get("k2_cfs", {})
+    watch = status.get("print_watch") or {}
     return (
         connected,
         status.get("webhooks", {}).get("state", "ready"),
         (status.get("toolhead", {}).get("homed_axes") or ""),
+        bool(status.get("extruder", {}).get("can_extrude", False)),
         status.get("print_stats", {}).get("state"),
+        watch.get("no_extrusion_prompt_active"), watch.get("no_extrusion_service_ready"),
+        watch.get("no_extrusion_parking"),
         status.get("idle_timeout", {}).get("state"),
         status.get("configfile", {}).get("save_config_pending"),
         status.get("motor_control", {}).get("motor_ready"),
@@ -369,6 +455,9 @@ def availability_inputs(status, connected, operations):
         status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected"),
         cfs.get("active_slot"), cfs.get("change_pending"),
         (cfs.get("filament_activity") or {}).get("action"),
-        [{key: op.get(key) for key in ("action", "resources", "interrupt", "heater", "fan", "kind", "label")}
+        (cfs.get("filament_activity") or {}).get("slot"),
+        cfs.get("print_locked_slots"),
+        tuple(status.get("hark_cfs_slots", {}).get("slots", {})),
+        [{key: op.get(key) for key in ("action", "resources", "interrupt", "heater", "fan", "kind", "label", "slot")}
          for op in operations],
     )

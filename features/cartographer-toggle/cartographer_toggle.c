@@ -219,27 +219,12 @@ static void setting_toggle(const HardwareSwitch *feature) {
                                            : enabled_field(feature, "enabled");
     char preview_action[80];
     snprintf(preview_action, sizeof(preview_action), "hardware_preview:%s", feature->name);
-    int top = hardware_preview_mode() ? 90 : 100, height = hardware_preview_mode() ? 78 : 96;
-    lv_obj_t *setting =
-        button_fixed(app.content, "", 0, top, 674, height,
-                     hardware_preview_mode() ? preview_action : feature->control, false);
-    lv_obj_set_style_border_width(setting, 0, 0);
-    if (hardware_preview_mode()) {
-        text(setting, feature->label, 16, 25, 530, &font_ui_20, false);
-    } else {
-        text(setting, feature->label, 16, 21, 530, &font_ui_20, false);
-        text(setting, enabled ? "On" : "Off", 16, 52, 530, &font_ui_14, true);
-    }
-    lv_obj_t *track = box(setting, 582, hardware_preview_mode() ? 19 : 28, 76, 40, false);
-    lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(track, 20, 0);
-    lv_obj_set_style_border_width(track, 0, 0);
-    lv_obj_set_style_bg_color(track, enabled ? app.accent : lv_color_hex(0x596371), 0);
-    lv_obj_t *thumb = box(track, enabled ? 39 : 5, 5, 30, 30, false);
-    lv_obj_clear_flag(thumb, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(thumb, 15, 0);
-    lv_obj_set_style_border_width(thumb, 0, 0);
-    lv_obj_set_style_bg_color(thumb, lv_color_hex(0xf0f3f7), 0);
+    SettingsItem item = {.kind = SETTINGS_ITEM_TOGGLE,
+                         .label = feature->label,
+                         .enabled = enabled,
+                         .subtitle = hardware_preview_mode() ? NULL : (enabled ? "On" : "Off"),
+                         .action = hardware_preview_mode() ? preview_action : feature->control};
+    settings_item(app.content, hardware_preview_mode() ? 90 : 100, &item);
 }
 static double preview_offset(const char *name) {
     char path[80];
@@ -476,7 +461,7 @@ void cartographer_screen(void) {
         label =
             text(app.content,
                  batch_active && *stage ? stage
-                 : preview_apply ? "Restarting Klipper. Please wait for the printer to reconnect."
+                 : preview_apply ? "Restarting Klipper. Please wait for the printer to reconnect"
                  : tuning        ? "Heating the nozzle and saving PID settings. Please wait."
                                  : "Applying settings and restarting Klipper. Please wait.",
                  60, 282, 680, &font_ui_20, true);

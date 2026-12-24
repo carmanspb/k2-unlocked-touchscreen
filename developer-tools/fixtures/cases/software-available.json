@@ -1,0 +1,47 @@
+{
+  "description": "Review shared service notes, a camera update and a required dependency.",
+  "scenario": "idle",
+  "page": "update",
+  "printer_image": "assets/demo-printer-combo.png",
+  "actions": [],
+  "software": {
+    "supported": true,
+    "connected": true,
+    "automatic": false,
+    "bridge_enabled": false,
+    "fixture_has_update": false,
+    "fixture_notes": "Highlights\nFaster loading of file previews on the touchscreen.\n\nWhat changed\nImproved printer diagnostics.\n\nFixes\nRestores the selected file after a connection interruption.\n\nKnown issues\nNone reported for this release.",
+    "components": [],
+    "release_id": "fixture-1.5.0",
+    "version": "1.5.0",
+    "packages": [
+      {
+        "name": "K2 Platform Services",
+        "version": "v2.1.1-beta.1",
+        "members": [
+          {
+            "name": "K2 Print Watch",
+            "change": "1.1.1_beta1-r0 → 1.1.2_beta1-r0"
+          },
+          {
+            "name": "K2 System",
+            "change": "1.3.0_beta1-r0 → 1.3.1_beta1-r0"
+          }
+        ],
+        "notes": "Print Watch can recover if a check takes too long.\n\nK2 System now explains which file is missing when it can't check for updates. It also checks that the filament path is clear before a firmware upgrade."
+      },
+      {
+        "name": "Camera",
+        "version": "1.4.0-r0",
+        "installed": "1.3.0-r2",
+        "notes": "The live preview reconnects when the camera comes back online.\n\nSnapshots\nThe preview now shows the latest frame when you return to the Camera screen.\n\nConnection status\nIf the camera disconnects, the screen shows when it last received a frame. The preview resumes automatically when the connection returns.\n\nTime-lapse\nThe camera keeps the selected orientation when you start a new recording."
+      },
+      {
+        "name": "Camera Support",
+        "version": "1.0.0-r0",
+        "installed": ""
+      }
+    ],
+    "package_id": "packages-4"
+  }
+}

@@ -155,11 +155,12 @@ class BackendReview(unittest.TestCase):
         self.run_action("calibrate", kind="home", confirm=True)
         self.mr.run_gcode.assert_called_with("G28")
 
-    def test_lowercase_macro_settings_advertise_print_calibration(self):
-        self.s.settings["gcode_macro start_print"] = self.s.settings.pop(
-            "gcode_macro START_PRINT"
-        )
+    def test_print_calibration_needs_firmware_and_macro_support(self):
+        self.assertFalse(self.s.snapshot()["calibrate_before_print"])
+        self.s.status["virtual_sdcard"] = {"calibrate": False}
         self.assertTrue(self.s.snapshot()["calibrate_before_print"])
+        self.s.settings.pop("gcode_macro _prepare_print_mesh")
+        self.assertFalse(self.s.snapshot()["calibrate_before_print"])
 
     def test_preload_runs_once_after_ready_connection(self):
         with mock.patch.object(self.s, "submit") as submit:
@@ -275,8 +276,7 @@ class UIReview(unittest.TestCase):
             ]
             self.assertTrue(rows)
             self.assertLessEqual(abs((min(rows) + max(rows)) / 2 - 329), 3)
-            if stage != "Printing":
-                self.assertGreater(max(rows) - min(rows), 30)
+            self.assertLessEqual(max(rows) - min(rows), 24)
         items, _ = self.render("home", [{"tap": [310, 330]}], data=data)
         self.assertFalse(any(i["action"] == "cancel_print" for i in items))
 
@@ -322,13 +322,26 @@ class UIReview(unittest.TestCase):
         items, _ = self.render("calibration", data=data)
         self.assertTrue(any(i["action"] == "notice_ack:1" for i in items))
 
-    def test_z_tilt_present_only_for_capable_printers(self):
-        items, _ = self.render("calibration")
-        self.assertTrue(any(i["action"] == "calibrate:tilt" for i in items))
-        data = copy.deepcopy(self.data)
-        data["settings"].pop("z_tilt")
-        items, _ = self.render("calibration", data=data)
-        self.assertFalse(any(i["action"] == "calibrate:tilt" for i in items))
+    def test_calibration_plus_controls_require_model_and_capability(self):
+        for model in ("K2 Plus", "K2 Pro", "K2", ""):
+            for capabilities in (True, False):
+                with self.subTest(model=model, capabilities=capabilities):
+                    data = copy.deepcopy(self.data)
+                    data["platform"]["model"] = model
+                    for capability in ("z_tilt", "k2_belt_tension"):
+                        if capabilities:
+                            data["settings"][capability] = {}
+                        else:
+                            data["settings"].pop(capability, None)
+                    items, _ = self.render("calibration", data=data)
+                    actions = {item["action"] for item in items}
+                    self.assertNotIn("calibrate:mesh", actions)
+                    self.assertIn("calibrate:setup", actions)
+                    for control in ("tilt", "belt"):
+                        self.assertEqual(
+                            f"calibrate:{control}" in actions,
+                            model == "K2 Plus" and capabilities,
+                        )
 
     def test_temperature_digit_hysteresis(self):
         data = copy.deepcopy(self.data)
@@ -351,15 +364,15 @@ class UIReview(unittest.TestCase):
             != Image.open(self.path / "screen.ppm").crop((635, 200, 780, 278)).tobytes()
         )
 
-    def test_lowercase_print_macro_shows_calibration_checkbox(self):
-        data = copy.deepcopy(self.data)
-        data["settings"]["gcode_macro start_print"] = data["settings"].pop(
-            "gcode_macro START_PRINT"
-        )
-        _items, commands = self.render(
-            "file", ["calibrate_before", "review_mapping", "start_print"], data
-        )
-        self.assertTrue(commands[-1]["calibrate"])
+    def test_print_calibration_request_depends_on_advertised_support(self):
+        for supported in (False, True):
+            with self.subTest(supported=supported):
+                data = copy.deepcopy(self.data)
+                data["calibrate_before_print"] = supported
+                _items, commands = self.render(
+                    "file", ["calibrate_before", "review_mapping", "start_print"], data
+                )
+                self.assertIs(commands[-1]["calibrate"], supported)
 
     def test_filament_picker_does_not_expose_a_partial_fourth_row(self):
         items, _ = self.render(

@@ -11,6 +11,66 @@ import model
 import test_service
 
 
+class PrinterActivityTests(unittest.TestCase):
+    def test_shared_display_message_requires_ready_printer(self):
+        status = {"webhooks": {"state": "ready"}, "display_status": {
+            "message": "Heat soaking the bed for 90 seconds",
+        }}
+        self.assertEqual(model.printer_activity(status),
+                         "Heat soaking the bed for 90 seconds")
+        status["webhooks"]["state"] = "shutdown"
+        self.assertEqual(model.printer_activity(status), "")
+
+
+class PrinterActivityLogTests(unittest.TestCase):
+    setUp = test_service.ServiceTests.setUp
+
+    def test_print_states_do_not_invent_history_messages(self):
+        for state in ('standby', 'printing', 'paused', 'printing', 'cancelled'):
+            self.s.merge_display_status({'print_stats': {'state': state}})
+        self.assertEqual(self.s.events, [])
+
+    def test_printer_operation_success_does_not_add_a_second_message(self):
+        for token, action in enumerate(('home', 'load', 'unload', 'calibrate', 'start', 'cancel', 'plr'), 1):
+            with self.subTest(action=action), mock.patch.object(self.s, 'execute'):
+                self.s.run_operation({'action': action}, token)
+                self.assertEqual(self.s.events, [])
+
+    def test_file_operation_success_still_has_a_confirmation(self):
+        with mock.patch.object(self.s, 'execute'):
+            self.s.run_operation({'action': 'delete_file', 'path': 'part.gcode'}, 1)
+        self.assertEqual([(e['title'], e['detail']) for e in self.s.events],
+                         [('File deleted', 'part.gcode')])
+
+    def test_print_stage_fits_one_line_without_changing_the_log(self):
+        self.s.merge_display_status({"print_stats": {"state": "printing"}}, 9)
+        message = "Printing\r\nfront_panel.gcode"
+        self.s.merge_display_status({"display_status": {"message": message}}, 10)
+        snapshot = self.s.snapshot()
+        self.assertEqual(snapshot["print_stage"], "Printing front_panel.gcode")
+        self.assertIn(message, [event["title"] for event in snapshot["events"]])
+
+    def test_logs_new_messages_during_active_print_without_a_phase_allowlist(self):
+        self.s.merge_display_status({"print_stats": {"state": "printing"}}, 9)
+        self.s.merge_display_status({"display_status": {
+            "activity": {"phase": "future_activity"}, "message": "Homing",
+        }}, 10)
+        self.s.merge_display_status({"display_status": {"progress": 0.1}}, 11)
+        self.s.merge_display_status({**self.s.status}, 12, full=True, new_epoch=True)
+        for time, message in enumerate((
+                "Flushing 42.5 mm of filament", "Flushing 70.0 mm of filament",
+                "Cooling nozzle to 215 °C", None), 13):
+            self.s.merge_display_status({"display_status": {"message": message}}, time)
+            self.assertEqual(self.s.snapshot()["print_stage"], message or "")
+
+        messages = {event["title"] for event in self.s.snapshot()["events"]}
+        self.assertTrue({"Homing", "Flushing 42.5 mm of filament",
+                         "Flushing 70.0 mm of filament",
+                         "Cooling nozzle to 215 °C"}.issubset(messages))
+        self.assertEqual(sum(event["title"] == "Homing"
+                             for event in self.s.snapshot()["events"]), 1)
+
+
 class ActivityTests(unittest.TestCase):
     def test_explicit_load_slot_takes_priority_over_old_active_slot(self):
         status = test_service.status()

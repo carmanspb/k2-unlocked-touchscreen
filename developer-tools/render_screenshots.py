@@ -17,7 +17,9 @@ def main():
     parser.add_argument(
         "--binary", type=Path, default=ROOT / "out/host/k2-unlocked-screen"
     )
-    parser.add_argument("--output", type=Path, default=ROOT / "screenshots")
+    parser.add_argument(
+        "--output", type=Path, default=ROOT / "out/generated-screenshots"
+    )
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="native-screen-docs-") as directory:
@@ -126,6 +128,7 @@ def main():
             ("objects", "objects", "printing", []),
             ("history", "history", "idle", []),
             ("errors", "errors", "idle", []),
+            ("log-export", "help", "log-export", []),
             ("error", "home", "error", []),
             ("notice", "home", "notice", []),
             ("loading", "home", "loading", []),

@@ -15,6 +15,7 @@ LINES = (
     "// action:prompt_begin Bed debris detected",
     "// action:prompt_text Remove the object from the bed before retrying homing.",
     "// action:prompt_button Retry homing|RETRY_BED_INSPECTION|primary",
+    "// action:prompt_button Cancel homing|CANCEL_BED_INSPECTION|error",
     "// action:prompt_show",
 )
 
@@ -34,7 +35,18 @@ class PromptParserTests(unittest.TestCase):
         prompts = GcodePrompts()
         prompts.restore_bed_inspection({"blocked": True, "reason": LINES[0]})
         self.assertEqual(prompts.current["buttons"][0]["label"], "Retry homing")
+        self.assertEqual(prompts.current["buttons"][1]["script"], "CANCEL_BED_INSPECTION")
         prompts.restore_bed_inspection({"blocked": False, "reason": None})
+        self.assertIsNone(prompts.current)
+
+    def test_no_extrusion_dialog_restores_and_clears(self):
+        prompts = GcodePrompts()
+        prompts.restore_failed_print({"print_active": True, "no_extrusion_prompt_active": True})
+        self.assertEqual(prompts.current["title"], "Filament may not be extruding")
+        self.assertTrue(prompts.current["detail"].endswith("nozzle or extruder is blocked."))
+        self.assertEqual([button["script"] for button in prompts.current["buttons"]],
+                         ["RESUME", "CANCEL_PRINT"])
+        prompts.restore_failed_print({"print_active": True, "no_extrusion_prompt_active": False})
         self.assertIsNone(prompts.current)
 
     def test_reconnect_restores_and_ends_failed_print_prompt(self):
@@ -48,6 +60,21 @@ class PromptParserTests(unittest.TestCase):
 
 class PromptServiceTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
+
+    def test_cancel_homing_uses_shared_command_without_starting_motion(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        index = next(i for i, button in enumerate(prompt["buttons"])
+                     if button["script"] == "CANCEL_BED_INSPECTION")
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": index})
+        self.assertFalse(self.s.operations)
+        self.s.run_gcode_prompt_button(*thread.call_args.kwargs["args"])
+        self.mr.run_gcode.assert_called_once_with("CANCEL_BED_INSPECTION")
+        self.assertEqual(self.s.result["action"], "bed_inspection_cancel")
+        self.assertTrue(self.s.result["success"])
+        self.s.merge_status({"bed_inspection": {"blocked": False}}, 11)
+        self.assertIsNone(self.s.snapshot()["gcode_prompt"])
 
     def test_print_watch_block_survives_reconnect_and_clears_on_retry(self):
         reason = LINES[0][3:]
@@ -82,6 +109,43 @@ class PromptServiceTests(unittest.TestCase):
                                               "failed_prompt_active": False}}, 11)
         self.assertIsNone(self.s.snapshot()["gcode_prompt"])
 
+    def test_web_close_keeps_print_watch_actions_until_klipper_resolves_alert(self):
+        for flag, title, script in (
+            ("failed_prompt_active", "Print needs attention", "RESUME"),
+            ("no_extrusion_prompt_active", "Filament may not be extruding", "CANCEL_PRINT"),
+        ):
+            with self.subTest(flag=flag):
+                self.s.merge_display_status({
+                    "print_watch": {"print_active": True,
+                                    "failed_prompt_active": flag == "failed_prompt_active",
+                                    "no_extrusion_prompt_active": flag == "no_extrusion_prompt_active"},
+                    "print_stats": {"state": "paused"},
+                })
+                close = {"method": "notify_gcode_response",
+                         "params": ["// action:prompt_end"]}
+                prompt = self.s.snapshot()["gcode_prompt"]
+                self.s.stream_message(close)
+                self.assertEqual(self.s.snapshot()["gcode_prompt"], prompt)
+                index = next(i for i, button in enumerate(prompt["buttons"])
+                             if button["script"] == script)
+                request = {"action": "gcode_prompt_button", "id": prompt["id"], "index": index}
+                with mock.patch("service.threading.Thread") as thread:
+                    self.s.submit(request)
+                    self.s.stream_message(close)
+                    active = self.s.snapshot()["gcode_prompt"]
+                    self.assertEqual(active["title"], title)
+                    self.assertTrue(active["busy"])
+                    self.assertEqual(active["id"], prompt["id"])
+                    self.s.submit(request)
+                    thread.assert_called_once()
+                self.s.run_gcode_prompt_button(*thread.call_args.kwargs["args"])
+                self.mr.run_gcode.assert_called_once_with(script)
+                self.mr.run_gcode.reset_mock()
+                self.s.merge_display_status({"print_watch": {flag: False}})
+                self.assertIsNone(self.s.snapshot()["gcode_prompt"])
+                self.s.stream_message(close)
+                self.assertIsNone(self.s.snapshot()["gcode_prompt"])
+
     def test_response_status_and_retry_use_moonraker(self):
         self.assertEqual(self.s.subscription_objects()["bed_inspection"],
                          ["blocked", "reason"])
@@ -106,6 +170,50 @@ class PromptServiceTests(unittest.TestCase):
         self.assertEqual(self.s.result["action"], "bed_inspection_retry")
         self.assertTrue(self.s.result["success"])
         self.assertIsNone(self.s.snapshot()["gcode_prompt"])
+
+    def test_web_close_keeps_blocked_retry_until_status_clears(self):
+        self.s.merge_display_status({
+            "print_watch": {"blocked": True, "startup_retry_pending": True},
+            "print_stats": {"state": "paused"}}, 10)
+        close = {"method": "notify_gcode_response",
+                 "params": ["// action:prompt_end"]}
+        self.s.stream_message(close)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        self.assertEqual(prompt["buttons"][0]["script"], "RETRY_BED_INSPECTION")
+        request = {"action": "gcode_prompt_button", "id": prompt["id"], "index": 0}
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.submit(request)
+            self.s.stream_message(close)
+            self.assertTrue(self.s.snapshot()["gcode_prompt"]["busy"])
+            self.s.submit(request)
+            thread.assert_called_once()
+        self.s.run_gcode_prompt_button(*thread.call_args.kwargs["args"])
+        self.mr.run_gcode.assert_called_once_with("RETRY_BED_INSPECTION")
+        self.s.merge_display_status({"print_watch": {"blocked": False}}, 11)
+        self.assertIsNone(self.s.snapshot()["gcode_prompt"])
+
+    def test_retry_prompt_allows_startup_pause_and_keeps_normal_homing_blocked(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]},
+                             "print_stats": {"state": "paused"}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        request = {"action": "gcode_prompt_button", "id": prompt["id"], "index": 0}
+        with self.assertRaises(test_service.action_policy.ActionBusy):
+            self.s.submit({"action": "home"})
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.submit(request)
+        args = thread.call_args.kwargs["args"]
+        self.s.run_gcode_prompt_button(*args)
+        self.mr.run_gcode.assert_called_once_with("RETRY_BED_INSPECTION")
+
+    def test_retry_prompt_still_blocks_while_print_is_running(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]},
+                             "print_stats": {"state": "printing"}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        with self.assertRaisesRegex(test_service.action_policy.ActionBusy,
+                                    "Unavailable during printing"):
+            self.s.submit({"action": "gcode_prompt_button",
+                           "id": prompt["id"], "index": 0})
+        self.mr.run_gcode.assert_not_called()
 
     def test_reconnect_restores_prompt_and_rejects_stale_button(self):
         self.s.merge_status({"bed_inspection": {"blocked": True, "reason": LINES[0]}}, 10)

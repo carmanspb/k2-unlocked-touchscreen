@@ -72,6 +72,19 @@ class StateUpdates(unittest.TestCase):
             self.quiet(peer)
             self.assertEqual(build.call_count, 2)
 
+    def test_switcher_commands_echo_state_even_when_it_did_not_change(self):
+        self.s.boot_firmware.update(id="unlocked", checking=True)
+        self.s.software_controls["webui"].update(id="fluidd", pending=True)
+        peer, reader, baseline = self.connect()
+        for action, choice, section in (
+            ("boot_set", "creality", "boot_firmware"),
+            ("webui_set", "mainsail", "software_controls"),
+        ):
+            for _ in range(2):
+                peer.sendall(json.dumps({"action": action, "id": choice}).encode() + b"\n")
+                update = json.loads(reader.readline())
+                self.assertEqual(update["set"][section], baseline[section])
+
     def test_burst_coalesces_without_losing_latest_temperature(self):
         with mock.patch.object(self.s, 'snapshot', wraps=self.s.snapshot) as build:
             peer, reader, baseline = self.connect()
@@ -206,7 +219,6 @@ class StateUpdates(unittest.TestCase):
         self.quiet(second)
 
     def test_live_sections_use_dependency_revisions_without_copying_static_inputs(self):
-        self.s.last_state='standby'
         self.s.status['extruder']={'temperature':20,'target':0}
         first=self.s.screen_snapshot()
         with mock.patch('service.deepcopy',wraps=copy.deepcopy) as copies:

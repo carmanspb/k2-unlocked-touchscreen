@@ -1,6 +1,7 @@
 """Wi-Fi form routing and connection results, without touching a real network."""
 
 import unittest
+import threading
 from unittest import mock
 
 import test_native_ui
@@ -9,6 +10,81 @@ import test_service
 
 class WifiServiceTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
+
+    def test_scan_reservation_survives_navigation_and_blocks_scan_and_join(self):
+        entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+        run_operation = self.s.run_operation
+
+        def scan():
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return {"networks": []}
+
+        def run(*args):
+            try:
+                run_operation(*args)
+            finally:
+                finished.set()
+
+        self.s.wifi.system.wifi_scan = mock.Mock(side_effect=scan)
+        with mock.patch.object(self.s, "run_operation", side_effect=run), \
+                mock.patch.object(self.s, "refresh_network"):
+            self.s.submit({"action": "wifi_scan"})
+            try:
+                self.assertTrue(entered.wait(1))
+                self.assertTrue(self.s.wifi.busy)
+                self.assertIsNone(self.s.result)
+                self.assertEqual([op["action"] for op in self.s.operations.values()], ["wifi_scan"])
+                for page in ("wifi", "networks"):
+                    self.s.submit({"action": "view", "page": page})
+                    for request in ({"action": "wifi_scan"},
+                                    {"action": "wifi_join", "ssid": "Demo", "password": "testpass"}):
+                        with self.assertRaises(test_service.action_policy.ActionBusy):
+                            self.s.submit(request)
+                self.s.wifi.system.wifi_scan.assert_called_once_with()
+            finally:
+                release.set()
+                self.assertTrue(finished.wait(2))
+        self.assertFalse(self.s.wifi.busy)
+        self.assertEqual(self.s.operations, {})
+        self.assertTrue(self.s.result["success"])
+        finished.clear()
+        self.s.wifi.connect = mock.Mock(side_effect=lambda ssid, password, done: done(True))
+        self.s.wifi.status = mock.Mock(return_value={"ssid": "Demo"})
+        with mock.patch.object(self.s, "run_operation", side_effect=run):
+            self.s.submit({"action": "wifi_join", "ssid": "Demo", "password": "testpass"})
+            self.assertTrue(finished.wait(2))
+        self.s.wifi.connect.assert_called_once()
+        self.assertTrue(self.s.result["success"])
+        self.assertEqual(self.s.result["action"], "wifi_join")
+        self.assertEqual(self.s.operations, {})
+
+    def test_scan_failure_reports_failed_result_and_releases_reservation(self):
+        self.s.wifi.system.wifi_scan = mock.Mock(side_effect=RuntimeError("Scan timed out"))
+        self.s.operations[10] = {"id": 10, "action": "wifi_scan", "resources": ["network"]}
+        self.s.run_operation({"action": "wifi_scan"}, 10)
+        self.assertFalse(self.s.result["success"])
+        self.assertEqual(self.s.result["error"], "Scan timed out")
+        self.assertFalse(self.s.wifi.busy)
+        self.assertEqual(self.s.operations, {})
+        self.assertEqual(self.s.notices[-1]["title"], "Scanning Wi-Fi failed")
+
+    def test_scan_worker_start_failure_does_not_leave_a_reservation(self):
+        with mock.patch("service.threading.Thread") as thread:
+            thread.return_value.start.side_effect = RuntimeError("Cannot start worker")
+            with self.assertRaisesRegex(RuntimeError, "Cannot start worker"):
+                self.s.submit({"action": "wifi_scan"})
+        self.assertEqual(self.s.operations, {})
+        self.assertFalse(self.s.wifi.busy)
+
+    def test_wizard_scan_failure_is_available_to_the_wizard_without_a_queued_popup(self):
+        self.s.visible_page = "first_run"
+        self.s.wifi.system.wifi_scan = mock.Mock(side_effect=RuntimeError("Scan timed out"))
+        self.s.run_operation({"action": "wifi_scan"}, 10)
+        self.assertFalse(self.s.result["success"])
+        self.assertEqual(self.s.result["error"], "Scan timed out")
+        self.assertEqual(self.s.notices, [])
+        self.assertEqual(self.s.events[-1]["title"], "Scanning Wi-Fi failed")
 
     def test_success_updates_address_without_a_popup(self):
         self.s.wifi.message = "Connected to Demo network (192.0.2.21)"
@@ -27,6 +103,7 @@ class WifiServiceTests(unittest.TestCase):
         self.mr.run_gcode.assert_not_called()
 
     def test_failed_connection_shows_error_without_success_confirmation(self):
+        self.s.visible_page = "wifi"
         self.s.wifi.message = "Could not join the network"
         self.s.wifi.connect = mock.Mock(
             side_effect=lambda ssid, password, done: done(False)
@@ -39,6 +116,38 @@ class WifiServiceTests(unittest.TestCase):
         self.assertFalse(self.s.notices[0]["fault"])
         self.assertFalse(self.s.events[0]["fault"])
         self.assertNotIn("Wi-Fi connected", [n["title"] for n in self.s.notices])
+
+    def test_wizard_retries_keep_failure_history_without_queued_popups(self):
+        for failures in (1, 2):
+            with self.subTest(failures=failures):
+                self.s.visible_page = "first_run"
+                self.s.notices = []
+                self.s.events = []
+                self.s.event("Unrelated notice", "Keep this message", modal=True)
+                unrelated = list(self.s.notices)
+                self.s.wifi.message = "Incorrect password"
+                self.s.wifi.status = mock.Mock(return_value={
+                    "wpa_state": "COMPLETED", "ssid": "Demo network",
+                    "ip_address": "192.0.2.21",
+                })
+                for attempt in range(failures + 1):
+                    success = attempt == failures
+                    self.s.wifi.connect = mock.Mock(
+                        side_effect=lambda ssid, password, done, ok=success: done(ok)
+                    )
+                    self.s.run_operation({
+                        "action": "wifi_join", "ssid": "Demo network",
+                        "password": "testpass",
+                    }, attempt + 1)
+                    self.assertEqual(self.s.result["success"], success)
+                    self.assertEqual(self.s.result["error"], "" if success else "Incorrect password")
+                    self.assertEqual(self.s.notices, unrelated)
+                self.assertEqual(self.s.platform["wifi"]["wpa_state"], "COMPLETED")
+                errors = [e for e in self.s.events if e["title"] == "Wi-Fi connection failed"]
+                self.assertEqual(len(errors), failures)
+                self.assertTrue(all(e["detail"] == "Incorrect password" for e in errors))
+                self.s.visible_page = "home"
+                self.assertEqual(self.s.snapshot()["notices"], unrelated)
 
     def test_credentials_are_validated_by_k2_system(self):
         self.s.wifi.message = "Check the network name and password, then try again."

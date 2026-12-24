@@ -1,5 +1,10 @@
 # Native touchscreen developer guide
 
+For printer setup, see the [installation guide](https://k2unlocked.org/install.html)
+([Markdown source](https://github.com/carmanspb/k2-unlocked/blob/861d4722cb1ac5912631e554466ae149f7eb07d3/site/content/get-k2-unlocked/02-install.md)).
+For touchscreen use, see the [touchscreen features](https://k2unlocked.org/features/touchscreen/index.html)
+([Markdown source](https://github.com/carmanspb/k2-unlocked/blob/861d4722cb1ac5912631e554466ae149f7eb07d3/site/content/features/03-touchscreen/overview.md)).
+
 This guide covers building, changing and testing the native touchscreen, then
 shipping the matching printer binary. All commands run from the repository root.
 Use `out/` for local outputs; it is ignored by Git.
@@ -36,11 +41,25 @@ Executing an action still validates fresh printer state and configuration.
 
 The initial file list contains no eagerly generated thumbnails. The renderer
 requests seven rows at a time (visible rows plus a small lookahead), updating the
-window after scrolling. A single coalescing worker prepares those images and
+window as the scroll position changes. A single coalescing worker prepares those images and
 keeps unchanged previews. Moonraker file notifications update individual entries;
 directory changes, reconnects and manual refreshes reconcile the complete list.
 Events received during a listing request are replayed before publishing it.
-Opening Files reuses the listing while its event stream is healthy.
+Opening either file tab refreshes its listing in the background.
+
+The native file and timelapse browsers recycle eight row containers as they
+scroll, retaining the full list's scroll range without creating offscreen widgets.
+Thumbnail arrivals update the affected row without rebuilding the list or
+interrupting a drag.
+
+Compare two host builds with the same synthetic large libraries:
+
+```sh
+python3 developer-tools/benchmark_file_browser.py --baseline /path/to/previous-screen --output out/file-browser-benchmark.json
+```
+
+The report includes process CPU, peak RSS, time to the first snapshot, and
+whether the visible pixels match. These are host measurements, not printer timings.
 
 The backend reads Ethernet link and IPv4 address through the K2 System API,
 along with Wi-Fi connection state and signal strength. It refreshes network
@@ -93,8 +112,10 @@ status JSON string for each telemetry patch. Both components must be installed
 from the same runtime package.
 
 Hardware serial and successfully read firmware version are cached for the service
-lifetime. Timezone and package version are checked every five minutes, and a
-screen timezone change invalidates that cache immediately. Network, USB and free
+lifetime. The touchscreen reads the time zone from K2 System every five minutes
+and when the Time zone screen opens. Applying a time zone updates K2 System and
+refreshes the display from its response. Package version is checked every five
+minutes. Network, USB and free
 space remain live background reads. Failed print previews back off up to one
 minute; a new print retries immediately.
 
@@ -104,6 +125,17 @@ against the configuration file's directory. With this setting, thumbnails go
 under `thumbnails/` and the backend writes versioned resource files at the
 cache root. If the setting is absent or blank, the backend keeps all generated
 files in `native-screen-cache/` beside the configuration file.
+
+Prepared previews use stable file identities and content hashes, so reopening
+an unchanged file or restarting the backend reuses its existing PNG without
+decoding it again. Browsing keeps 64 warm entries per file tab; selection
+metadata retains only the selected file and the current print. Generated
+thumbnail cleanup coalesces in a background worker and removes obsolete
+revisions and least-recently-used images above 512 files or 64 MiB. Published
+images and in-flight worker results stay protected, so those active references
+can temporarily exceed the disk budget. Cleanup leaves bundled artwork,
+icons, unrelated files and symlinks untouched. Decoding and directory scans
+do not hold the shared printer-state lock.
 
 Moonraker HTTP requests and status streaming go through `backend/moonraker_client.py`.
 The optional `[moonraker_timeouts]` section in `touchscreen.cfg` sets response
@@ -117,6 +149,9 @@ The optional screw adjustment uses `bed_adjustment`, `bed_mesh`, and `cleanup`.
 WebSocket. `long_command` defaults to 0, meaning no HTTP response limit for
 calibration and other long G-code. A dropped restart response does not by itself
 mean the printer failed to restart; the status screen keeps watching readiness.
+
+Image headers are checked before decoding; sources above 4,194,304 pixels use
+the existing missing-preview fallback instead of allocating large pixel buffers.
 
 The backend publishes these versioned resource files:
 
@@ -235,7 +270,7 @@ sh developer-tools/preview.sh --list
 | `multi-cfs` | Four units and sixteen spools |
 | `cfs-loading`, `cfs-unloading`, `cfs-loading-home` | Shared spool activity and the Home colour-ring indicator |
 | `cfs-print-loading`, `cfs-print-unloading` | Driver-reported tool-change phases during printing |
-| `multi-cfs-loading`, `cfs-load-failed` | Busy unit navigation and a failed load with no stale spinner |
+| `multi-cfs-loading`, `cfs-load-failed` | Unit navigation during loading and a failed load with no stale animation |
 | `mesh`, `mesh-flat`, `mesh-empty`, `mesh-unloaded` | Rotatable sample mesh, flat surface, no data, and saved profiles with no active mesh |
 | `mesh-delete` | Inline saved-profile delete confirmation |
 | `mesh-empty-printing`, `mesh-empty-busy` | No saved or active mesh during a print or calibration |
@@ -408,19 +443,38 @@ visible if a CFS unit goes offline during an operation.
 
 Home, spool tiles, unit selectors, mapping controls and contextual sidebar status
 consume the same field. Home uses an animated colour ring and a short sidebar
-status. The Filament page shows text on the affected tile and suppresses the
-duplicate sidebar status. Other pages retain the sidebar status. Resource policy blocks conflicting edits while navigation
-stays available. View signatures ignore unrelated CFS telemetry so spinners do
-not restart on each wheel or status update.
+status. The Filament page rotates the affected spool during loading, unloading
+and RFID reads. Empty slots and unit tabs stay static. Load and unload activity
+also shows text on the affected tile and suppresses the duplicate sidebar status.
+RFID reads retain the sidebar status. Resource policy blocks conflicting edits
+while navigation stays available. View signatures ignore unrelated CFS telemetry
+so animations do not restart on each wheel or status update.
 
 ### File-list refresh lifecycle
 
-The backend preloads files after its first ready connection. Entering Files from
-another section requests a background refresh while retaining the visible list.
-Returning from file details or filament mapping reuses that list. Automatic
-requests reuse a successful refresh for 15 seconds and coalesce while a read is
-in progress; the refresh button always requests a new read. Failed startup reads
-retry after 30 seconds without clearing cached files.
+The backend preloads files after its first ready connection. Every entry into
+Print Files or Timelapses starts a refresh, including when returning from a file
+preview. Requests coalesce while a read is in progress and cached rows remain
+visible. Pull down from the top of either list and release when the row above
+the list says **Release to refresh**. The row shows a spinner during the read
+and collapses when the updated list is ready. Failed startup reads retry after
+30 seconds while retaining cached files.
+
+The **Save configuration** action writes pending calibration changes with
+`SAVE_CONFIG RESTART=0`, preserving the current Klipper session. Initial setup
+still saves and restarts Klipper before checking initialization.
+
+### Bed debris warnings
+
+The **Bed debris detected** screen offers **Retry homing** and **Cancel homing**.
+During interrupted print setup, it offers **Retry and continue** and
+**Cancel print** instead. The existing detection toggle in **Settings → Features
+→ Print Watch** remains available during either warning, so a false alarm does not prevent disabling
+foreign object detection. Disabling detection stops monitoring and saves the
+setting; it does not clear the warning or restart motion. Cancel or retry the
+interrupted homing separately. Manual cancellation requires Klipper's
+`CANCEL_BED_INSPECTION` command and never moves or marks axes homed.
+During initial setup, cancelling homing returns to calibration settings.
 
 ## 5. Verify the change
 
@@ -479,8 +533,24 @@ python3 developer-tools/build_fixtures.py
 python3 developer-tools/render_screenshots.py
 ```
 
-Commit reviewed fixture artwork and documentation screenshots. Do not commit
-`out/`, `node_modules/` or `assets/generated/`.
+The renderer writes to `out/generated-screenshots/` by default. Review the
+captures there and copy the ones you want to publish into `screenshots/`.
+Generated previews are ignored by Git. Commit reviewed fixture artwork and
+documentation screenshots.
+
+The default boot firmware selector only saves the next startup choice. It works
+while printing, moving, heating, calibrating, or while Klipper is unavailable.
+Pending calibration and unapplied hardware choices do not block it and are not
+saved or applied by this action. Software-update exclusion, installed-slot
+validation, boot-state checks, write locks, and verified readback remain in place.
+Changing the selection does not restart any service or reboot the printer.
+
+System reboot keeps its confirmation and current boot-firmware information.
+Klipper may be unavailable or not ready. K2 System checks any available activity
+status, saves pending configuration without restarting Klipper when possible,
+and then requests reboot. Unapplied hardware selections do not prevent reboot
+and are not applied by it. Known active operations and software updates still
+block reboot; save failures use the existing reboot error popup.
 
 ## 7. Build and ship the printer package
 
@@ -536,6 +606,17 @@ per client. Each entry includes wall time, CPU time, lock wait, snapshot creatio
 encoding, sending and payload size. High wall time with little CPU time suggests
 scheduling, lock or socket waits; high CPU time suggests expensive computation.
 Stream reconnects and background refresh failures are logged separately.
+
+Touchscreen history stays in backend RAM: up to 200 Status entries and 50 Error
+entries, with independent limits and bounded pending notices. Confirmed Klipper
+restart completion clears Error entries and unread error notices while preserving
+Status history. A non-ready-to-ready transition, a requested restart with an
+observed disconnect/ready cycle, or a remote clock reset followed by ready
+provides confirmation. Ordinary WebSocket and Moonraker-to-Klipper connection
+retries preserve errors. If an external restart's startup is missed and its
+identity is ambiguous, old errors remain available conservatively. Restarting
+the touchscreen backend clears both in-memory histories; diagnostic log files
+are separate.
 
 Routine snapshots are sent at up to five updates per second; incoming commands
 wake the socket loop immediately. A failed peripheral refresh does not invalidate
@@ -620,14 +701,26 @@ The detached [bed screw suggestion engine](../features/bed_screw_adjust/README.m
 simulation runner under `features/bed_screw_adjust/verification/`. It stays pure; the [runtime coordinator](../features/bed_screw_adjust/INTEGRATION.md) now connects it to the
 reviewed native wizard using typed service requests.
 
+### Preview boot firmware
+
+Run `sh developer-tools/preview.sh --case idle --page system` to see
+**Settings → System → Boot firmware**. The preview uses synthetic data.
+On a printer the touchscreen reads the saved default through K2 System
+(`boot.get`). Selecting K2 Unlocked or Creality sends `boot.set` and shows
+**Saving settings** until the service verifies the selection. The new
+default takes effect on the next boot. Neither action restarts the printer.
+The selector stays unavailable if K2 System cannot identify one installation
+of each firmware. The question mark explains when the change takes effect and shows the guides address.
+
 ### Preview firmware updates
 
-With a K2 Unlocked host build, open **System → Software → Update** or launch a
+With a K2 Unlocked host build, open **Settings → System → Software updates** or launch a
 fixture at the relevant state:
 
 ```sh
 sh developer-tools/preview.sh --case software-settings
 sh developer-tools/preview.sh --case software-manual
+sh developer-tools/preview.sh --case software-available
 sh developer-tools/preview.sh --case software-installed
 sh developer-tools/preview.sh --case software-current
 sh developer-tools/preview.sh --case software-check
@@ -636,9 +729,62 @@ sh developer-tools/preview.sh --case software-printing
 sh developer-tools/preview.sh --case software-notification
 ```
 
+In **software-available**, open [Package updates](../screenshots/updates/package-review.png).
+Tap a row with an arrow to read its [release notes](../screenshots/updates/package-notes.png).
+Packages from one repository release share a row. Tap it to see each
+affected service, its version change and the shared release notes. Different
+release tags stay separate. A single update keeps its individual row.
+Use the back arrow to return to the same list. **Update** installs the whole set,
+including required dependencies. Close the simulator window to end the static preview.
+On a printer, K2 System handles package updates through its general socket.
+The refresh button checks packages and firmware together. The Software updates
+row shows a box when packages are available and an up arrow for firmware.
+Installed software and the update review use the same K2 service names.
+
+The touchscreen uses `packages.check` for the complete transaction and
+`packages.start` for the reviewed package ID. It reads `packages.status`
+every five seconds when idle and every second while updating. If the start
+reply is lost, it resumes watching status without repeating the request.
+The review lists version changes, new K2 packages from the configured feed
+and required dependencies together. Automatic updates include new K2 packages too.
+The automatic toggle calls `packages.automatic` and affects packages only.
+The separate firmware check uses `firmware.check` on the K2 System socket
+after startup, daily and on request. The touchscreen sends `firmware.install`
+once after confirmation and follows `firmware.status` through the restart.
+If the extruder sensor detects filament, **Go to Filament** opens the unload
+controls. Confirmation waits for the sensor to report an empty path and any
+filament change to finish. The full-screen update view blocks controls from
+confirmation through download and restart. Run **software-release** to preview
+the [confirmation](../screenshots/updates/firmware-confirmation.png) with an empty extruder.
+It warns that a full update removes extra software and local system changes.
+See the [filament prompt](../screenshots/updates/firmware-filament.png) and
+[download screen](../screenshots/updates/firmware-download.png).
+If a check fails, any offer from the other channel remains available.
+
+Deploy the matching K2 System package before this touchscreen build. On older
+K2 System versions the update controls show the updater as unavailable.
+The renderer retains the update screen for up to 15 seconds during a backend
+restart. While the renderer itself is stopped, the spinner cannot animate.
+The first active update snapshot can display before Klipper is ready.
+After a successful update, the [confirmation screen](../screenshots/updates/packages-updated.png)
+says **You are all set!** and **Packages have been updated**.
+Tap **OK** to return to Home.
+If a restart or a service check is needed, read the instructions in
+**Settings → System → Software updates**.
+
+The firmware dialog groups release notes by
+Markdown component headings such as `## Camera — v1.4.0`.
+
 Each fixture uses example versions and keeps its interactions local. On the
-printer, opening **System → Software** reads the Creality Bridge service status
+printer, opening **Settings → Features** reads the Creality Bridge service status
 and selected WebUI from K2 System. Opening **Creality Bridge** reads its status
 again. The Bridge switch controls the service's running and boot states; the
 WebUI selector changes the interface at the printer's default address. The
 firmware must include `k2-creality-bridge` in K2 System's approved services.
+
+### Preview USB log export
+
+Run `sh developer-tools/preview.sh --case log-export` for the full-screen
+**Collecting and saving logs** view. The real action uses K2 System's `usb.logs`
+method with the selected drive ID. Deploy the matching K2 System service and
+firmware containing `/usr/bin/k2-logs` before this touchscreen build.

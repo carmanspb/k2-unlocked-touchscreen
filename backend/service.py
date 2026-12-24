@@ -22,17 +22,20 @@ import socket
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import uuid
 from collections import deque
+from contextlib import contextmanager
 from copy import deepcopy
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import action_policy
 from integrations import select as select_integration
 import gcode_metadata
 from moonraker_client import Moonraker, MoonrakerTimeouts, WebSocket, OBJECTS, SLOT_FIELDS
 import model
+from thumbnail_cache import ThumbnailCache, BROWSER_CACHE_SIZE
 # Features live beside backend/ in source checkouts and installed runtimes.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
@@ -67,6 +70,7 @@ from static_resources import ResourceFile
 from state_updates import WakeChannel
 import platform_services as platform
 from bridge_client import BridgeClient
+from print_watch_client import PrintWatchClient, FEATURES as PRINT_WATCH_FEATURES
 from k2_system_adapter import K2SystemAdapter, Wifi, Network
 import firmware_updates
 import first_run
@@ -83,7 +87,10 @@ hardware_overrides = action_policy.hardware_overrides
 LIVE_FIELDS = {
     "webhooks": ("state", "state_message"),
     "bed_inspection": ("blocked", "reason"),
-    "print_watch": ("blocked", "reason", "print_active", "pause_requested", "failed_prompt_active"),
+    "print_watch": ("blocked", "reason", "startup_retry_pending",
+                    "print_active", "pause_requested",
+                    "failed_prompt_active", "no_extrusion_prompt_active",
+                    "no_extrusion_service_ready", "no_extrusion_parking"),
     "toolhead": ("homed_axes", "position"),
     "gcode_move": ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin"),
     "extruder": ("temperature", "target", "can_extrude"),
@@ -123,7 +130,7 @@ PRESENTATION_OBJECTS = {
     "refill": ("hark_cfs_slots",),
     "heaters": ("extruder", "heater_bed", "hark_chamber", "temperature_sensor chamber_temperature"),
     "axes": ("gcode_move",),
-    "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "configfile", "motor_control"),
+    "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "print_watch", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "configfile", "motor_control"),
     "prefs": ("idle_timeout",),
     "filament_activity": ("k2_cfs", "hark_cfs_slots"),
     "cfs_units": ("k2_cfs", "hark_cfs_slots"),
@@ -131,6 +138,29 @@ PRESENTATION_OBJECTS = {
 }
 
 TIMER_CHOICES = {"idle": (0, 900, 1800, 3600, 86400)}
+PREFERENCE_LABELS = {
+    "brightness": "Brightness",
+    "accent": "Highlight color",
+    "sleep_after": "Screen off timer",
+    "idle": "Idle shutdown timer",
+    "cfs_auto_refill": "Auto refill",
+    "cfs_insertion_read": "RFID reading on insertion",
+    "cfs_startup_read": "RFID reading at startup",
+}
+SOFTWARE_SETTING_LABELS = {
+    "bridge": "Creality Bridge",
+    "ssh": "SSH",
+    "webui": "WebUI",
+    "bed_debris": "Foreign object detection",
+    "failed_print": "Failed print detection",
+    "no_extrusion": "Extrusion failure detection",
+    "timelapse": "Time-lapse",
+}
+HARDWARE_SETTING_LABELS = {
+    "cartographer": "Cartographer",
+    "dxc2": "DXC2 extruder",
+    "micro_swiss": "Micro Swiss FlowTech",
+}
 
 
 class Service:
@@ -181,23 +211,31 @@ class Service:
         self.first_run_state = {"required": self.first_run_required, "stage": "idle",
                                 "step": 0, "failed": []}
         self.lock = threading.RLock()
-        self.software_summary = {}
-        version = firmware_updates.read_version(firmware_updates.FIRMWARE)
         self.software_summary = {
-            "supported": bool(version),
+            "supported": firmware_updates.FIRMWARE.exists() or
+                         Path("/etc/apk/k2-unlocked.repositories").exists(),
             "connected": False,
-            "components": firmware_updates.installed_components(
-                version, Path(__file__).resolve().parents[1]
-            ),
+            "components": [],
         }
         self.software_response = {}
         self.software_pending = False
+        self.package_request_pending = False
+        self.firmware_request_pending = False
+        self.package_io = threading.Lock()
+        self.package_state = None
+        self.firmware_connected = False
+        self.firmware_status_pending = True
+        self.firmware_state = {}
+        self.firmware_io = threading.Lock()
+        self.boot_firmware = {"id": "", "pending": False, "checking": False}
         self.software_controls = {
             "bridge": {"available": False, "enabled": False, "running": False, "pending": False},
             "webui": {"available": False, "id": "", "pending": False},
             "ssh": {"available": False, "enabled": False, "running": False, "pending": False},
             "bed_debris": {"available": False, "enabled": False, "pending": False},
             "failed_print": {"available": False, "enabled": False, "pending": False},
+            "no_extrusion": {"available": False, "enabled": False, "pending": False},
+            "timelapse": {"available": False, "enabled": False, "pending": False},
         }
         self.features_loading = set()
         self.software_control_generation = {name: 0 for name in self.software_controls}
@@ -235,6 +273,9 @@ class Service:
         self.pending_spool = None
         self.spool_deadline = None
         self.file_read = {"busy": False, "path": ""}
+        self.recordings_refresh = {"busy": False, "error": ""}
+        self.browser_refresh_revision = {"files": 0, "recordings": 0}
+        self.recordings_changed = False
         self.files_preloaded = False
         self.files_refreshed_at = None
         self.files_preload_retry_at = 0.0
@@ -244,6 +285,7 @@ class Service:
         self.operation_id = 0
         self.history_id = 0
         self.system = K2SystemAdapter()
+        self.print_watch = PrintWatchClient()
         self.bridge = BridgeClient()
         self.wifi = Wifi(on_change=self.notify_state, api=self.system.api)
         self.network = Network(api=self.system.api)
@@ -252,10 +294,14 @@ class Service:
         self.network_at = None
         self.network_lock = threading.Lock()
         self.static_platform = {}
+        self.timezone_lock = threading.Lock()
         self.static_platform_at = float("-inf")
         self.thumbnail_running = False
         self.thumbnail_pending = None
         self.file_window = (0, 7)
+        self.recording_window = (0, 7)
+        self.recording_generation = 0
+        self.recording_signatures = {}
         self.file_events = []
         self.files_need_refresh = False
         self.sequence = 0
@@ -274,6 +320,10 @@ class Service:
         self.status_times = {}
         self.status_epoch = 0
         self.printer_generation = 0
+        self.klipper_restart_deadline = None
+        self.klipper_restart_seen = False
+        self.error_log_restart_pending = False
+        self.error_log_requested_cycle = False
         self.bed_retry_restart_epoch = 0
         self.settings_refresh_needed = True
         self.timer_preferences_pending = True
@@ -287,8 +337,6 @@ class Service:
         self.files_error = ""
         self.file_signatures = {}
         self.selected_file = ""
-        self.last_state = ""
-        self.print_stage = ""
         self.config_stamp = 0
         self.last_activity = time.monotonic()
         self.asleep = False
@@ -301,6 +349,7 @@ class Service:
         self.thumbnail_cache_path = (
             self.cache_path / "thumbnails" if cache_dir else self.cache_path
         )
+        self.thumbnails = ThumbnailCache(self.thumbnail_cache_path)
         self.resources = ResourceFile(self.cache_path / "screen-resources.json")
         self.catalogue_generation = None
         self.catalogue_presets = {}
@@ -329,6 +378,65 @@ class Service:
         with self.lock:
             self.hardware_stage = stage
             self.changed()
+
+    def request_klipper_restart(self, request, *args):
+        with self.lock:
+            deadline = time.monotonic() + self.timeouts.startup
+            self.klipper_restart_deadline = deadline
+            self.klipper_restart_seen = False
+            self.error_log_requested_cycle = False
+            self.changed()
+        try:
+            return request(*args)
+        except Exception:
+            with self.lock:
+                self.error_log_requested_cycle = False
+                if self.klipper_restart_deadline == deadline and not self.klipper_restart_seen:
+                    self.klipper_restart_deadline = None
+                    self.changed()
+            raise
+
+    def observe_klipper_restart(self, previous, current):
+        if self.klipper_restart_deadline is None:
+            return
+        state = current.get("state")
+        if state in ("error", "shutdown"):
+            # A recovery request can start while the previous fault is still visible.
+            if self.klipper_restart_seen or current != previous:
+                self.klipper_restart_deadline = None
+        elif state == "ready":
+            if self.klipper_restart_seen:
+                self.klipper_restart_deadline = None
+        elif state:
+            self.klipper_restart_seen = True
+
+    def observe_error_log_restart(self, previous, current, *, new_epoch=False, restarted=False):
+        state = current.get("state")
+        not_ready = {"startup", "error", "shutdown"}
+        if state in not_ready:
+            self.error_log_restart_pending = True
+        confirmed = state == "ready" and (
+            restarted or previous.get("state") in not_ready
+            or (new_epoch and self.error_log_restart_pending)
+        )
+        if not confirmed:
+            return False
+        self.error_log_restart_pending = False
+        self.error_log_requested_cycle = False
+        # Moonraker retains its wall-clock G-code store across Klipper restarts.
+        # Advance even when RAM history was empty, so fallback cannot replay it.
+        self.last_alert = max(self.last_alert, time.time())
+        return self.messages.clear_errors()
+
+    def expire_klipper_restart(self):
+        with self.lock:
+            deadline = self.klipper_restart_deadline
+            if deadline is not None and time.monotonic() >= deadline:
+                self.klipper_restart_deadline = None
+                self.error_log_requested_cycle = False
+                self.event("Klipper restart timed out",
+                           f"Klipper did not reconnect within {self.timeouts.startup:g} seconds.",
+                           fault=True)
 
     def wait_hardware_ready(self, *, motors=False):
         deadline = time.monotonic() + self.timeouts.startup
@@ -360,6 +468,13 @@ class Service:
         if status.get("configfile", {}).get("save_config_pending") is not False:
             raise RuntimeError("Could not verify the calibration save. Hardware settings were not applied.")
 
+    @staticmethod
+    def check_hotend_change_filament(status, changes):
+        if "micro_swiss" in changes:
+            sensor = status.get("filament_switch_sensor filament_sensor", {})
+            if sensor.get("filament_detected") is not False:
+                raise ValueError("Unload filament in the Filament screen before applying the hotend setting")
+
     def apply_hardware(self, request):
         if request.get("confirm") is not True:
             raise ValueError("Hardware changes require confirmation")
@@ -379,13 +494,12 @@ class Service:
         if not changes and not offsets:
             raise ValueError("No hardware settings were changed")
         wizard_calibration = request.get("wizard_calibration") is True and self.first_run_required
+        if "software_changes" in request and not wizard_calibration:
+            raise ValueError("Combined setup settings are available only during initial setup")
         if changes.get("cartographer") is True:
             cartographer_toggle.require_device()
         status, settings = self.fresh(idle=True)
-        if "micro_swiss" in changes:
-            sensor = status.get("filament_switch_sensor filament_sensor", {})
-            if sensor.get("filament_detected") is not False:
-                raise ValueError("Unload filament in the Filament screen before applying the hotend setting")
+        self.check_hotend_change_filament(status, changes)
         edits = [("micro-swiss-flowtech" if key == "micro_swiss" else key,
                   "enabled", value) for key, value in changes.items()]
         edits.extend(("cartographer", key, value) for key, value in offsets.items())
@@ -429,6 +543,15 @@ class Service:
                 state = self.system.hardware(hardware_id)
                 if not isinstance(state, dict) or key not in state:
                     raise RuntimeError(f"K2 System did not provide the current {key} value for {hardware_id}")
+            if "software_changes" in request:
+                # Finish and verify the software batch before staging hardware.
+                # The hardware operation owns both under the same resource lock.
+                self.apply_first_run_features(request["software_changes"])
+                status, settings = self.fresh(idle=True)
+                blocked = action_policy.reason({"action": "hardware_apply"}, status, True, ())
+                if blocked:
+                    raise action_policy.ActionBusy(blocked)
+                self.check_hotend_change_filament(status, changes)
             if status.get("configfile", {}).get("save_config_pending"):
                 self.save_before_hardware_apply()
             if "micro_swiss" in changes:
@@ -438,7 +561,7 @@ class Service:
                 for hardware_id, key, value in edits:
                     result = self.system.patch_hardware(hardware_id, key, value, transaction)
                     transaction = result["transaction"]
-                self.system.restart_klipper_service(transaction)
+                self.request_klipper_restart(self.system.restart_klipper_service, transaction)
             except Exception:
                 if transaction:
                     try:
@@ -460,7 +583,7 @@ class Service:
                     self.micro_swiss_state = dict(self.micro_swiss_state, tuning=True)
                     self.changed()
                 try:
-                    hardware_overrides.tune_hotend(self.mr, self.mr.settings())
+                    self.tune_hotend(self.mr.settings())
                 except hardware_overrides.TuningCompletionUnknown:
                     self.mark_calibration_completion_unknown()
                     raise
@@ -481,6 +604,11 @@ class Service:
             for key, desired in mesh_bounds.items():
                 if self.cartographer_state.get(key) != desired:
                     raise RuntimeError(f"K2 System could not verify the Cartographer {key}")
+            for name, desired in changes.items():
+                self.setting_saved(HARDWARE_SETTING_LABELS[name], desired)
+            for axis, key in (("X", "x_offset"), ("Y", "y_offset")):
+                if key in offsets:
+                    self.setting_saved(f"Cartographer {axis} offset", f"{offsets[key]} mm")
         finally:
             self.hardware_progress("")
 
@@ -511,8 +639,7 @@ class Service:
         self.set_hardware("cartographer", request)
 
     def set_hardware(self, name, request):
-        label = {"cartographer": "Cartographer", "dxc2": "DXC2 extruder",
-                 "micro_swiss": "Micro Swiss FlowTech"}[name]
+        label = HARDWARE_SETTING_LABELS[name]
         if request.get("confirm") is not True or type(request.get("enabled")) is not bool:
             raise ValueError(f"{label} changes require confirmation and an on/off value")
         desired = request["enabled"]
@@ -537,14 +664,17 @@ class Service:
             tune_hotend = name == "micro_swiss" and state.get("enabled") is not desired
             if tune_hotend:
                 hardware_overrides.check_hotend_tune(self.mr, settings)
-            self.system.set_hardware(hardware_id, desired)
+            if state.get("enabled") is desired:
+                self.system.set_hardware(hardware_id, desired)
+            else:
+                self.request_klipper_restart(self.system.set_hardware, hardware_id, desired)
             _, settings = self.fresh(idle=True)
             if tune_hotend:
                 with self.lock:
                     setattr(self, state_name, dict(getattr(self, state_name), tuning=True))
                     self.changed()
                 try:
-                    hardware_overrides.tune_hotend(self.mr, settings)
+                    self.tune_hotend(settings)
                 except hardware_overrides.TuningCompletionUnknown as error:
                     self.mark_calibration_completion_unknown()
                     raise RuntimeError(
@@ -559,7 +689,7 @@ class Service:
                 raise RuntimeError(f"{label} configuration could not be verified")
             with self.lock:
                 setattr(self, state_name, dict(state, busy=False))
-                self.changed()
+                self.setting_saved(label, desired)
         except Exception as error:
             try:
                 applied = self.system.hardware(hardware_id)
@@ -630,9 +760,20 @@ class Service:
                 self.presentation_deadline = self.next_snapshot_deadline()
             return self.presentation
 
+    @property
+    def package_updating(self):
+        return self.package_request_pending or self.software_summary.get("package_updating", False)
+
+    @property
+    def firmware_updating(self):
+        return self.firmware_request_pending or bool(self.software_summary.get("stage"))
+
     def event(self, title, detail="", fault=False, modal=False, filament_slot=None,
               history_only=False, silent=False):
         with self.lock:
+            # Do not replay transient service dialogs after an update.
+            if modal and not fault and filament_slot is None and (self.package_updating or self.firmware_updating):
+                history_only = True
             event = self.messages.event(
                 title, detail, fault=fault, modal=modal, filament_slot=filament_slot,
                 history_only=history_only, silent=silent)
@@ -642,6 +783,13 @@ class Service:
         if not history_only and (fault or filament_slot is not None):
             self.wake_screen()
         return event
+
+    def setting_saved(self, label, value):
+        if isinstance(value, bool):
+            title = f"{label} {'enabled' if value else 'disabled'}"
+        else:
+            title = f"{label} set to {value}"
+        self.event(title, history_only=True)
 
     def busy(self, status):
         return bool(self.operation) or bool(
@@ -744,14 +892,38 @@ class Service:
         if action == "screw_wizard" and request.get("verb") != "start":
             self.bed_screws.command(request)
             return
-        if action in {"update_automatic", "update_check", "update_details", "update_install"}:
+        if action == "boot_set":
+            selected = request.get("id")
+            if selected not in ("unlocked", "creality"):
+                raise ValueError("Choose K2 Unlocked or Creality.")
+            self.start_boot_request(selected)
+            return
+        if action == "update_seen":
+            with self.lock:
+                release = self.software_summary.get("release_id")
+                if release and request.get("release_id") == release and self.prefs.get("firmware_notice") != release:
+                    self.prefs["firmware_notice"] = release
+                    self.save_preferences()
+                    self.notify_state()
+            return
+        if action in {"update_automatic", "update_check", "update_details", "update_install", "update_packages"}:
             request_id = request.get("request_id")
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
             with self.lock:
+                if self.boot_firmware["pending"]:
+                    self.software_response = {
+                        "request_id": request_id,
+                        "action": action,
+                        "error": "Wait for boot firmware settings to finish saving.",
+                    }
+                    self.notify_state()
+                    return
                 if self.software_pending:
                     return
                 self.software_pending = True
+                self.package_request_pending = action == "update_packages"
+                self.firmware_request_pending = action == "update_install"
                 self.software_response = {}
                 self.notify_state()
             threading.Thread(target=self.run_software_action, args=(request,), daemon=True).start()
@@ -778,10 +950,10 @@ class Service:
         if action in {"bridge_set", "webui_set", "ssh_set", "print_watch_set"}:
             kind = (request.get("feature") if action == "print_watch_set" else
                     {"bridge_set": "bridge", "webui_set": "webui", "ssh_set": "ssh"}[action])
-            if action == "print_watch_set" and kind not in ("bed_debris", "failed_print"):
+            if action == "print_watch_set" and kind not in PRINT_WATCH_FEATURES:
                 raise ValueError("Unsupported Print Watch feature")
             value = request.get("id") if kind == "webui" else request.get("enabled")
-            if kind in {"bridge", "ssh", "bed_debris", "failed_print"} and type(value) is not bool:
+            if kind in ("bridge", "ssh", *PRINT_WATCH_FEATURES) and type(value) is not bool:
                 raise ValueError("Invalid SSH setting" if kind == "ssh"
                                  else "Invalid Creality Bridge setting")
             if kind == "webui" and value not in ("fluidd", "mainsail"):
@@ -789,7 +961,7 @@ class Service:
             with self.lock:
                 if self.software_controls[kind]["pending"]:
                     return
-                if kind in ("bed_debris", "failed_print") and not self.software_controls[kind]["available"]:
+                if kind in PRINT_WATCH_FEATURES and not self.software_controls[kind]["available"]:
                     return
                 self.software_control_generation[kind] += 1
                 previous_id = self.software_controls[kind].get("id", "")
@@ -801,6 +973,14 @@ class Service:
             threading.Thread(target=self.change_software_control,
                              args=(kind, value, previous_id), daemon=True).start()
             return
+        if action == "first_run_features_refresh":
+            with self.lock:
+                if not self.first_run_required or self.features_loading:
+                    return
+                self.features_loading = set(self.software_controls)
+                self.notify_state()
+            threading.Thread(target=self.load_first_run_features, daemon=True).start()
+            return
         if action == "view":
             page = str(request.get("page", ""))[:48]
             with self.lock:
@@ -810,46 +990,38 @@ class Service:
                 if page != previous_page:
                     self.notify_state()
                 self.refresh_display_subscription(previous_subscription)
+            if page == "timezone" and page != previous_page:
+                threading.Thread(target=self.refresh_timezone, daemon=True).start()
+            if page == "installed":
+                threading.Thread(target=self.refresh_inventory, daemon=True).start()
+            if page != previous_page and (page == "system" or
+                                           (page == "restart" and previous_page != "system")):
+                self.start_boot_request()
             if page in {"hardware", "cartographer", "first_run"}:
                 threading.Thread(target=self.refresh_hardware_screen, daemon=True).start()
             if page in NETWORK_PAGES:
                 threading.Thread(target=self.refresh_network, daemon=True).start()
-            if page == "first_run":
-                with self.lock:
-                    if self.first_run_required and not self.features_loading:
-                        self.features_loading = set(self.software_controls)
-                        self.notify_state()
-                        threading.Thread(target=self.load_first_run_features, daemon=True).start()
-            if page in {"software", "creality_bridge"}:
-                names = ("bridge", "webui", "ssh", "bed_debris", "failed_print") if page == "software" else ("bridge",)
+            software_page_controls = {
+                "software": ("bridge", "webui", "ssh"),
+                "creality_bridge": ("bridge",),
+                "print_watch": PRINT_WATCH_FEATURES,
+            }
+            if page in software_page_controls:
                 threading.Thread(target=self.refresh_software_controls,
-                                 args=(names,), daemon=True).start()
+                                 args=(software_page_controls[page],), daemon=True).start()
             if page == "files":
                 self.request_file_thumbnails(*self.file_window)
+            elif page == "recordings":
+                self.request_file_thumbnails(*self.recording_window, recording=True)
             return
         if action == "file_window":
             first, count = request.get("first", 0), request.get("count", 7)
             if type(first) is not int or type(count) is not int or first < 0 or not 1 <= count <= 16:
                 raise ValueError("Invalid file window")
-            self.request_file_thumbnails(first, count)
+            self.request_file_thumbnails(first, count, recording=self.visible_page == "recordings")
             return
-        if action == "files":
-            # Browsing storage is a background read, not a printer operation.
-            # Coalesce repeated navigation/refresh taps while the read is active.
-            with self.lock:
-                if self.files_refreshing:
-                    return
-                if (
-                    not self.files_need_refresh
-                    and request.get("automatic") is True
-                    and self.files_refreshed_at is not None
-                    and (self.stream_connected or time.monotonic() - self.files_refreshed_at < 15)
-                ):
-                    return
-                self.files_refreshing = True
-                self.files_error = ""
-                self.changed()
-            threading.Thread(target=self.refresh_files, daemon=True).start()
+        if action in ("files", "recordings"):
+            self.request_browser_refresh(action, request.get("automatic") is True)
             return
         if action == "activity":
             self.wake_screen()
@@ -876,10 +1048,9 @@ class Service:
                 if retry_homing:
                     # Klipper clears the prompt before its G28 finishes. Hold
                     # the normal homing resources until Moonraker returns.
-                    unblocked = dict(self.status, bed_inspection={"blocked": False})
                     blocked = action_policy.reason(
-                        {"action": "home"}, unblocked, self.connected,
-                        self.operations.values())
+                        {"action": "home"}, self.status, self.connected,
+                        self.operations.values(), bed_inspection_retry=True)
                     if blocked:
                         raise action_policy.ActionBusy(blocked)
                     spec = action_policy.ACTIONS["home"]
@@ -928,7 +1099,9 @@ class Service:
             if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply" and not getattr(self, action + "_state").get("available"):
                 blocked = "Compatible hardware override is unavailable"
             if blocked:
-                if action in action_policy.HARDWARE_ACTIONS or action in ("first_run_calibrate", "first_run_features"):
+                if action in action_policy.HARDWARE_ACTIONS or action in (
+                    "first_run_calibrate", "first_run_features", "first_run_restart", "system_reboot", "file"
+                ):
                     # The renderer already shows pending progress after send.
                     # A rejected request never gets a worker/completion, so
                     # acknowledge it here instead of leaving that screen waiting.
@@ -937,19 +1110,18 @@ class Service:
                         "id": self.operation_id, "action": action,
                         "success": False, "rejected": True, "error": blocked,
                     }
+                    if action == "file":
+                        self.result["preview_id"] = request.get("preview_id")
                     self.results.append(self.result)
                     if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply":
                         state_name = action + "_state"
                         setattr(self, state_name, dict(getattr(self, state_name), error=blocked))
+                    if action == "system_reboot":
+                        self.event("Reboot unavailable", blocked, modal=True)
                     self.changed()
                 raise action_policy.ActionBusy(blocked)
             if action == "file":
-                self.selection_id += 1
-                request = dict(request, selection_id=self.selection_id)
-                self.selected_file = str(request["path"])
-                self.file_read = {"busy": True, "path": self.selected_file}
-                self.platform.pop("file_thumbnail", None)
-                self.metadata.pop(self.selected_file, None)
+                request = self.begin_preview(request)
             if action in ("temperature", "fan"):
                 channel = (
                     request.get("heater")
@@ -1034,11 +1206,8 @@ class Service:
                 if action == "screw_wizard":
                     self.bed_screws.claimed = False
                     self.bed_screws.publish(active=False)
-                if (
-                    action == "file"
-                    and request.get("selection_id") == self.selection_id
-                ):
-                    self.file_read["busy"] = False
+                if action == "file":
+                    self.finish_preview(request)
                 if action in ("temperature", "fan"):
                     self.requested_values.pop(
                         (
@@ -1072,20 +1241,62 @@ class Service:
             self.files_preload_retry_at = time.monotonic() + 30
             self.submit({"action": "files", "source": "gcodes", "automatic": True})
 
-    def refresh_files(self):
+    def request_browser_refresh(self, action, automatic=False):
+        # Coalesce background reads and keep cached rows visible.
+        with self.lock:
+            if action == "recordings":
+                if self.recordings_refresh["busy"]:
+                    return
+                self.recordings_refresh = {"busy": True, "error": ""}
+                self.recordings_changed = False
+            else:
+                if self.files_refreshing:
+                    return
+                if (
+                    not self.files_need_refresh
+                    and automatic
+                    and self.files_refreshed_at is not None
+                    and (self.stream_connected or time.monotonic() - self.files_refreshed_at < 15)
+                ):
+                    return
+                self.files_refreshing = True
+                self.files_error = ""
+            self.changed()
         try:
-            self.execute({"action": "files", "source": "gcodes"})
-            with self.lock:
-                self.files_ready = True
-                self.files_preloaded = not self.files_need_refresh
-                self.files_refreshed_at = time.monotonic()
+            threading.Thread(target=self.refresh_files, args=(action,), daemon=True).start()
         except Exception as error:
-            with self.lock:
-                self.files_error = str(error)
+            self.finish_browser_refresh(action, str(error))
+            raise
+
+    def refresh_files(self, action="files"):
+        error = ""
+        try:
+            self.execute({"action": action, "source": "gcodes"})
+            if action == "files":
+                with self.lock:
+                    self.files_ready = True
+                    self.files_preloaded = not self.files_need_refresh
+                    self.files_refreshed_at = time.monotonic()
+        except Exception as failure:
+            error = str(failure)
         finally:
-            with self.lock:
+            self.finish_browser_refresh(action, error)
+
+    def finish_browser_refresh(self, action, error):
+        with self.lock:
+            # A fast refresh can finish before the busy snapshot reaches the screen.
+            self.browser_refresh_revision[action] += 1
+            retry = False
+            if action == "recordings":
+                self.recordings_refresh = {"busy": False, "error": error}
+                retry = self.recordings_changed and self.visible_page == "recordings"
+            else:
                 self.files_refreshing = False
-                self.changed()
+                if error:
+                    self.files_error = error
+            self.changed()
+        if retry:
+            self.request_browser_refresh(action)
 
     @staticmethod
     def operation_label(action):
@@ -1094,6 +1305,10 @@ class Service:
     def run_operation(self, request, token):
         action = request.get("action")
         spec = action_policy.describe(request)
+        # These results have their own dialogs; keep failures in history only.
+        wizard_result = action in (
+            "first_run_restart", "first_run_finish", "first_run_calibrate",
+        ) or (action in ("wifi_join", "wifi_scan") and self.visible_page == "first_run")
         success, failure = False, ""
         try:
             self.execute(request)
@@ -1119,13 +1334,15 @@ class Service:
             self.event(
                 "Wi-Fi connection failed"
                 if action == "wifi_join"
+                else "Reboot failed"
+                if action == "system_reboot"
                 else "Calibration completion unconfirmed"
                 if isinstance(error, first_run.CalibrationCompletionUnknown)
                 else spec.label + " failed",
                 failure,
                 fault=printer_fault,
                 modal=not printer_fault and action != "screw_wizard",
-                history_only=action in ("hardware_apply", "first_run_features"),
+                history_only=action in ("hardware_apply", "first_run_features") or wizard_result,
                 silent=action in ("load", "unload", "extrude"),
             )
         finally:
@@ -1145,11 +1362,8 @@ class Service:
                 self.results.append(result)
                 self.operations.pop(token, None)
                 self.changed()
-                if (
-                    action == "file"
-                    and request.get("selection_id") == self.selection_id
-                ):
-                    self.file_read["busy"] = False
+                if action == "file":
+                    self.finish_preview(request)
                 channel = (
                     request.get("heater")
                     if action == "temperature"
@@ -1271,7 +1485,8 @@ class Service:
             records = model.records(status)
             slots = self.cached_presentation(
                 "slots", records,
-                lambda: [dict(rec if rec.get("loaded") else {"loaded": False},
+                # Side RFID can populate the external profile before filament is loaded.
+                lambda: [dict(rec if key == "E" or rec.get("loaded") or rec.get("rfid_reading") else {"loaded": False},
                               slot=key, label=model.slot_label(key))
                          for key, rec in records.items()],
             )
@@ -1301,7 +1516,9 @@ class Service:
                 error = (
                     status.get("webhooks", {}).get("state_message") or "Printer stopped"
                 )
+            restarting = self.klipper_restart_deadline is not None
             return {
+                "klipper_restarting": restarting,
                 "cartographer": self.cartographer_state,
                 "cartographer_device_connected": cartographer_toggle.device_connected(),
                 "dxc2": self.dxc2_state,
@@ -1313,7 +1530,7 @@ class Service:
                 "printer_startup_timeout_ms": int(self.timeouts.startup * 1000),
                 "sequence": self.sequence,
                 "connected": self.connected,
-                "print_stage": self.print_stage,
+                "print_stage": " ".join(model.printer_activity(status).splitlines()),
                 "stream": self.stream_connected,
                 "status": status,
                 "settings": settings,
@@ -1332,7 +1549,7 @@ class Service:
                 "events": self.events,
                 "notices": self.notices,
                 "gcode_prompt": self.gcode_prompts.current,
-                "messages": self.messages.model(status, self.connected),
+                "messages": self.messages.model(status, self.connected, restarting=restarting),
                 "operation": dict(self.operation) if self.operation else None,
                 "operations": [dict(op) for op in self.operations.values()],
                 "filament_activity": self.cached_presentation(
@@ -1349,6 +1566,10 @@ class Service:
                     "software": self.software_summary,
                     "software_response": self.software_response,
                     "software_pending": self.software_pending,
+                    "package_updating": self.package_updating,
+                    "firmware_updating": self.firmware_updating,
+                    "firmware_status_pending": self.firmware_status_pending,
+                    "boot_firmware": dict(self.boot_firmware),
                     "software_controls": {name: dict(state, checking=True) if name in self.features_loading else dict(state)
                                           for name, state in self.software_controls.items()},
                 }),
@@ -1361,14 +1582,20 @@ class Service:
                 "files": self.files,
                 "files_ready": self.files_ready,
                 "tune_limits": model.TUNE_LIMITS,
-                "calibrate_before_print": "variable_screen_full_mesh"
-                in model.macro_options(settings, "START_PRINT"),
+                "calibrate_before_print": (
+                    type(status.get("virtual_sdcard", {}).get("calibrate")) is bool
+                    and any(key.lower() == "gcode_macro _prepare_print_mesh" for key in settings)
+                ),
                 "files_refresh": {
                     "busy": self.files_refreshing,
                     "error": self.files_error,
+                    "revision": self.browser_refresh_revision["files"],
                 },
                 "file": self.selected_file,
                 "file_read": dict(self.file_read),
+                "recordings_refresh": dict(
+                    self.recordings_refresh, revision=self.browser_refresh_revision["recordings"]
+                ),
                 "metadata": self.metadata.get(self.selected_file, {}),
                 "source": self.files_source,
                 "wifi": self.cached_presentation(
@@ -1381,7 +1608,12 @@ class Service:
             }
 
     def gcode(self, command):
+        if command.strip() == "SAVE_CONFIG":
+            return self.request_klipper_restart(self.integration.gcode, self.mr, command, self.settings)
         return self.integration.gcode(self.mr, command, self.settings)
+
+    def tune_hotend(self, settings):
+        hardware_overrides.tune_hotend(self.mr, settings, save_config=self.gcode)
 
     def run_gcode_prompt_button(self, prompt_id, script, token=None):
         success, failure = False, ""
@@ -1407,6 +1639,12 @@ class Service:
                 if token is not None:
                     self.operations.pop(token, None)
                     result = {"id": token, "action": "bed_inspection_retry",
+                              "success": success, "error": failure}
+                    self.result = result
+                    self.results.append(result)
+                elif script == "CANCEL_BED_INSPECTION":
+                    self.operation_id += 1
+                    result = {"id": self.operation_id, "action": "bed_inspection_cancel",
                               "success": success, "error": failure}
                     self.result = result
                     self.results.append(result)
@@ -1450,6 +1688,16 @@ class Service:
         if action == "first_run_features":
             self.apply_first_run_features(r.get("changes"))
             return
+        if action == "first_run_restart":
+            with self.lock:
+                prefs = dict(self.prefs, first_run_complete=False)
+                preferences.save(self.prefs_path, prefs)
+                self.prefs = prefs
+                self.first_run_required = True
+                self.first_run_state = {"required": True, "stage": "idle",
+                                        "step": 0, "failed": []}
+                self.changed()
+            return
         if action == "first_run_finish":
             with self.lock:
                 self.prefs["first_run_complete"] = True
@@ -1477,7 +1725,12 @@ class Service:
                 raise ValueError("Restart requires confirmation")
             if self.bed_screws.claimed:
                 self.bed_screws.abort()
-            self.action_request("printer." + action)
+            self.request_klipper_restart(self.action_request, "printer." + action)
+            return
+        if action == "system_reboot":
+            if r.get("confirm") is not True:
+                raise ValueError("System reboot requires confirmation")
+            self.system.reboot()
             return
         spec = action_policy.describe(r)
         local_actions = {
@@ -1488,16 +1741,28 @@ class Service:
             "file",
             "recordings",
             "delete_recording",
+            "export_recording",
             "export",
             "usb_format",
             "usb_eject",
             "preference",
             "timelapse",
         }
-        if action in local_actions and not spec.idle_only:
+        if action in local_actions and not spec.idle_only and not spec.requires_ready:
             status, settings = self.status, self.settings
         else:
-            status, settings = self.fresh(spec.idle_only)
+            status, settings = self.fresh(
+                spec.idle_only and action not in ("jog", "position", "extrude", "move_step")
+            )
+        activity_reason = action_policy.activity_interlock(r, spec, status)
+        if activity_reason:
+            raise action_policy.ActionBusy(activity_reason)
+        pause_reason = action_policy.print_pause_interlock(spec, status)
+        if pause_reason:
+            raise action_policy.ActionBusy(pause_reason)
+        slot_reason = action_policy.slot_edit_interlock(r, status)
+        if slot_reason:
+            raise action_policy.ActionBusy(slot_reason)
         motor_reason = action_policy.motor_interlock(r, status)
         if motor_reason:
             raise action_policy.ActionBusy(motor_reason)
@@ -1543,6 +1808,11 @@ class Service:
                     speed,
                     float(settings.get("printer", {}).get("max_z_velocity", 5)) * 60,
                 )
+            if (status.get("print_stats", {}).get("state") == "paused"
+                    and (status.get("print_watch") or {}).get("no_extrusion_prompt_active") is True):
+                self.gcode(self.action_command("motion.no_extrusion_position",
+                                               axis=axis.upper(), value=value, speed=speed / 60))
+                return
             self.gcode(
                 self.action_command("motion.position", axis=axis.upper(),
                                     value=value, speed=speed)
@@ -1576,6 +1846,11 @@ class Service:
             speed = min(float(config.get("max_extrude_only_velocity", 5)), 5)
             if not math.isfinite(speed) or speed <= 0:
                 raise ValueError("Extrusion speed is unavailable")
+            if (status.get("print_stats", {}).get("state") == "paused"
+                    and (status.get("print_watch") or {}).get("no_extrusion_prompt_active") is True):
+                self.gcode(self.action_command("motion.no_extrusion_extrude",
+                                               value=value, speed=speed))
+                return
             self.gcode(
                 self.action_command("motion.extrude", value=value, speed=speed * 60)
             )
@@ -1633,7 +1908,10 @@ class Service:
                 action == "resume" and state != "paused"
             ):
                 raise ValueError("No matching print operation")
-            self.gcode(self.action_command("print." + action))
+            if action == "cancel":
+                self.action_request("print.cancel")
+            else:
+                self.gcode(self.action_command("print." + action))
         elif action == "tune":
             if not model.active(status):
                 raise ValueError("No print in progress")
@@ -1775,12 +2053,7 @@ class Service:
                     self.file_events = []
                     files = self.files
                     self.file_generation += 1
-                    live = {f["path"]: (f.get("modified"), f.get("size")) for f in files}
-                    previews = self.platform.get("file_thumbnails", {})
-                    for path in list(self.file_signatures):
-                        if live.get(path) != self.file_signatures[path]:
-                            self.file_signatures.pop(path, None)
-                            previews.pop(path, None)
+                    self.prune_thumbnails(files, self.file_signatures, "file_thumbnails")
                     self.changed()
                 if self.visible_page == "files":
                     self.request_file_thumbnails(*self.file_window)
@@ -1816,11 +2089,12 @@ class Service:
                 )
                 if recording:
                     with self.lock:
-                        self.platform["recordings"] = [
-                            row
-                            for row in self.platform.get("recordings", [])
-                            if row.get("path") != path
-                        ]
+                        self.set_recordings([
+                            row for row in self.platform.get("recordings", [])
+                            if row["path"] != path
+                        ])
+                    if self.visible_page == "recordings":
+                        self.request_file_thumbnails(*self.recording_window, recording=True)
                 else:
                     with self.lock:
                         self.files = [f for f in self.files if f.get("path") != path]
@@ -1831,47 +2105,9 @@ class Service:
                         if self.selected_file == path:
                             self.selected_file = ""
                             self.platform.pop("file_thumbnail", None)
+                        self.invalidate_thumbnail_files([path])
         elif action == "file":
-            path = str(r["path"])
-            if self.files_source == "usb":
-                path = storage.import_usb_file(self.mr, path)
-            selection = r.get("selection_id", self.selection_id)
-            if self.selection_id == selection:
-                self.selected_file = path
-                self.platform.pop("file_thumbnail", None)
-            meta, embedded = self.read_metadata(path)
-            meta["filaments"] = platform.file_filaments(meta)
-            meta["suggested_mapping"] = model.suggest_mapping(
-                meta["filaments"] or [{"tool": 0}], self.status
-            )
-            preview = None
-            try:
-                if embedded:
-                    preview = storage.prepare_image(
-                        io.BytesIO(embedded),
-                        self.thumbnail_cache_path,
-                        "selected-" + str(selection),
-                        (328, 337),
-                        trim=True,
-                    )
-                else:
-                    preview = self.prepare_thumbnail(
-                        path,
-                        meta,
-                        "selected-" + str(selection),
-                        (328, 337),
-                        publish=False,
-                    )
-            except (OSError, ValueError):
-                pass
-            with self.lock:
-                self.metadata[path] = meta
-                if self.selection_id == selection and self.selected_file == path:
-                    self.platform.pop("file_thumbnail", None)
-                    if preview:
-                        self.platform["file_thumbnail"] = preview
-                    self.file_read = {"busy": False, "path": path}
-                    self.changed()
+            self.load_preview(r)
         elif action == "start":
             self.start_print(r, status, settings)
         elif action == "preference":
@@ -1896,10 +2132,11 @@ class Service:
             name = r["name"]
             if name not in storage.timezones():
                 raise ValueError("Unknown time zone")
-            self.system.set_timezone(name)
-            self.static_platform_at = float("-inf")
-            self.prefs["timezone"] = name
-            self.save_preferences()
+            with self.timezone_lock:
+                zone = self.system.set_timezone(name)
+                self.publish_timezone(zone)
+                if zone == name:
+                    self.setting_saved("Time zone", zone)
         elif action in ("usb_format", "usb_eject"):
             disk = self.system.usb_drive()
             if not disk:
@@ -1918,30 +2155,22 @@ class Service:
                 self.platform["usb"] = updated
                 self.changed()
         elif action == "recordings":
-            self.platform["recordings"] = storage.list_recordings(self.mr)
-        elif action == "export":
-            disk = self.system.usb_drive()
-            if not disk or not disk["mounted"]:
-                raise RuntimeError("Mount a USB drive before exporting files.")
-            if r.get("kind") == "logs":
-                paths = storage.exportable_logs(self.mr)
-                if not paths:
-                    raise RuntimeError("No printer logs are available.")
-                for path in paths:
-                    self.system.export_usb(disk["id"], "logs", path)
-            else:
-                self.system.export_usb(disk["id"], "timelapse", r["path"])
+            with self.file_lock:
+                rows = storage.list_recordings(self.mr)
+                with self.lock:
+                    self.set_recordings(rows)
+                if self.visible_page == "recordings":
+                    self.request_file_thumbnails(*self.recording_window, recording=True)
+        elif action in ("export", "export_recording"):
+            self.export_to_usb(r)
         elif action == "timelapse":
             value = bool(r["enabled"])
-            try:
-                self.action_request("timelapse.set", {"enabled": value})
-            except OSError:
-                # The short POST may have applied before its response was lost.
-                pass
-            actual = self.action_request("timelapse.get")
+            self.request_timelapse(value)
+            actual = self.system.timelapse()
             if actual.get("enabled") is not value:
                 raise RuntimeError("Time-lapse setting was not confirmed")
             self.platform["timelapse"] = actual
+            self.setting_saved("Time-lapse", value)
         else:
             raise ValueError("Unknown touchscreen action")
         with self.lock:
@@ -2057,16 +2286,23 @@ class Service:
             if not re.fullmatch("#[0-9a-fA-F]{6}", str(value)):
                 raise ValueError("Invalid accent")
         elif key in ("cfs_startup_read", "cfs_insertion_read", "cfs_auto_refill"):
-            if model.active(status):
-                raise RuntimeError("Unavailable during printing")
             if not isinstance(value, bool):
                 raise ValueError("Invalid switch value")
             self.integration.set_cfs_preference(self.mr, status, key, value)
+            self.setting_saved(PREFERENCE_LABELS[key], value)
             return  # Klipper owns persistence and publishes the new value.
         else:
             raise ValueError("Unknown preference")
         self.prefs[key] = value
         self.save_preferences()
+        detail = value
+        if key == "brightness":
+            detail = f"{value}%"
+        elif key == "sleep_after":
+            detail = f"{value // 60} min" if value else "never"
+        elif key == "idle":
+            detail = f"{(value or 86400) // 60} min"
+        self.setting_saved(PREFERENCE_LABELS[key], detail)
 
     def prompt_for_spool(self, slot):
         if any(item.get("filament_slot") for item in self.notices):
@@ -2115,7 +2351,7 @@ class Service:
             index = records[slot]["index"]
             state = next((unit.get("state") for unit in box.get("boxes") or []
                           if index in unit.get("slots", [])), box.get("state"))
-            if self.spool_deadline is not None or state == "PRELOAD":
+            if self.spool_deadline is not None or state == "PRELOAD" or records[slot].get("rfid_reading"):
                 return
         if (cfs.get("filament_activity") or {}).get("slot") == slot:
             return
@@ -2172,6 +2408,9 @@ class Service:
                 and eventtime is not None
                 and eventtime < max(self.status_times.values(), default=float("-inf"))
             )
+            # A renewed subscription can report the same message again.
+            previous_message = "" if remote_reboot or reset_clock else (
+                model.printer_activity(self.status))
             changed_objects = set()
             if new_epoch or reset_clock:
                 self.messages.reset_connection()
@@ -2180,6 +2419,8 @@ class Service:
                 self.status_times.clear()
                 self.status.clear()
                 if remote_reboot or reset_clock:
+                    if self.klipper_restart_deadline is not None:
+                        self.klipper_restart_seen = True
                     self.timer_preferences_pending = True
                     self.timer_restore_token = None
                     self.settings = {}
@@ -2224,13 +2465,23 @@ class Service:
                 state_changed |= self.messages.restore_failed_print(
                     self.status["print_watch"])
             webhooks = self.status.get("webhooks", {})
+            if "webhooks" in delta:
+                state_changed |= self.observe_error_log_restart(
+                    previous_webhooks, webhooks, new_epoch=new_epoch,
+                    restarted=remote_reboot or reset_clock or (
+                        new_epoch and self.klipper_restart_deadline is not None
+                        and self.error_log_requested_cycle))
+                restart_pending = self.klipper_restart_deadline is not None
+                self.observe_klipper_restart(previous_webhooks, webhooks)
+                state_changed |= restart_pending != (self.klipper_restart_deadline is not None)
             if webhooks.get("state") in ("shutdown", "error"):
                 self.clear_calibration_completion_unknown()
                 if previous_webhooks.get("state") != webhooks.get("state"):
                     self.bed_retry_restart_epoch += 1
                 self.clear_bed_retry_completion_unknown()
             fault = webhooks.get("state_message", "")
-            if webhooks.get("state") in ("error", "shutdown") and fault and fault != previous_fault:
+            if (self.klipper_restart_deadline is None and fault and fault != previous_fault
+                    and webhooks.get("state") in ("error", "shutdown")):
                 self.event("Klipper error", fault, fault=True, history_only=True)
             self.connected = True
             self.last_status_at = time.monotonic()
@@ -2246,6 +2497,10 @@ class Service:
                 self.reset_spool_tracking()
             elif "k2_cfs" in delta:
                 self.cfs_slot_notices()
+            if changed_objects.intersection(("display_status", "webhooks")):
+                message = model.printer_activity(self.status)
+                if message and message != previous_message:
+                    self.event(message, history_only=True)
             filename = self.status.get("print_stats", {}).get("filename", "")
             if filename != previous_file and filename != self.platform.get(
                 "preview_file"
@@ -2263,10 +2518,6 @@ class Service:
                 self.platform.pop("starting_file", None)
             if state == "printing" and previous_state not in ("printing", "paused"):
                 self.print_file = ""
-            if state != self.last_state:
-                self.print_stage = ""
-                self.last_state = state
-                self.event(state.title() or "Connected")
             if state_changed:
                 self.changed(objects=changed_objects)
             self.refresh_display_subscription(previous_subscription)
@@ -2279,7 +2530,14 @@ class Service:
     def filelist_changed(self, change):
         item = change.get("item", {})
         source = change.get("source_item", {})
-        if item.get("root") != "gcodes" and source.get("root") != "gcodes":
+        roots = {item.get("root"), source.get("root")}
+        if "timelapse" in roots:
+            with self.lock:
+                self.recordings_changed = True
+                visible = self.visible_page == "recordings"
+            if visible:
+                self.request_browser_refresh("recordings")
+        if "gcodes" not in roots:
             return
         with self.lock:
             if self.files_refreshing:
@@ -2306,6 +2564,7 @@ class Service:
             self.file_signatures.pop(path, None)
             self.platform.get("file_thumbnails", {}).pop(path, None)
             self.metadata.pop(path, None)
+        self.invalidate_thumbnail_files(removed)
         if item.get("root") == "gcodes" and action != "delete_file":
             if not all(key in item for key in ("path", "modified", "size")):
                 self.files_need_refresh = True
@@ -2332,7 +2591,7 @@ class Service:
             params = message.get("params") or []
             line = params[0] if params else ""
             with self.lock:
-                prompt_response = self.messages.response_line(line)
+                prompt_response = self.messages.response_line(line, self.status)
                 if prompt_response:
                     self.changed()
                     if self.gcode_prompts.current:
@@ -2355,21 +2614,31 @@ class Service:
         ):
             # A subscription from the previous Klipper instance must not stop
             # HTTP polling or retain the old instance's partial CFS schema.
-            self.timer_preferences_pending = True
-            self.timer_restore_token = None
-            self.settings_refresh_needed = True
-            if method == "notify_klippy_ready":
-                self.printer_generation += 1
-            if method in ("notify_klippy_shutdown", "notify_klippy_ready"):
-                self.clear_calibration_completion_unknown()
-                with self.lock:
+            with self.lock:
+                if self.klipper_restart_deadline is not None:
+                    self.klipper_restart_seen |= method != "notify_klippy_shutdown"
+                self.timer_preferences_pending = True
+                self.timer_restore_token = None
+                self.settings_refresh_needed = True
+                if method == "notify_klippy_ready":
+                    self.printer_generation += 1
+                    self.observe_error_log_restart(
+                        {}, {"state": "ready"}, new_epoch=True,
+                        restarted=self.klipper_restart_deadline is not None
+                                  and self.error_log_requested_cycle)
+                elif method == "notify_klippy_shutdown":
+                    self.error_log_restart_pending = True
+                elif self.klipper_restart_deadline is not None:
+                    self.error_log_requested_cycle = True
+                if method in ("notify_klippy_shutdown", "notify_klippy_ready"):
+                    self.clear_calibration_completion_unknown()
                     self.bed_retry_restart_epoch += 1
-                self.clear_bed_retry_completion_unknown()
-            self.bed_screws.abort()
-            self.stream_connected = False
-            self.connected = False
-            self.reset_spool_tracking()
-            self.changed()
+                    self.clear_bed_retry_completion_unknown()
+                self.bed_screws.abort()
+                self.stream_connected = False
+                self.connected = False
+                self.reset_spool_tracking()
+                self.changed()
             raise EOFError("Klipper state changed; renew the subscription")
 
     def set_stream_connected(self, connected):
@@ -2396,7 +2665,7 @@ class Service:
         else:
             objects.pop("gcode_move", None)
         objects["print_stats"] = ["state", "filename", "message", "info", "print_duration"]
-        objects["virtual_sdcard"] = ["progress"]
+        objects["virtual_sdcard"] = ["progress", "calibrate"]
         if motion:
             objects["motion_report"] = ["live_position"]
         self.display_subscriptions[demand] = objects
@@ -2494,7 +2763,8 @@ class Service:
                     self.stream_connected = False
                     self.status.pop("motion_report", None)
                     self.notify_state()
-                if time.monotonic() - last_warning >= 30:
+                    restarting = self.klipper_restart_deadline is not None
+                if not restarting and time.monotonic() - last_warning >= 30:
                     print("screen status stream: %s" % error, flush=True)
                     last_warning = time.monotonic()
                 time.sleep(2)
@@ -2550,9 +2820,6 @@ class Service:
 
     def current_preferences(self):
         prefs = dict(self.prefs)
-        # Resolve the system time zone for display.
-        if prefs.get("timezone") == "auto":
-            prefs["timezone"] = self.platform.get("timezone", "")
         prefs.setdefault("accent", "#3d8bfd")
         prefs["sleep_after"] = int(
             prefs.get(
@@ -2589,7 +2856,7 @@ class Service:
             "error",
             "shutdown",
         )
-        if active or urgent or self.operation:
+        if active or urgent or self.operation or self.package_updating or self.firmware_updating:
             self.wake_screen()
             return
         timeout = self.current_preferences()["sleep_after"]
@@ -2695,22 +2962,28 @@ class Service:
             self.preview_retry = (key, now + min(60, 3 * 2 ** min(failures, 5)), failures)
 
     def refresh_print_preview(self, filename):
+        with self.thumbnail_job():
+            return self._refresh_print_preview(filename)
+
+    def _refresh_print_preview(self, filename):
         preview = None
         meta = {}
         try:
             meta, embedded = self.read_metadata(filename, retry_errors=True)
             if embedded:
-                preview = storage.prepare_image(
+                preview = self.thumbnails.prepare(
                     io.BytesIO(embedded),
-                    self.thumbnail_cache_path,
                     "print-preview",
                     (446, 236),
-                    trim=True,
                 )
             else:
                 preview = self.prepare_thumbnail(
                     filename, meta, "print-preview", (446, 236), publish=False
                 )
+        except storage.ImagePixelLimitError:
+            # The metadata is valid even when this optional image can never fit.
+            # Publish it once rather than redownloading a permanently rejected preview.
+            pass
         except (OSError, ValueError, RuntimeError):
             with self.lock:
                 if self.status.get("print_stats", {}).get("filename") == filename:
@@ -2748,12 +3021,77 @@ class Service:
                     raise
         return meta, embedded
 
-    def request_file_thumbnails(self, first, count):
+    @staticmethod
+    def thumbnail_key(role, path):
+        return role + "-" + hashlib.sha256(path.encode()).hexdigest()[:12]
+
+    @contextmanager
+    def thumbnail_job(self):
+        with self.thumbnails.job():
+            try:
+                yield
+            finally:
+                self.prune_thumbnail_files()
+
+    def prune_thumbnail_files(self, obsolete=()):
         with self.lock:
-            self.file_window = (first, count)
-            if self.visible_page != "files":
+            protected = [self.platform.get(key) for key in ("thumbnail", "file_thumbnail")]
+            for key in ("file_thumbnails", "recording_thumbnails"):
+                protected.extend(self.platform.get(key, {}).values())
+            self.thumbnails.publish(protected)
+        self.thumbnails.request_prune(obsolete)
+
+    def invalidate_thumbnail_files(self, paths):
+        keys = {self.thumbnail_key(role, path) for path in paths if isinstance(path, str)
+                for role in ("file-list", "selected")}
+        self.prune_thumbnail_files(keys)
+
+    def trim_thumbnail_entries(self, recording):
+        signatures = self.recording_signatures if recording else self.file_signatures
+        cache = "recording_thumbnails" if recording else "file_thumbnails"
+        rows = self.platform.get("recordings", []) if recording else self.files
+        first, count = self.recording_window if recording else self.file_window
+        visible = {row["path"] for row in rows[first:first + count]}
+        for path in list(signatures):
+            if len(signatures) <= BROWSER_CACHE_SIZE:
+                break
+            if path not in visible:
+                signatures.pop(path, None)
+                self.platform.get(cache, {}).pop(path, None)
+
+    def set_recordings(self, rows):
+        self.platform["recordings"] = rows
+        self.recording_generation += 1
+        self.prune_thumbnails(rows, self.recording_signatures, "recording_thumbnails")
+        self.changed()
+
+    def prune_thumbnails(self, rows, signatures, cache):
+        live = {row["path"]: (row.get("modified"), row.get("size")) for row in rows}
+        previews = self.platform.get(cache, {})
+        obsolete = set()
+        for path in list(signatures):
+            if live.get(path) != signatures[path]:
+                signatures.pop(path, None)
+                previews.pop(path, None)
+                role = "recording" if cache == "recording_thumbnails" else "file-list"
+                obsolete.add(self.thumbnail_key(role, path))
+                if role == "file-list":
+                    obsolete.add(self.thumbnail_key("selected", path))
+        self.prune_thumbnail_files(obsolete)
+
+    def request_file_thumbnails(self, first, count, recording=False):
+        with self.lock:
+            if recording:
+                self.recording_window = (first, count)
+                rows = self.platform.get("recordings", [])
+            else:
+                self.file_window = (first, count)
+                rows = self.files
+            page = "recordings" if recording else "files"
+            if self.visible_page != page:
                 return
-            self.thumbnail_pending = (list(self.files[first:first + count]), self.file_generation)
+            generation = self.recording_generation if recording else self.file_generation
+            self.thumbnail_pending = (list(rows[first:first + count]), generation, recording)
             if self.thumbnail_running:
                 return
             self.thumbnail_running = True
@@ -2773,56 +3111,142 @@ class Service:
                     if pending is None:
                         self.thumbnail_running = False
                         return
-                files, generation = pending
+                files, generation, recording = pending
+                page = "recordings" if recording else "files"
                 for item in files:
                     with self.lock:
-                        if self.visible_page != "files" or self.thumbnail_pending is not None:
+                        if self.visible_page != page or self.thumbnail_pending is not None:
                             break
-                    self.file_thumbnails([item], generation)
+                    self.file_thumbnails([item], generation, recording)
         except Exception:
             with self.lock:
                 self.thumbnail_running = False
             raise
 
-    def file_thumbnails(self, files, generation=None):
+    def file_thumbnails(self, files, generation=None, recording=False):
+        with self.thumbnail_job():
+            return self._file_thumbnails(files, generation, recording)
+
+    def _file_thumbnails(self, files, generation=None, recording=False):
+        epoch = "recording_generation" if recording else "file_generation"
+        signatures = self.recording_signatures if recording else self.file_signatures
+        cache = "recording_thumbnails" if recording else "file_thumbnails"
         for item in files:
-            if generation is not None and generation != self.file_generation:
+            if generation is not None and generation != getattr(self, epoch):
                 return
             path = item["path"]
             signature = (item.get("modified"), item.get("size"))
-            if self.file_signatures.get(path) == signature:
-                continue
+            with self.lock:
+                if signatures.get(path) == signature:
+                    signatures[path] = signatures.pop(path)
+                    continue
             try:
-                meta, embedded = self.read_metadata(path)
-                key = "file-list-" + hashlib.sha256(path.encode()).hexdigest()[:12]
-                if embedded:
-                    ready = storage.prepare_image(
-                        io.BytesIO(embedded),
-                        self.thumbnail_cache_path,
-                        key,
-                        (96, 60),
-                        trim=True,
-                    )
-                else:
-                    ready = self.prepare_thumbnail(path, meta, key, (96, 60))
-                self.platform.pop(key, None)
-                with self.lock:
-                    if generation is not None and generation != self.file_generation:
-                        return
-                    previews = self.platform.setdefault("file_thumbnails", {})
-                    if ready:
-                        previews[path] = ready
-                    else:
-                        previews.pop(path, None)
-                    self.file_signatures[path] = signature
-                    self.changed()
+                ready = self.list_thumbnail(path, recording)
             except Exception:
                 with self.lock:
-                    if generation is not None and generation != self.file_generation:
+                    if generation is not None and generation != getattr(self, epoch):
                         return
-                    self.platform.setdefault("file_thumbnails", {}).pop(path, None)
+                    self.platform.setdefault(cache, {}).pop(path, None)
                     self.changed()
                 continue
+            with self.lock:
+                if generation is not None and generation != getattr(self, epoch):
+                    return
+                previews = self.platform.setdefault(cache, {})
+                if ready:
+                    previews[path] = ready
+                else:
+                    previews.pop(path, None)
+                signatures[path] = signature
+                self.trim_thumbnail_entries(recording)
+                self.changed()
+
+    def list_thumbnail(self, path, recording):
+        digest = hashlib.sha256(path.encode()).hexdigest()[:12]
+        if recording:
+            # Finalized recordings may have an existing JPEG sidecar.
+            cover = str(PurePosixPath(path).with_suffix(".jpg"))
+            try:
+                return self.prepare_remote_thumbnail("timelapse", cover, "recording-" + digest, (96, 60))
+            except urllib.error.HTTPError as error:
+                error.close()
+                if error.code != 404:
+                    raise
+                return None
+        meta, embedded = self.read_metadata(path)
+        return self.browser_thumbnail(path, meta, embedded, "file-list-" + digest, (96, 60))
+
+    def export_to_usb(self, request):
+        disk = self.system.usb_drive()
+        if not disk or not disk["mounted"]:
+            raise RuntimeError("Mount a USB drive before exporting files.")
+        if request.get("kind") == "logs" and request["action"] == "export":
+            result = self.system.export_logs(disk["id"])
+            self.event("Logs saved to USB", result["name"] + "\nYou can now eject the USB drive.", modal=True)
+        else:
+            path = request["path"]
+            if not any(row["path"] == path for row in storage.list_recordings(self.mr)):
+                raise ValueError("Recording is no longer available")
+            self.system.export_usb(disk["id"], "timelapse", path)
+
+    def begin_preview(self, request):
+        path = str(request["path"])
+        self.selection_id += 1
+        self.platform.pop("file_thumbnail", None)
+        self.file_read = {
+            "busy": True, "path": path, "selection_id": self.selection_id,
+            "preview_id": request.get("preview_id"),
+        }
+        self.selected_file = path
+        self.metadata.pop(path, None)
+        return dict(request, selection_id=self.selection_id)
+
+    def finish_preview(self, request):
+        if self.file_read.get("selection_id") == request.get("selection_id"):
+            self.file_read["busy"] = False
+
+    def load_preview(self, request):
+        with self.thumbnail_job():
+            return self._load_preview(request)
+
+    def _load_preview(self, request):
+        path = str(request["path"])
+        selection = request.get("selection_id")
+        with self.lock:
+            state = self.file_read
+            if selection is not None and state.get("selection_id") != selection:
+                return
+        if self.files_source == "usb":
+            path = storage.import_usb_file(self.mr, path)
+        with self.lock:
+            if self.file_read is not state:
+                return
+            self.selected_file = path
+            self.platform.pop("file_thumbnail", None)
+        meta, embedded = self.read_metadata(path)
+        meta["filaments"] = platform.file_filaments(meta)
+        meta["suggested_mapping"] = model.suggest_mapping(
+            meta["filaments"] or [{"tool": 0}], self.status
+        )
+        try:
+            preview = self.browser_thumbnail(path, meta, embedded, self.thumbnail_key("selected", path), (328, 337))
+        except (OSError, ValueError):
+            preview = None
+        with self.lock:
+            if self.file_read is not state or self.selected_file != path:
+                return
+            printing = self.status.get("print_stats", {}).get("filename")
+            self.metadata = {key: value for key, value in self.metadata.items() if key == printing}
+            self.metadata[path] = meta
+            state.update(busy=False, path=path)
+            if preview:
+                self.platform["file_thumbnail"] = preview
+            self.changed()
+
+    def browser_thumbnail(self, path, meta, embedded, key, bounds):
+        if embedded:
+            return self.thumbnails.prepare(io.BytesIO(embedded), key, bounds)
+        return self.prepare_thumbnail(path, meta, key, bounds, publish=False)
 
     def prepare_thumbnail(self, path, meta, key, bounds, publish=True):
         thumbnails = meta.get("thumbnails") or []
@@ -2833,18 +3257,20 @@ class Service:
         selected = max(thumbnails, key=lambda t: t.get("width", 0) * t.get("height", 0))
         parent = Path(path).parent.as_posix()
         relative = selected["relative_path"]
-        path = "/server/files/gcodes/" + urllib.parse.quote(
-            (parent + "/" if parent != "." else "") + relative, safe="/"
-        )
-        data, _ = self.mr.read_bytes(path, limit=8 * 1024 * 1024 + 1, media=True)
-        if len(data) > 8 * 1024 * 1024:
-            raise ValueError("Thumbnail is too large")
-        ready = storage.prepare_image(
-            io.BytesIO(data), self.thumbnail_cache_path, key, bounds, trim=True
+        ready = self.prepare_remote_thumbnail(
+            "gcodes", (parent + "/" if parent != "." else "") + relative, key, bounds
         )
         if publish:
             self.platform[key] = ready
         return ready
+
+    def prepare_remote_thumbnail(self, root, path, key, bounds):
+        url = f"/server/files/{root}/" + urllib.parse.quote(path, safe="/")
+        limit = 8 * 1024 * 1024
+        data, _ = self.mr.read_bytes(url, limit=limit + 1, media=True)
+        if len(data) > limit:
+            raise ValueError("Thumbnail is too large")
+        return self.thumbnails.prepare(io.BytesIO(data), key, bounds)
 
     def refresh_network(self):
         if not self.network_lock.acquire(blocking=False):
@@ -2891,10 +3317,10 @@ class Service:
         if now - self.static_platform_at >= 300:
             self.refresh_static_platform()
             self.refresh_identity()
-        elif self.visible_page == "machine":
+        elif self.visible_page in ("machine", "calibration"):
             self.refresh_identity()
-        info.update(self.static_platform)
         with self.lock:
+            info.update(self.static_platform)
             self.merge_platform(info, disk)
         try:
             self.prepare_artwork()
@@ -2905,11 +3331,22 @@ class Service:
             if not same_value(previous, self.platform):
                 self.notify_state()
 
+    def publish_timezone(self, zone):
+        with self.lock:
+            self.static_platform["timezone"] = zone
+            if self.platform.get("timezone") != zone:
+                self.platform["timezone"] = zone
+                self.notify_state()
+
+    def refresh_timezone(self):
+        with self.timezone_lock:
+            try:
+                self.publish_timezone(self.system.timezone())
+            except RuntimeError:
+                pass
+
     def refresh_static_platform(self):
-        try:
-            self.static_platform["timezone"] = self.system.timezone()
-        except RuntimeError:
-            pass
+        self.refresh_timezone()
         version = Path(__file__).resolve().parents[1] / "VERSION"
         if version.exists():
             self.static_platform["screen_version"] = version.read_text().strip()
@@ -2934,6 +3371,7 @@ class Service:
             "printer_spools",
             "thumbnail",
             "file_thumbnail",
+            "recording_thumbnails",
             "estimated_time",
             "screen_version",
             "version",
@@ -3019,6 +3457,7 @@ class Service:
     def poll(self):
         timelapse_at = platform_at = alerts_at = 0
         while True:
+            self.expire_klipper_restart()
             querying_status = False
             try:
                 now = time.monotonic()
@@ -3056,7 +3495,7 @@ class Service:
                     timelapse_at = now
                     previous_timelapse = self.platform.get("timelapse")
                     try:
-                        timelapse = self.action_request("timelapse.get")
+                        timelapse = self.system.timelapse()
                         with self.lock:
                             self.platform["timelapse"] = timelapse
                             if not same_value(previous_timelapse, timelapse):
@@ -3083,13 +3522,14 @@ class Service:
                     for row in store:
                         stamp = float(row.get("time", 0))
                         message = row.get("message", "")
-                        if (
-                            stamp > self.last_alert
-                            and row.get("type") == "response"
-                            and message.startswith("!!")
-                        ):
-                            self.event("Printer error", message[2:].strip(), fault=True)
-                        self.last_alert = max(self.last_alert, stamp)
+                        with self.lock:
+                            if (
+                                stamp > self.last_alert
+                                and row.get("type") == "response"
+                                and message.startswith("!!")
+                            ):
+                                self.event("Printer error", message[2:].strip(), fault=True)
+                            self.last_alert = max(self.last_alert, stamp)
                     alerts_at = now
             except Exception as error:
                 with self.lock:
@@ -3100,12 +3540,17 @@ class Service:
                     if querying_status and not live_stream:
                         self.connected = False
                         self.reset_spool_tracking()
-                        self.platform["connection_error"] = str(error)
+                        if self.klipper_restart_deadline is None:
+                            self.platform["connection_error"] = str(error)
+                        else:
+                            self.klipper_restart_seen = True
+                            self.settings_refresh_needed = True
                     else:
                         self.platform["background_error"] = str(error)
+                    expected_disconnect = querying_status and self.klipper_restart_deadline is not None
                     self.changed()
                 now = time.monotonic()
-                if now - self.last_poll_warning >= 30:
+                if not expected_disconnect and now - self.last_poll_warning >= 30:
                     print(
                         "screen refresh (%s): %s"
                         % ("status" if querying_status else "background", error),
@@ -3125,13 +3570,80 @@ class Service:
                 details = {"print_enabled": None, "cloud_enabled": None, "registration": {}}
             details["error"] = str(failure)
         with self.lock:
+            registration = details["registration"]
+            if action == "bridge_register":
+                transport_error = details.pop("error", "")
+                message = registration.pop("error", "") or transport_error
+                previous = self.software_controls["bridge"].get("registration", {})
+                registered = registration.get("registered")
+                if registered is True and previous.get("registered") is not True:
+                    if not message and registration.get("key_status") == "missing":
+                        message = "The printer used the key file and deleted it."
+                    self.event("Creality Cloud registration succeeded", message, modal=True)
+                elif message:
+                    title = {
+                        True: "Creality Cloud already registered",
+                        False: "Creality Cloud registration failed",
+                        None: "Creality Cloud registration unconfirmed",
+                    }[registered]
+                    self.event(title, message, modal=True)
+            elif not (registration.get("error") or details.get("error")):
+                if action == "bridge_delete" and registration.get("registered") is False:
+                    self.event("Creality Cloud registration removed", history_only=True)
+                elif action == "bridge_print_set" and details.get("print_enabled") is enabled:
+                    self.setting_saved("Creality Print", enabled)
+                elif action == "bridge_cloud_set" and details.get("cloud_enabled") is enabled:
+                    self.setting_saved("Creality Cloud", enabled)
             self.software_controls["bridge"] = dict(self.software_controls["bridge"],
                                                     **details, pending=False)
             self.notify_state()
 
+    def start_boot_request(self, selected=None):
+        with self.lock:
+            state = self.boot_firmware
+            if state["pending"] or state["checking"]:
+                return
+            if selected is not None:
+                if not state["id"] or selected == state["id"]:
+                    return
+                if self.software_pending or self.package_updating or self.software_summary.get("stage"):
+                    raise ValueError("Wait for the software update to finish.")
+            self.boot_firmware = dict(state, id=selected or state["id"], checking=selected is None,
+                                      pending=selected is not None, error="")
+            self.notify_state()
+        threading.Thread(target=self.resolve_boot_request, args=(selected,), daemon=True).start()
+
+    def resolve_boot_request(self, selected):
+        error = ""
+        try:
+            confirmed = self.system.boot_firmware(selected)
+        except (RuntimeError, ValueError):
+            confirmed = ""
+            if selected is not None:
+                error = "Save failed. Check the boot state and both installations."
+                # A lost reply can follow a successful write. Read back before enabling retries.
+                try:
+                    confirmed = self.system.boot_firmware()
+                    if confirmed == selected:
+                        error = ""
+                except (RuntimeError, ValueError):
+                    error = "Unverified. Reopen System to check."
+        with self.lock:
+            self.boot_firmware = dict(id=confirmed, pending=False, checking=False, error=error)
+            if selected is not None and confirmed == selected and not error:
+                self.setting_saved("Boot firmware", {"unlocked": "K2 Unlocked", "creality": "Creality"}[confirmed])
+            self.notify_state()
+
+    def request_timelapse(self, enabled):
+        try:
+            self.system.timelapse(enabled)
+        except (RuntimeError, OSError):
+            # The local request may have applied before its response was lost.
+            pass
+
     def read_software_control(self, kind):
-        if kind in ("bed_debris", "failed_print"):
-            return self.system.print_watch_state(kind)
+        if kind in PRINT_WATCH_FEATURES:
+            return self.print_watch.state(kind)
         if kind == "bridge":
             state = dict(self.system.bridge_status(), available=True, print_enabled=None,
                          cloud_enabled=None, registration={})
@@ -3143,6 +3655,9 @@ class Service:
             return state
         if kind == "ssh":
             return dict(self.system.ssh_status(), available=True)
+        if kind == "timelapse":
+            enabled = self.system.timelapse().get("enabled")
+            return {"available": type(enabled) is bool, "enabled": enabled}
         return {"id": self.system.web_selection(), "available": True}
 
     def refresh_software_controls(self, names):
@@ -3167,7 +3682,7 @@ class Service:
 
     def load_first_run_features(self):
         try:
-            for name in ("webui", "bed_debris", "failed_print", "ssh", "bridge"):
+            for name in ("webui", *PRINT_WATCH_FEATURES, "ssh", "bridge", "timelapse"):
                 self.refresh_software_controls((name,))
                 with self.lock:
                     self.features_loading.discard(name)
@@ -3202,17 +3717,12 @@ class Service:
         # individual setters, so report partial success using verified states.
         with self.lock:
             self.reserve_first_run_features(changes)
-        labels = {"bridge": "Creality Bridge", "ssh": "SSH", "webui": "WebUI",
-                  "bed_debris": "Foreign object detection", "failed_print": "Failed print detection"}
         failed = []
         try:
             for kind, value in changes.items():
                 state = self.change_software_control(kind, value, batch=True)
-                field = {"webui": "id", "ssh": "running"}.get(kind, "enabled")
-                if (state.get("error") or not state["available"] or state.get(field) != value
-                        or (kind in ("bridge", "ssh") and
-                            (state.get("enabled") != value or state.get("running") != value))):
-                    failed.append(labels[kind])
+                if not self.software_setting_confirmed(kind, value, state):
+                    failed.append(SOFTWARE_SETTING_LABELS[kind])
         finally:
             with self.lock:
                 for kind in changes:
@@ -3221,6 +3731,12 @@ class Service:
         if failed:
             raise RuntimeError("Could not confirm: " + ", ".join(failed) + ". Check settings and retry.")
 
+    @staticmethod
+    def software_setting_confirmed(kind, value, state):
+        field = "id" if kind == "webui" else "enabled"
+        return (not state.get("error") and state["available"] and state.get(field) == value
+                and (kind not in ("bridge", "ssh") or state.get("running") == value))
+
     def change_software_control(self, kind, value, previous_id="", *, batch=False):
         error = ""
         try:
@@ -3228,8 +3744,10 @@ class Service:
                 self.system.set_bridge_enabled(value)
             elif kind == "ssh":
                 self.system.set_ssh_enabled(value)
-            elif kind in ("bed_debris", "failed_print"):
-                self.system.set_print_watch(kind, value)
+            elif kind in PRINT_WATCH_FEATURES:
+                self.print_watch.set_enabled(kind, value)
+            elif kind == "timelapse":
+                self.request_timelapse(value)
             else:
                 self.system.set_web_selection(value)
         except (RuntimeError, ValueError) as failure:
@@ -3249,23 +3767,41 @@ class Service:
             elif not state.get("error"):
                 updated.pop("error", None)
             self.software_controls[kind] = updated
+            if kind == "timelapse" and state.get("available"):
+                self.platform["timelapse"] = dict(self.platform.get("timelapse", {}), enabled=state["enabled"])
+            if self.software_setting_confirmed(kind, value, updated):
+                self.setting_saved(SOFTWARE_SETTING_LABELS[kind], value)
             if not batch:
                 self.notify_state()
             return updated
 
-    def publish_software(self, state):
-        summary = {"connected": True}
-        for field in ("automatic",):
+    def refresh_inventory(self):
+        components = firmware_updates.installed_components()
+        with self.lock:
+            if components != self.software_summary["components"]:
+                self.software_summary = dict(self.software_summary, components=components)
+                self.notify_state()
+
+    def publish_software(self, state, *, packages_offline=False):
+        summary = {"connected": not packages_offline or self.firmware_connected,
+                   "packages_offline": packages_offline, **firmware_updates.package_update(state)}
+        for field in ("automatic", "package_updating"):
             if type(state.get(field)) is bool:
                 summary[field] = state[field]
         release = state.get("release")
         if isinstance(release, dict):
             release_id, version = release.get("id"), release.get("version")
-            if isinstance(release_id, str) and isinstance(version, str) and release_id and version:
+            if (isinstance(release_id, str) and 0 < len(release_id) <= 128
+                    and isinstance(version, str) and version):
                 summary["release_id"], summary["version"] = release_id[:128], version[:80]
-        for field in ("stage", "message"):
+        for field in ("stage", "message", "package_result"):
             if isinstance(state.get(field), str):
                 summary[field] = state[field][:512]
+        if summary.get("package_result") == "Packages updated.":
+            del summary["package_result"]
+            job = state.get("package_job")
+            if not summary.get("package_updating") and isinstance(job, str) and 0 < len(job) <= 128:
+                summary["package_success"] = job
         percent = state.get("percent")
         if type(percent) is int and 0 <= percent <= 100:
             summary["percent"] = percent
@@ -3273,44 +3809,186 @@ class Service:
             summary.update(
                 supported=True, components=self.software_summary["components"]
             )
+            if (self.visible_page == "installed" and
+                    self.software_summary.get("packages") != summary.get("packages")):
+                threading.Thread(target=self.refresh_inventory, daemon=True).start()
             if summary != self.software_summary:
                 self.software_summary = summary
                 self.notify_state()
+        if summary.get("package_updating") or summary.get("stage"):
+            self.wake_screen()
+
+    def publish_update_state(self):
+        # A lost package connection must neither hide firmware nor release an active job.
+        state = self.package_state
+        if state is None:
+            state = {key: self.software_summary.get(key, False)
+                     for key in ("package_updating", "automatic")}
+        self.publish_software({**state, **self.firmware_state}, packages_offline=self.package_state is None)
+
+    def publish_packages(self, state):
+        with self.lock:
+            self.package_state = state
+            self.publish_update_state()
+
+    def check_firmware(self):
+        with self.firmware_io:
+            release = firmware_updates.firmware_command("check").get("release")
+            if release is not None and (not isinstance(release, dict) or not release.get("id")):
+                raise ValueError("Invalid firmware release")
+            with self.lock:
+                self.firmware_state["release"] = release
+                self.firmware_connected = True
+                self.publish_update_state()
+            return release
+
+    def firmware_progress(self, result):
+        stages = {"downloading": "Downloading firmware", "preparing": "Preparing firmware",
+                  "restarting": "Restarting printer", "confirming": "Checking firmware"}
+        stage = result.get("stage")
+        with self.lock:
+            if self.firmware_status_pending:
+                self.firmware_status_pending = False
+                self.notify_state()
+            self.firmware_state.pop("stage", None)
+            self.firmware_state.pop("message", None)
+            if stage in stages:
+                self.firmware_state.update(stage=stages[stage], message="Keep your printer on.")
+            elif stage == "failed":
+                self.firmware_state["message"] = "Firmware update stopped. Check the printer."
+            elif stage == "complete":
+                self.firmware_state.pop("release", None)
+                self.firmware_state["message"] = "Firmware updated."
+            self.firmware_connected = True
+            self.publish_update_state()
+
+    def follow_firmware(self):
+        timing = firmware_updates.load_check_timing(self.config_path.with_name("updater.cfg"))
+        check_after = time.monotonic() + timing["startup_delay_seconds"]
+        while True:
+            try:
+                with self.firmware_io:
+                    self.firmware_progress(firmware_updates.firmware_command("status"))
+            except (OSError, ValueError):
+                with self.lock:
+                    self.firmware_connected = False
+                    self.publish_update_state()
+            if time.monotonic() >= check_after and not self.firmware_state.get("stage"):
+                try:
+                    self.check_firmware()
+                except (OSError, ValueError):
+                    check_after = time.monotonic() + timing["retry_interval_seconds"]
+                else:
+                    check_after = time.monotonic() + timing["check_interval_seconds"]
+            if self.firmware_state.get("stage"):
+                time.sleep(1)
+            else:
+                time.sleep(min(5, max(0, check_after - time.monotonic())))
 
     def follow_software(self):
         while True:
+            with self.package_io:
+                try:
+                    state = firmware_updates.command("status")
+                except (OSError, ValueError):
+                    state = None
+                self.publish_packages(state)
+            time.sleep(1 if self.package_updating else 5)
+
+    def install_software(self, request, release_id):
+        if request.get("confirmed") is not True:
+            raise ValueError("Installation requires confirmation")
+        with self.lock:
+            package = request["action"] == "update_packages"
+            if self.software_summary.get("stage") or self.software_summary.get("package_updating"):
+                raise ValueError("An update is in progress")
+            if package:
+                if release_id != self.software_summary.get("package_id"):
+                    raise ValueError("Package updates changed. Review them again.")
+            elif release_id != self.software_summary.get("release_id"):
+                raise ValueError("The available release changed. Review it again.")
+            reason = firmware_updates.install_wait_reason(
+                self.status, self.connected,
+                bool(self.operations or self.bed_screws.claimed or
+                     (self.connected and self.busy(self.status))), package=package)
+            if reason:
+                raise ValueError(reason)
+            if not package:
+                sensor = self.status.get("filament_switch_sensor filament_sensor") or {}
+                if sensor.get("filament_detected") is True:
+                    raise ValueError("Unload the filament before updating the firmware.")
+                if sensor.get("filament_detected") is not False:
+                    raise ValueError("Wait for the filament sensor before updating the firmware.")
+                activity = model.filament_activity(self.status)
+                if activity and activity["action"] in ("load", "unload"):
+                    raise ValueError("Wait for the filament change to finish.")
+        if package:
+            with self.package_io:
+                try:
+                    state = firmware_updates.command("update_packages", package_id=release_id)
+                except OSError:
+                    # Keep controls locked until the independent status read resolves
+                    # whether the request was accepted before K2 System restarted.
+                    self.publish_packages(dict(self.package_state or {}, package_updating=True))
+                    return
+                self.publish_packages(state)
+        else:
+            self.start_firmware(release_id)
+
+    def start_firmware(self, release_id):
+        with self.firmware_io:
             try:
-                for state in firmware_updates.exchange({"action": "subscribe"}, subscribe=True):
-                    if state.get("type") == "state":
-                        self.publish_software(state)
-            except (OSError, ValueError):
+                result = firmware_updates.command("install", release_id=release_id)
+            except OSError as error:
+                if isinstance(error.__cause__, (FileNotFoundError, ConnectionRefusedError, PermissionError)):
+                    raise
+                # A lost reply may mean the download already started. Poll, never retry.
                 with self.lock:
-                    if self.software_summary["connected"]:
-                        self.software_summary = {
-                            "connected": False, "supported": True,
-                            "components": self.software_summary["components"],
-                        }
-                        self.notify_state()
-                time.sleep(10)
+                    self.firmware_state["stage"] = "Checking update status"
+                    self.publish_update_state()
+                return
+            self.firmware_progress(result)
 
     def run_software_action(self, request):
         action = request["action"]
         response = {"request_id": request["request_id"], "action": action}
         try:
-            if not self.software_summary["connected"]:
+            if action != "update_check" and not self.software_summary["connected"]:
                 raise ValueError("Firmware updater is unavailable")
+            if action in {"update_packages", "update_automatic"} and self.software_summary.get("packages_offline"):
+                raise ValueError("Package updater is unavailable")
             if action == "update_automatic":
                 enabled = request.get("enabled")
                 if type(enabled) is not bool:
                     raise ValueError("Invalid automatic update setting")
-                firmware_updates.command("set_automatic", enabled=enabled)
+                with self.package_io:
+                    state = firmware_updates.command("set_automatic", enabled=enabled)
+                    self.publish_packages(state)
+                    if state.get("automatic") is enabled:
+                        self.setting_saved("Automatic package updates", enabled)
             elif action == "update_check":
-                result = firmware_updates.command("check")
-                release = result.get("release")
-                if release is not None:
-                    if not isinstance(release, dict) or not isinstance(release.get("id"), str):
-                        raise ValueError("Invalid update result")
+                package_error = None
+                try:
+                    with self.package_io:
+                        result = firmware_updates.command("check")
+                        self.publish_packages(result)
+                    response["has_packages"] = bool(firmware_updates.package_update(result))
+                except (OSError, ValueError) as error:
+                    package_error = error
+                try:
+                    release = self.check_firmware()
+                except (OSError, ValueError) as firmware_error:
+                    if package_error:
+                        if str(package_error) == str(firmware_error):
+                            raise package_error
+                        raise ValueError(f"{package_error}\n\n{firmware_error}") from firmware_error
+                    if not response["has_packages"]:
+                        raise ValueError(f"K2 packages are up to date.\n\n{firmware_error}") from firmware_error
+                    release = None
+                if release:
                     response.update(self.software_details(release["id"]))
+                elif package_error:
+                    raise package_error
             else:
                 release_id = request.get("release_id")
                 if not isinstance(release_id, str) or not release_id or len(release_id) > 128:
@@ -3318,41 +3996,30 @@ class Service:
                 if action == "update_details":
                     response.update(self.software_details(release_id))
                 else:
-                    if request.get("confirmed") is not True:
-                        raise ValueError("Firmware installation requires confirmation")
-                    with self.lock:
-                        if release_id != self.software_summary.get("release_id"):
-                            raise ValueError("The available release changed. Review it again.")
-                        if (
-                            not self.connected
-                            or self.status.get("webhooks", {}).get("state") != "ready"
-                            or self.status.get("print_stats", {}).get("state")
-                            not in {"standby", "complete", "cancelled"}
-                            or self.status.get("idle_timeout", {}).get("state") == "Printing"
-                            or self.operations
-                            or self.busy(self.status)
-                            or self.bed_screws.claimed
-                        ):
-                            raise ValueError("Wait until the printer is idle to install")
-                    firmware_updates.command("install", release_id=release_id)
+                    self.install_software(request, release_id)
         except (OSError, ValueError) as error:
             response["error"] = str(error)[:512]
         finally:
             with self.lock:
+                self.package_request_pending = False
+                self.firmware_request_pending = False
                 self.software_response = response
                 self.software_pending = False
                 self.notify_state()
 
-    @staticmethod
-    def software_details(release_id):
-        document = firmware_updates.read_object(firmware_updates.RUNTIME / "available.json")
-        release = document.get("release")
+    def software_details(self, release_id):
+        release = self.firmware_state.get("release")
+        if not release:
+            document = firmware_updates.read_object(firmware_updates.RUNTIME / "available.json")
+            release = document.get("release")
+        elif not release.get("notes"):
+            release = dict(release, notes=f"Platform {release.get('platform', '')}\nKernel {release.get('kernel', '')}")
         if not isinstance(release, dict) or release.get("id") != release_id:
             raise ValueError("The available release changed. Review it again.")
         version, notes = release.get("version"), release.get("notes")
         if not isinstance(version, str) or not isinstance(notes, str) or not version:
             raise ValueError("Release details are unavailable")
-        return {"release_id": release_id, "version": version[:80], "notes": notes[:8192]}
+        return {"release_id": release_id, "version": version[:80], **firmware_updates.release_notes(notes)}
 
     def serve(self, path):
         target = Path(path)
@@ -3373,6 +4040,7 @@ class Service:
         server.listen(2)
         if self.software_summary.get("supported"):
             threading.Thread(target=self.follow_software, daemon=True).start()
+            threading.Thread(target=self.follow_firmware, daemon=True).start()
         for function in (self.poll, self.stream):
             threading.Thread(target=function, daemon=True).start()
         try:
@@ -3408,6 +4076,7 @@ class Service:
                 command_received = connection in readable
                 if wake.reader in readable:
                     wake.drain()
+                selector_sections = set()
                 if command_received:
                     chunk = connection.recv(65536)
                     if not chunk:
@@ -3419,7 +4088,12 @@ class Service:
                         line, buffer = buffer.split(b"\n", 1)
                         try:
                             request = json.loads(line)
-                            if request.get("action") == "view":
+                            action = request.get("action")
+                            if action == "boot_set":
+                                selector_sections.add("boot_firmware")
+                            elif action == "webui_set":
+                                selector_sections.add("software_controls")
+                            if action == "view":
                                 with self.lock:
                                     self.view_client = connection
                             self.submit(request)
@@ -3436,7 +4110,7 @@ class Service:
                     now = time.monotonic()
                     deadline = self.next_snapshot_deadline()
                     expired = deadline is not None and now >= deadline
-                    if last_revision == self.state_revision and not expired:
+                    if last_revision == self.state_revision and not expired and not selector_sections:
                         continue
                     if not command_received and last_revision is not None and not expired and now - last_build < 0.2:
                         continue
@@ -3445,6 +4119,10 @@ class Service:
                     snapshot_at = time.monotonic()
                     # The paired renderer receives only changed sections after
                     # the initial full state on every connection.
+                    # A switcher has already moved locally. Echo the authoritative
+                    # state even if the request was rejected or completed before encoding.
+                    for section in selector_sections:
+                        encoder.values.pop(section, None)
                     encoded = encoder.encode(value, immutable=(
                         "heaters", "slots", "axes", "availability", "prefs", "bed_screws", "materials",
                         "filament_activity", "refill", "wifi", "cartographer", "dxc2", "micro_swiss",
@@ -3452,7 +4130,7 @@ class Service:
                 # Routine events coalesce within 200 ms; quiet clients block.
                 # Commands bypass coalescing and timers retain explicit deadlines.
                 encoded_at = time.monotonic()
-                if encoded is not None and encoded != previous:
+                if encoded is not None and (encoded != previous or selector_sections):
                     connection.sendall(encoded.encode() + b"\n")
                     previous = encoded
                 elapsed = time.monotonic() - started

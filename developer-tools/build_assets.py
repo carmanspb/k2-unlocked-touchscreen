@@ -7,6 +7,7 @@ No proprietary editor or device font is required.
 """
 
 import argparse
+import math
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
@@ -104,7 +105,9 @@ icons = {
     "wifi-signal-3": (24,),
     "wifi-signal-4": (24,),
     "monitor": (24,),
-    "app-window": (24,),
+    "puzzle": (24,),
+    "package": (28,),
+    "package-delivery": (136,),
     "video": (24,),
     "hard-drive": (24,),
     "refresh-cw": (28,),
@@ -194,17 +197,45 @@ for name in ("house", "printer-3d", "folder-open", "settings"):
 from build_printer_layers import build as build_printer_layers
 build_printer_layers()
 
+# The reel face rotates this transparent overlay independently of the slot label.
+from PIL import Image, ImageDraw
+
+for size in (62, 70):
+    scale = 4
+    center = (size - 1) // 2 + 0.5
+    rim = size // 2 - 1
+    outer = rim - 5
+    inner = rim * 55 // 100 - 2
+    spokes = Image.new("RGBA", (size * scale, size * scale))
+    draw = ImageDraw.Draw(spokes)
+    for angle in (30, 150, 270):
+        points = []
+        for radius, degrees in ((inner, -5), (outer, -6), (outer, 6), (inner, 5)):
+            radians = math.radians(angle + degrees)
+            points.append(((center + radius * math.cos(radians)) * scale,
+                           (center + radius * math.sin(radians)) * scale))
+        draw.polygon(points, fill="#222832")
+    spokes.resize((size, size), Image.Resampling.LANCZOS).save(out / f"reel-spokes-{size}.png")
+
 # Status screens combine device illustrations with separate overlays.
-from PIL import Image
+# Keep the flat-top figurine registered to the failed-print sprite canvas.
+with Image.open(root / "assets" / "status-failed-print-overlay.png") as original:
+    failed_print_bounds = original.convert("RGBA").getchannel("A").point(
+        lambda value: 255 if value > 128 else 0
+    ).getbbox()
 for name, size in (("status-printer-base", (264, 264)),
                    ("status-touchscreen-base", (282, 166)),
                    ("status-debris-overlay", (36, 30)),
                    ("status-failed-print-overlay", (125, 110)),
+                   ("status-no-extrusion-overlay", (125, 110)),
+                   ("status-no-extrusion-toolhead", (30, 30)),
                    ("status-connection-overlay", (116, 66))):
     with Image.open(root / "assets" / f"{name}.png") as illustration:
         illustration = illustration.convert("RGBA")
         alpha = illustration.getchannel("A")
         bounds = alpha.point(lambda value: 255 if value > 128 else 0).getbbox()
+        if name == "status-no-extrusion-overlay":
+            bounds = failed_print_bounds
         if bounds:
             illustration = illustration.crop(bounds)
         illustration.thumbnail(size, Image.Resampling.LANCZOS)

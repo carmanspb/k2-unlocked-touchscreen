@@ -136,6 +136,26 @@ class InstallTests(unittest.TestCase):
         manifest["files"]["assets/nav-house-56.png"] = hashlib.sha256(path.read_bytes()).hexdigest()
         (self.artifact / "manifest.json").write_text(json.dumps(manifest))
 
+    def test_package_reuse_tracks_runtime_inputs_and_commit_history(self):
+        check = package_tests.package_check
+        original = check.fingerprint(check.source_inputs(self.source))
+        (self.source / "tests").mkdir()
+        (self.source / "tests/test_ui.py").write_text("# regression coverage")
+        ci.git(self.source, "add", "tests")
+        ci.commit(self.source, "tests only")
+        self.assertEqual(check.fingerprint(check.source_inputs(self.source)), original)
+        check.validate_provenance(self.source, check.validate(self.source, self.package))
+
+        self.manifest["built_from_commit"] = "f" * 40
+        self.write_manifest()
+        with self.assertRaisesRegex(ValueError, "current source history"):
+            check.validate_provenance(self.source, check.validate(self.source, self.package))
+
+        (self.source / "src/main.c").write_text("changed native code")
+        self.assertNotEqual(check.fingerprint(check.source_inputs(self.source)), original)
+        with self.assertRaisesRegex(ValueError, "needs rebuilding"):
+            check.validate(self.source, self.package)
+
     def test_unchanged_package_is_a_noop_after_artifact_permission_loss(self):
         self.assertEqual(ci.install(self.source, self.artifact), self.head)
         self.assertEqual(ci.git(self.source, "status", "--porcelain").stdout, "")

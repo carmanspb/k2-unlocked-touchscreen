@@ -40,10 +40,7 @@ class SystemWifiTests(unittest.TestCase):
             {"ssid": "Demo", "signal": -40, "flags": "[WPA2-PSK]"},
             {"ssid": "Guest", "signal": -60, "flags": "[ESS]"},
         ]
-        with mock.patch("system_api.socket.socket") as socket, mock.patch(
-            "k2_system_adapter.threading.Thread"
-        ) as thread:
-            thread.side_effect = lambda target, daemon: mock.Mock(start=target)
+        with mock.patch("system_api.socket.socket") as socket:
             connection = socket.return_value.__enter__.return_value
             payload = {"result": {"networks": networks}}
             connection.makefile.return_value = io.BytesIO(

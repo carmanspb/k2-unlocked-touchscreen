@@ -1,0 +1,6 @@
+{
+  "description": "Collect all firmware logs and save a ZIP directly to USB.",
+  "scenario": "log-export",
+  "page": "help",
+  "printer_image": "assets/demo-printer-combo.png"
+}

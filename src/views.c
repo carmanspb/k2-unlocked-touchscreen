@@ -16,19 +16,10 @@
 enum { HOME_MAIN = 470, HOME_SIDE_X = 488, HOME_SIDE_W = 190 };
 static bool calibrate_before;
 static uint64_t shown_gcode_prompt_id;
-static bool gcode_prompt_open;
 static bool shown_gcode_prompt_busy;
 static char shown_gcode_prompt_error[256];
-static bool bed_debris_prompt(const cJSON *prompt) {
-    cJSON *button;
-    cJSON_ArrayForEach(button,
-                       jget(prompt, "buttons")) if (!strcmp(jstr(button, "script", ""),
-                                                            "RETRY_BED_INSPECTION")) return true;
-    return false;
-}
-static int failed_print_button(const cJSON *prompt, const char *script) {
-    if (strcmp(jstr(prompt, "title", ""), "Print needs attention"))
-        return -1;
+static void browser_window_refresh(void);
+static int prompt_button_index(const cJSON *prompt, const char *script) {
     cJSON *button;
     int index = 0;
     cJSON_ArrayForEach(button, jget(prompt, "buttons")) {
@@ -37,6 +28,15 @@ static int failed_print_button(const cJSON *prompt, const char *script) {
         index++;
     }
     return -1;
+}
+static bool bed_debris_prompt(const cJSON *prompt) {
+    return prompt_button_index(prompt, "RETRY_BED_INSPECTION") >= 0;
+}
+static int failed_print_button(const cJSON *prompt, const char *script) {
+    const char *title = jstr(prompt, "title", "");
+    if (strcmp(title, "Print needs attention") && strcmp(title, "Filament may not be extruding"))
+        return -1;
+    return prompt_button_index(prompt, script);
 }
 static bool failed_print_prompt(const cJSON *prompt) {
     return failed_print_button(prompt, "RESUME") >= 0 &&
@@ -97,8 +97,16 @@ static void bed_debris_view(void) {
     bool busy = B("gcode_prompt.busy");
     const char *error = S("gcode_prompt.error");
     char detail[1200];
-    snprintf(detail, sizeof(detail), "Remove the object from the bed before retrying homing.%s%s",
-             *error ? "\n\nRetry failed: " : "", error);
+    bool startup = B("status.print_watch.startup_retry_pending") &&
+                   !strcmp(S("status.print_stats.state"), "paused");
+    int cancel_index = prompt_button_index(J("gcode_prompt"), "CANCEL_BED_INSPECTION");
+    char cancel_action[48];
+    snprintf(cancel_action, sizeof(cancel_action), "gcode_prompt_button:%d", cancel_index);
+    const char *instruction = startup ? "Clear the bed. Retrying homing will restart setup "
+                                        "and continue this print."
+                                      : "Remove the object from the bed before retrying homing.";
+    snprintf(detail, sizeof(detail), "%s%s%s", instruction, *error ? "\n\nAction failed: " : "",
+             error);
     StatusScreen screen = {
         .title = "Bed debris detected",
         .detail = detail,
@@ -107,18 +115,29 @@ static void bed_debris_view(void) {
         .overlay_y = 244,
         .overlay_width = 38,
         .overlay_height = 28,
-        .primary_label = busy ? "Retrying homing…" : "Retry homing",
+        .primary_label = busy      ? "Please wait…"
+                         : startup ? "Retry and continue"
+                                   : "Retry homing",
+        .secondary_label = startup ? "Cancel print" : "Cancel homing",
+        .secondary_action = busy                ? NULL
+                            : startup           ? "cancel_print"
+                            : cancel_index >= 0 ? cancel_action
+                                                : NULL,
         .primary_action = busy ? NULL : "gcode_prompt_button:0",
     };
     status_screen_render(&screen);
 }
-static void failed_print_view(void) {
+static void failed_print_view(bool no_extrusion) {
     cJSON *prompt = J("gcode_prompt");
     bool busy = jbool(prompt, "busy", false);
     const char *error = jstr(prompt, "error", "");
     char detail[1200];
-    snprintf(detail, sizeof(detail),
-             "Something appears to have gone wrong with the print. Check it before continuing.%s%s",
+    const char *fallback = no_extrusion
+                               ? "Oh-oh… It looks like filament isn't extruding as expected. "
+                                 "Check whether the nozzle or extruder is blocked."
+                               : "Something appears to have gone wrong with the print. "
+                                 "Check it before continuing";
+    snprintf(detail, sizeof(detail), "%s%s%s", jstr(prompt, "detail", fallback),
              *error ? "\n\nAction failed: " : "", error);
     bool objects = false;
     cJSON *part;
@@ -131,10 +150,11 @@ static void failed_print_view(void) {
         objects |= *name && !excluded;
     }
     StatusScreen screen = {
-        .title = "Print needs attention",
+        .title = no_extrusion ? "Filament may not be extruding" : "Print needs attention",
         .detail = detail,
-        .overlay = "status-failed-print-overlay",
-        .overlay_x = 100,
+        .overlay = no_extrusion ? "status-no-extrusion-overlay" : "status-failed-print-overlay",
+        .toolhead_overlay = no_extrusion ? "status-no-extrusion-toolhead" : NULL,
+        .overlay_x = no_extrusion ? 105 : 100,
         .overlay_y = 222,
         .overlay_width = 85,
         .overlay_height = 75,
@@ -142,7 +162,7 @@ static void failed_print_view(void) {
         .primary_action = busy ? NULL : "failed_print_continue",
         .secondary_label = "Cancel print",
         .secondary_action = busy ? NULL : "failed_print_cancel",
-        .tertiary_label = objects ? "Exclude object" : NULL,
+        .tertiary_label = objects && !no_extrusion ? "Exclude object" : NULL,
         .tertiary_action = busy ? NULL : "route:objects",
     };
     status_screen_render(&screen);
@@ -226,16 +246,21 @@ static bool feeding_slot(const char *slot) {
         return !*active || !fitted();
     return fitted() && B("status.k2_cfs.online") && !strcmp(slot, active);
 }
-static bool known_slot(cJSON *rec) {
-    const char *slot = jstr(rec, "slot", "");
+static bool slot_has_profile(cJSON *rec) {
     const char *hex = jstr(rec, "color", "");
     if (*hex == '#')
         hex++;
-    if (!jbool(rec, "loaded", false) || !*jstr(rec, "type", "") || strlen(hex) != 6)
+    if (!*jstr(rec, "type", "") || strlen(hex) != 6)
         return false;
     for (int i = 0; i < 6; i++)
         if (!isxdigit((unsigned char)hex[i]))
             return false;
+    return true;
+}
+static bool known_slot(cJSON *rec) {
+    if (!jbool(rec, "loaded", false) || !slot_has_profile(rec))
+        return false;
+    const char *slot = jstr(rec, "slot", "");
     if (!strcmp(slot, "E"))
         return B("status.filament_switch_sensor filament_sensor.filament_detected") &&
                !*S("status.k2_cfs.active_slot");
@@ -335,7 +360,8 @@ static void home_cfs(int top, int height) {
 }
 static void home_spool(int top, int height) {
     cJSON *record = slot_record("E");
-    bool known = known_slot(record);
+    bool identified = jbool(record, "rfid_identified", false);
+    bool known = slot_has_profile(record);
     bool ready = !*ui_control_reason("route:filament");
     lv_obj_t *tile =
         button(app.content, "", HOME_SIDE_X, top, HOME_SIDE_W, height, "route:filament", false);
@@ -344,8 +370,11 @@ static void home_spool(int top, int height) {
     text(tile, "Spool holder", 62, height / 2 - 23, 118, &font_ui_16, false);
     if (ready && filament_slot_busy("E"))
         filament_spinner(tile, 9, (height - 44) / 2, 44);
-    lv_obj_t *details = text(tile, known ? jstr(record, "type", "") : "Set details", 62,
-                             height / 2 + 3, 118, &font_ui_16, true);
+    if (identified)
+        icon(tile, "rfid-identified", 62, height / 2 + 5, 16, colour("f0f3f7"));
+    lv_obj_t *details =
+        text(tile, known ? jstr(record, "type", "") : "Set details", identified ? 83 : 62,
+             height / 2 + 3, identified ? 97 : 118, &font_ui_16, true);
     lv_label_set_long_mode(details, LV_LABEL_LONG_DOT);
     lv_obj_set_height(details, 23);
 }
@@ -389,12 +418,15 @@ void view_home(void) {
         lv_obj_set_style_border_width(status, 0, 0);
         app.status_label = text(status, "", 0, 0, HOME_MAIN - 52, &font_ui_20, false);
         lv_label_set_long_mode(app.status_label, LV_LABEL_LONG_DOT);
-        lv_obj_set_style_max_height(app.status_label, 56, 0);
+        lv_obj_set_height(app.status_label, lv_font_get_line_height(&font_ui_20));
+        lv_obj_align(app.status_label, LV_ALIGN_LEFT_MID, 0, 0);
+        ui_hold_label_scroll(status, app.status_label);
         icon(status, "history", HOME_MAIN - 36, 26, 28, colour("a4aebb"));
-        app.percent = text(app.content, "", 0, 416, 46, &font_ui_20, false);
+        app.percent = text(app.content, "", 0, 416, 60, &font_ui_20, false);
+        lv_label_set_long_mode(app.percent, LV_LABEL_LONG_CLIP);
         app.progress = lv_bar_create(app.content);
-        lv_obj_set_pos(app.progress, 58, 426);
-        lv_obj_set_size(app.progress, 224, 7);
+        lv_obj_set_pos(app.progress, 66, 426);
+        lv_obj_set_size(app.progress, 216, 7);
         lv_obj_set_style_bg_color(app.progress, colour("29313d"), LV_PART_MAIN);
         lv_obj_set_style_bg_color(app.progress, app.accent, LV_PART_INDICATOR);
         lv_obj_set_style_bg_opa(app.progress, LV_OPA_COVER, LV_PART_MAIN);
@@ -417,7 +449,12 @@ void view_home(void) {
             snprintf(fallback, sizeof(fallback), "%s/printer-without-cfs-display.png", app.assets);
             art = fallback;
         }
-        home_image(art, 19, 362);
+        home_image(art, 19, 306);
+        lv_obj_t *history =
+            button(app.content, "", HOME_MAIN - 56, 19, 56, 56, "route:history", false);
+        lv_obj_set_style_bg_opa(history, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(history, 0, 0);
+        icon(history, "history", 14, 14, 28, colour("a4aebb"));
         const char *blocked = ui_control_reason("open_files");
         const char *caption = strstr(blocked, "Calibration") ? blocked : "Print a file";
         button_with_icon(app.content, "folder-open", caption, 0, 391, HOME_MAIN, 70, "open_files",
@@ -467,6 +504,7 @@ void view_home(void) {
     lv_obj_align(lv_obj_get_child(fans, -1), LV_ALIGN_CENTER, 0, 0);
 }
 void views_refresh(void) {
+    browser_window_refresh();
     printer_spools_refresh();
     for (int i = 0; i < 4; i++) {
         if (!app.cfs_dots[i])
@@ -558,22 +596,26 @@ void views_refresh(void) {
         }
     }
     if (app.status_label) {
-        const char *state = *S("platform.starting_file") ? "Starting print…"
-                            : app.paused                 ? "Paused"
-                            : app.printing ? (*S("print_stage") ? S("print_stage") : "Printing")
-                                           : "Stopped";
-        lv_point_t size;
-        lv_txt_get_size(&size, state, &font_ui_20, 0, 0, HOME_MAIN - 52, LV_TEXT_FLAG_NONE);
-        lv_obj_set_height(app.status_label, size.y > 56 ? 56 : size.y);
+        const char *activity = S("print_stage");
+        bool failed = !strcmp(S("status.print_stats.state"), "error");
+        const char *state = failed                         ? "Print stopped"
+                            : *activity                    ? activity
+                            : *S("platform.starting_file") ? "Starting print…"
+                            : app.paused                   ? "Paused"
+                            : app.printing                 ? "Printing"
+                                                           : "";
         label_update(app.status_label, state);
-        lv_obj_update_layout(app.status_label);
-        lv_obj_align(app.status_label, LV_ALIGN_LEFT_MID, 0, 0);
     }
+    bool starting = *S("platform.starting_file") != 0;
+    double progress = starting ? 0 : N("status.virtual_sdcard.progress");
     if (app.time_label) {
         double estimated = N("platform.estimated_time"),
                elapsed = N("status.print_stats.print_duration");
-        if (estimated > 0 && !*S("platform.starting_file")) {
-            int minutes = (int)ceil(fmax(0, estimated - elapsed) / 60);
+        double remaining = estimated - elapsed;
+        if (elapsed > 0 && progress >= 0.01 && progress < 1)
+            remaining = elapsed * (1 - progress) / progress;
+        if (!starting && (app.printing || app.paused) && progress < 1 && remaining > 0) {
+            int minutes = (int)ceil(remaining / 60);
             if (minutes >= 60)
                 snprintf(value, sizeof(value), "%d h %d min remaining", minutes / 60, minutes % 60);
             else
@@ -598,9 +640,9 @@ void views_refresh(void) {
         label_update(app.layer_label, value);
     }
     if (app.progress) {
-        double p = *S("platform.starting_file") ? 0 : N("status.virtual_sdcard.progress") * 100;
-        lv_bar_set_value(app.progress, (int)p, LV_ANIM_OFF);
-        snprintf(value, sizeof(value), "%.0f%%", p);
+        int percent = (int)(100 * fmin(1, fmax(0, progress)));
+        lv_bar_set_value(app.progress, percent, LV_ANIM_OFF);
+        snprintf(value, sizeof(value), "%d%%", percent);
         label_update(app.percent, value);
     }
 }
@@ -746,6 +788,8 @@ static void slider_event(lv_event_t *e) {
         free(control);
         return;
     }
+    if (!ui_control_current(slider))
+        return;
     if (lv_event_get_code(e) == LV_EVENT_VALUE_CHANGED) {
         lv_obj_t *label = control->output;
         if (label) {
@@ -814,12 +858,182 @@ static void fans_view(void) {
         lv_obj_add_event_cb(slider, slider_event, LV_EVENT_ALL, control);
     }
 }
+static bool slot_locked_for_print(const char *slot) {
+    if (!app.printing && !app.paused)
+        return false;
+    cJSON *locked = J("status.k2_cfs.print_locked_slots");
+    if (!cJSON_IsArray(locked))
+        return true;
+    cJSON *entry;
+    cJSON_ArrayForEach(entry, locked) {
+        if (cJSON_IsString(entry) && !strcmp(entry->valuestring, slot))
+            return true;
+    }
+    return false;
+}
+
+typedef struct {
+    lv_color_t filament;
+    double fill;
+    bool occupied;
+    bool reverse;
+    lv_timer_t *rotation;
+} ReelFace;
+
+/* A power-of-two period preserves the phase when the LVGL tick counter wraps. */
+enum { REEL_REVOLUTION_MS = 2048 };
+
+static void reel_disc(lv_draw_ctx_t *ctx, lv_point_t center, int radius, lv_color_t color) {
+    lv_draw_rect_dsc_t disc;
+    lv_draw_rect_dsc_init(&disc);
+    disc.radius = LV_RADIUS_CIRCLE;
+    disc.bg_color = color;
+    lv_area_t bounds = {center.x - radius, center.y - radius, center.x + radius, center.y + radius};
+    lv_draw_rect(ctx, &disc, &bounds);
+}
+
+static void draw_reel_spokes(lv_draw_ctx_t *ctx, const lv_area_t *bounds, const ReelFace *face) {
+    int size = lv_area_get_width(bounds);
+    char source[1400];
+    snprintf(source, sizeof(source), "A:%s/reel-spokes-%d.png", app.assets, size);
+    lv_draw_img_dsc_t spokes;
+    lv_draw_img_dsc_init(&spokes);
+    spokes.pivot = (lv_point_t){(size - 1) / 2, (size - 1) / 2};
+    spokes.antialias = true;
+    if (face->rotation) {
+        int angle = (lv_tick_get() % REEL_REVOLUTION_MS) * 3600 / REEL_REVOLUTION_MS;
+        spokes.angle = face->reverse ? (3600 - angle) % 3600 : angle;
+    }
+    lv_draw_img(ctx, &spokes, bounds, source);
+}
+
+static void draw_reel_face(lv_event_t *event) {
+    ReelFace *face = lv_event_get_user_data(event);
+    if (lv_event_get_code(event) == LV_EVENT_DELETE) {
+        if (face->rotation)
+            lv_timer_del(face->rotation);
+        free(face);
+        return;
+    }
+    if (lv_event_get_code(event) != LV_EVENT_DRAW_MAIN)
+        return;
+    lv_area_t bounds;
+    lv_obj_get_coords(lv_event_get_target(event), &bounds);
+    lv_point_t center = {(bounds.x1 + bounds.x2) / 2, (bounds.y1 + bounds.y2) / 2};
+    int rim = lv_area_get_width(&bounds) / 2 - 1;
+    lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(event);
+    lv_draw_arc_dsc_t arc;
+    lv_draw_arc_dsc_init(&arc);
+    if (!face->occupied) {
+        arc.color = colour("556170");
+        arc.width = 2;
+        for (int angle = 0; angle < 360; angle += 24)
+            lv_draw_arc(ctx, &arc, &center, rim, angle, angle + 12);
+        return;
+    }
+
+    int winding = rim - 4;
+    int hub = rim * 55 / 100;
+    reel_disc(ctx, center, rim, colour("9099a8"));
+    reel_disc(ctx, center, rim - 2, colour("222832"));
+    if (face->fill < 1)
+        reel_disc(ctx, center, winding, colour("454f5c"));
+    if (face->fill > 0) {
+        /* The winding's area is proportional to the amount of filament left. */
+        int radius = (int)round(sqrt(hub * hub + face->fill * (winding * winding - hub * hub)));
+        reel_disc(ctx, center, radius, face->filament);
+    }
+
+    draw_reel_spokes(ctx, &bounds, face);
+    reel_disc(ctx, center, hub, colour("363e49"));
+    reel_disc(ctx, center, hub - 3, colour("9ba4b1"));
+    reel_disc(ctx, center, hub - 5, colour("161b22"));
+}
+
+static void redraw_reel(lv_timer_t *timer) {
+    lv_obj_invalidate(timer->user_data);
+}
+
+static lv_obj_t *filament_reel(lv_obj_t *parent, int x, int y, int size, const char *hex,
+                               cJSON *record, const char *slot) {
+    lv_obj_t *reel = box(parent, x, y, size, size, false);
+    lv_obj_set_style_bg_opa(reel, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(reel, 0, 0);
+    lv_obj_clear_flag(reel, LV_OBJ_FLAG_CLICKABLE);
+
+    ReelFace *face = calloc(1, sizeof(*face));
+    if (!face)
+        return reel;
+    face->occupied = hex != NULL;
+    face->filament = hex ? colour(hex) : lv_color_black();
+    face->fill = 1;
+    cJSON *percent = jget(record, "rfid_percent");
+    if (cJSON_IsNumber(percent) && percent->valuedouble >= 0 && percent->valuedouble <= 100)
+        face->fill = percent->valuedouble / 100;
+    lv_obj_add_event_cb(reel, draw_reel_face, LV_EVENT_ALL, face);
+
+    const char *activity = S("filament_activity.action");
+    bool reading = jbool(record, "rfid_reading", false);
+    bool rotating = filament_slot_busy(slot) && jbool(J("filament_activity"), "rotating", true);
+    if (face->occupied && (reading || rotating)) {
+        face->reverse = !reading && !strcmp(activity, "unload");
+        face->rotation = lv_timer_create(redraw_reel, LV_DISP_DEF_REFR_PERIOD, reel);
+    }
+    return reel;
+}
+
+static void reel_slot_label(lv_obj_t *reel, const char *slot, int size) {
+    const lv_font_t *font = &font_ui_17;
+    lv_area_t ink = {LV_COORD_MAX, LV_COORD_MAX, LV_COORD_MIN, LV_COORD_MIN};
+    int advance = 0;
+    for (const unsigned char *letter = (const unsigned char *)slot; *letter; letter++) {
+        lv_font_glyph_dsc_t glyph;
+        if (!lv_font_get_glyph_dsc(font, &glyph, letter[0], letter[1]))
+            continue;
+        int left = advance + glyph.ofs_x;
+        int top = font->line_height - font->base_line - glyph.box_h - glyph.ofs_y;
+        ink.x1 = LV_MIN(ink.x1, left);
+        ink.x2 = LV_MAX(ink.x2, left + glyph.box_w);
+        ink.y1 = LV_MIN(ink.y1, top);
+        ink.y2 = LV_MAX(ink.y2, top + glyph.box_h);
+        advance += glyph.adv_w;
+    }
+    if (!advance)
+        return;
+    /* Center the glyphs inside the hub using their visible bounds. */
+    lv_obj_t *label = text(reel, slot, (size - ink.x1 - ink.x2) / 2, (size - ink.y1 - ink.y2) / 2,
+                           advance + 2, font, false);
+    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_text_letter_space(label, 0, 0);
+}
+
+static void filament_material_label(lv_obj_t *parent, const char *material, int x, int y, int width,
+                                    bool identified, const lv_font_t *font) {
+    const int badge = identified ? 20 : 0;
+    int room = width - badge - 12;
+    if (room <= 0)
+        return;
+    int label_width = lv_txt_get_width(material, strlen(material), font, 0, LV_TEXT_FLAG_NONE);
+    if (label_width > room) {
+        font = &font_ui_14;
+        label_width = lv_txt_get_width(material, strlen(material), font, 0, LV_TEXT_FLAG_NONE);
+    }
+    label_width = LV_MIN(label_width, room);
+    int label_x = x + (width - label_width - badge) / 2;
+    if (identified)
+        icon(parent, "rfid-identified", label_x, y + (font->line_height - 16) / 2 + 1, 16,
+             colour("f0f3f7"));
+    lv_obj_t *label = text(parent, material, label_x + badge, y, label_width, font, false);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+}
+
 static void filament_view(void) {
     ui_tabs(false, "filament");
     if ((!app.connected || strcmp(S("status.webhooks.state"), "ready")) &&
         ui_unavailable("Filament controls", "loading, retracting or editing filament"))
         return;
-    if (fitted() && !B("status.k2_cfs.online")) {
+    bool initializing = fitted() && !B("status.k2_cfs.online");
+    if (initializing && strcmp(S("filament_activity.action"), "rfid_refresh")) {
         center_message("CFS connection lost",
                        "Check the CFS cable and power before changing filament.", "Back to print",
                        "route:home");
@@ -828,18 +1042,24 @@ static void filament_view(void) {
     if (!fitted()) {
         snprintf(app.selected_slot, sizeof(app.selected_slot), "E");
         cJSON *record = slot_record("E");
-        lv_obj_t *tile = button(app.content, "", 0, 110, 673, 247, "edit_slot", false);
-        const char *name = jstr(record, "name", "Spool holder");
-        lv_point_t metrics;
-        lv_txt_get_size(&metrics, name, &font_ui_24, 0, 0, 250, LV_TEXT_FLAG_NONE);
-        int group_width = 62 + 28 + metrics.x;
+        bool read_only = slot_locked_for_print("E");
+        lv_obj_t *tile = button(app.content, "", 0, 110, 673, 247,
+                                read_only ? "rfid_details" : "edit_slot", false);
+        centered(text(tile, "Spool holder", 0, 23, 673, &font_ui_24, false));
+        const char *kind = jstr(record, "type", "");
+        bool identified = jbool(record, "rfid_identified", false);
+        int material_width =
+            lv_txt_get_width(kind, strlen(kind), &font_ui_22, 0, LV_TEXT_FLAG_NONE);
+        int details = LV_MIN(material_width + (identified ? 20 : 0) + 12, 250);
+        int group_width = 62 + (*kind ? 28 + details : 0);
         int start = (lv_obj_get_width(tile) - group_width) / 2;
-        spool_widget(tile, start, 92, 62, jstr(record, "color", "828b98"));
-        text(tile, name, start + 90, 93, metrics.x + 2, &font_ui_24, false);
-        centered(text(tile, "Spool holder", start + 90, 135, metrics.x + 2, &font_ui_14, true));
-        icon(tile, "pencil", 673 - 24 - 20, 247 - 24 - 20, 24, colour("a4aebb"));
+        filament_reel(tile, start, 92, 62, jstr(record, "color", "828b98"), record, "E");
+        if (*kind)
+            filament_material_label(tile, kind, start + 90, 92 + (62 - font_ui_22.line_height) / 2,
+                                    details, identified, &font_ui_22);
+        icon(tile, read_only ? "chevron-right" : "pencil", 673 - 24 - 20, 247 - 24 - 20, 24,
+             colour("a4aebb"));
         if (filament_slot_busy("E")) {
-            filament_spinner(tile, (673 - 28) / 2, 181, 28);
             centered(text(tile, filament_activity_label(), 0, 218, 673, &font_ui_16, false));
         } else if (feeding_slot("E"))
             icon(tile, "nozzle", (673 - 24) / 2, 200, 24, colour("f0f3f7"));
@@ -866,6 +1086,7 @@ static void filament_view(void) {
             snprintf(groups[boxes++], 16, "%s", group);
     }
     const int top = boxes > 1 ? 162 : 88;
+    bool scanning = !strcmp(S("filament_activity.action"), "rfid_refresh");
     if (app.select_feeding_cfs) {
         const char *busy = S("filament_activity.slot");
         if (*filament_activity_label() && *busy && strcmp(busy, "E")) {
@@ -900,11 +1121,6 @@ static void filament_view(void) {
             lv_obj_t *tab = button(app.content, "", i * (tab_width + 8), 88, tab_width, 56, action,
                                    !strcmp(app.cfs_unit, groups[i]));
             centered(text(tab, label, 2, 5, tab_width - 4, &font_ui_16, false));
-            char busy_unit[16];
-            slot_unit(S("filament_activity.slot"), busy_unit, sizeof(busy_unit));
-            if (*filament_activity_label() && *S("filament_activity.slot") &&
-                strcmp(S("filament_activity.slot"), "E") && !strcmp(groups[i], busy_unit))
-                filament_spinner(tab, tab_width - 22, 10, 14);
             int dot_index = 0;
             cJSON *record;
             cJSON_ArrayForEach(record, J("slots")) {
@@ -961,17 +1177,17 @@ static void filament_view(void) {
         snprintf(action, sizeof(action), "slot:%s", slot);
         lv_obj_t *tile = button(app.content, "", x, tile_top, tile_width, tile_height, action,
                                 !strcmp(slot, app.selected_slot));
-        int content_y = (tile_height - 166) / 2;
+        int content_y = top - tile_top + (328 - top - 166) / 2;
         char display_slot[64];
         bool rfid_supported = !external && B("status.k2_cfs.rfid_supported");
         snprintf(display_slot, sizeof(display_slot), "%.63s",
                  strlen(slot) > 1 ? slot : slot_label(slot));
-        bool identified = !external && jbool(r, "rfid_identified", false);
-        bool present = external ? feeding_slot("E") : jbool(r, "loaded", false);
+        bool identified = jbool(r, "rfid_identified", false);
+        bool present =
+            external ? slot_has_profile(r) || feeding_slot("E") : jbool(r, "loaded", false);
         if (external)
-            centered(
-                text(tile, "Spool holder", 4, content_y + 10, tile_width - 8, &font_ui_17, false));
-        if (rfid_supported && present && !identified) {
+            centered(text(tile, "Spool holder", 4, 13, tile_width - 8, &font_ui_17, false));
+        if (!initializing && rfid_supported && present && !identified) {
             char scan_action[50];
             snprintf(scan_action, sizeof(scan_action), "rfid_refresh:%s", slot);
             lv_obj_t *refresh =
@@ -982,59 +1198,33 @@ static void filament_view(void) {
             icon(refresh, "rfid-refresh", 17, 8, 32, colour("f0f3f7"));
             lv_obj_set_style_img_opa(lv_obj_get_child(refresh, -1), LV_OPA_80, LV_STATE_DEFAULT);
         }
-        const char *hex = present ? jstr(r, "color", "828b98") : "343e4b";
-        lv_color_t ring = colour(hex);
-        if (ring.ch.red < 25 && ring.ch.green < 25 && ring.ch.blue < 25)
-            ring = colour("2d3238");
+        bool busy = filament_slot_busy(slot);
+        const char *color_hex = jstr(r, "color", "");
+        bool show_reel = present || jbool(r, "rfid_reading", false) || (busy && !scanning);
+        const char *hex = show_reel ? (*color_hex ? color_hex : "828b98") : NULL;
         const int spool_size = 70;
-        lv_obj_t *spool =
-            box(tile, (tile_width - spool_size) / 2, content_y + 33, spool_size, spool_size, false);
-        lv_obj_set_style_bg_opa(spool, 0, 0);
-        lv_obj_clear_flag(spool, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_radius(spool, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_border_width(spool, 5, 0);
-        lv_obj_set_style_border_color(spool, ring, 0);
-        if (external) {
-            lv_obj_t *hub = box(spool, 0, 0, 34, 34, false);
-            lv_obj_center(hub);
-            lv_obj_clear_flag(hub, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_style_radius(hub, LV_RADIUS_CIRCLE, 0);
-            lv_obj_set_style_bg_opa(hub, 0, 0);
-            lv_obj_set_style_border_width(hub, 2, 0);
-            lv_obj_set_style_border_color(hub, ring, 0);
-        } else {
-            lv_obj_t *slot_name = text(spool, display_slot, 0, 0, 50, &font_ui_17, false);
-            centered(slot_name);
-            lv_obj_center(slot_name);
-        }
+        lv_obj_t *spool = filament_reel(tile, (tile_width - spool_size) / 2, content_y + 33,
+                                        spool_size, hex, r, slot);
+        if (!external)
+            reel_slot_label(spool, display_slot, spool_size);
         const char *kind = present ? jstr(r, "type", "") : "";
-        const char *material = *kind ? kind : external ? "Spool" : present ? "Unknown" : "Empty";
-        if (identified) {
-            int material_width =
-                lv_txt_get_width(material, strlen(material), &font_ui_16, 0, LV_TEXT_FLAG_NONE);
-            const int icon_size = 16;
-            const int icon_gap = 4;
-            const int material_y = content_y + 109;
-            if (material_width > tile_width - icon_size - icon_gap - 12)
-                material_width = tile_width - icon_size - icon_gap - 12;
-            int material_x = (tile_width - material_width - icon_size - icon_gap) / 2;
-            /* Match the visible glyphs, which sit below the line box center. */
-            int icon_y = material_y + (lv_font_get_line_height(&font_ui_16) - icon_size) / 2 + 1;
-            icon(tile, "rfid-identified", material_x, icon_y, icon_size, colour("f0f3f7"));
-            lv_obj_t *label = text(tile, material, material_x + icon_size + icon_gap, material_y,
-                                   material_width, &font_ui_16, false);
-            lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-        } else
-            centered(text(tile, material, 4, content_y + 109, tile_width - 8, &font_ui_16, false));
-        if (filament_slot_busy(slot)) {
-            lv_obj_t *spinner = filament_spinner(tile, 0, 0, external ? 30 : 52);
-            lv_obj_align_to(spinner, spool, LV_ALIGN_CENTER, 0, 0);
-            centered(text(tile, filament_activity_label(), 2, content_y + 140, tile_width - 4,
-                          &font_ui_14, false));
+        const char *material = *kind                      ? kind
+                               : external || initializing ? ""
+                               : present                  ? "Unknown"
+                                                          : "Empty";
+        if (*material)
+            filament_material_label(tile, material, 0, content_y + 109, tile_width, identified,
+                                    &font_ui_16);
+        if (busy) {
+            if (!scanning)
+                centered(text(tile, filament_activity_label(), 2, content_y + 140, tile_width - 4,
+                              &font_ui_14, false));
         } else if (feeding_slot(slot))
             icon(tile, "nozzle", (tile_width - 24) / 2, content_y + 134, 24, colour("f0f3f7"));
     }
 
+    if (initializing)
+        return;
     if (fitted()) {
         char temp[40], humidity[40];
         cJSON *unit, *reading = NULL;
@@ -1083,10 +1273,10 @@ static void filament_view(void) {
     bool can_load = external || jbool(selected, "loaded", false);
     bool can_unload = !*active || slot_record(active);
     bool identified = !external && jbool(selected, "rfid_identified", false);
-    bool scanning_selected = !strcmp(S("filament_activity.action"), "rfid_refresh") &&
-                             filament_slot_busy(app.selected_slot);
-    button_fixed(app.content, identified ? "Details" : "Edit", 44, 398, 110, 68,
-                 identified                                     ? "rfid_details"
+    bool read_only = identified || slot_locked_for_print(app.selected_slot);
+    bool scanning_selected = scanning && filament_slot_busy(app.selected_slot);
+    button_fixed(app.content, read_only ? "Details" : "Edit", 44, 398, 110, 68,
+                 (selected || external) && read_only            ? "rfid_details"
                  : (selected || external) && !scanning_selected ? "edit_slot"
                                                                 : NULL,
                  false);
@@ -1098,9 +1288,9 @@ static void filament_view(void) {
 }
 static void edit_view(void) {
     cJSON *slot = slot_record(app.selected_slot);
-    bool identified = jbool(slot, "rfid_identified", false);
-    if (!identified && ui_unavailable("Filament editing", "editing filament"))
-        return;
+    bool identified = strcmp(app.selected_slot, "E") && jbool(slot, "rfid_identified", false);
+    bool print_locked = slot_locked_for_print(app.selected_slot);
+    bool read_only = identified || print_locked;
     if (strcmp(app.selected_slot, "E") && !slot_record(app.selected_slot)) {
         center_message("CFS slot unavailable", "Reconnect the CFS before editing this slot.",
                        "Back to filament", "route:filament");
@@ -1110,7 +1300,7 @@ static void edit_view(void) {
         app.draft = cJSON_Duplicate(slot_record(app.selected_slot), true);
     if (!app.draft)
         app.draft = cJSON_CreateObject();
-    cJSON *details = identified ? slot : app.draft;
+    cJSON *details = read_only ? slot : app.draft;
     const char *labels[] = {"Material", "Color", "Nozzle temp"};
     const char *actions[] = {"route:materials", "route:colors", "draft_temperature"};
     char temperature[50];
@@ -1120,8 +1310,8 @@ static void edit_view(void) {
     const char *values[] = {*name ? name : "Choose material", "Choose colour", temperature};
     for (int i = 0; i < 3; i++) {
         lv_obj_t *field =
-            identified ? box(app.content, 37, 104 + i * 90, 600, 76, false)
-                       : button(app.content, "", 37, 104 + i * 90, 600, 76, actions[i], false);
+            read_only ? box(app.content, 37, 104 + i * 90, 600, 76, false)
+                      : button(app.content, "", 37, 104 + i * 90, 600, 76, actions[i], false);
         text(field, labels[i], 20, 26, 210, &font_ui_18, true);
         if (i == 1 && *color) {
             lv_obj_t *swatch = box(field, 506, 19, 36, 36, false);
@@ -1131,10 +1321,12 @@ static void edit_view(void) {
             lv_obj_set_style_border_color(swatch, colour("a4aebb"), 0);
         } else
             right(text(field, values[i], 230, 25, 320, &font_ui_20, false));
-        if (!identified)
+        if (!read_only)
             icon(field, i == 2 ? "pencil" : "chevron-right", 560, 30, 16, colour("a4aebb"));
     }
-    if (identified) {
+    if (read_only) {
+        if (print_locked && !identified)
+            text(app.content, ui_control_reason("save_slot"), 37, 361, 600, &font_ui_17, true);
         button_fixed(app.content, "Back", 0, 402, 210, 64, "cancel_edit", false);
         return;
     }
@@ -1257,19 +1449,22 @@ static void calibration_view(void) {
         return;
     if (bed_screw_wizard_enabled())
         button(app.content, "Bed Screw Adjust (Beta)", 0, 376, 330, 84, "screw:open", false);
-    const char *labels[] = {"Home all",          "Z tilt",       "Full bed mesh",
-                            "Input shaping",     "Belt tension", "Cutter calibration",
+    const char *labels[] = {"Home all",          "Z tilt Adjust",      "Input shaping",
+                            "Belt tension",      "Cutter calibration", "Rerun first setup wizard",
                             "Save configuration"};
-    const char *keys[] = {"home", "tilt", "mesh", "shaper", "belt", "cutter", "save"};
+    const char *keys[] = {"home", "tilt", "shaper", "belt", "cutter", "setup", "save"};
     const char *caps[] = {NULL,
                           "settings.z_tilt",
-                          "settings.bed_mesh",
                           "settings.resonance_tester",
                           "settings.k2_belt_tension",
                           "settings.motor_control",
+                          NULL,
                           NULL};
+    bool is_k2_plus = !strcmp(S("platform.model"), "K2 Plus");
     int visible = 0;
     for (int i = 0; i < 7; i++) {
+        if (!is_k2_plus && (!strcmp(keys[i], "tilt") || !strcmp(keys[i], "belt")))
+            continue;
         if (caps[i] && !has(caps[i]))
             continue;
         char action[80];
@@ -1285,16 +1480,46 @@ static lv_obj_t *list_action(lv_obj_t *list, const char *name, int x, int y, con
     char label[64];
     snprintf(label, sizeof(label), "icon:%s", name);
     lv_obj_t *control = button_fixed(list, label, x, y, 64, 64, action, false);
+    lv_obj_add_flag(control, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(control, 0, LV_STATE_DEFAULT);
     return control;
 }
+enum {
+    BROWSER_PULL_DISTANCE = 20,
+    BROWSER_LIST_TOP = 90,
+    BROWSER_LIST_BOTTOM = 470,
+    BROWSER_ROW_WIDTH = 673,
+    BROWSER_ROW_HEIGHT = 78,
+    BROWSER_ROW_SPACING = 10,
+    BROWSER_ROW_STRIDE = BROWSER_ROW_HEIGHT + BROWSER_ROW_SPACING,
+    BROWSER_WINDOW_ROWS = 8,
+};
+
+typedef struct {
+    lv_obj_t *card, *open, *content, *save, *remove;
+    cJSON *item;
+    char *thumbnail;
+} BrowserRow;
+static struct {
+    lv_obj_t *list;
+    const cJSON *source;
+    const cJSON **items;
+    int count, reported_first;
+    bool recording;
+    BrowserRow rows[BROWSER_WINDOW_ROWS];
+} browser;
+
 void files_window_report(lv_obj_t *list) {
-    if (app.fixture || !app.service_link || strcmp(app.route, "files"))
+    if (app.fixture || !app.service_link ||
+        (strcmp(app.route, "files") && strcmp(app.route, "recordings")))
         return;
-    int first = lv_obj_get_scroll_y(list) / 88;
+    int first = lv_obj_get_scroll_y(list) / BROWSER_ROW_STRIDE;
     if (first < 0)
         first = 0;
+    if (browser.list != list || first == browser.reported_first)
+        return;
+    browser.reported_first = first;
     cJSON *request = cJSON_CreateObject();
     cJSON_AddStringToObject(request, "action", "file_window");
     cJSON_AddNumberToObject(request, "first", first);
@@ -1305,82 +1530,327 @@ void files_window_report(lv_obj_t *list) {
     free(raw);
     cJSON_Delete(request);
 }
-static void files_scrolled(lv_event_t *event) {
-    files_window_report(lv_event_get_target(event));
-}
-static void files_view(void) {
-    button_fixed(app.content, "icon:refresh-cw", 600, 9, 64, 64, "refresh_files", false);
-    const char *refresh = *S("files_refresh.error") ? "Refresh failed — tap refresh to retry" : "";
-    lv_obj_t *status = text(app.content, refresh, 100, 32, 484, &font_ui_14, true);
-    lv_obj_set_height(status, 22);
-    lv_label_set_long_mode(status, LV_LABEL_LONG_DOT);
-    lv_obj_t *list = scroll_area(83, 462);
-    lv_obj_add_event_cb(list, files_scrolled, LV_EVENT_SCROLL_END, NULL);
-    cJSON *f;
-    int y = 0;
-    cJSON_ArrayForEach(f, J("files")) {
-        const char *path = jstr(f, "path", "");
-        char *payload = request_json("file", "path", path);
-        size_t n = strlen(payload) + 16;
-        char *a = malloc(n);
-        snprintf(a, n, "file_open:%s", payload);
-        lv_obj_t *card = box(list, 0, y, 673, 78, false);
-        lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_border_width(card, 0, 0);
-        lv_obj_t *b = button(list, "", 0, y, 586, 78, a, false);
-        lv_obj_set_style_bg_opa(b, 0, 0);
-        lv_obj_set_style_border_width(b, 0, 0);
-        cJSON *thumb = cJSON_GetObjectItemCaseSensitive(J("platform.file_thumbnails"), path);
-        const char *thumbnail = cJSON_IsString(thumb) ? thumb->valuestring : "";
-        if (ui_image_fit(b, thumbnail, 12, 9, 96, 60)) {
-            lv_obj_t *image = lv_obj_get_child(b, -1);
-            lv_obj_t *well = box(b, 12, 9, 96, 60, false);
-            lv_obj_clear_flag(well, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_style_bg_color(well, colour("30343c"), 0);
-            lv_obj_set_style_border_width(well, 0, 0);
-            lv_obj_move_to_index(well, lv_obj_get_index(image));
-        } else
-            icon(b, "folder-open", 48, 27, 24, colour("a4aebb"));
-        const char *name = strrchr(path, '/');
-        lv_obj_t *filename = text(b, name ? name + 1 : path, 120, 14, 450, &font_ui_18, false);
-        lv_label_set_long_mode(filename, LV_LABEL_LONG_DOT);
-        lv_obj_set_height(filename, 26);
-        time_t stamp = (time_t)jnum(f, "modified", 0);
-        struct tm tm;
-        localtime_r(&stamp, &tm);
-        char modified[80];
-        strftime(modified, sizeof(modified), "%d %b %Y · %H:%M", &tm);
-        text(b, modified, 120, 44, 450, &font_ui_13, true);
-        snprintf(a, n, "file_delete:%s", payload);
-        list_action(list, "trash-2", 600, y + 7, a);
-        free(a);
-        free(payload);
-        y += 88;
+typedef enum {
+    REFRESH_HIDDEN,
+    REFRESH_PULL,
+    REFRESH_READY,
+    REFRESH_LOADING,
+    REFRESH_ERROR
+} RefreshRow;
+
+static void browser_refresh_layout(lv_obj_t *list, lv_obj_t *row, RefreshRow state,
+                                   const char *error) {
+    int top = BROWSER_LIST_TOP + (state == REFRESH_HIDDEN ? 0 : BROWSER_ROW_STRIDE);
+    lv_obj_set_y(list, top);
+    lv_obj_set_height(list, BROWSER_LIST_BOTTOM - top);
+    lv_obj_clean(row);
+    if (state == REFRESH_HIDDEN) {
+        lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+        return;
     }
-    if (!y && !B("files_refresh.busy")) {
-        const char *empty = *S("files_refresh.error") ? S("files_refresh.error") : "No print files";
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_HIDDEN);
+    const char *caption = state == REFRESH_LOADING ? "Refreshing…"
+                          : state == REFRESH_READY ? "Release to refresh"
+                          : state == REFRESH_ERROR ? error
+                                                   : "Pull to refresh";
+    const int icon_center_x = 60;
+    if (state == REFRESH_LOADING) {
+        const int spinner_size = 36;
+        lv_obj_t *spinner = lv_spinner_create(row, 1000, 60);
+        lv_obj_set_pos(spinner, icon_center_x - spinner_size / 2,
+                       (BROWSER_ROW_HEIGHT - spinner_size) / 2);
+        lv_obj_set_size(spinner, spinner_size, spinner_size);
+        lv_obj_set_style_arc_width(spinner, 3, LV_PART_MAIN);
+        lv_obj_set_style_arc_width(spinner, 3, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_color(spinner, app.accent, LV_PART_INDICATOR);
+        lv_obj_clear_flag(spinner, LV_OBJ_FLAG_CLICKABLE);
+    } else {
+        const int icon_size = 28;
+        icon(row, "refresh-cw", icon_center_x - icon_size / 2, (BROWSER_ROW_HEIGHT - icon_size) / 2,
+             icon_size, colour("a4aebb"));
+    }
+    const int label_x = 120, label_height = 26;
+    lv_obj_t *label = text(row, caption, label_x, (BROWSER_ROW_HEIGHT - label_height) / 2,
+                           BROWSER_ROW_WIDTH - label_x - 16, &font_ui_18, state == REFRESH_PULL);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(label, label_height);
+}
+
+static void browser_scroll_event(lv_event_t *event) {
+    static bool started_at_top;
+    static RefreshRow gesture;
+    lv_obj_t *list = lv_event_get_current_target(event);
+    if (!ui_control_current(list))
+        return;
+    lv_obj_t *row = lv_event_get_user_data(event);
+    bool recording = !strcmp(app.route, "recordings");
+    const char *error = S(recording ? "recordings_refresh.error" : "files_refresh.error");
+    lv_event_code_t code = lv_event_get_code(event);
+    lv_indev_t *input = lv_indev_get_act();
+    bool scrolling = input && lv_indev_get_scroll_obj(input) == list;
+    int pull = -lv_obj_get_scroll_y(list);
+    RefreshRow idle = *error ? REFRESH_ERROR : REFRESH_HIDDEN;
+    if (code == LV_EVENT_PRESSED) {
+        started_at_top = pull >= 0 && !ui_browser_refreshing(recording);
+        gesture = idle;
+    } else if (code == LV_EVENT_SCROLL && started_at_top && scrolling && platform_pressed()) {
+        RefreshRow next = pull >= BROWSER_PULL_DISTANCE ? REFRESH_READY
+                          : pull >= 4                   ? REFRESH_PULL
+                                                        : idle;
+        if (next != gesture) {
+            browser_refresh_layout(list, row, next, error);
+            gesture = next;
+        }
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (!started_at_top)
+            return;
+        bool refresh = code == LV_EVENT_RELEASED && scrolling && pull >= BROWSER_PULL_DISTANCE &&
+                       !ui_browser_refreshing(recording);
+        started_at_top = false;
+        if (refresh)
+            ui_refresh_browser(recording, true);
+        RefreshRow next = ui_browser_refreshing(recording) ? REFRESH_LOADING : idle;
+        if (next != gesture)
+            browser_refresh_layout(list, row, next, error);
+    } else if (code == LV_EVENT_SCROLL_END) {
+        files_window_report(list);
+    }
+    if (code == LV_EVENT_SCROLL || code == LV_EVENT_SCROLL_END) {
+        browser_window_refresh();
+        files_window_report(list);
+    }
+}
+
+static void browser_modified(lv_obj_t *parent, const cJSON *item, int x, int y, int width) {
+    time_t stamp = (time_t)jnum(item, "modified", 0);
+    struct tm tm;
+    char modified[80];
+    if (stamp && localtime_r(&stamp, &tm)) {
+        strftime(modified, sizeof(modified), "%d %b %Y · %H:%M", &tm);
+        text(parent, modified, x, y, width, &font_ui_13, true);
+    }
+}
+
+static char *browser_action(const char *prefix, const char *kind, const char *path) {
+    char *payload = request_json(kind, "path", path);
+    size_t size = strlen(prefix) + strlen(payload) + 1;
+    char *action = malloc(size);
+    snprintf(action, size, "%s%s", prefix, payload);
+    free(payload);
+    return action;
+}
+
+static void browser_row_content(lv_obj_t *b, const cJSON *item, const char *thumbnail,
+                                bool recording) {
+    const char *path = jstr(item, "path", "");
+    int width = recording ? 502 : 586;
+    lv_obj_clean(b);
+    if (*thumbnail && ui_image_fit(b, thumbnail, 12, 9, 96, 60)) {
+        lv_obj_t *image = lv_obj_get_child(b, -1);
+        lv_obj_t *well = box(b, 12, 9, 96, 60, false);
+        lv_obj_clear_flag(well, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(well, colour("30343c"), 0);
+        lv_obj_set_style_border_width(well, 0, 0);
+        lv_obj_move_to_index(well, lv_obj_get_index(image));
+    } else {
+        icon(b, recording ? "video" : "folder-open", 48, 27, 24, colour("a4aebb"));
+    }
+    const char *name = strrchr(path, '/');
+    lv_obj_t *filename = text(b, name ? name + 1 : path, 120, 14, width - 136, &font_ui_18, false);
+    lv_label_set_long_mode(filename, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(filename, 26);
+    browser_modified(b, item, 120, 44, width - 136);
+}
+
+static void browser_row_create(BrowserRow *row, bool recording) {
+    row->card = box(browser.list, 0, 0, BROWSER_ROW_WIDTH, BROWSER_ROW_HEIGHT, false);
+    lv_obj_clear_flag(row->card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(row->card, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_style_border_width(row->card, 0, 0);
+    if (!recording) {
+        row->open = button(row->card, "", 0, 0, 586, BROWSER_ROW_HEIGHT, "", false);
+        lv_obj_add_flag(row->open, LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_set_style_bg_opa(row->open, 0, 0);
+        lv_obj_set_style_border_width(row->open, 0, 0);
+    }
+    row->content = lv_obj_create(row->open ? row->open : row->card);
+    lv_obj_remove_style_all(row->content);
+    lv_obj_set_size(row->content, recording ? 502 : 586, BROWSER_ROW_HEIGHT);
+    lv_obj_clear_flag(row->content, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    if (recording)
+        row->save = list_action(row->card, "save", 516, 7, "");
+    row->remove = list_action(row->card, "trash-2", 600, 7, "");
+}
+
+static void browser_row_bind(BrowserRow *row, const cJSON *item) {
+    const char *path = jstr(item, "path", "");
+    if (row->open) {
+        char *action = browser_action("file_open:", "file", path);
+        ui_button_action(row->open, action);
+        free(action);
+    }
+    if (row->save) {
+        char *action = browser_action("", "export_recording", path);
+        ui_button_action(row->save, action);
+        free(action);
+    }
+    char *action =
+        browser_action("file_delete:", browser.recording ? "delete_recording" : "file", path);
+    ui_button_action(row->remove, action);
+    free(action);
+}
+
+static void browser_row_update(BrowserRow *row, const cJSON *item, int index) {
+    lv_obj_clear_flag(row->card, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_y(row->card, index * BROWSER_ROW_STRIDE);
+    bool changed = !json_equal(row->item, item);
+    const cJSON *thumbs =
+        J(browser.recording ? "platform.recording_thumbnails" : "platform.file_thumbnails");
+    /* Filenames can contain dots, so look them up as object keys, not paths. */
+    const cJSON *image = cJSON_GetObjectItemCaseSensitive(thumbs, jstr(item, "path", ""));
+    const char *thumbnail = cJSON_IsString(image) ? image->valuestring : "";
+    if (!changed && row->thumbnail && !strcmp(row->thumbnail, thumbnail))
+        return;
+    if (changed) {
+        browser_row_bind(row, item);
+        cJSON_Delete(row->item);
+        row->item = cJSON_Duplicate(item, true);
+    }
+    free(row->thumbnail);
+    row->thumbnail = strdup(thumbnail);
+    browser_row_content(row->content, item, thumbnail, browser.recording);
+}
+
+static void browser_source_index(const cJSON *source) {
+    browser.source = source;
+    browser.count = cJSON_GetArraySize(source);
+    const cJSON **items =
+        realloc(browser.items, (browser.count ? browser.count : 1) * sizeof(*browser.items));
+    if (!items)
+        exit(EXIT_FAILURE);
+    browser.items = items;
+    const cJSON *item;
+    int index = 0;
+    cJSON_ArrayForEach(item, source) browser.items[index++] = item;
+}
+
+static void browser_row_hide(BrowserRow *row) {
+    if (lv_obj_has_flag(row->card, LV_OBJ_FLAG_HIDDEN))
+        return;
+    lv_obj_add_flag(row->card, LV_OBJ_FLAG_HIDDEN);
+    if (row->open)
+        ui_button_action(row->open, "");
+    if (row->save)
+        ui_button_action(row->save, "");
+    ui_button_action(row->remove, "");
+    cJSON_Delete(row->item);
+    row->item = NULL;
+}
+
+static void browser_window_refresh(void) {
+    if (!browser.list || strcmp(app.route, browser.recording ? "recordings" : "files"))
+        return;
+    const cJSON *source = J(browser.recording ? "platform.recordings" : "files");
+    if (browser.source != source) {
+        /* An equal full snapshot can replace the array without invalidating the
+         * view. Index its new nodes; changed listings wait for the normal render. */
+        if (app.dirty)
+            return;
+        browser_source_index(source);
+    }
+    int first = lv_obj_get_scroll_y(browser.list) / BROWSER_ROW_STRIDE - 1;
+    if (first < 0)
+        first = 0;
+    for (int slot = 0; slot < BROWSER_WINDOW_ROWS; slot++) {
+        int index = first + slot;
+        BrowserRow *row = &browser.rows[index % BROWSER_WINDOW_ROWS];
+        if (index < browser.count)
+            browser_row_update(row, browser.items[index], index);
+        else
+            browser_row_hide(row);
+    }
+}
+
+static void browser_deleted(lv_event_t *event) {
+    if (lv_event_get_target(event) != browser.list)
+        return;
+    for (unsigned i = 0; i < BROWSER_WINDOW_ROWS; i++) {
+        cJSON_Delete(browser.rows[i].item);
+        free(browser.rows[i].thumbnail);
+    }
+    free(browser.items);
+    memset(&browser, 0, sizeof(browser));
+}
+
+static void browser_window_create(lv_obj_t *list, bool recording) {
+    browser.list = list;
+    browser.recording = recording;
+    browser.reported_first = -1;
+    browser_source_index(J(recording ? "platform.recordings" : "files"));
+    for (unsigned i = 0; i < BROWSER_WINDOW_ROWS; i++)
+        browser_row_create(&browser.rows[i], recording);
+    lv_obj_add_event_cb(list, browser_deleted, LV_EVENT_DELETE, NULL);
+    browser_window_refresh();
+}
+
+static void files_view(bool recording) {
+    ui_file_tabs(recording);
+    const char *error = S(recording ? "recordings_refresh.error" : "files_refresh.error");
+    bool loading = ui_browser_refreshing(recording);
+    lv_obj_t *row =
+        box(app.content, 0, BROWSER_LIST_TOP, BROWSER_ROW_WIDTH, BROWSER_ROW_HEIGHT, false);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_border_width(row, 0, 0);
+    lv_obj_t *list = scroll_area(BROWSER_LIST_TOP, BROWSER_LIST_BOTTOM);
+    browser_refresh_layout(list, row,
+                           loading  ? REFRESH_LOADING
+                           : *error ? REFRESH_ERROR
+                                    : REFRESH_HIDDEN,
+                           error);
+    lv_obj_add_event_cb(list, browser_scroll_event, LV_EVENT_ALL, row);
+    browser_window_create(list, recording);
+    int y = browser.count * BROWSER_ROW_STRIDE;
+    /* A transparent end marker keeps the complete scroll range without widgets
+     * for every file. Row containers stay alive while LVGL owns a drag target. */
+    lv_obj_t *extent = box(list, 0, y > 0 ? y - BROWSER_ROW_SPACING - 1 : 0, 1, 1, false);
+    lv_obj_clear_flag(extent, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_opa(extent, LV_OPA_TRANSP, 0);
+    if (y < BROWSER_LIST_BOTTOM - BROWSER_LIST_TOP) {
+        /* LVGL needs overflow to start elastic scrolling on a short or empty list. */
+        lv_obj_t *end = box(list, 0, 0, 1, 1, false);
+        lv_obj_align(end, LV_ALIGN_BOTTOM_LEFT, 0, 1);
+        lv_obj_clear_flag(end, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_opa(end, LV_OPA_TRANSP, 0);
+        lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_OFF);
+    }
+    if (!y && !loading && !*error) {
+        const char *empty = recording ? "No finalized timelapses" : "No print files";
         text(list, empty, 14, 40, 620, &font_ui_20, true);
     }
 }
+
+static void browser_preview(const char *thumbnail, bool reading) {
+    lv_obj_t *art = box(app.content, 0, 19, 352, 361, false);
+    lv_obj_set_style_bg_color(art, colour("30343c"), 0);
+    lv_obj_set_style_border_width(art, 0, 0);
+    if (reading || !ui_image_fit(app.content, thumbnail, 12, 31, 328, 337))
+        preview_placeholder(app.content, 12, 31, 328, 337, reading);
+}
+
 static void file_view(void) {
     if (ui_unavailable("Starting a print", "starting another print"))
         return;
-    const char *path = app.file_waiting ? app.file : S("file");
+    const char *path = app.preview_waiting ? app.file : S("file");
     if (!*path) {
         center_message("Select a file", "Choose a sliced G-code file.", "Files", "open_files");
         return;
     }
-    if (path != app.file)
-        snprintf(app.file, sizeof(app.file), "%s", path);
-    lv_obj_t *art = box(app.content, 0, 19, 352, 361, false);
-    lv_obj_set_style_bg_color(art, colour("30343c"), 0);
-    lv_obj_set_style_border_width(art, 0, 0);
-    const char *thumbnail = S("platform.file_thumbnail");
-    bool reading = app.file_waiting || B("file_read.busy");
-    if (reading || !ui_image_fit(app.content, thumbnail, 12, 31, 328, 337))
-        preview_placeholder(app.content, 12, 31, 328, 337, reading);
+    bool reading = app.preview_waiting || B("file_read.busy");
+    browser_preview(S("platform.file_thumbnail"), reading);
     lv_obj_t *details = box(app.content, 368, 19, 306, 361, false);
     lv_obj_set_style_border_width(details, 0, 0);
+    if (path != app.file)
+        snprintf(app.file, sizeof(app.file), "%s", path);
     char title[1024];
     file_title(title, sizeof(title), path);
     lv_obj_t *name = text(app.content, title, 384, 39, 274, &font_ui_24, false);
@@ -1401,9 +1871,7 @@ static void file_view(void) {
         lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
         lv_obj_set_height(value, 28);
     }
-    if (B("calibrate_before_print") ||
-        has("settings.gcode_macro START_PRINT.variable_screen_full_mesh") ||
-        has("settings.gcode_macro start_print.variable_screen_full_mesh")) {
+    if (B("calibrate_before_print")) {
         lv_obj_t *toggle =
             button_fixed(app.content, "", 376, 300, 286, 64, "calibrate_before", false);
         lv_obj_set_style_bg_opa(toggle, 0, 0);
@@ -1630,41 +2098,33 @@ static void settings_view(void) {
 }
 static void choices(int y, const char *title, const char *key, const int *values,
                     const char **labels, int count, int current) {
-    text(app.content, title, 2, y, 673, &font_ui_20, false);
-    int w = (674 - 10 * (count - 1)) / count;
+    SettingsChoice options[count];
+    char *actions[count];
     for (int i = 0; i < count; i++) {
         cJSON *r = request("preference");
         cJSON_AddStringToObject(r, "key", key);
-        cJSON_AddNumberToObject(r, "value", values[i]);
-        char *a = encode(r);
-        button(app.content, labels[i], i * (w + 10), y + 32, w, 64, a, values[i] == current);
-        free(a);
+        if (values)
+            cJSON_AddNumberToObject(r, "value", values[i]);
+        else
+            cJSON_AddStringToObject(r, "value", labels[i]);
+        actions[i] = encode(r);
+        options[i] = (SettingsChoice){.label = values ? labels[i] : NULL,
+                                      .color = values ? lv_color_black() : colour(labels[i]),
+                                      .action = actions[i],
+                                      .selected = values ? values[i] == current
+                                                         : !strcmp(S("prefs.accent"), labels[i])};
     }
+    settings_choices(app.content, y, title, options, count);
+    for (int i = 0; i < count; i++)
+        free(actions[i]);
 }
 static void display_view(void) {
     int brightness[] = {25, 50, 75, 100};
     const char *bl[] = {"25%", "50%", "75%", "100%"};
     choices(78, "Brightness", "brightness", brightness, bl, 4,
             (int)jnum(app.data, "prefs.brightness", 100));
-    text(app.content, "Highlights", 2, 198, 673, &font_ui_20, false);
     const char *colors[] = {"#3d8bfd", "#d9434a", "#f39c12", "#27ae60", "#8e44ad", "#d9dfe8"};
-    for (int i = 0; i < 6; i++) {
-        cJSON *r = request("preference");
-        cJSON_AddStringToObject(r, "key", "accent");
-        cJSON_AddStringToObject(r, "value", colors[i]);
-        char *a = encode(r);
-        lv_obj_t *b = button_fixed(app.content, "", 6 + i * 112, 230, 101, 76, a,
-                                   !strcmp(S("prefs.accent"), colors[i]));
-        lv_obj_set_style_bg_color(b, colour(colors[i]), 0);
-        lv_obj_set_style_radius(b, 11, 0);
-        lv_obj_set_style_border_width(b, 2, 0);
-        if (!strcmp(S("prefs.accent"), colors[i])) {
-            lv_obj_set_style_outline_color(b, app.accent, 0);
-            lv_obj_set_style_outline_width(b, 3, 0);
-            lv_obj_set_style_outline_pad(b, 3, 0);
-        }
-        free(a);
-    }
+    choices(198, "Highlights", "accent", NULL, colors, 6, 0);
 }
 static void timers_view(void) {
     int idle[] = {900, 1800, 3600, 86400};
@@ -1686,25 +2146,13 @@ static void hardware_preview_view(int top) {
         bool pending = hardware_preview_pending(names[i]);
         char action[80];
         snprintf(action, sizeof(action), "hardware_preview:%s", names[i]);
-        lv_obj_t *card;
-        if (i == 0) {
-            SettingsItem item = {.kind = SETTINGS_ITEM_SUBMENU,
-                                 .label = labels[i],
-                                 .value = enabled ? "On" : "Off",
-                                 .action = "route:cartographer"};
-            card = settings_item(list, y, &item);
-        } else {
-            SettingsItem item = {.kind = SETTINGS_ITEM_TOGGLE,
-                                 .label = labels[i],
-                                 .enabled = enabled,
-                                 .action = action};
-            card = settings_item(list, y, &item);
-        }
-        if (pending) {
-            lv_point_t size;
-            lv_txt_get_size(&size, labels[i], &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
-            icon(card, "pending", 16 + size.x + 12, 27, 24, colour("e5ad42"));
-        }
+        SettingsItem item = {.kind = i == 0 ? SETTINGS_ITEM_SUBMENU : SETTINGS_ITEM_TOGGLE,
+                             .label = labels[i],
+                             .pending = pending,
+                             .enabled = enabled,
+                             .value = i == 0 ? (enabled ? "On" : "Off") : NULL,
+                             .action = i == 0 ? "route:cartographer" : action};
+        settings_item(list, y, &item);
         y += SETTINGS_ROW_PITCH;
     }
     if (hardware_preview_dirty())
@@ -1754,8 +2202,6 @@ static void cfs_preference_switch(int y, const char *key, const char *label, boo
 }
 
 static void refill_view(void) {
-    if (ui_unavailable("CFS preferences", "changing CFS preferences"))
-        return;
     if (!fitted()) {
         center_message("No CFS installed", "CFS preferences require a connected CFS.", NULL, NULL);
         return;
@@ -1921,37 +2367,6 @@ static void wifi_networks(void) {
              620, &font_ui_20, true);
     footer(NULL, NULL, "Scan again", "scan_wifi");
 }
-static void recordings_view(void) {
-    lv_obj_t *list = scroll_area(88, 462);
-    cJSON *record;
-    int y = 0;
-    cJSON_ArrayForEach(record, J("platform.recordings")) {
-        const char *path = jstr(record, "path", "");
-        cJSON *r = request("export");
-        cJSON_AddStringToObject(r, "path", path);
-        char *a = encode(r);
-        lv_obj_t *item = box(list, 0, y, 673, 78, false);
-        lv_obj_clear_flag(item, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_border_width(item, 0, 0);
-        lv_obj_t *name = text(item, path, 16, 26, 482, &font_ui_18, false);
-        lv_obj_set_height(name, 26);
-        lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
-        list_action(list, "save", 516, y + 7, B("platform.usb.mounted") ? a : NULL);
-        free(a);
-        r = request("delete_recording");
-        cJSON_AddStringToObject(r, "path", path);
-        char *payload = encode(r);
-        size_t size = strlen(payload) + 16;
-        a = malloc(size);
-        snprintf(a, size, "file_delete:%s", payload);
-        list_action(list, "trash-2", 600, y + 7, a);
-        free(a);
-        free(payload);
-        y += 88;
-    }
-    if (!y)
-        text(list, "No time-lapse videos available", 20, 60, 620, &font_ui_20, true);
-}
 static void storage_view(void) {
     ui_tabs(true, "storage");
     if (ui_unavailable("Storage changes", "changing or formatting storage"))
@@ -1962,7 +2377,6 @@ static void storage_view(void) {
     else
         setting_value(100 + SETTINGS_ROW_PITCH, "USB drive",
                       has("platform.usb") ? "Ejected" : "Not connected");
-    setting_submenu(100 + 2 * SETTINGS_ROW_PITCH, "Time-lapse videos", "recordings", NULL, NULL);
 }
 static void usb_view(void) {
     if (ui_unavailable("USB storage changes", "ejecting or formatting USB"))
@@ -1983,12 +2397,11 @@ static void usb_view(void) {
     setting_value(90 + SETTINGS_ROW_PITCH, "Available space", S("platform.usb_free"));
     footer("Eject USB", "{\"action\":\"usb_eject\"}", "Format USB…", "usb_format");
 }
-static const char *const software_title = "Software";
+static const char *const software_title = "Features";
 
 static char software_notified[129], software_release[129];
 static unsigned software_request;
-static uint64_t software_waiting;
-static bool software_automatic_prompt;
+static bool reviewing_package;
 
 static bool software_idle(void) {
     const char *state = S("status.print_stats.state");
@@ -2000,7 +2413,9 @@ static bool software_idle(void) {
            !cJSON_GetArraySize(J("operations"));
 }
 
-static int software_detection_rows(lv_obj_t *list, int y) {
+static void print_watch_view(void) {
+    lv_obj_t *list = scroll_area(90, 470);
+    int y = 0;
     bool debris_ready =
         B("software_controls.bed_debris.available") && !B("software_controls.bed_debris.pending");
     SettingsItem foreign_object = {.kind = SETTINGS_ITEM_TOGGLE,
@@ -2019,12 +2434,27 @@ static int software_detection_rows(lv_obj_t *list, int y) {
                                  .help_action = "failed_print_help"};
     settings_item(list, y, &failed_print);
     y += SETTINGS_ROW_PITCH;
-    return y;
+    bool extrusion_ready = B("software_controls.no_extrusion.available") &&
+                           !B("software_controls.no_extrusion.pending");
+    SettingsItem no_extrusion = {.kind = SETTINGS_ITEM_TOGGLE,
+                                 .label = "Extrusion failure detection",
+                                 .enabled = B("software_controls.no_extrusion.enabled"),
+                                 .action = extrusion_ready ? "no_extrusion_toggle" : NULL,
+                                 .help_action = "no_extrusion_help"};
+    settings_item(list, y, &no_extrusion);
+    y += SETTINGS_ROW_PITCH;
+    const char *error = S("software_controls.bed_debris.error");
+    if (!*error)
+        error = S("software_controls.failed_print.error");
+    if (!*error)
+        error = S("software_controls.no_extrusion.error");
+    if (*error)
+        text(list, error, 16, y, 642, &font_ui_16, true);
 }
 
 static void software_view(void) {
     ui_tabs(true, "software");
-    lv_obj_t *list = scroll_area(100, 470);
+    lv_obj_t *list = scroll_area(90, 470);
     const int webui_y = 0;
     const char *bridge_status = B("software_controls.bridge.pending")      ? "Applying…"
                                 : !B("software_controls.bridge.available") ? "Unavailable"
@@ -2036,15 +2466,18 @@ static void software_view(void) {
         B("software_controls.webui.available") && !B("software_controls.webui.pending");
     SettingsItem webui = {.kind = SETTINGS_ITEM_SELECTOR,
                           .label = "WebUI",
-                          .value = B("software_controls.webui.available")
-                                       ? !strcmp(selected, "mainsail") ? "Mainsail" : "Fluidd"
-                                       : NULL,
+                          .value = !strcmp(selected, "mainsail") ? "Mainsail"
+                                   : !strcmp(selected, "fluidd") ? "Fluidd"
+                                                                 : NULL,
                           .help_action = "webui_help",
                           .choices = {"Fluidd", "Mainsail"},
                           .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
                                              webui_ready ? "webui_select:mainsail" : NULL}};
     settings_item(list, webui_y, &webui);
-    int ssh_y = software_detection_rows(list, webui_y + SETTINGS_ROW_PITCH);
+    SettingsItem print_watch = {
+        .kind = SETTINGS_ITEM_SUBMENU, .label = "Print Watch", .action = "route:print_watch"};
+    settings_item(list, webui_y + SETTINGS_ROW_PITCH, &print_watch);
+    int ssh_y = webui_y + 2 * SETTINGS_ROW_PITCH;
     bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
     bool ssh_running = B("software_controls.ssh.running");
     SettingsItem ssh = {.kind = SETTINGS_ITEM_TOGGLE,
@@ -2060,10 +2493,6 @@ static void software_view(void) {
                            .action = "route:creality_bridge"};
     settings_item(list, bridge_y, &bridge);
     const char *error = S("software_controls.ssh.error");
-    if (!*error)
-        error = S("software_controls.bed_debris.error");
-    if (!*error)
-        error = S("software_controls.failed_print.error");
     if (!*error)
         error = S("software_controls.webui.error");
     if (!*error)
@@ -2120,8 +2549,12 @@ static void creality_bridge_view(void) {
     bool available = B("software_controls.bridge.available");
     bool running = bridge_running();
     bool show_controls = running && bridge_switches();
-    setting_toggle(90, "Creality Bridge", B("software_controls.bridge.enabled"),
-                   available && !bridge_busy() ? "bridge_toggle" : NULL);
+    SettingsItem bridge = {.kind = SETTINGS_ITEM_TOGGLE,
+                           .label = "Creality Bridge",
+                           .enabled = B("software_controls.bridge.enabled"),
+                           .action = available && !bridge_busy() ? "bridge_toggle" : NULL,
+                           .help_action = "bridge_help"};
+    settings_item(app.content, 90, &bridge);
     if (show_controls)
         bridge_controls();
     const char *message = S("software_controls.bridge.error");
@@ -2137,106 +2570,104 @@ static void creality_bridge_view(void) {
              &font_ui_16, true);
 }
 
-static void update_view(void) {
-    const int automatic_y = 90;
-    const int inventory_y = automatic_y + SETTINGS_ROW_PITCH;
-    const int action_y = inventory_y + SETTINGS_ROW_PITCH;
-    setting_toggle(automatic_y, "Auto update", B("software.automatic"),
-                   B("software.connected") && !B("software_pending") ? "update_automatic" : NULL);
-    setting_action(inventory_y, "Installed software", "update_inventory");
-    char label[132];
-    const char *version = S("software.version");
-    if (*version)
-        snprintf(label, sizeof(label), "Install version %.80s", version);
-    else
-        snprintf(label, sizeof(label), "Check for updates");
-    const char *status = !B("software.connected")       ? "Unavailable"
-                         : B("software_pending")        ? "Please wait…"
-                         : *version && !software_idle() ? "Printer busy"
-                                                        : NULL;
-    SettingsItem action = {.kind = SETTINGS_ITEM_ACTION,
-                           .label = label,
-                           .value = status,
-                           .action = B("software.connected") && !B("software_pending")
-                                         ? (*version ? "update_details" : "update_check")
-                                         : NULL};
-    settings_item(app.content, action_y, &action);
-    if (*S("software.stage")) {
-        char progress[100];
-        snprintf(progress, sizeof(progress), "%.60s", S("software.stage"));
-        if (cJSON_IsNumber(J("software.percent")))
-            snprintf(progress, sizeof(progress), "%.60s · %.0f%%", S("software.stage"),
-                     N("software.percent"));
-        row(app.content, action_y + SETTINGS_ROW_PITCH, progress, "", S("software.message"), NULL);
-    }
+static void update_progress(lv_obj_t *list, int y) {
+    char percent[16] = "";
+    if (cJSON_IsNumber(J("software.percent")))
+        snprintf(percent, sizeof(percent), "%.0f%%", N("software.percent"));
+    row(list, y, S("software.stage"), percent, S("software.message"), NULL);
 }
 
-static void software_version_tile(lv_obj_t *list, int index, const char *name,
-                                  const char *version) {
-    int x = (index % 2) * 326, y = (index / 2) * 42;
-    lv_obj_t *tile = box(list, x, y, 318, 37, false);
-    lv_obj_clear_flag(tile, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *label = text(tile, name, 0, 0, 115, &font_ui_16, false);
-    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 11, 0);
-    lv_obj_t *value = text(tile, version, 0, 0, 179, &font_ui_16, true);
-    lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
-    lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(value, LV_ALIGN_RIGHT_MID, -11, 0);
+static bool updates_ready(void) {
+    return B("software.connected") && !B("software_pending") && !B("boot_firmware.pending") &&
+           !*S("software.stage");
+}
+
+static void update_view(void) {
+    bool ready = updates_ready();
+    if (ready)
+        button_fixed(app.content, "icon:refresh-cw", 618, 15, 56, 56, "update_check", false);
+    else {
+        const char *status = !B("software.connected")     ? "Updater unavailable"
+                             : B("boot_firmware.pending") ? "Saving settings…"
+                             : B("software_pending")      ? "Please wait…"
+                                                          : "";
+        lv_obj_t *label = text(app.content, status, 436, 30, 238, &font_ui_18, true);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_RIGHT, 0);
+    }
+    lv_obj_t *list = scroll_area(88, 470);
+    bool packages_offline = B("software.packages_offline");
+    SettingsItem toggle = {.kind = SETTINGS_ITEM_TOGGLE,
+                           .label = "Update packages automatically",
+                           .subtitle = packages_offline ? "Package updater unavailable" : NULL,
+                           .enabled = B("software.automatic"),
+                           .action = ready && !packages_offline ? "update_automatic" : NULL,
+                           .help_action = "update_help"};
+    settings_item(list, 0, &toggle);
+    SettingsItem inventory = {
+        .kind = SETTINGS_ITEM_SUBMENU, .label = "Installed software", .action = "route:installed"};
+    settings_item(list, SETTINGS_ROW_PITCH, &inventory);
+    int y = 2 * SETTINGS_ROW_PITCH;
+    if (*S("software.stage")) {
+        update_progress(list, y);
+        return;
+    }
+    if (*S("software.release_id")) {
+        SettingsItem firmware = {.kind = SETTINGS_ITEM_SUBMENU,
+                                 .label = "Firmware update available",
+                                 .subtitle = S("software.version"),
+                                 .action = ready ? "update_details" : NULL};
+        settings_item(list, y, &firmware);
+        y += SETTINGS_ROW_PITCH;
+    }
+    if (*S("software.package_id")) {
+        SettingsItem packages = {.kind = SETTINGS_ITEM_SUBMENU,
+                                 .label = "Package updates",
+                                 .subtitle = "Review changes",
+                                 .action = ready ? "update_review" : NULL};
+        settings_item(list, y, &packages);
+        y += SETTINGS_ROW_PITCH;
+    }
+    const char *message = S("software.message");
+    const char *result = S("software.package_result");
+    if (*message) {
+        lv_obj_t *label = text(list, message, 16, y + 16, 642, &font_ui_20, false);
+        if (*result) {
+            lv_obj_update_layout(label);
+            y += lv_obj_get_height(label) + 8;
+        }
+    }
+    if (*result)
+        text(list, result, 16, y + 16, 642, &font_ui_20, false);
 }
 
 static void software_inventory(void) {
-    modal_frame("Installed software", 53, 27, 694, 426, false);
-    const char *firmware = "Version unavailable";
-    cJSON *entry;
-    cJSON_ArrayForEach(entry, J("software.components")) {
-        if (!strcmp(jstr(entry, "name", ""), "K2 Unlocked")) {
-            firmware = jstr(entry, "version", firmware);
-            break;
+    lv_obj_t *list = scroll_area(84, 470);
+    int y = 0;
+    for (int system = 1; system >= 0; system--) {
+        text(list, system ? "System" : "K2 Unlocked packages", 12, y, 640, &font_ui_18, true);
+        y += 31;
+        cJSON *entry;
+        int start = y;
+        cJSON_ArrayForEach(entry, J("software.components")) {
+            if (jbool(entry, "system", false) != system)
+                continue;
+            lv_obj_t *card = box(list, 0, y, 673, 51, false);
+            lv_obj_clear_flag(card, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_t *name = text(card, jstr(entry, "name", ""), 15, 13, 303, &font_ui_18, false);
+            lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+            lv_obj_t *value =
+                text(card, jstr(entry, "version", ""), 322, 13, 335, &font_ui_18, true);
+            lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
+            lv_label_set_long_mode(value, LV_LABEL_LONG_DOT);
+            y += 58;
         }
+        if (start == y) {
+            text(list, system ? "Reading versions…" : "No K2 Unlocked packages installed", 12, y,
+                 630, &font_ui_18, true);
+            y += 50;
+        }
+        y += 8;
     }
-    lv_obj_t *headline = box(app.body, 24, 66, 646, 64, false);
-    lv_obj_clear_flag(headline, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_bg_color(headline, colour("202833"), 0);
-    lv_obj_set_style_border_width(headline, 0, 0);
-    lv_obj_t *name = text(headline, "K2 Unlocked", 0, 0, 230, &font_ui_25, false);
-    lv_obj_align(name, LV_ALIGN_LEFT_MID, 15, 0);
-    lv_obj_t *version = text(headline, firmware, 255, 0, 375, &font_ui_24, false);
-    lv_obj_set_style_text_align(version, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_label_set_long_mode(version, LV_LABEL_LONG_DOT);
-    lv_obj_align(version, LV_ALIGN_RIGHT_MID, -15, 0);
-
-    lv_obj_t *list = lv_obj_create(app.body);
-    lv_obj_remove_style_all(list);
-    lv_obj_set_pos(list, 24, 140);
-    lv_obj_set_size(list, 646, 216);
-    lv_obj_set_scroll_dir(list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_set_style_width(list, 3, LV_PART_SCROLLBAR);
-    lv_obj_set_style_bg_color(list, colour("6a7685"), LV_PART_SCROLLBAR);
-    lv_obj_set_style_bg_opa(list, 140, LV_PART_SCROLLBAR);
-    int index = 0;
-    const char *linux_version = "Unavailable", *kernel = "Unavailable";
-    cJSON_ArrayForEach(entry, J("software.components")) {
-        const char *component = jstr(entry, "name", "");
-        if (!strcmp(component, "Linux version")) {
-            linux_version = jstr(entry, "version", linux_version);
-            continue;
-        }
-        if (!strcmp(component, "Kernel version")) {
-            kernel = jstr(entry, "version", kernel);
-            continue;
-        }
-        if (!strcmp(component, "K2 Unlocked"))
-            continue;
-        software_version_tile(list, index++, component, jstr(entry, "version", ""));
-    }
-    if (!index)
-        text(list, "Component versions are unavailable.", 8, 6, 618, &font_ui_16, true);
-    int system_row = LV_MAX(1, (index + 1) / 2) * 2;
-    software_version_tile(list, system_row, "Linux version", linux_version);
-    software_version_tile(list, system_row + 1, "Kernel version", kernel);
-    button(app.body, "Close", 232, 357, 230, 60, "close", false);
 }
 
 static void software_message(const char *title, const char *message) {
@@ -2246,72 +2677,243 @@ static void software_message(const char *title, const char *message) {
 }
 
 static void software_overlay(void);
+static void firmware_notice(void);
 
-static void software_details(const char *id, const char *version, const char *notes) {
+static void mark_firmware_seen(const char *release) {
+    snprintf(software_notified, sizeof(software_notified), "%s", release);
+    if (!app.fixture && strcmp(release, S("prefs.firmware_notice"))) {
+        cJSON *r = request("update_seen");
+        cJSON_AddStringToObject(r, "release_id", release);
+        ui_send(r);
+    }
+}
+
+static lv_obj_t *release_area(lv_obj_t *parent, int height) {
+    lv_obj_t *area = lv_obj_create(parent);
+    lv_obj_remove_style_all(area);
+    lv_obj_set_pos(area, 16, 72);
+    lv_obj_set_size(area, 680, height);
+    lv_obj_set_scroll_dir(area, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(area, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_style_width(area, 3, LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_color(area, colour("6a7685"), LV_PART_SCROLLBAR);
+    lv_obj_set_style_bg_opa(area, 180, LV_PART_SCROLLBAR);
+    return area;
+}
+
+static void release_select(int index) {
+    if (!app.release_list || index >= (int)lv_obj_get_child_cnt(app.release_pages))
+        return;
+    if (index < 0) {
+        lv_obj_clear_flag(app.release_list, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(app.release_pages, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(app.release_back, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_add_flag(app.release_list, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(app.release_pages, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(app.release_back, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < (int)lv_obj_get_child_cnt(app.release_pages); i++) {
+        lv_obj_t *page = lv_obj_get_child(app.release_pages, i);
+        if (i == index)
+            lv_obj_clear_flag(page, LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(page, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_scroll_to_y(app.release_pages, 0, LV_ANIM_OFF);
+}
+
+static void release_page(const char *name, const char *version, const char *body, cJSON *members) {
+    char title[264];
+    snprintf(title, sizeof(title), "%.128s  %.128s", name, version);
+    lv_obj_t *page = lv_obj_create(app.release_pages);
+    lv_obj_remove_style_all(page);
+    lv_obj_set_size(page, 668, LV_SIZE_CONTENT);
+    lv_obj_clear_flag(page, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *heading = text(page, title, 14, 0, 646, &font_ui_20, true);
+    lv_obj_set_height(heading, 28);
+    lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
+    int y = 40;
+    cJSON *member;
+    cJSON_ArrayForEach(member, members) {
+        lv_obj_t *label = text(page, jstr(member, "name", ""), 14, y, 208, &font_ui_18, false);
+        lv_obj_t *change = text(page, jstr(member, "change", ""), 236, y, 424, &font_ui_18, true);
+        lv_obj_update_layout(page);
+        y += LV_MAX(lv_obj_get_height(label), lv_obj_get_height(change)) + 6;
+    }
+    if (members)
+        y += 16;
+    text(page, body, 14, y, 646, &font_ui_20, false);
+}
+
+static void software_details(const char *id, const char *version, const char *notes,
+                             cJSON *sections) {
     char caption[120];
     snprintf(software_release, sizeof(software_release), "%s", id);
     snprintf(caption, sizeof(caption), "K2 Unlocked %.80s", version);
-    modal_frame("New update available", 100, 39, 600, 402, false);
-    text(app.body, caption, 25, 70, 550, &font_ui_24, false);
-    text(app.body, "Release notes", 25, 109, 550, &font_ui_16, true);
-    lv_obj_t *list = lv_obj_create(app.body);
-    lv_obj_remove_style_all(list);
-    lv_obj_set_pos(list, 24, 137);
-    lv_obj_set_size(list, 552, 166);
-    lv_obj_set_scroll_dir(list, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_set_style_width(list, 3, LV_PART_SCROLLBAR);
-    lv_obj_set_style_bg_color(list, colour("6a7685"), LV_PART_SCROLLBAR);
-    lv_obj_set_style_bg_opa(list, 140, LV_PART_SCROLLBAR);
-    text(list, notes, 1, 0, 532, &font_ui_18, false);
-    app.update_install_status = text(app.body, "", 25, 309, 550, &font_ui_16, true);
-    button(app.body, "Cancel", 24, 334, 250, 60, "close", false);
-    app.update_install = button(app.body, "Install", 326, 334, 250, 60, "update_install", true);
+    reviewing_package = false;
+    modal_frame(caption, 44, 20, 712, 440, false);
+    app.release_pages = release_area(app.body, 252);
+    if (cJSON_GetArraySize(sections) > 1) {
+        app.release_list = release_area(app.body, 252);
+        app.release_back =
+            button(app.body, "icon:arrow-left", 16, 6, 60, 60, "update_sections", false);
+        int index = 0, y = 0;
+        cJSON *section;
+        cJSON_ArrayForEach(section, sections) {
+            const char *name = jstr(section, "name", "");
+            const char *body = jstr(section, "text", "");
+            const char *component_version = jstr(section, "version", "");
+            char action[40];
+            snprintf(action, sizeof(action), "update_section:%d", index);
+            if (!index && !strcmp(name, "Overview")) {
+                text(app.release_list, body, 14, 0, 646, &font_ui_20, false);
+                lv_point_t size;
+                lv_txt_get_size(&size, body, &font_ui_20, 0, 0, 646, LV_TEXT_FLAG_NONE);
+                y = size.y + 16;
+            } else {
+                row(app.release_list, y, name, "›", component_version, action);
+                y += SETTINGS_ROW_HEIGHT + 8;
+            }
+            release_page(name, component_version, body, NULL);
+            index++;
+        }
+        release_select(-1);
+    } else {
+        const char *body = jstr(cJSON_GetArrayItem(sections, 0), "text", notes);
+        text(app.release_pages, *body ? body : "No release notes available.", 14, 0, 646,
+             &font_ui_20, false);
+    }
+    app.update_install_status = text(app.body, "", 24, 328, 664, &font_ui_16, true);
+    button(app.body, "Cancel", 24, 358, 300, 60, "close", false);
+    app.update_install =
+        button(app.body, "Update firmware", 388, 358, 300, 60, "update_install", true);
     lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
     software_overlay();
 }
 
 static void software_send(const char *action, const char *release) {
     cJSON *r = request(action);
-    /* Linux PIDs use at most 22 bits. Leave 31 bits for the sequence so
-     * restarts use distinct IDs and JSON numbers preserve them exactly. */
-    software_waiting = ((uint64_t)getpid() << 31) | (++software_request & 0x7fffffffU);
-    cJSON_AddNumberToObject(r, "request_id", (double)software_waiting);
+    /* cJSON may round a 16-digit integer by one. A 22-bit Linux PID and
+     * 27-bit sequence always fit its initial 15 significant digits. */
+    app.software_waiting = ((uint64_t)getpid() << 27) | (++software_request & 0x7ffffffU);
+    cJSON_AddNumberToObject(r, "request_id", (double)app.software_waiting);
     if (release)
         cJSON_AddStringToObject(r, "release_id", release);
     if (!strcmp(action, "update_automatic"))
         cJSON_AddBoolToObject(r, "enabled", !B("software.automatic"));
-    if (!strcmp(action, "update_install"))
+    if (!strcmp(action, "update_install") || !strcmp(action, "update_packages"))
         cJSON_AddBoolToObject(r, "confirmed", true);
     ui_send(r);
+}
+
+static void review_packages(void) {
+    if (!*S("software.package_id"))
+        return;
+    reviewing_package = true;
+    snprintf(software_release, sizeof(software_release), "%s", S("software.package_id"));
+    modal_frame("Package updates", 44, 20, 712, 440, false);
+    app.release_pages = release_area(app.body, 346);
+    app.release_back = button(app.body, "icon:arrow-left", 16, 6, 60, 60, "update_sections", false);
+    /* Keep the transaction controls with the list, never on an individual package page. */
+    app.release_list = lv_obj_create(app.body);
+    lv_obj_remove_style_all(app.release_list);
+    lv_obj_set_size(app.release_list, 708, 436);
+    lv_obj_clear_flag(app.release_list, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *list = release_area(app.release_list, 252);
+    int y = 0;
+    cJSON *item;
+    cJSON_ArrayForEach(item, J("software.packages")) {
+        const char *old = jstr(item, "installed", "");
+        char version[280];
+        const char *label = *old                        ? "  →  "
+                            : jbool(item, "new", false) ? "New package  ·  "
+                                                        : "Required for this update  ·  ";
+        snprintf(version, sizeof(version), "%s%s%s", old, label, jstr(item, "version", ""));
+        const char *name = jstr(item, "name", "");
+        const char *notes = jstr(item, "notes", "");
+        cJSON *members = cJSON_GetObjectItemCaseSensitive(item, "members");
+        if (members)
+            snprintf(version, sizeof(version), "%d packages  ·  %s", cJSON_GetArraySize(members),
+                     jstr(item, "version", ""));
+        if (*notes || members) {
+            char action[40];
+            snprintf(action, sizeof(action), "update_section:%u",
+                     (unsigned)lv_obj_get_child_cnt(app.release_pages));
+            release_page(name, jstr(item, "version", ""), notes, members);
+            row(list, y, name, "›", version, action);
+        } else
+            row(list, y, name, "", version, NULL);
+        y += SETTINGS_ROW_HEIGHT + 3;
+    }
+    release_select(-1);
+    app.update_install_status = text(app.release_list, "", 24, 328, 664, &font_ui_16, true);
+    button(app.release_list, "Cancel", 24, 358, 300, 60, "close", false);
+    app.update_install =
+        button(app.release_list, "Update", 388, 358, 300, 60, "update_install", true);
+    lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
+    software_overlay();
+}
+
+static bool current_offer(void) {
+    return reviewing_package ? !strcmp(software_release, S("software.package_id"))
+                             : (app.fixture || !strcmp(software_release, S("software.release_id")));
+}
+
+static const char *firmware_filament_prompt(void) {
+    const cJSON *sensor = J("status.filament_switch_sensor filament_sensor.filament_detected");
+    const char *action = S("filament_activity.action");
+    if (!strcmp(action, "load") || !strcmp(action, "unload") || B("status.k2_cfs.change_pending"))
+        return "Wait for the filament change to finish";
+    if (!cJSON_IsBool(sensor))
+        return "Waiting for the filament sensor";
+    return cJSON_IsTrue(sensor) ? "Unload the filament, then come back here\nto update the firmware"
+                                : NULL;
+}
+
+static void firmware_confirmation(void) {
+    const char *prompt = firmware_filament_prompt();
+    modal_frame(prompt ? "Check filament" : "Update firmware?", 120, 60, 560, 360, false);
+    button(app.body, "Cancel", 24, 282, 230, 60, "close", false);
+    if (prompt) {
+        app.update_filament = true;
+        app.update_install_status = text(app.body, prompt, 30, 134, 500, &font_ui_20, false);
+        centered(app.update_install_status);
+        button(app.body, "Go to Filament", 306, 282, 230, 60, "route:filament", true);
+        return;
+    }
+    modal_message(
+        "This update removes extra software you installed\nand any local system changes.\n\n"
+        "Your printer will restart. Keep it on until\nthe update finishes.");
+    app.update_install_status = text(app.body, "", 24, 252, 512, &font_ui_16, true);
+    app.update_install = button(app.body, "Update", 306, 282, 230, 60, "update_confirm", true);
+    lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
 }
 
 static bool software_action(const char *action) {
     if (strncmp(action, "update_", 7))
         return false;
-    if (!strcmp(action, "update_inventory")) {
-        software_inventory();
+    if (!strcmp(action, "update_sections")) {
+        release_select(-1);
         return true;
     }
-    if (software_automatic_prompt &&
-        software_waiting == (uint64_t)N("software_response.request_id") &&
-        !strcmp(action, "update_details") && *S("software_response.release_id") &&
-        !strcmp(S("software_response.release_id"), S("software.release_id"))) {
-        software_waiting = 0;
-        software_automatic_prompt = false;
-        software_details(S("software_response.release_id"), S("software_response.version"),
-                         S("software_response.notes"));
+    if (!strncmp(action, "update_section:", 15)) {
+        release_select(strtoul(action + 15, NULL, 10));
         return true;
     }
-    if (software_automatic_prompt &&
-        software_waiting == (uint64_t)N("software_response.request_id") &&
-        !strcmp(action, "update_automatic")) {
-        software_waiting = 0;
-        software_automatic_prompt = false;
-    }
-    if (!B("software.connected") || B("software_pending") || software_waiting)
+    if (!strcmp(action, "update_help")) {
+        software_message(
+            "Update packages automatically",
+            "When your printer is idle, it installs new K2 packages and updates existing ones.\n\n"
+            "You'll get a separate notification when new firmware is available. "
+            "You choose when to install it.");
         return true;
-    if (!strcmp(action, "update_automatic")) {
+    }
+    if (!updates_ready() || app.software_waiting)
+        return true;
+    if (!strcmp(action, "update_review")) {
+        review_packages();
+    } else if (!strcmp(action, "update_automatic")) {
         if (app.fixture) {
             cJSON_ReplaceItemInObjectCaseSensitive(J("software"), "automatic",
                                                    cJSON_CreateBool(!B("software.automatic")));
@@ -2320,108 +2922,149 @@ static bool software_action(const char *action) {
             software_send(action, NULL);
     } else if (!strcmp(action, "update_check") || !strcmp(action, "update_details")) {
         const char *release = S("software.release_id");
-        if (*release)
-            snprintf(software_notified, sizeof(software_notified), "%s", release);
-        if (!app.fixture) {
-            close_modal();
-            software_send(action, *release ? release : NULL);
-        } else if (*release || B("software.fixture_has_update"))
-            software_details(*release ? release : "fixture-1.5.0", "1.5.0",
-                             S("software.fixture_notes"));
-        else
-            software_message("No updates available", "Your printer is up to date.");
-    } else if (!strcmp(action, "update_install") && software_idle()) {
-        if (!app.fixture && strcmp(software_release, S("software.release_id"))) {
-            software_message("Update changed", "Review the currently available release again.");
-            return true;
-        }
         close_modal();
-        if (app.fixture)
-            software_message("Installing update", "Preparing firmware 1.5.0");
-        else
-            software_send(action, software_release);
+        if (!app.fixture)
+            software_send(action, *release ? release : NULL);
+        else if (*release || B("software.fixture_has_update"))
+            software_details(*release ? release : "fixture-1.5.0",
+                             *S("software.version") ? S("software.version") : "1.5.0",
+                             S("software.fixture_notes"), J("software.sections"));
+        else if (!cJSON_GetArraySize(J("software.packages")))
+            software_message("Package updates", "Your K2 packages are up to date.");
+    } else if (!strcmp(action, "update_install") && !reviewing_package && app.release_pages &&
+               software_idle() && current_offer()) {
+        firmware_confirmation();
+        software_overlay();
+    } else if (app.update_install && (reviewing_package || software_idle()) && current_offer() &&
+               (reviewing_package ? !lv_obj_has_flag(app.release_list, LV_OBJ_FLAG_HIDDEN) &&
+                                        !strcmp(action, "update_install")
+                                  : (!app.release_pages && !firmware_filament_prompt() &&
+                                     !strcmp(action, "update_confirm")))) {
+        close_modal();
+        if (app.fixture) {
+            const char *key = reviewing_package ? "package_updating" : "firmware_updating";
+            cJSON_DeleteItemFromObjectCaseSensitive(app.data, key);
+            cJSON_AddTrueToObject(app.data, key);
+            app.dirty = true;
+        } else
+            software_send(reviewing_package ? "update_packages" : "update_install",
+                          software_release);
     }
     return true;
 }
 
 static void software_overlay(void) {
-    if (software_waiting && !B("software.connected") && !B("software_pending")) {
-        software_waiting = 0;
-        software_automatic_prompt = false;
+    if (app.software_waiting && !B("software.connected") && !B("software_pending"))
+        app.software_waiting = 0;
+    if (app.update_filament || (app.update_install && !reviewing_package && !app.release_pages)) {
+        const char *prompt = firmware_filament_prompt();
+        if (app.update_filament != (prompt != NULL)) {
+            platform_cancel_touch();
+            firmware_confirmation();
+        } else if (prompt)
+            label_update(app.update_install_status, prompt);
     }
     if (app.update_install) {
-        bool current = app.fixture || !strcmp(software_release, S("software.release_id"));
-        bool idle = software_idle();
-        if (current && idle && B("software.connected") && !B("software_pending"))
-            lv_obj_clear_state(app.update_install, LV_STATE_DISABLED);
-        else
+        const char *reason = !B("software.connected")     ? "Updater unavailable"
+                             : B("boot_firmware.pending") ? "Saving boot firmware…"
+                             : !current_offer()           ? "This update is no longer available"
+                             : !reviewing_package && !software_idle()
+                                 ? "Installation requires an idle printer"
+                             : B("software_pending") || *S("software.stage") ? "Update in progress"
+                                                                             : "";
+        if (*reason)
             lv_obj_add_state(app.update_install, LV_STATE_DISABLED);
-        label_update(app.update_install_status, !current ? "This release is no longer available"
-                                                : !idle  ? "Installation requires an idle printer"
-                                                         : "");
+        else
+            lv_obj_clear_state(app.update_install, LV_STATE_DISABLED);
+        label_update(app.update_install_status, reason);
     }
-    if (!app.overlay && software_waiting && !B("software_pending") &&
-        software_waiting == (uint64_t)N("software_response.request_id")) {
-        bool automatic = software_automatic_prompt;
-        bool same_release = !strcmp(S("software_response.release_id"), S("software.release_id"));
-        if (automatic && same_release && B("software.automatic") &&
-            (!software_idle() || B("platform.asleep")))
-            return;
-        software_waiting = 0;
-        software_automatic_prompt = false;
-        if (automatic &&
-            (!same_release || !B("software.automatic") || *S("software_response.error")))
-            return;
-        const char *action = S("software_response.action");
-        const char *error = S("software_response.error");
-        if (*error)
-            software_message("Firmware update", error);
+    if (!app.overlay && app.software_waiting && !B("software_pending") &&
+        app.software_waiting == (uint64_t)N("software_response.request_id")) {
+        app.software_waiting = 0;
+        if (*S("software_response.error"))
+            software_message("Software updates", S("software_response.error"));
         else if (*S("software_response.release_id")) {
-            snprintf(software_notified, sizeof(software_notified), "%s",
-                     S("software_response.release_id"));
+            mark_firmware_seen(S("software_response.release_id"));
             software_details(S("software_response.release_id"), S("software_response.version"),
-                             S("software_response.notes"));
-        } else if (!strcmp(action, "update_check")) {
-            software_message("No updates available", "Your printer is up to date.");
-        }
+                             S("software_response.notes"), J("software_response.sections"));
+        } else if (!strcmp(S("software_response.action"), "update_check") &&
+                   !B("software_response.has_packages"))
+            software_message("Package updates", "Your K2 packages are up to date.");
     }
+    firmware_notice();
+}
+
+static void firmware_notice(void) {
     const char *release = S("software.release_id");
-    if (app.overlay || software_waiting || B("software_pending") || !B("software.automatic") ||
-        !B("software.connected") || !software_idle() || !*release ||
-        !strcmp(release, software_notified) || B("platform.asleep"))
+    if (app.overlay || app.software_waiting || !updates_ready() || !software_idle() || !*release ||
+        !strcmp(release, software_notified) || !strcmp(release, S("prefs.firmware_notice")) ||
+        B("platform.asleep") || strcmp(app.route, "home") || B("first_run.required") ||
+        presentation_policy()->surface != NORMAL)
         return;
-    snprintf(software_notified, sizeof(software_notified), "%s", release);
-    if (app.fixture)
-        software_details(release, S("software.version"), S("software.fixture_notes"));
-    else {
-        software_automatic_prompt = true;
-        software_send("update_details", release);
-    }
+    mark_firmware_seen(release);
+    modal_frame("Firmware update available", 120, 60, 560, 360, false);
+    char notice[280];
+    snprintf(notice, sizeof(notice),
+             "K2 Unlocked %s includes a new platform or kernel. Installing the full firmware will "
+             "restart your printer.",
+             S("software.version"));
+    modal_message(notice);
+    button(app.body, "Later", 24, 282, 236, 60, "close", false);
+    button(app.body, "View update", 300, 282, 236, 60, "update_details", true);
+}
+
+static bool boot_ready(void) {
+    return *S("boot_firmware.id") && !B("boot_firmware.pending") && !B("boot_firmware.checking") &&
+           !B("software_pending") && !B("package_updating") && !*S("software.stage");
+}
+
+static const char *boot_firmware_name(void) {
+    const char *id = S("boot_firmware.id");
+    return !strcmp(id, "unlocked") ? "K2 Unlocked" : !strcmp(id, "creality") ? "Creality" : NULL;
+}
+
+static void boot_selector(int y) {
+    const char *value = boot_firmware_name();
+    bool ready = boot_ready();
+    const char *detail = *S("boot_firmware.error")               ? S("boot_firmware.error")
+                         : B("boot_firmware.checking")           ? "Checking firmware…"
+                         : !value                                ? "Unavailable"
+                         : !ready && !B("boot_firmware.pending") ? "Wait for the software update"
+                                                                 : NULL;
+    SettingsItem item = {.kind = SETTINGS_ITEM_SELECTOR,
+                         .label = "Boot firmware",
+                         .value = value,
+                         .subtitle = detail,
+                         .help_action = "boot_help",
+                         .choices = {"K2 Unlocked", "Creality"},
+                         .choice_actions = {ready ? "boot_select:unlocked" : NULL,
+                                            ready ? "boot_select:creality" : NULL}};
+    settings_item(app.content, y, &item);
 }
 
 static void system_view(void) {
     ui_tabs(true, "system");
-    lv_obj_t *update = button(app.content, "", 0, 100, 674, 100, "route:update", false);
-    lv_obj_set_style_border_width(update, 0, 0);
-    text(update, "Update", 16, 38, 550, &font_ui_20, false);
-    if (*S("software.release_id"))
-        icon(update, "circle-arrow-up", 591, 36, 28, app.accent);
-    icon(update, "chevron-right", 640, 36, 28, colour("a4aebb"));
-    const char *labels[] = {"Machine information", "Time zone", "Help & logs", "Restart"};
-    const char *routes[] = {"machine", "timezone", "help", "restart"};
-    int width = (674 - SETTINGS_CARD_GAP) / 2;
-    for (int i = 0; i < 4; i++) {
-        char action[80];
-        snprintf(action, sizeof(action), "route:%s", routes[i]);
-        lv_obj_t *card =
-            button(app.content, "", (i % 2) * (width + SETTINGS_CARD_GAP),
-                   216 + (i / 2) * (100 + SETTINGS_CARD_GAP), width, 100, action, false);
-        lv_obj_set_style_border_width(card, 0, 0);
-        lv_obj_t *label = text(card, labels[i], 16, 38, 262, &font_ui_20, false);
-        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-        lv_obj_set_height(label, 28);
-        icon(card, "chevron-right", width - 34, 36, 28, colour("a4aebb"));
-    }
+    bool firmware = *S("software.release_id");
+    bool packages = cJSON_GetArraySize(J("software.packages")) > 0;
+    SettingsItem update = {.kind = SETTINGS_ITEM_SUBMENU,
+                           .label = "Software updates",
+                           .action = "route:update",
+                           .accent_icon = firmware   ? "circle-arrow-up"
+                                          : packages ? "package"
+                                                     : NULL};
+    const SettingsItem links[] = {
+        {.kind = SETTINGS_ITEM_SUBMENU, .label = "Machine information", .action = "route:machine"},
+        {.kind = SETTINGS_ITEM_SUBMENU, .label = "Time zone", .action = "route:timezone"},
+        {.kind = SETTINGS_ITEM_SUBMENU, .label = "Logs", .action = "route:help"},
+        {.kind = SETTINGS_ITEM_SUBMENU, .label = "Restart", .action = "route:restart"},
+    };
+    lv_obj_t *updates = settings_item(app.content, 100, &update);
+    if (firmware && packages)
+        icon(updates, "package", SETTINGS_ROW_WIDTH - 123, (SETTINGS_ROW_HEIGHT - 28) / 2, 28,
+             app.accent);
+    boot_selector(100 + SETTINGS_ROW_PITCH);
+    settings_submenu_pair(app.content, 100 + 2 * SETTINGS_ROW_PITCH, &links[0], &links[1]);
+    settings_submenu_pair(app.content, 100 + 3 * SETTINGS_ROW_PITCH, &links[2], &links[3]);
 }
 static void machine_view(void) {
     lv_obj_t *list = scroll_area(77, 462);
@@ -2432,7 +3075,7 @@ static void machine_view(void) {
     row(list, 2 * SETTINGS_ROW_PITCH, "Serial number", *serial ? serial : "Unavailable", "", NULL);
 }
 static void timezone_view(void) {
-    const char *current = *S("prefs.timezone") ? S("prefs.timezone") : S("platform.timezone");
+    const char *current = S("platform.timezone");
     const char *name = *current ? current : "Not available", *detail = "";
     cJSON *zone;
     cJSON_ArrayForEach(zone, J("timezone_presets")) {
@@ -2450,9 +3093,10 @@ static void timezone_view(void) {
     lv_label_set_long_mode(summary, LV_LABEL_LONG_DOT);
     lv_obj_t *list = scroll_area(114, 470);
     int y = 0, selected_y = -1;
+    const char *selection = *app.timezone_draft ? app.timezone_draft : current;
     cJSON_ArrayForEach(zone, J("timezone_presets")) {
         const char *id = jstr(zone, "id", "");
-        bool selected = !strcmp(id, app.timezone_draft);
+        bool selected = !strcmp(id, selection);
         if (selected)
             selected_y = y;
         char action[160], description[200];
@@ -2501,8 +3145,7 @@ static void history_view(bool errors) {
     if (!errors) {
         cJSON *operation;
         cJSON_ArrayForEach(operation, J("operations")) {
-            row(list, y, jstr(operation, "label", "Operation"), "In progress",
-                jstr(operation, "detail", ""), NULL);
+            row(list, y, jstr(operation, "label", "Operation in progress"), "", "", NULL);
             y += SETTINGS_ROW_PITCH;
         }
     }
@@ -2514,16 +3157,24 @@ static void history_view(bool errors) {
         struct tm tm;
         localtime_r(&stamp, &tm);
         char title[260], when[30];
-        strftime(when, sizeof(when), "%H:%M", &tm);
+        strftime(when, sizeof(when), errors ? "%H:%M" : "%H:%M:%S", &tm);
         snprintf(title, sizeof(title), "%s  %s", when, jstr(e, "title", ""));
-        char action[64], preview[100];
-        const char *detail = jstr(e, "detail", "");
-        size_t length = strcspn(detail, "\r\n");
-        if (length >= sizeof(preview))
-            length = sizeof(preview) - 1;
-        snprintf(preview, sizeof(preview), "%.*s", (int)length, detail);
-        snprintf(action, sizeof(action), "error_event:%llu", (unsigned long long)jnum(e, "id", 0));
-        row(list, y, title, errors ? "›" : "", errors ? preview : detail, errors ? action : NULL);
+        if (errors) {
+            char action[64];
+            const char *detail = jstr(e, "detail", "");
+            snprintf(action, sizeof(action), "error_event:%llu",
+                     (unsigned long long)jnum(e, "id", 0));
+            lv_obj_t *subtitle = row(list, y, title, "›", detail, action);
+            if (subtitle) {
+                size_t first_line = strcspn(detail, "\r\n");
+                if (detail[first_line])
+                    lv_label_set_text_fmt(subtitle, "%.*s...", (int)first_line, detail);
+                lv_obj_set_height(subtitle, lv_font_get_line_height(&font_ui_14));
+                lv_label_set_long_mode(subtitle, LV_LABEL_LONG_DOT);
+            }
+        } else {
+            row(list, y, title, "", "", NULL);
+        }
         y += SETTINGS_ROW_PITCH;
     }
     if (!y)
@@ -2532,6 +3183,10 @@ static void history_view(bool errors) {
 }
 static void plate_event(lv_event_t *e) {
     lv_obj_t *object = lv_event_get_target(e);
+    lv_event_code_t code = lv_event_get_code(e);
+    if ((code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING || code == LV_EVENT_RELEASED) &&
+        !ui_control_current(object))
+        return;
     lv_area_t area;
     lv_obj_get_coords(object, &area);
     double x0 = N("settings.bed_mesh.mesh_min.0"), y0 = N("settings.bed_mesh.mesh_min.1"),
@@ -2540,7 +3195,6 @@ static void plate_event(lv_event_t *e) {
         return;
     double span = fmax(x1 - x0, y1 - y0) / app.zoom;
     double pixels = lv_obj_get_width(object) - 2;
-    int code = lv_event_get_code(e);
     static lv_point_t origin;
     static double ox, oy;
     static bool drag;
@@ -2708,17 +3362,22 @@ void views_render(void) {
     else if (!strcmp(p, "ethernet"))
         title = "Ethernet";
     else if (!strcmp(p, "recordings"))
-        title = "Time-lapse videos";
+        title = "Files";
     else if (!strcmp(p, "usb"))
         title = "USB drive";
     else if (!strcmp(p, "machine"))
         title = "Machine information";
     else if (!strcmp(p, "software"))
         title = software_title;
+    else if (!strcmp(p, "print_watch"))
+        title = "Print Watch";
     else if (!strcmp(p, "creality_bridge"))
         title = "Creality Bridge";
     else if (!strcmp(p, "update"))
-        title = "Update";
+        title = "Software updates";
+    else if (!strcmp(p, "installed"))
+        title = "Installed software";
+
     else if (!strcmp(p, "timezone"))
         title = "Time zone";
     else if (!strcmp(p, "restart"))
@@ -2730,7 +3389,7 @@ void views_render(void) {
     else if (!strcmp(p, "errors"))
         title = "Recent errors";
     else if (!strcmp(p, "help"))
-        title = "Help & logs";
+        title = "Logs";
     else if (!strcmp(p, "objects"))
         title = "Print objects";
     else if (!strcmp(p, "language"))
@@ -2752,12 +3411,13 @@ void views_render(void) {
     }
     if (strcmp(p, "objects") && strcmp(p, "file") && strcmp(p, "mapping") &&
         strcmp(p, "bed_screw") && strcmp(p, "first_run") && strcmp(p, "bed_debris") &&
-        strcmp(p, "failed_print") && strcmp(p, "history") && strcmp(p, "errors"))
+        strcmp(p, "failed_print") && strcmp(p, "no_extrusion") && strcmp(p, "history") &&
+        strcmp(p, "errors"))
         ui_header(title);
     if (!strcmp(p, "bed_debris"))
         bed_debris_view();
-    else if (!strcmp(p, "failed_print"))
-        failed_print_view();
+    else if (!strcmp(p, "failed_print") || !strcmp(p, "no_extrusion"))
+        failed_print_view(!strcmp(p, "no_extrusion"));
     else if (!strcmp(p, "first_run"))
         first_run_view();
     else if (!strcmp(p, "bed_screw"))
@@ -2782,8 +3442,8 @@ void views_render(void) {
         tune_view();
     else if (!strcmp(p, "calibration"))
         calibration_view();
-    else if (!strcmp(p, "files"))
-        files_view();
+    else if (!strcmp(p, "files") || !strcmp(p, "recordings"))
+        files_view(!strcmp(p, "recordings"));
     else if (!strcmp(p, "file"))
         file_view();
     else if (!strcmp(p, "mapping"))
@@ -2812,8 +3472,6 @@ void views_render(void) {
         ethernet_view();
     else if (!strcmp(p, "networks"))
         wifi_networks();
-    else if (!strcmp(p, "recordings"))
-        recordings_view();
     else if (!strcmp(p, "storage"))
         storage_view();
     else if (!strcmp(p, "usb"))
@@ -2833,12 +3491,18 @@ void views_render(void) {
     else if (!strcmp(p, "restart")) {
         setting_action(90, "Restart Klipper", "restart:klipper");
         setting_action(90 + SETTINGS_ROW_PITCH, "Firmware restart", "restart:firmware");
+        setting_action(90 + 2 * SETTINGS_ROW_PITCH, "Reboot system", "system_reboot");
     } else if (!strcmp(p, "software")) {
         software_view();
+    } else if (!strcmp(p, "print_watch")) {
+        print_watch_view();
     } else if (!strcmp(p, "creality_bridge")) {
         creality_bridge_view();
     } else if (!strcmp(p, "update")) {
         update_view();
+    } else if (!strcmp(p, "installed")) {
+        software_inventory();
+
     } else if (!strcmp(p, "language")) {
         setting_value(90, "Language", "English");
     } else if (!strcmp(p, "help")) {
@@ -2846,11 +3510,10 @@ void views_render(void) {
         setting_submenu(90 + SETTINGS_ROW_PITCH, "Status log", "route:history", NULL, NULL);
         setting_action(90 + 2 * SETTINGS_ROW_PITCH, "Export logs to USB", "export_logs");
     } else if (!strcmp(p, "save")) {
-        if (!ui_unavailable("Saving configuration", "saving configuration and restarting"))
+        if (!ui_unavailable("Saving configuration", "saving configuration"))
             center_message("Save configuration?",
-                           "Saves pending calibration changes and restarts Klipper. Homing will be "
-                           "required afterward.",
-                           "Save and restart", "save_config");
+                           "Saves pending calibration changes without restarting Klipper.",
+                           "Save configuration", "save_config");
     }
 }
 static double temp_value, temp_min, temp_max;
@@ -3095,6 +3758,10 @@ bool views_control_key(const char *action, char *key, size_t size) {
         snprintf(key, size, "%s", !strcmp(a + 8, "firmware") ? "firmware_restart" : "restart");
         return true;
     }
+    if (!strcmp(a, "calibrate:setup")) {
+        snprintf(key, size, "first_run_restart");
+        return true;
+    }
     if (!strcmp(a, "calibrate:save") || !strcmp(a, "screw:open")) {
         snprintf(key, size, "%s", !strcmp(a, "screw:open") ? "screw_wizard" : "save_config");
         return true;
@@ -3123,11 +3790,10 @@ bool views_control_key(const char *action, char *key, size_t size) {
                               {"delete_file", "delete_file"},
                               {"cancel_print", "cancel"},
                               {"save_config", "save_config"},
+                              {"system_reboot", "system_reboot"},
                               {"exclude", "exclude"},
                               {"scan_wifi", "wifi_scan"},
                               {"timezone_apply", "timezone"},
-                              {"refresh_files", "files"},
-                              {"recordings", "recordings"},
                               {"timelapse_on", "timelapse"},
                               {"timelapse_off", "timelapse"},
                               {"toggle_timelapse", "timelapse"}};
@@ -3148,11 +3814,10 @@ static void bridge_registration_action(const char *action) {
                          "You can print locally without a Creality Cloud account.");
         return;
     }
-    const char *instructions =
-        "In the Creality Cloud app, tap Add Device.\n"
-        "Choose Raspberry Pi and download the key.\n\n"
-        "Save one .tk file beside creality-bridge.cfg in\n"
-        "printer_data/config/k2-unlocked-services/\nReopen this page after copying the key.";
+    const char *instructions = "In the Creality Cloud app, tap Add Device.\n"
+                               "Choose Raspberry Pi and download the key.\n\n"
+                               "Save one .tk file beside creality-bridge.cfg in\n"
+                               "printer_data/config/k2-unlocked-services/";
     if (!strcmp(action, "bridge_registration_help")) {
         const char *saved = "This printer is registered. Turn on Creality Cloud for remote "
                             "access.\n\nTurning it off keeps your registration.";
@@ -3170,20 +3835,8 @@ static void bridge_registration_action(const char *action) {
                       request("bridge_delete"));
         return;
     }
-    if (strcmp(action, "bridge_register"))
-        return;
-    const char *key = S("software_controls.bridge.registration.key_status");
-    if (!strcmp(key, "available"))
+    if (!strcmp(action, "bridge_register"))
         simple("bridge_register");
-    else if (!strcmp(key, "missing"))
-        software_message("Registration key not found", instructions);
-    else if (!strcmp(key, "multiple"))
-        software_message(
-            "Multiple registration keys",
-            "Leave only one .tk file beside creality-bridge.cfg, then reopen this page.");
-    else
-        software_message("Registration unavailable",
-                         "Could not check the registration key. Try again.");
 }
 
 static void bridge_feature_toggle(bool cloud) {
@@ -3266,17 +3919,15 @@ void views_action(const char *a) {
         }
         return;
     }
-    if (!strcmp(a, "bed_debris_toggle") || !strcmp(a, "failed_print_toggle")) {
-        const char *feature = !strcmp(a, "bed_debris_toggle") ? "bed_debris" : "failed_print";
-        const char *available = !strcmp(a, "bed_debris_toggle")
-                                    ? "software_controls.bed_debris.available"
-                                    : "software_controls.failed_print.available";
-        const char *pending = !strcmp(a, "bed_debris_toggle")
-                                  ? "software_controls.bed_debris.pending"
-                                  : "software_controls.failed_print.pending";
-        const char *enabled = !strcmp(a, "bed_debris_toggle")
-                                  ? "software_controls.bed_debris.enabled"
-                                  : "software_controls.failed_print.enabled";
+    if (!strcmp(a, "bed_debris_toggle") || !strcmp(a, "failed_print_toggle") ||
+        !strcmp(a, "no_extrusion_toggle")) {
+        const char *feature = !strcmp(a, "bed_debris_toggle")     ? "bed_debris"
+                              : !strcmp(a, "failed_print_toggle") ? "failed_print"
+                                                                  : "no_extrusion";
+        char available[64], pending[64], enabled[64];
+        snprintf(available, sizeof(available), "software_controls.%s.available", feature);
+        snprintf(pending, sizeof(pending), "software_controls.%s.pending", feature);
+        snprintf(enabled, sizeof(enabled), "software_controls.%s.enabled", feature);
         if (B(available) && !B(pending)) {
             cJSON *r = request("print_watch_set");
             cJSON_AddStringToObject(r, "feature", feature);
@@ -3287,8 +3938,15 @@ void views_action(const char *a) {
     }
     if (!strcmp(a, "bridge_help")) {
         software_message("Creality Bridge",
-                         "Enables the Creality Bridge service. "
-                         "You'll need to register it later in Software settings.");
+                         "Creality Bridge connects your printer to Creality Print, Creality Cloud, "
+                         "or both.\n\nUse Creality Print to monitor and control your printer from "
+                         "a local computer, or use the Creality Cloud mobile app or website to "
+                         "do it remotely.");
+        return;
+    }
+    if (!strcmp(a, "timelapse_help")) {
+        software_message("Time-lapse",
+                         "Record time-lapse videos of your prints with the printer camera.");
         return;
     }
     if (!strcmp(a, "ssh_help")) {
@@ -3299,9 +3957,19 @@ void views_action(const char *a) {
     }
     if (!strcmp(a, "foreign_object_help")) {
         software_message("Foreign object detection",
-                         "Experimental beta. Checks the bed for debris or leftover prints "
-                         "before Z homing and print start. Use good lighting; reflective "
-                         "plates can reduce accuracy.");
+                         "Checks the bed during Z homing. Already-homed prints can skip this "
+                         "check. Clear the bed before every print. Use good lighting. "
+                         "Reflective plates can reduce accuracy.\n\n"
+                         "Help improve it by uploading photos of debris or leftover prints "
+                         "on the bed at https://k2unlocked.org/");
+        return;
+    }
+    if (!strcmp(a, "no_extrusion_help")) {
+        software_message(
+            "Extrusion failure detection",
+            "Works only with CFS. If the CFS feeds less filament than expected "
+            "for long enough, Print Watch pauses the print so you can check whether the "
+            "nozzle or extruder is clogged.");
         return;
     }
     if (!strcmp(a, "failed_print_help")) {
@@ -3310,6 +3978,23 @@ void views_action(const char *a) {
                          "filament while printing. It may miss failures.\n\n"
                          "Help improve it: upload failed-print photos or time-lapses at "
                          "https://k2unlocked.org/");
+        return;
+    }
+    if (!strcmp(a, "boot_help")) {
+        software_message(
+            "Boot firmware",
+            "Choose which firmware starts the next time you turn on or restart the printer. "
+            "Saving this setting leaves the printer running.\n\n"
+            "Guides: k2unlocked.org");
+        return;
+    }
+    if (!strcmp(a, "boot_select:unlocked") || !strcmp(a, "boot_select:creality")) {
+        const char *id = a + strlen("boot_select:");
+        if (boot_ready() && strcmp(id, S("boot_firmware.id"))) {
+            cJSON *r = request("boot_set");
+            cJSON_AddStringToObject(r, "id", id);
+            ui_send(r);
+        }
         return;
     }
     if (!strncmp(a, "webui_select:", 13)) {
@@ -3342,7 +4027,7 @@ void views_action(const char *a) {
             }
         }
     } else if (!strcmp(a, "timezone_apply")) {
-        const char *current = *S("prefs.timezone") ? S("prefs.timezone") : S("platform.timezone");
+        const char *current = S("platform.timezone");
         if (*app.timezone_draft && strcmp(app.timezone_draft, current)) {
             cJSON *r = request("timezone");
             cJSON_AddStringToObject(r, "name", app.timezone_draft);
@@ -3547,32 +4232,41 @@ void views_action(const char *a) {
         confirmed("Make sure the bed is clean and the build plate is installed. Start calibration?",
                   r);
     } else if (!strcmp(a, "save_config"))
-        confirmed("Save pending calibration changes and restart Klipper?", request("save_config"));
-    else if (!strncmp(a, "restart:", 8)) {
+        confirmed("Save pending calibration changes without restarting Klipper?",
+                  request("save_config"));
+    else if (!strcmp(a, "system_reboot")) {
+        const char *firmware = boot_firmware_name();
+        char message[160];
+        if (firmware)
+            snprintf(message, sizeof(message),
+                     "The entire printer will reboot.\n\nThe default boot firmware is %s.",
+                     firmware);
+        else
+            snprintf(message, sizeof(message),
+                     "The entire printer will reboot.\n\nThe default boot firmware could not be "
+                     "verified.");
+        confirmed(message, request("system_reboot"));
+    } else if (!strncmp(a, "restart:", 8)) {
         bool firmware = !strcmp(a + 8, "firmware");
         confirmed(firmware
                       ? "Klipper and the connected controllers will restart. Any current print "
                         "will fail and cannot be resumed."
                       : "Any current print will fail and cannot be resumed.",
                   request(firmware ? "firmware_restart" : "restart"));
-    } else if (!strcmp(a, "open_files") || !strncmp(a, "files:", 6) ||
-               !strcmp(a, "refresh_files")) {
+    } else if (!strcmp(a, "open_files") || !strncmp(a, "files:", 6)) {
         ui_route("files", false);
     } else if (!strncmp(a, "file_open:", 10)) {
         cJSON *request = cJSON_Parse(a + 10);
         const char *selected = jstr(request, "path", "");
         snprintf(app.file, sizeof(app.file), "%s", selected);
-        app.file_waiting = true;
-        cJSON_DeleteItemFromObject(app.data, "file");
-        cJSON_AddStringToObject(app.data, "file", selected);
-        cJSON_DeleteItemFromObject(app.data, "metadata");
-        cJSON_AddObjectToObject(app.data, "metadata");
-        cJSON_DeleteItemFromObject(J("platform"), "file_thumbnail");
-        cJSON_DeleteItemFromObject(app.data, "file_read");
-        cJSON *read = cJSON_AddObjectToObject(app.data, "file_read");
-        cJSON_AddBoolToObject(read, "busy", true);
-        cJSON_Delete(request);
-        ui_command(a + 10);
+        app.preview_waiting = true;
+        if (!app.fixture) {
+            unsigned previous = N("file_read.preview_id");
+            if (previous > app.preview_id)
+                app.preview_id = previous;
+            cJSON_AddNumberToObject(request, "preview_id", ++app.preview_id);
+        }
+        ui_send(request);
         ui_route("file", false);
     } else if (!strncmp(a, "file_delete:", 12)) {
         cJSON *r = cJSON_Parse(a + 12);
@@ -3620,7 +4314,7 @@ void views_action(const char *a) {
         cJSON *r = request("start");
         cJSON_AddStringToObject(r, "path", app.file);
         cJSON_AddItemToObject(r, "mapping", cJSON_Duplicate(app.mapping, true));
-        cJSON_AddBoolToObject(r, "calibrate", calibrate_before);
+        cJSON_AddBoolToObject(r, "calibrate", B("calibrate_before_print") && calibrate_before);
         ui_send(r);
     } else if (!strcmp(a, "scan_wifi")) {
         simple("wifi_scan");
@@ -3708,9 +4402,6 @@ void views_action(const char *a) {
                               !strcmp(a, "toggle_timelapse") ? !B("platform.timelapse.enabled")
                                                              : !strcmp(a, "timelapse_on"));
         ui_send(r);
-    } else if (!strcmp(a, "recordings")) {
-        simple("recordings");
-        ui_route("recordings", false);
     } else if (!strcmp(a, "export_logs")) {
         cJSON *r = request("export");
         cJSON_AddStringToObject(r, "kind", "logs");
@@ -3749,6 +4440,8 @@ void views_action(const char *a) {
         cJSON_AddItemToObject(r, "names", cJSON_Duplicate(app.object_selection, true));
         confirmed("Skip the selected objects for the rest of this print?", r);
     } else if (!strncmp(a, "filament_notice:", 16)) {
+        if (B("first_run.required"))
+            return;
         cJSON *payload = cJSON_Parse(a + 16);
         const char *slot = jstr(payload, "slot", "");
         cJSON *r = request("ack");
@@ -3776,16 +4469,15 @@ static bool show_gcode_prompt(PresentationSurface surface) {
     cJSON *prompt = app.connected && surface != WARNING ? J("gcode_prompt") : NULL;
     if (bed_debris_prompt(prompt) || failed_print_prompt(prompt)) {
         prompt = NULL;
-        if (gcode_prompt_open) {
+        if (app.gcode_prompt_open) {
             close_modal();
-            gcode_prompt_open = false;
         }
     }
     if (cJSON_IsObject(prompt)) {
         uint64_t id = (uint64_t)jnum(prompt, "id", 0);
         bool busy = jbool(prompt, "busy", false);
         const char *error = jstr(prompt, "error", "");
-        if (!gcode_prompt_open || !app.overlay || shown_gcode_prompt_id != id ||
+        if (!app.gcode_prompt_open || !app.overlay || shown_gcode_prompt_id != id ||
             shown_gcode_prompt_busy != busy || strcmp(shown_gcode_prompt_error, error)) {
             char message[1300];
             const char *detail = jstr(prompt, "detail", "");
@@ -3804,24 +4496,27 @@ static bool show_gcode_prompt(PresentationSurface surface) {
             shown_gcode_prompt_id = id;
             shown_gcode_prompt_busy = busy;
             snprintf(shown_gcode_prompt_error, sizeof(shown_gcode_prompt_error), "%s", error);
-            gcode_prompt_open = true;
+            app.gcode_prompt_open = true;
         }
         return true;
     }
-    if (gcode_prompt_open) {
+    if (app.gcode_prompt_open) {
         close_modal();
-        gcode_prompt_open = false;
     }
     return false;
 }
 
 /* Long fault text remains available in place, without a duplicate Details page. */
 void views_overlay(void) {
-    PresentationSurface surface = presentation_policy()->surface;
+    const PresentationPolicy *policy = presentation_policy();
+    PresentationSurface surface = policy->surface;
+    if (surface == EXCEPTION)
+        return;
     if (show_gcode_prompt(surface))
         return;
-    if (surface != NORMAL) {
-        if (app.service_link && (surface == PROGRESS || surface == WARNING))
+    bool expected_restart = policy->stage == PRESENTATION_EXPECTED_RESTART;
+    if (surface != NORMAL || expected_restart) {
+        if (app.service_link && (surface == PROGRESS || surface == WARNING || expected_restart))
             software_overlay();
         return;
     }
@@ -3845,16 +4540,19 @@ void views_overlay(void) {
         uint64_t id = (uint64_t)jnum(notice, "id", 0);
         if (jbool(notice, "fault", false) && id <= app.recovery_fault_id)
             continue;
-        if (id > app.last_notice) {
-            app.last_notice = id;
+        const char *slot = jstr(notice, "filament_slot", "");
+        if (*slot && B("first_run.required"))
+            continue;
+        uint64_t *last_notice = *slot ? &app.last_filament_notice : &app.last_notice;
+        if (id > *last_notice) {
+            *last_notice = id;
             const char *title = jstr(notice, "title", "Notice"),
                        *detail = jstr(notice, "detail", "");
             modal_frame(title, 120, 60, 560, 360, true);
+            app.notice_id = id;
             modal_message(detail);
             char action[180];
-            const char *slot = jstr(notice, "filament_slot", "");
             if (*slot) {
-                app.filament_notice_id = id;
                 cJSON *payload = cJSON_CreateObject();
                 cJSON_AddNumberToObject(payload, "id", id);
                 cJSON_AddStringToObject(payload, "slot", slot);

@@ -58,6 +58,369 @@ class NativeUI(unittest.TestCase):
   actual=next(item['rect'] for item in items if item['action']==action)
   for got,want in zip(actual,expected):self.assertLessEqual(abs(got-want),1,(action,actual,expected))
 
+ def test_firmware_notice_is_independent_of_package_automation(self):
+  self.data['software']={'connected':True,'automatic':False,'release_id':'fw','version':'2.0'}
+  items,commands=self.render('home')
+  self.assertIn('update_details',[item['action'] for item in items])
+  self.assertNotIn('update_install',[item['action'] for item in items])
+  self.assertFalse(commands)
+  self.data['prefs']['firmware_notice']='fw'
+  items,_=self.render('home')
+  self.assertNotIn('update_details',[item['action'] for item in items])
+  self.data['software']['release_id']='next'
+  self.data['status']['print_stats']['state']='printing'
+  items,_=self.render('home')
+  self.assertNotIn('update_details',[item['action'] for item in items])
+
+ def test_package_result_and_firmware_message_are_both_visible(self):
+  software={'connected':True,'message':'Firmware updated.','package_result':'Package update failed.'}
+  self.data['software']=software
+  self.render('update')
+  screen=self.path/'screen.ppm'
+  both=screen.read_bytes()
+  for key in ('package_result','message'):
+   with self.subTest(hidden=key):
+    self.data['software']={k:v for k,v in software.items() if k!=key}
+    self.render('update')
+    self.assertTrue(screen.read_bytes()!=both)
+
+ def test_update_navigation_and_grouped_package_review(self):
+  self.data['software']={'connected':True,'automatic':True,'package_id':'set-2','packages':[
+      {'name':'Camera','version':'2.0-r1','installed':'1.0-r0'},
+      {'name':'Camera Support','version':'2.0-r1','installed':''}]}
+  items,_=self.render('update')
+  self.assert_rect(items,'update_check',[721,15,56,56])
+  self.assertTrue({'update_check','update_help','route:installed','update_review'} <=
+                  {item['action'] for item in items})
+  items,commands=self.render('update',['update_review'])
+  self.assertIn('update_install',[item['action'] for item in items])
+  self.assertFalse(commands)
+  changed=copy.deepcopy(self.data)
+  changed['software']['package_id']='set-3'
+  items,_=self.render('update',['update_review',{'snapshot':changed},'update_install'])
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_install'))
+  items,_=self.render('update',['route:installed'])
+  self.assertIn('back',[item['action'] for item in items])
+
+ def test_package_notes_scroll_and_return_to_one_grouped_update(self):
+  from PIL import Image
+  self.data['software']={'connected':True,'package_id':'set-2','packages':[
+      {'name':'Camera Support','version':'2.0-r1','installed':''},
+      {'name':'Camera','version':'2.0-r1','installed':'1.0-r0','notes':'Camera details.\n'*28},
+      {'name':'K2 System','version':'1.2','installed':'1.1','notes':''}]}
+  review=['update_review']
+  items,_=self.render('update',review)
+  self.assertEqual([i['action'] for i in items if i['action'].startswith('update_section:')],
+                   ['update_section:0'])
+  image=self.path/'screen.ppm'
+  original=image.read_bytes()
+  detail=review+['update_section:0']
+  self.render('update',detail)
+  region=(70,100,740,425)
+  top=Image.open(image).crop(region).tobytes()
+  drag=[{'queue_touch':[400,y,True]} for y in range(375,175,-20)]
+  self.render('update',detail+drag+[{'queue_touch':[400,195,False]}])
+  self.assertNotEqual(Image.open(image).crop(region).tobytes(),top)
+  back=detail+['update_sections']
+  self.render('update',back)
+  self.assertEqual(image.read_bytes(),original)
+  self.assertEqual(self.render('update',back+['update_install']),([],[]))
+
+ def test_shared_notes_show_members_even_when_description_is_empty(self):
+  fixture=json.loads((ROOT/'developer-tools/fixtures/cases/software-available.json').read_text())
+  self.data['software']=fixture['software']
+  group=self.data['software']['packages'][0]
+  group['notes']=''
+  review=['update_review']
+  items,_=self.render('update',review)
+  self.assertEqual([i['action'] for i in items if i['action'].startswith('update_section:')],
+                   ['update_section:0','update_section:1'])
+  detail=review+['update_section:0']
+  self.render('update',detail)
+  image=self.path/'screen.ppm'
+  first=image.read_bytes()
+  group['members'][0]['name']='Changed'
+  self.render('update',detail)
+  self.assertNotEqual(image.read_bytes(),first)
+  items,_=self.render('update',detail+['update_sections'])
+  self.assertEqual(sum(i['action']=='update_install' for i in items),1)
+
+ def test_package_notes_cannot_install_a_single_package_or_a_replaced_plan(self):
+  self.data['software']={'connected':True,'package_id':'set-1','packages':[
+      {'name':'Camera','version':'2.0','installed':'1.0','notes':'Improved snapshots'}]}
+  detail=['update_review','update_section:0']
+  self.render('update',detail)
+  original=(self.path/'screen.ppm').read_bytes()
+  self.render('update',detail+['update_install'])
+  self.assertEqual((self.path/'screen.ppm').read_bytes(),original)
+  changed=copy.deepcopy(self.data)
+  changed['software']['package_id']='set-2'
+  items,_=self.render('update',detail+[{'snapshot':changed},'update_sections','update_install'])
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_install'))
+
+ def test_firmware_controls_survive_package_status_failure(self):
+  self.data['software']={'connected':True,'packages_offline':True,'release_id':'fw','version':'2.0'}
+  items,_=self.render('update')
+  enabled={i['action'] for i in items if i['enabled']}
+  self.assertTrue({'update_details','update_check'} <= enabled)
+  self.assertNotIn('update_automatic',enabled)
+
+ def test_update_controls_refresh_after_boot_save(self):
+  self.data['boot_firmware']={'id':'unlocked','pending':True}
+  self.data['software']={'connected':True,'release_id':'fw','version':'2.0','package_id':'pkg',
+                         'packages':[{'name':'Camera','version':'2.0'}]}
+  rows=['update_automatic','route:installed','update_details','update_review']
+  items,_=self.render('update')
+  self.assertFalse({'update_check','update_review','update_details','update_automatic'} &
+                   {i['action'] for i in items if i['enabled']})
+  saved=copy.deepcopy(self.data)
+  saved['boot_firmware']['pending']=False
+  items,_=self.render('update',[{'snapshot':saved}])
+  rects={i['action']:i['rect'] for i in items if i['enabled']}
+  self.assertIn('update_check',rects)
+  for index,action in enumerate(rows):
+   self.assertEqual(rects[action],[103,88+94*index,674,78])
+
+ def test_log_export_blocks_navigation_and_restores_logs_page(self):
+  busy=copy.deepcopy(self.data)
+  busy['operations']=[{'id':1,'action':'export','label':'Saving logs','resources':['storage']}]
+  items,commands=self.render('help',['route:home','export_logs'],busy)
+  self.assertEqual((items,commands),([],[]))
+  items,_=self.render('help',[{'snapshot':self.data}],busy)
+  self.assertIn('export_logs',[i['action'] for i in items])
+
+ def test_log_export_keeps_print_controls_and_fault_recovery_visible(self):
+  busy=copy.deepcopy(self.data)
+  busy['operations']=[{'id':1,'action':'export','label':'Saving logs','resources':['storage']}]
+  for state in ['printing','paused']:
+   with self.subTest(state=state):
+    busy['status']['print_stats']['state']=state
+    items,commands=self.render('home',['cancel_print','confirmed'],busy)
+    self.assertIn('cancel_print',[i['action'] for i in items])
+    control='pause' if state=='printing' else 'resume'
+    self.assertIn(json.dumps({'action':control},separators=(',',':')),[i['action'] for i in items if i['enabled']])
+    self.assertIn({'action':'cancel','confirm':True},commands)
+  fault=copy.deepcopy(self.data)
+  fault['operations']=busy['operations']
+  fault['connected']=False
+  fault['status']['webhooks']={'state':'shutdown','state_message':'Example printer fault'}
+  items,_=self.render('home',[{'snapshot':fault},'route:printer_status'],busy)
+  self.assertIn('restart:firmware',[i['action'] for i in items])
+
+ def test_print_watch_alert_preempts_log_export(self):
+  busy=copy.deepcopy(self.data)
+  busy['operations']=[{'id':1,'action':'export','resources':['storage']}]
+  alert=copy.deepcopy(busy)
+  alert['status']['print_watch']={'failed_prompt_active':True}
+  alert['status']['print_stats']['state']='paused'
+  alert['gcode_prompt']={'id':8,'title':'Print needs attention','detail':'Check the print.',
+    'buttons':[{'label':'Continue print','script':'RESUME'},
+               {'label':'Cancel print','script':'CANCEL_PRINT'}]}
+  items,commands=self.render('help',[{'snapshot':alert},'failed_print_cancel','confirmed'],busy)
+  self.assertIn('failed_print_cancel',[i['action'] for i in items if i['enabled']])
+  self.assertIn({'action':'gcode_prompt_button','id':8,'index':1},commands)
+
+ def test_log_export_is_available_without_klipper_or_motor_readiness(self):
+  for state,connected in [('shutdown',False),('ready',True)]:
+   with self.subTest(state=state):
+    data=copy.deepcopy(self.data)
+    data['connected']=connected
+    data['status']['webhooks']['state']=state
+    data['status']['motor_control']={'motor_ready':False}
+    items,commands=self.render('help',['export_logs'],data)
+    self.assertIn('export_logs',[i['action'] for i in items if i['enabled']])
+    self.assertIn({'action':'export','kind':'logs'},commands)
+
+ def test_log_export_completion_notice_waits_until_progress_finishes(self):
+  busy=copy.deepcopy(self.data)
+  busy['operations']=[{'id':1,'action':'export','resources':['storage']}]
+  busy['notices']=[{'id':1,'title':'Logs saved to USB','detail':'K2-test-logs.zip','fault':False}]
+  done=copy.deepcopy(busy)
+  done['operations']=[]
+  items,_=self.render('help',[{'snapshot':done}],busy)
+  self.assertIn('notice_ack:1',[i['action'] for i in items])
+
+ def test_package_update_blocks_navigation_until_finished(self):
+  self.data['software']={'connected':True,'package_id':'set-1','packages':[
+      {'name':'Camera','version':'2.0','installed':'1.0'}]}
+  items,commands=self.render('update',['update_review','update_install','route:home'])
+  self.assertEqual((items,commands),([],[]))
+  busy=copy.deepcopy(self.data)
+  busy.update(package_updating=True,connected=False)
+  busy['status']['webhooks']['state']='shutdown'
+  items,commands=self.render('update',['route:home'],busy)
+  self.assertEqual((items,commands),([],[]))
+  items,_=self.render('update',[{'snapshot':self.data}],busy)
+  self.assertIn('update_review',[i['action'] for i in items])
+
+ def test_package_completion_waits_for_ok_then_returns_home_once(self):
+  busy=copy.deepcopy(self.data)
+  busy['package_updating']=True
+  done=copy.deepcopy(self.data)
+  done['software']={'package_success':'job-one'}
+  actions=[{'snapshot':done},{'snapshot':self.data},'route:files']
+  items,commands=self.render('update',actions,busy)
+  self.assertEqual([i['action'] for i in items if i['enabled']],['packages_ok'])
+  self.assert_rect(items,'packages_ok',[439,316,250,66])
+  from PIL import Image, ImageChops
+  with Image.open(self.path/'screen.ppm') as screen:
+   ink=ImageChops.difference(screen,Image.new(screen.mode,screen.size,screen.getpixel((0,0))))
+   printer_bottom=ink.crop((0,0,330,480)).getbbox()[3]
+   button_bottom=ink.crop((400,0,720,480)).getbbox()[3]
+   self.assertEqual(button_bottom,printer_bottom)
+  self.assertFalse(commands)
+  items,_=self.render('update',actions+['packages_ok',{'snapshot':done}],busy)
+  home,_=self.render('home')
+  self.assertEqual([i['action'] for i in items],[i['action'] for i in home])
+  items,_=self.render('home',[],done)
+  self.assertIn('packages_ok',[i['action'] for i in items])
+  done['software']={'package_result':'Package update failed.'}
+  items,_=self.render('update',[{'snapshot':done}],busy)
+  self.assertNotIn('packages_ok',[i['action'] for i in items])
+
+ def test_new_touchscreen_process_resumes_active_update_from_system_socket(self):
+  import socket
+  import sys
+  # Keep one updater alive while replacing both touchscreen processes.
+  client = """
+import json,sys
+from pathlib import Path
+from unittest.mock import Mock
+sys.path.insert(0,'backend')
+import firmware_updates
+from service import Service
+root = Path(sys.argv[1])
+from system_api import SystemAPI
+firmware_updates.SystemAPI = lambda: SystemAPI(str(root/'system.sock'))
+service = Service(root/'native.cfg', Mock())
+while True:
+    service.publish_packages(firmware_updates.command("status"))
+    print(json.dumps(service.snapshot()['package_updating']), flush=True)
+    if not service.package_updating:
+        break
+"""
+  with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as updater:
+   updater.bind(str(self.path/'system.sock'))
+   updater.listen()
+   updater.settimeout(5)
+   for generation in range(2):
+    with subprocess.Popen([sys.executable,'-c',client,str(self.path)],cwd=ROOT,
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE) as backend:
+     try:
+      conn,_=updater.accept()
+      with conn:
+       conn.settimeout(5)
+       with conn.makefile('rb') as reader:
+        self.assertEqual(json.loads(reader.readline()),{'version':1,'method':'packages.status'})
+       conn.sendall(b'{"result":{"package_updating":true}}\n')
+       pending,_=updater.accept()
+       self.addCleanup(pending.close)
+       import select
+       self.assertTrue(select.select([backend.stdout],[],[],5)[0])
+       busy=copy.deepcopy(self.data)
+       busy['package_updating']=json.loads(backend.stdout.readline())
+       busy['status']['webhooks']['state']='startup'
+       self.assertTrue(busy['package_updating'])
+       items,commands=self.render('home',[{'advance_ms':20}],busy,boot_splash=True)
+       self.assertEqual((items,commands),([],[]))
+       frame=(self.path/'screen.ppm').read_bytes()
+       if generation==0:
+        first_frame=frame
+        pending.close()
+       else:
+        self.assertEqual(frame,first_frame)
+        pending.settimeout(5)
+        with pending.makefile('rb') as reader:
+         self.assertEqual(json.loads(reader.readline())['method'],'packages.status')
+        pending.sendall(b'{"result":{"package_updating":false}}\n')
+        output,errors=backend.communicate(timeout=5)
+        self.assertEqual(backend.returncode,0,errors)
+        self.assertFalse(json.loads(output))
+     finally:
+      if backend.poll() is None:
+       backend.terminate()
+       backend.communicate(timeout=5)
+
+ def test_package_update_resumes_before_klipper_and_tolerates_backend_restart(self):
+  busy=copy.deepcopy(self.data)
+  busy['package_updating']=True
+  busy['status']['webhooks']['state']='startup'
+  busy['gcode_prompt']={'id':1,'title':'Transient prompt','buttons':[]}
+  def artwork(actions):
+   items,commands=self.render('home',actions,busy,boot_splash=True)
+   self.assertEqual((items,commands),([],[]))
+   from PIL import Image
+   return Image.open(self.path/'screen.ppm').crop((32,98,316,382)).tobytes()
+  initial=artwork([{'advance_ms':20}])
+  self.assertGreater(len(set(initial)),20)
+  loss=[{'advance_ms':20},{'transport_lost':True}]
+  self.assertEqual(artwork(loss),initial)
+  self.assertNotEqual(artwork(loss+[{'advance_ms':16000}]),initial)
+  self.assertEqual(artwork(loss+[{'snapshot':busy}]),initial)
+
+ def test_firmware_waits_for_filament_and_keeps_unload_accessible(self):
+  self.data['software']={'connected':True,'release_id':'fw','version':'2.0'}
+  sensor='filament_switch_sensor filament_sensor'
+  self.data['status'][sensor]={'filament_detected':True}
+  actions=['update_details','update_install']
+  items,_=self.render('update',actions+['route:filament'])
+  self.assertIn('unload',[i['action'] for i in items])
+  clear=copy.deepcopy(self.data)
+  clear['status'][sensor]['filament_detected']=False
+  unloading=copy.deepcopy(clear)
+  unloading['filament_activity']={'action':'unload','slot':'E'}
+  unknown=copy.deepcopy(self.data)
+  del unknown['status'][sensor]
+  for data in (self.data,unknown,unloading):
+   items,commands=self.render('update',actions+[{'snapshot':data},'update_confirm'])
+   self.assertIn('route:filament',[i['action'] for i in items])
+   self.assertNotIn('update_confirm',[i['action'] for i in items])
+   self.assertFalse(commands)
+  items,_=self.render('update',actions+[{'snapshot':clear}])
+  self.assertIn('update_confirm',[i['action'] for i in items])
+  items,_=self.render('update',actions+[{'snapshot':clear},{'snapshot':self.data}])
+  self.assertNotIn('update_confirm',[i['action'] for i in items])
+  self.assertEqual(self.render('update',actions+[{'snapshot':clear},'update_confirm','route:home']),([],[]))
+
+ def test_firmware_blocks_through_restart_until_terminal_status(self):
+  from PIL import Image
+  busy=copy.deepcopy(self.data)
+  busy.update(firmware_updating=True,software={'stage':'Downloading firmware'},connected=False)
+  busy['first_run']['required']=True
+  def title(actions):
+   self.assertEqual(self.render('home',actions,busy,boot_splash=True),([],[]))
+   return Image.open(self.path/'screen.ppm').crop((340,155,788,205)).tobytes()
+  initial=title(['route:files'])
+  self.assertGreater(len(set(initial)),20)
+  self.assertEqual(title([{'transport_lost':True}]),initial)
+  restarting=copy.deepcopy(self.data)
+  restarting['firmware_status_pending']=True
+  self.assertEqual(self.render('home',[{'transport_lost':True},{'advance_ms':16000},
+                                       {'snapshot':restarting},'route:home'],busy),([],[]))
+  confirming=copy.deepcopy(busy)
+  confirming['software']['stage']='Checking firmware'
+  self.assertNotEqual(title([{'transport_lost':True},{'snapshot':confirming}]),initial)
+  items,_=self.render('home',[{'snapshot':self.data},'route:files'],busy)
+  self.assertIn('route:files',[i['action'] for i in items])
+
+ def test_firmware_component_notes_and_restart_confirmation(self):
+  self.data['status']['filament_switch_sensor filament_sensor']={'filament_detected':False}
+  self.data['software']={'connected':True,'release_id':'fw','version':'2.0',
+                         'sections':[{'name':'Overview','text':'Highlights'},
+                                     {'name':'Camera','text':'Camera fixes'}]}
+  actions=['update_details','update_section:1','update_sections']
+  items,commands=self.render('update',actions)
+  self.assertIn('update_section:1',[i['action'] for i in items])
+  self.assertFalse(commands)
+  items,commands=self.render('update',actions+['update_install'])
+  self.assertIn('update_confirm',[i['action'] for i in items])
+  self.assertFalse(commands)
+  changed=copy.deepcopy(self.data)
+  changed['status']['motor_control']={'motor_ready':False}
+  items,commands=self.render('update',actions+['update_install',{'snapshot':changed},'update_confirm'])
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_confirm'))
+  self.assertFalse(commands)
+
  def test_boot_confirmation_does_not_replace_home(self):
   for state in ('pending','confirmed','failed'):
    with self.subTest(state=state):
@@ -104,6 +467,57 @@ class NativeUI(unittest.TestCase):
     else:
      self.assertEqual(len(set(captures)),len(states))
 
+ def test_boot_selector_saves_a_new_choice_without_machine_readiness_or_restart(self):
+  data=copy.deepcopy(self.data)
+  data['status']['motor_control']={'motor_ready':True}
+  data['status']['print_stats']['state']='standby'
+  data['boot_firmware']={'id':'unlocked','pending':False}
+  items,commands=self.render('system',data=data)
+  self.assertEqual(commands,[])
+  rects={i['action']:i['rect'] for i in items}
+  self.assertIn('boot_help',rects)
+  x,y,w,h=rects['boot_select:creality']
+  self.assertGreaterEqual(min(w,h),52)
+  self.assertLess(y,rects['route:machine'][1])
+  _,commands=self.render('system',['boot_select:unlocked',{'tap':[x+w//2,y+h//2]}],data=data)
+  self.assertEqual(commands,[{'action':'boot_set','id':'creality'}])
+  help_items,commands=self.render('system',['boot_help'],data=data)
+  self.assertIn('close',[i['action'] for i in help_items])
+  self.assertEqual(commands,[])
+  for change in ({'pending':True},{'checking':True},{'id':''}):
+   blocked=copy.deepcopy(data)
+   blocked['boot_firmware'].update(change)
+   items,commands=self.render('system',['boot_select:creality'],data=blocked)
+   self.assertEqual(commands,[])
+   self.assertFalse(any(i['action'].startswith('boot_select:') for i in items))
+  for state in ('printing','paused','error'):
+   data['status']['print_stats']['state']=state
+   data['status']['motor_control']={'motor_ready':False}
+   data['status']['configfile']={'save_config_pending':True}
+   _,commands=self.render('system',['boot_select:creality'],data=data)
+   self.assertEqual(commands,[{'action':'boot_set','id':'creality'}])
+  data['connected']=False
+  data['status']['webhooks']['state']='shutdown'
+  _,commands=self.render('system',['boot_select:creality'],data=data)
+  self.assertEqual(commands,[{'action':'boot_set','id':'creality'}])
+
+ def test_boot_saving_sidebar_clears_on_verified_snapshot(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['boot_firmware']={'id':'unlocked','pending':False}
+  def sidebar(actions):
+   _,commands=self.render('system',actions,data=data)
+   self.assertEqual(commands,[])
+   with Image.open(self.path/'screen.ppm') as image:
+    return image.crop((0,370,84,480)).tobytes()
+  before=sidebar([])
+  pending=copy.deepcopy(data)
+  pending['boot_firmware']['pending']=True
+  saved=copy.deepcopy(data)
+  saved['boot_firmware']['id']='creality'
+  self.assertNotEqual(before,sidebar([{'snapshot':pending}]))
+  self.assertEqual(before,sidebar([{'snapshot':pending},{'snapshot':saved}]))
+
  def test_webui_choice_sends_selection_only_when_live_status_is_available(self):
   data=copy.deepcopy(self.data)
   data['software_controls']['webui']={'available':True,'id':'fluidd','pending':False}
@@ -130,6 +544,48 @@ class NativeUI(unittest.TestCase):
   self.assertNotEqual(hashlib.sha256((self.path/'screen.ppm').read_bytes()).hexdigest(),ready_screen)
   with Image.open(self.path/'screen.ppm') as picture:
    self.assertNotEqual(picture.crop((0,370,84,480)).tobytes(),ready_sidebar)
+
+ def test_switchers_show_the_tapped_choice_until_verification(self):
+  for page,prefix,command,key,previous,selected in (
+      ('system','boot_select','boot_set','boot_firmware','unlocked','creality'),
+      ('software','webui_select','webui_set','software_controls.webui','fluidd','mainsail')):
+   with self.subTest(page=page):
+    data=copy.deepcopy(self.data)
+    data['boot_firmware']={'id':'unlocked','pending':False}
+    data['software_controls']['webui']={'available':True,'id':'fluidd','pending':False}
+    def state(snapshot):
+     return snapshot['boot_firmware'] if key=='boot_firmware' else snapshot['software_controls']['webui']
+    ready,_=self.render(page,data=data)
+    rects={item['action']:item['rect'] for item in ready}
+    from PIL import Image
+    first=rects[f'{prefix}:{previous}']
+    second=rects[f'{prefix}:{selected}']
+    region=(min(first[0],second[0]),first[1],max(first[0],second[0])+first[2],first[1]+first[3])
+    def selector_image():
+     with Image.open(self.path/'screen.ppm') as image:
+      return image.crop(region).tobytes()
+    def tap(choice):
+     x,y,w,h=rects[f'{prefix}:{choice}']
+     return {'tap':[x+w//2,y+h//2]}
+    actions=[tap(selected),tap(previous)]
+    items,commands=self.render(page,actions,data=data)
+    self.assertEqual(commands,[{'action':command,'id':selected}])
+    self.assertFalse(any(item['action'].startswith(prefix+':') for item in items))
+    optimistic=selector_image()
+    for choice in (previous,selected):
+     pending=copy.deepcopy(data)
+     state(pending).update(id=choice,pending=True)
+     self.render(page,data=pending)
+     self.assertEqual(selector_image()==optimistic,choice==selected)
+    for choice in (previous,selected):
+     resolved=copy.deepcopy(data)
+     state(resolved)['id']=choice
+     self.render(page,data=resolved)
+     expected=selector_image()
+     items,commands=self.render(page,actions+[{'snapshot':resolved}],data=data)
+     self.assertEqual(commands,[{'action':command,'id':selected}])
+     self.assertIn(f'{prefix}:{previous}',[item['action'] for item in items])
+     self.assertEqual(selector_image(),expected)
 
  def test_software_control_update_redraws_selected_webui(self):
   data=copy.deepcopy(self.data)
@@ -171,32 +627,51 @@ class NativeUI(unittest.TestCase):
   data=copy.deepcopy(self.data)
   data['software_controls']['bed_debris']={'available':True,'enabled':False,'pending':False}
   data['software_controls']['failed_print']={'available':False,'enabled':False,'pending':False}
-  items,_=self.render('software',data=data)
+  settings,_=self.render('software',data=data)
+  self.assertTrue(any(item['action']=='route:print_watch' for item in settings))
+  self.assertFalse(any(item['action']=='bed_debris_toggle' for item in settings))
+  items,_=self.render('print_watch',data=data)
   self.assertTrue(any(item['action']=='bed_debris_toggle' for item in items))
   self.assertFalse(any(item['action']=='failed_print_toggle' for item in items))
   self.assertTrue(any(item['action']=='failed_print_help' for item in items))
-  _,commands=self.render('software',actions=['bed_debris_toggle'],data=data)
+  _,commands=self.render('print_watch',actions=['bed_debris_toggle'],data=data)
   self.assertIn({'action':'print_watch_set','feature':'bed_debris','enabled':True},commands)
   data['software_controls']['bed_debris']['pending']=True
-  items,_=self.render('software',data=data)
+  items,_=self.render('print_watch',data=data)
   self.assertFalse(any(item['action']=='bed_debris_toggle' for item in items))
   data['software_controls']['failed_print']['available']=True
-  items,_=self.render('software',data=data)
+  items,_=self.render('print_watch',data=data)
   self.assertTrue(any(item['action']=='failed_print_toggle' for item in items))
-  _,commands=self.render('software',actions=['failed_print_toggle'],data=data)
+  _,commands=self.render('print_watch',actions=['failed_print_toggle'],data=data)
   self.assertIn({'action':'print_watch_set','feature':'failed_print','enabled':True},commands)
   data['software_controls']['failed_print']['pending']=True
-  items,_=self.render('software',data=data)
+  items,_=self.render('print_watch',data=data)
   self.assertFalse(any(item['action']=='failed_print_toggle' for item in items))
 
+ def test_no_extrusion_uses_print_watch_toggle(self):
+  data=copy.deepcopy(self.data)
+  feature={'available':True,'enabled':False,'pending':False}
+  data['software_controls']['no_extrusion']=feature
+  items,commands=self.render('print_watch',actions=['no_extrusion_toggle'],data=data)
+  self.assertTrue(any(item['action']=='no_extrusion_toggle' for item in items))
+  self.assertIn({'action':'print_watch_set','feature':'no_extrusion','enabled':True},commands)
+  feature['enabled']=True
+  _,commands=self.render('print_watch',actions=['no_extrusion_toggle'],data=data)
+  self.assertIn({'action':'print_watch_set','feature':'no_extrusion','enabled':False},commands)
+  feature['available']=False
+  items,_=self.render('print_watch',data=data)
+  self.assertFalse(any(item['action']=='no_extrusion_toggle' for item in items))
+
  def test_detection_help_is_available_when_detection_is_unavailable(self):
-  items,commands=self.render('software')
+  items,commands=self.render('print_watch')
   self.assertEqual(commands,[])
   self.assertTrue(any(item['action']=='foreign_object_help' for item in items))
   self.assertTrue(any(item['action']=='failed_print_help' for item in items))
   self.assertFalse(any(item['action']=='failed_print_toggle' for item in items))
-  for action in ('foreign_object_help','failed_print_help'):
-   _,commands=self.render('software',actions=[action])
+  self.assertTrue(any(item['action']=='no_extrusion_help' for item in items))
+  for action in ('foreign_object_help','failed_print_help','no_extrusion_help'):
+   modal,commands=self.render('print_watch',actions=[action])
+   self.assertIn('close',[item['action'] for item in modal])
    self.assertEqual(commands,[])
 
  def test_creality_bridge_submenu_toggles_from_live_status(self):
@@ -232,21 +707,20 @@ class NativeUI(unittest.TestCase):
    bridge.update(enabled=enabled,running=running)
    items,commands=screen(register,'bridge_register','bridge_delete')
    self.assertEqual(commands,[])
-   self.assertEqual([i['action'] for i in items if i['action'].startswith('bridge_')],['bridge_toggle'])
+   self.assertEqual({i['action'] for i in items if i['action'].startswith('bridge_')},
+                    {'bridge_toggle','bridge_help'})
   bridge.update(enabled=True,running=True)
   items,_=screen()
-  for action in ('bridge_print_help','bridge_registration_help'):
+  for action in ('bridge_help','bridge_print_help','bridge_registration_help'):
    x,y,w,h=next(i['rect'] for i in items if i['action']==action)
    dialog,commands=screen({'tap':[x+w//2,y+h//2]})
    self.assertEqual(commands,[])
    self.assertTrue(any(i['action']=='close' for i in dialog))
   _,commands=screen(register)
   self.assertEqual(commands,[{'action':'bridge_register'}])
-  for status in ('missing','multiple','unknown'):
+  for status in ('missing','multiple','unavailable'):
    registration['key_status']=status
-   items,commands=screen(register)
-   self.assertEqual(commands,[])
-   self.assertTrue(any(i['action']=='close' for i in items))
+   self.assertEqual(screen(register)[1],[{'action':'bridge_register'}])
   registration['registered']=True
   items,commands=screen(register)
   self.assertEqual(commands,[])
@@ -266,6 +740,26 @@ class NativeUI(unittest.TestCase):
    pending['pending']=False
   registration.clear()
   self.assertEqual(screen(register)[1],[])
+
+ def test_bridge_missing_key_notice(self):
+  bridge=self.service.software_controls['bridge']
+  bridge.update(available=True,enabled=True,running=True,print_enabled=True,cloud_enabled=False,
+                registration={'registered':False,'key_status':'missing'})
+  self.service.bridge._exchange=mock.Mock(return_value={
+      'print_enabled':True,'cloud_enabled':False,'error':'registration_failed',
+      'registration':{'registered':False,'key_status':'missing'}})
+  self.data['software_controls']['bridge']=copy.deepcopy(bridge)
+  self.service.change_bridge_controls('bridge_register',None,False)
+  changed=self.service.snapshot()
+  changed['first_run']['required']=False
+  actions=['bridge_register',{'snapshot':changed}]
+  items,commands=self.render('creality_bridge',actions)
+  self.assertEqual(commands,[{'action':'bridge_register'}])
+  notice=next(i for i in items if i['action'].startswith('notice_ack:'))
+  x,y,w,h=notice['rect']
+  items,commands=self.render('creality_bridge',actions+[{'tap':[x+w//2,y+h//2]}])
+  self.assertFalse(any(i['action'].startswith('notice_ack:') for i in items))
+  self.assertEqual(commands[-1],{'action':'ack','id':changed['notices'][0]['id']})
 
  def test_bridge_independent_switches(self):
   data=copy.deepcopy(self.data)
@@ -341,13 +835,106 @@ class NativeUI(unittest.TestCase):
    self.assertNotEqual(screen(),original)
    data['platform'][key]=value
 
- def test_idle_home_has_no_history_button_and_right_column_cfs(self):
+ def test_idle_home_has_history_shortcut_and_right_column_cfs(self):
   items,_=self.render()
-  self.assertFalse(any(i['action']=='route:history' for i in items))
+  self.assert_rect(items,'route:history',[517,19,56,56])
   self.assert_rect(items,'home_filament_strip',[591,289,190,80])
   self.assert_rect(items,'open_files',[103,391,470,70])
   self.assert_rect(items,'home_fans',[691,391,90,70])
   self.assert_rect(items,'{"action":"light"}',[591,391,90,70])
+
+ def test_idle_home_hides_print_messages_during_filament_unload(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['filament_activity']={'action':'unload','slot':'D'}
+  data['print_stage']=''
+  self.render(data=data)
+  with Image.open(self.path/'screen.ppm') as screen: idle=screen.tobytes()
+  data['print_stage']='Heaters are off'
+  self.render(data=data)
+  with Image.open(self.path/'screen.ppm') as screen: self.assertEqual(screen.tobytes(),idle)
+
+ def test_home_history_shortcut_opens_status_log_without_printer_commands(self):
+  self.data['events']=[{'id':1,'title':'Heaters are off','time':1700000000,'fault':False}]
+  items,commands=self.render(actions=[{'tap':[545,47]}])
+  self.assert_rect(items,'route:history',[103,16,337,64])
+  self.assertIn('route:errors',{i['action'] for i in items})
+  self.assertEqual(commands,[])
+
+ def test_print_status_overflow_scrolls_only_while_held(self):
+  from PIL import Image
+  self.data['status']['print_stats']['state']='printing'
+  self.data['print_stage']='Printing enclosure_front_panel_revision_12_textured_plate_0.20mm_PLA.gcode'
+  def status_image(actions):
+   items,commands=self.render(actions=actions)
+   self.assertEqual(commands,[])
+   self.assert_rect(items,'route:history',[103,289,470,80])
+   with Image.open(self.path/'screen.ppm') as screen:
+    return screen.crop((103,289,521,369))
+  idle=status_image([])
+  self.assertEqual(status_image([{'advance_ms':1800}]).tobytes(),idle.tobytes())
+  hold=[{'queue_touch':[300,329,True]},{'advance_ms':700},{'advance_ms':1200}]
+  self.assertNotEqual(status_image(hold).tobytes(),idle.tobytes())
+  self.assertEqual(status_image(hold+[{'queue_touch':[300,329,False]}]).tobytes(),idle.tobytes())
+  items,_=self.render(actions=[{'tap':[300,329]}])
+  self.assertIn('route:errors',{i['action'] for i in items})
+
+ def test_print_messages_remain_visible_and_clear_when_returning_to_idle(self):
+  from PIL import Image
+  for state in ('printing','paused'):
+   with self.subTest(state=state):
+    data=copy.deepcopy(self.data)
+    data['status']['print_stats']['state']=state
+    data['print_stage']='Heating the nozzle'
+    items,_=self.render(data=data)
+    self.assert_rect(items,'route:history',[103,289,470,80])
+    with Image.open(self.path/'screen.ppm') as screen: before=screen.crop((103,289,521,369)).tobytes()
+    updated=copy.deepcopy(data);updated['print_stage']='Heaters are off'
+    self.render(actions=[{'snapshot':updated}],data=data)
+    with Image.open(self.path/'screen.ppm') as screen: self.assertNotEqual(screen.crop((103,289,521,369)).tobytes(),before)
+    idle=copy.deepcopy(updated);idle['status']['print_stats']['state']='standby'
+    items,_=self.render(actions=[{'snapshot':idle}],data=data)
+    self.assert_rect(items,'route:history',[517,19,56,56])
+    with Image.open(self.path/'screen.ppm') as screen: returned=screen.tobytes()
+    idle['print_stage']=''
+    self.render(data=idle)
+    with Image.open(self.path/'screen.ppm') as screen: self.assertEqual(screen.tobytes(),returned)
+
+ def test_home_projects_remaining_time_from_file_progress(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats'].update(state='printing',print_duration=1800)
+  data['status']['virtual_sdcard']={'progress':0}
+  data['platform']['estimated_time']=3600
+  region=(117,247,345,274)
+  self.render(data=data)
+  slicer_30_minutes=Image.open(self.path/'screen.ppm').crop(region)
+  self.assertGreater(len(slicer_30_minutes.getcolors()),1)
+
+  updated=copy.deepcopy(data)
+  updated['status']['virtual_sdcard']['progress']=0.5
+  updated['platform']['estimated_time']=1200
+  self.render(actions=[{'snapshot':updated}],data=data)
+  self.assertEqual(Image.open(self.path/'screen.ppm').crop(region).tobytes(),
+                   slicer_30_minutes.tobytes())
+
+ def test_home_shows_single_line_at_full_progress_without_remaining_time(self):
+  from PIL import Image, ImageChops
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats'].update(state='printing',print_duration=1800)
+  data['status']['virtual_sdcard']={'progress':0.9}
+  data['platform']['estimated_time']=3180
+  full=copy.deepcopy(data)
+  full['status']['virtual_sdcard']['progress']=1
+  self.render(actions=[{'snapshot':full}],data=data)
+  screen=Image.open(self.path/'screen.ppm').convert('RGB')
+  self.assertEqual(len(screen.crop((117,247,345,274)).getcolors()),1)
+  percent=screen.crop((103,416,163,459))
+  background=Image.new('RGB',percent.size,percent.getpixel((0,0)))
+  bounds=ImageChops.difference(percent,background).getbbox()
+  self.assertIsNotNone(bounds)
+  self.assertGreater(bounds[2],46)
+  self.assertLessEqual(bounds[3],25)
 
  def test_home_fans_is_disabled_until_printer_ready(self):
   ready,_=self.render()
@@ -392,7 +979,7 @@ class NativeUI(unittest.TestCase):
   with Image.open(self.path/'screen.ppm') as picture:
    self.assertNotEqual(picture.crop((590,390,682,463)).tobytes(),ready_light)
    self.assertNotEqual(picture.getpixel((665,329)),ready_cfs)
-  _,commands=self.render('timelapse',actions=['toggle_timelapse','recordings'],data=lost)
+  _,commands=self.render('timelapse',actions=['toggle_timelapse','route:recordings'],data=lost)
   self.assertEqual(commands,[])
   lost['status']['print_stats']['state']='printing'
   items,commands=self.render('home',actions=['cancel_print','{"action":"pause"}'],data=lost)
@@ -447,6 +1034,22 @@ class NativeUI(unittest.TestCase):
   self.assertFalse({'route:materials','route:colors','save_slot','reset_spool'} & actions)
   self.assertEqual(commands,[])
 
+ def test_external_rfid_editability_follows_print_assignment(self):
+  data=copy.deepcopy(self.data)
+  spool=next(slot for slot in data['slots'] if slot['slot']=='E')
+  spool.update(loaded=False, type='PLA', name='Hyper PLA', color='#9E007E',
+               nozzle_temp=215, rfid_identified=True)
+  data['status']['filament_switch_sensor filament_sensor']['filament_detected']=False
+  data['status']['print_stats']['state']='printing'
+  for assigned,target,editable in ((['D'],'edit_slot',True), (['E'],'rfid_details',False)):
+   with self.subTest(assigned=assigned):
+    data['status']['k2_cfs']['print_locked_slots']=assigned
+    items,_=self.render('filament',['slot:E',target],data)
+    actions={item['action'] for item in items}
+    self.assertIn('cancel_edit',actions)
+    self.assertEqual('save_slot' in actions,editable)
+    self.assertEqual('route:colors' in actions,editable)
+
  def test_actual_tab_touch_does_not_issue_commands_or_create_stray_controls(self):
   items,commands=self.render('move',[{'tap':[490,48]}])
   self.assertEqual(commands,[])
@@ -480,18 +1083,25 @@ class NativeUI(unittest.TestCase):
    self.assertFalse(any(i['action']=='back' for i in items))
    self.assertTrue(all(c['action']=='files' for c in commands))
 
- def test_settings_tabs_and_storage_timelapse_navigation(self):
+ def test_settings_tabs_and_files_timelapse_navigation(self):
   items,_=self.render('settings')
   tabs=[item['action'] for item in items if item['action'].startswith('route:')
         and item['rect'][0]>=103 and item['rect'][1]==16]
   self.assertEqual(tabs,['route:settings','route:network','route:storage',
                          'route:software','route:hardware','route:system'])
   storage,_=self.render('storage')
-  self.assertTrue(any(item['action']=='recordings' for item in storage))
+  self.assertFalse(any(item['action']=='route:recordings' for item in storage))
   self.assertFalse(any(item['action']=='toggle_timelapse' for item in storage))
-  recordings,commands=self.render('storage',['recordings'])
-  self.assertTrue(any(item['action']=='back' for item in recordings))
+  files,commands=self.render('home',['open_files'])
+  tabs=[item['action'] for item in files if item['action'].startswith('route:')
+        and item['rect'][0]>=103 and item['rect'][1]==16]
+  self.assertEqual(tabs,['route:files','route:recordings'])
+  self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
+  recordings,commands=self.render('files',['route:recordings'])
+  self.assertTrue(any(item['action']=='route:recordings' for item in recordings))
   self.assertEqual(commands,[{'action':'recordings'}])
+  _,commands=self.render('recordings',['route:files'])
+  self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
   software,_=self.render('software')
   general,_=self.render('settings')
   self.assertTrue(any(item['action']=='toggle_timelapse' for item in general))
@@ -504,6 +1114,35 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(item['action']=='route:update' and item['rect'][1]==100
                       and item['rect'][2]>=674
                       for item in system))
+
+ def test_system_uses_settings_height_and_preserves_paired_navigation(self):
+  general,_=self.render('settings')
+  height=next(i['rect'][3] for i in general if i['action']=='route:display')
+  items,_=self.render('system')
+  rects={i['action']:i['rect'] for i in items}
+  x,y,width,h=rects['route:update']
+  self.assertEqual(h,height)
+  half=(width-16)//2
+  for index,page in enumerate(('machine','timezone','help','restart')):
+   with self.subTest(page=page):
+    self.assertEqual(list(rects['route:'+page]),
+                     [x+(index%2)*(half+16),y+(2+index//2)*(height+16),half,height])
+
+ def test_wifi_submenus_keep_network_identity_and_security(self):
+  data=copy.deepcopy(self.data)
+  data['wifi'].update(networks=[['Guest',-80,False],['Office',-45,True]],busy=False)
+  items,_=self.render('networks',data=data)
+  rows=[i for i in items if i['action'].startswith('wifi_select:')]
+  self.assertEqual([json.loads(i['action'].split(':',1)[1]) for i in rows],
+                   [{'ssid':'Guest','secured':False},{'ssid':'Office','secured':True}])
+  self.assertEqual([i['rect'][3] for i in rows],[78,78])
+
+ def test_timer_choices_preserve_seconds_and_never(self):
+  items,_=self.render('timers')
+  options=[json.loads(i['action']) for i in items if i['action'].startswith('{')]
+  for key,values in [('sleep_after',[120,300,600,0]),('idle',[900,1800,3600,86400])]:
+   self.assertEqual([o['value'] for o in options if o.get('action')=='preference'
+                     and o.get('key')==key],values)
 
  def test_general_timelapse_switch_refreshes_after_external_change(self):
   data=copy.deepcopy(self.data)
@@ -521,11 +1160,16 @@ class NativeUI(unittest.TestCase):
   data['software']['release_id']=''
   self.render('system',data=data)
   before=(self.path/'screen.ppm').read_bytes()
-  changed=copy.deepcopy(data)
-  changed['software']['release_id']='release-1'
-  _,commands=self.render('system',actions=[{'snapshot':changed}],data=data)
-  self.assertEqual(commands,[])
-  self.assertNotEqual((self.path/'screen.ppm').read_bytes(),before)
+  packages=[{'name':'Camera','version':'2'}]
+  frames={before}
+  for offer in ({'release_id':'release-1'},{'packages':packages},
+                {'release_id':'release-1','packages':packages}):
+   changed=copy.deepcopy(data)
+   changed['software'].update(offer)
+   _,commands=self.render('system',actions=[{'snapshot':changed}],data=data)
+   self.assertEqual(commands,[])
+   frames.add((self.path/'screen.ppm').read_bytes())
+  self.assertEqual(len(frames),4)
 
  def test_cfs_preferences_are_first_on_hardware(self):
   general,_=self.render('settings')
@@ -654,7 +1298,7 @@ class NativeUI(unittest.TestCase):
     generic=copy.deepcopy(self.data)
     generic['status']['webhooks']={'state':state}
     self.render('printer_status',data=generic)
-    region=(385,196,777,363)
+    region=(385,125,777,363)
     before=Image.open(self.path/'screen.ppm').crop(region).tobytes()
     fault=copy.deepcopy(generic)
     fault['status']['webhooks']['state_message']='Heater verification failed. Inspect the heater.'
@@ -697,6 +1341,60 @@ class NativeUI(unittest.TestCase):
   self.render('printer_status',drag+[{'snapshot':refreshed}],data)
   self.assertEqual(Image.open(self.path/'screen.ppm').crop(region).tobytes(),scrolled)
 
+ def test_status_log_distinguishes_events_in_the_same_minute(self):
+  from PIL import Image
+  event={'id':1,'title':'Homing','detail':'','time':1700000000,'fault':False}
+  self.data['events']=[event]
+  timestamps=[]
+  for stamp in (1700000000,1700000005):
+   event['time']=stamp
+   self.render('history')
+   with Image.open(self.path/'screen.ppm') as image:
+    timestamps.append(hashlib.sha256(image.crop((119,120,205,150)).tobytes()).digest())
+  self.assertNotEqual(*timestamps)
+
+ def test_status_log_shows_the_full_bed_soak_duration(self):
+  from PIL import Image
+  self.service.merge_display_status({})
+  endings=[]
+  for duration in ('5 seconds','5 minutes'):
+   self.service.merge_display_status({'display_status':{
+       'message':f'Heat soaking the bed for {duration}'}})
+   self.service.merge_display_status({'display_status':{'message':None}})
+   data=self.service.snapshot()
+   data['first_run']['required']=False
+   self.render('history',data=data)
+   with Image.open(self.path/'screen.ppm') as screen:
+    endings.append(hashlib.sha256(screen.crop((440,105,560,166)).tobytes()).digest())
+  self.assertNotEqual(*endings)
+
+ def test_status_log_shows_only_messages_and_scrolls_long_entries_while_held(self):
+  from PIL import Image
+  event={'id':1,'title':'Creality Cloud registration succeeded','detail':'The printer used the key file and deleted it.',
+         'time':1700000000,'fault':False}
+  self.data['events']=[event]
+  self.render('history')
+  region=(119,100,760,170)
+  with Image.open(self.path/'screen.ppm') as image: summary=image.crop(region).tobytes()
+  event['detail']=''
+  self.render('history')
+  with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),summary)
+
+  event['title']='Waiting for the heated bed and chamber to cool to the temperatures required by the next print'
+  self.render('history')
+  with Image.open(self.path/'screen.ppm') as image: idle=image.crop(region).tobytes()
+  self.render('history',[{'advance_ms':1800}])
+  with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),idle)
+  press=[{'queue_touch':[310,136,True]},{'advance_ms':100}]
+  self.render('history',press)
+  with Image.open(self.path/'screen.ppm') as image: pressed=image.crop(region).tobytes()
+  hold=press+[{'advance_ms':700},{'advance_ms':1200}]
+  _,commands=self.render('history',hold)
+  self.assertEqual(commands,[])
+  with Image.open(self.path/'screen.ppm') as image: self.assertNotEqual(image.crop(region).tobytes(),pressed)
+  self.render('history',hold+[{'queue_touch':[310,136,False]}])
+  with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.crop(region).tobytes(),idle)
+
  def test_log_tabs_show_full_fault_detail_without_recovery_shortcut(self):
   from PIL import Image
   data=copy.deepcopy(self.data)
@@ -724,6 +1422,38 @@ class NativeUI(unittest.TestCase):
   self.render('errors',['error_event:42'],data)
   second=Image.open(self.path/'screen.ppm').crop((144,132,656,331)).tobytes()
   self.assertNotEqual(first,second)
+
+ def test_error_log_truncates_previews_and_opens_full_details_on_tap(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  event={'id':41,'title':'Printer error','detail':'Heater fault','time':1700000000,'fault':True}
+  data['events']=[event]
+  row=(103,96,776,174)
+
+  def capture(actions=None,region=row):
+   items,_=self.render('errors',actions,data)
+   with Image.open(self.path/'screen.ppm') as image:
+    return items,image.crop(region).tobytes()
+
+  _,short=capture()
+  event['detail']='Heater fault...'
+  _,ellipsis=capture()
+  self.assertNotEqual(short,ellipsis)
+  event['detail']='Heater fault\nInspect the heater wiring.'
+  self.assertEqual(capture()[1],ellipsis)
+
+  tap=[{'queue_touch':[300,130,True]},{'queue_touch':[300,130,False]}]
+  modal=(144,132,656,331)
+  items,full=capture(tap,modal)
+  self.assertIn('close',{item['action'] for item in items})
+  event['detail']='Heater fault'
+  self.assertNotEqual(capture(tap,modal)[1],full)
+
+  event['detail']='Inspect the heater wiring before trying again. '*15
+  below_preview=(120,160,720,174)
+  _,long_bottom=capture(region=below_preview)
+  event['detail']='Heater fault'
+  self.assertEqual(capture(region=below_preview)[1],long_bottom)
 
  def test_printer_error_warns_in_sidebar_and_opens_error_log(self):
   data=copy.deepcopy(self.data)
@@ -767,7 +1497,7 @@ class NativeUI(unittest.TestCase):
    self.assertFalse(buttons[action]['enabled'])
   self.assertEqual(commands,[])
   items,commands=self.render('files',data=starting)
-  self.assertFalse(any(item['action'].startswith(('file_open:','refresh_files')) for item in items))
+  self.assertFalse(any(item['action'].startswith('file_open:') for item in items))
   self.assertEqual(commands,[])
   items,_=self.render(actions=['restart:klipper','confirmed'])
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='open_files'))
@@ -793,6 +1523,43 @@ class NativeUI(unittest.TestCase):
   _,commands=self.render('networks',steps)
   joins=[command for command in commands if command['action']=='wifi_join']
   self.assertEqual(joins,[{'action':'wifi_join','ssid':'Demo network','password':'abcdefgh'}])
+
+ def test_keyboard_keeps_sidebar_below_modal_during_background_updates(self):
+  from PIL import Image
+  select='wifi_select:{"ssid":"Demo network","secured":true}'
+  self.render('networks',[select])
+  with Image.open(self.path/'screen.ppm') as image: before=image.tobytes()
+  active=copy.deepcopy(self.data)
+  active['operations']=[{'id':40,'action':'files','resources':[],
+                         'label':'Reading files','interrupt':False}]
+  for snapshots in ([active],[active,self.data]):
+   with self.subTest(updates=len(snapshots)):
+    items,commands=self.render('networks',[select]+[{'snapshot':s} for s in snapshots])
+    self.assertIn('key_done',{item['action'] for item in items})
+    self.assertEqual(commands,[])
+    with Image.open(self.path/'screen.ppm') as image: self.assertEqual(image.tobytes(),before)
+  steps=[select,{'snapshot':active},{'tap':[43,80]},'key:abcdefgh','key_done']
+  _,commands=self.render('networks',steps)
+  self.assertEqual([c for c in commands if c['action']=='wifi_join'],
+                   [{'action':'wifi_join','ssid':'Demo network','password':'abcdefgh'}])
+  items,_=self.render('networks',[select,{'snapshot':active},'close'])
+  self.assertIn('route:history',{item['action'] for item in items})
+  items,_=self.render('networks',[select,{'snapshot':active},'close',{'snapshot':self.data}])
+  self.assertNotIn('route:history',{item['action'] for item in items})
+
+ def test_confirmation_outside_tap_cannot_activate_refreshed_sidebar(self):
+  active=copy.deepcopy(self.data)
+  active['operations']=[{'id':40,'action':'files','resources':[],
+                         'label':'Reading files','interrupt':False}]
+  steps=['system_reboot',{'snapshot':active},{'tap':[43,80]}]
+  items,commands=self.render('restart',steps)
+  actions={item['action'] for item in items}
+  self.assertNotIn('confirmed',actions)
+  self.assertIn('restart:klipper',actions)
+  self.assertNotIn('open_files',actions)
+  self.assertEqual(commands,[])
+  items,_=self.render('restart',steps+[{'tap':[43,80]}])
+  self.assertIn('open_files',{item['action'] for item in items})
 
  def test_software_update_responses_complete_during_startup_and_fault(self):
   import socket
@@ -845,14 +1612,16 @@ class NativeUI(unittest.TestCase):
   data['software']={'connected':True,'automatic':False}
   data['software_pending']=False
   publish()
-  tap(400,317)
+  tap(745,42)
   first=await_action('update_check')
+  self.assertIsInstance(first['request_id'],int)
+  self.assertLess(first['request_id'],10**15)
   data['software_response']={'request_id':first['request_id'],'action':'update_check'}
   publish()
   tap(400,372)
   await_action('activity')  # Touch press.
   await_action('activity')  # The response dialog's OK action.
-  tap(400,317)
+  tap(745,42)
   second=await_action('update_check')
   self.assertNotEqual(first['request_id'],second['request_id'])
   data['connected']=True
@@ -862,9 +1631,34 @@ class NativeUI(unittest.TestCase):
   tap(400,372)
   await_action('activity')
   await_action('activity')
-  tap(400,317)
+  tap(745,42)
   third=await_action('update_check')
   self.assertNotEqual(second['request_id'],third['request_id'])
+  # A replacement backend has current state but no reply to the last request.
+  reader.close()
+  connection.close()
+  connection,_=server.accept()
+  self.addCleanup(connection.close)
+  connection.settimeout(5)
+  reader=connection.makefile('rb')
+  self.addCleanup(reader.close)
+  data['software_response']={}
+  data['status']['webhooks']={'state':'ready'}
+  publish()
+  tap(745,42)
+  self.assertNotEqual(await_action('update_check')['request_id'],third['request_id'])
+
+ def test_package_install_uses_popup_validation_instead_of_printer_readiness(self):
+  self.data['software']={'connected':True,'package_id':'set','packages':[
+      {'name':'K2 System','version':'2','installed':'1'}]}
+  for change in [
+      {'motor_control':{'motor_ready':False}},
+      {'webhooks':{'state':'shutdown'}},
+      {'print_stats':{'state':'printing'}}]:
+   data=copy.deepcopy(self.data)
+   data['status'].update(change)
+   items,_=self.render('update',['update_review'],data)
+   self.assertTrue(next(i['enabled'] for i in items if i['action']=='update_install'))
 
  def test_software_install_and_automatic_prompt_wait_for_motor_initialization(self):
   data=copy.deepcopy(self.data)
@@ -878,9 +1672,11 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
   ready=copy.deepcopy(data)
   ready['status']['motor_control']['motor_ready']=True
-  items,_=self.render('update',data=ready)
+  items,_=self.render('home',data=ready)
+  self.assertTrue(any(item['action']=='update_details' for item in items))
+  items,_=self.render('home',['update_details'],ready)
   self.assertTrue(next(item['enabled'] for item in items if item['action']=='update_install'))
-  items,commands=self.render('update',[{'snapshot':data},'update_install'],ready)
+  items,commands=self.render('home',['update_details',{'snapshot':data},'update_install'],ready)
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='update_install'))
   self.assertEqual(commands,[])
 
@@ -915,6 +1711,30 @@ class NativeUI(unittest.TestCase):
   after=Image.open(self.path/'screen.ppm')
   self.assertNotEqual(before.crop((120,50,540,150)).tobytes(),after.crop((120,50,540,150)).tobytes())
   self.assertEqual(before.crop((120,180,540,360)).tobytes(),after.crop((120,180,540,360)).tobytes())
+
+ def test_expected_hardware_restart_keeps_home_quiet_and_controls_disabled(self):
+  restarting=copy.deepcopy(self.data)
+  restarting.update(connected=False,klipper_restarting=True)
+  steps=[{'snapshot':restarting},'route:home']
+  items,commands=self.render(actions=steps)
+  actions={i['action']:i['enabled'] for i in items}
+  self.assertFalse(actions['open_files'])
+  self.assertNotIn('route:printer_status',actions)
+  self.assertNotIn('route:errors',actions)
+  self.assertEqual(commands,[])
+  items,_=self.render(actions=steps+[{'snapshot':self.data}])
+  self.assertTrue(next(i['enabled'] for i in items if i['action']=='open_files'))
+  failed=copy.deepcopy(restarting)
+  failed['klipper_restarting']=False
+  items,_=self.render(actions=steps+[{'snapshot':failed},'route:printer_status'])
+  self.assertIn('restart:klipper',{i['action'] for i in items})
+
+ def test_restart_startup_fault_warns_even_if_the_disconnect_snapshot_was_coalesced(self):
+  failed=copy.deepcopy(self.data)
+  failed['status']['webhooks']={'state':'error','state_message':'Invalid printer configuration'}
+  steps=['restart:klipper','confirmed',{'snapshot':failed}]
+  items,_=self.render(actions=steps)
+  self.assertIn('restart:klipper',{i['action'] for i in items})
 
  def test_restart_waits_for_reconnection_and_hides_retry_buttons(self):
   for action in ('restart','firmware_restart'):
@@ -1003,6 +1823,76 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(next(i['enabled'] for i in items if i['action']=='edit_slot'))
   self.assertEqual(commands,[])
 
+ def test_native_spool_motion_tracks_reads_and_manual_driver_steps(self):
+  from PIL import Image, ImageChops
+  slots=[dict(index=i,present=False,material='PLA',color='5035CE',rfid_reading=i<2) for i in range(4)]
+  self.service.merge_status({'box':{'data_ready':False,'slots':slots,
+                            'boxes':[{'address':1,'slots':[0,1,2,3],'online':True}]}})
+  def moving():
+   data=self.service.snapshot()
+   data['first_run']['required']=False
+   frames=[]
+   for elapsed in (0,200):
+    items,_=self.render('filament',[{'advance_ms':elapsed}],data)
+    with Image.open(self.path/'screen.ppm') as screen:
+     frames.append(screen.copy())
+   diff=ImageChops.difference(*frames)
+   tiles=[item for item in items if item['action'].startswith('slot:1')]
+   self.assertEqual(len(tiles),4)
+   return [item['action'] for item in tiles for x,y,w,h in [item['rect']]
+           if diff.crop((x,y,x+w,y+h)).getbbox()]
+  self.assertEqual(moving(),['slot:1A','slot:1B'])
+  slots=[dict(slot,present=True,rfid_reading=slot['index']==2) for slot in slots]
+  self.service.merge_status({'box':{'data_ready':True,'slots':slots}})
+  self.assertEqual(moving(),['slot:1C'])
+  self.service.merge_status({'box':{'slots':[dict(slot,rfid_reading=False) for slot in slots]}})
+  self.service.operations[1]={'action':'load','slot':'1B','resources':[],'id':1,'label':'Loading'}
+  for step,expected in [('heat',[]),('cut',[]),('unload',['slot:1A']),('insert',[]),
+                        ('load',['slot:1B']),('purge',['slot:1B']),('return',[])]:
+   with self.subTest(step=step):
+    operation={'state':'running','source':0,'target':1,'steps':[{'name':step,'state':'active'}]}
+    self.service.merge_status({'box':{'operation':operation}})
+    self.assertEqual(moving(),expected)
+
+ def test_filament_activity_keeps_unit_tabs_and_empty_rfid_slot_static(self):
+  import sys
+  sys.path.insert(0,str(ROOT/'developer-tools'))
+  import demo_snapshot
+  from PIL import Image
+  data=demo_snapshot.preview_case('multi-cfs-loading')
+  for action in ('load','unload','rfid_refresh'):
+   with self.subTest(action=action):
+    data['filament_activity']={'action':action,'slot':'2B'}
+    items,commands=self.render('filament',['unit:2'],data)
+    tabs=[item['rect'] for item in items if item['action'].startswith('unit:')]
+    def tab_pixels():
+     with Image.open(self.path/'screen.ppm') as screen:
+      return [screen.crop((x,y,x+w,y+h)).tobytes() for x,y,w,h in tabs]
+    initial=tab_pixels()
+    self.render('filament',['unit:2',{'advance_ms':200}],data)
+    self.assertEqual(tab_pixels(),initial)
+    self.assertEqual(commands,[])
+  next(slot for slot in data['slots'] if slot['slot']=='2B')['loaded']=False
+  data['filament_activity']=None
+  items,_=self.render('filament',['unit:2'],data)
+  x,y,w,h=next(item['rect'] for item in items if item['action']=='slot:2B')
+  cx,cy=x+w//2,y+(h-166)//2+68
+  bounds=(cx-35,cy-35,cx+35,cy+35)
+  with Image.open(self.path/'screen.ppm') as screen:
+   empty=screen.crop(bounds).tobytes()
+  data['filament_activity']={'action':'rfid_refresh','slot':'2B'}
+  for elapsed in (0,200):
+   items,commands=self.render('filament',['unit:2',{'advance_ms':elapsed}],data)
+   self.assert_rect(items,'route:history',[4,391,76,70])
+   with Image.open(self.path/'screen.ppm') as screen:
+    self.assertEqual(screen.crop(bounds).tobytes(),empty)
+    sidebar=screen.crop((4,391,80,461)).tobytes()
+   if elapsed==0:
+    initial_sidebar=sidebar
+   else:
+    self.assertNotEqual(sidebar,initial_sidebar)
+   self.assertEqual(commands,[])
+
  def test_cfs_telemetry_does_not_restart_the_busy_animation(self):
   import sys
   sys.path.insert(0,str(ROOT/'developer-tools'))
@@ -1013,6 +1903,61 @@ class NativeUI(unittest.TestCase):
   wheel=copy.deepcopy(busy);wheel['status']['k2_cfs']['wheel_mm']=123.4
   self.render('filament',[{'snapshot':wheel}],busy)
   self.assertEqual((self.path/'screen.ppm').read_bytes(),original)
+
+ def test_filament_reel_keeps_black_fill_and_rotates_around_fixed_slot_label(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  spool=next(record for record in data['slots'] if record['slot']=='C')
+  spool.update(color='000000',rfid_percent=100,rfid_identified=True)
+  items,_=self.render('filament',data=data)
+  x,y,w,h=next(item['rect'] for item in items if item['action']=='slot:C')
+  cx,cy=x+w//2,y+(h-166)//2+68
+  reel=(cx-35,cy-35,cx+35,cy+35)
+  hub=(cx-11,cy-9,cx+11,cy+9)
+
+  def crop(bounds):
+   with Image.open(self.path/'screen.ppm') as screen:
+    return screen.crop(bounds)
+
+  def black_pixels():
+   return sum(count for count,rgb in crop(reel).getcolors(70*70) if rgb==(0,0,0))
+
+  full=black_pixels()
+  self.assertGreater(full,0)
+  previous_width=70
+  for level in (50,25,10):
+   spool['rfid_percent']=level
+   self.render('filament',data=data)
+   self.assertAlmostEqual(black_pixels()/full,level/100,delta=0.1)
+   mask=crop(reel).convert('L').point([255]+[0]*255)
+   left,top,right,bottom=mask.getbbox()
+   self.assertLess(right-left,previous_width)
+   self.assertAlmostEqual((left+right-1)/2,35,delta=2)
+   self.assertAlmostEqual((top+bottom-1)/2,35,delta=2)
+   previous_width=right-left
+  spool['rfid_percent']=0
+  self.render('filament',data=data)
+  self.assertEqual(black_pixels(),0)
+
+  data['filament_activity']={'action':'load','slot':'C'}
+  self.render('filament',data=data)
+  initial_reel,initial_hub=crop(reel).tobytes(),crop(hub).tobytes()
+  self.render('filament',[{'advance_ms':200}],data)
+  self.assertNotEqual(crop(reel).tobytes(),initial_reel)
+  self.assertEqual(crop(hub).tobytes(),initial_hub)
+
+  def rotation_at(elapsed):
+   self.render('filament',[{'advance_ms':elapsed-20}],data)
+   return crop(reel).tobytes()
+
+  before,cycle,after=[rotation_at(ms) for ms in (2032,2048,2064)]
+  self.assertNotEqual(before,cycle)
+  self.assertNotEqual(cycle,after)
+  self.assertEqual(after,rotation_at(4112))
+  clockwise=rotation_at(256)
+  data['filament_activity']['action']='unload'
+  self.assertNotEqual(clockwise,rotation_at(256))
+  self.assertEqual(clockwise,rotation_at(1792))
 
  def test_filament_activity_sidebar_is_hidden_only_on_filament_page(self):
   import sys
@@ -1026,6 +1971,48 @@ class NativeUI(unittest.TestCase):
      badge=any(i['action']=='route:history' and i['rect'][0]<10 for i in items)
      self.assertEqual(badge,page!='filament')
      self.assertEqual(commands,[])
+
+ def test_rfid_reading_uses_rotating_reel_and_keeps_sidebar_and_refresh_control(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['k2_cfs']['rfid_supported']=True
+  idle,_=self.render('filament',data=data)
+  self.assertFalse(any(i['action']=='route:history' for i in idle))
+  x,y,w,h=next(i['rect'] for i in idle if i['action']=='slot:C')
+  cx=x+w//2
+  cy=y+(h-166)//2+68
+  reel=(cx-27,cy-27,cx+27,cy+27)
+  with Image.open(self.path/'screen.ppm') as screen:
+   idle_reel=screen.crop(reel).tobytes()
+  home,_=self.render('home',data=data)
+  x,y,w,h=next(i['rect'] for i in home if i['action']=='home_filament_strip')
+  strip=(x,y,x+w,y+h)
+  with Image.open(self.path/'screen.ppm') as screen:
+   idle_strip=screen.crop(strip).tobytes()
+  data['filament_activity']={'action':'rfid_refresh','slot':'C'}
+  busy,commands=self.render('filament',data=data)
+  self.assert_rect(busy,'route:history',[4,391,76,70])
+  refresh=next(i['rect'] for i in idle if i['action']=='rfid_refresh:C')
+  self.assert_rect(busy,'rfid_refresh:C',refresh)
+  with Image.open(self.path/'screen.ppm') as screen:
+   self.assertNotEqual(screen.crop(reel).tobytes(),idle_reel)
+  self.assertEqual(commands,[])
+  with Image.open(self.path/'screen.ppm') as screen:
+   scanning_reel=screen.crop(reel).tobytes()
+  for identified in (False,True):
+   with self.subTest(identified=identified):
+    next(r for r in data['slots'] if r['slot']=='C')['rfid_identified']=identified
+    data['filament_activity']['action']='load'
+    self.render('filament',data=data)
+    with Image.open(self.path/'screen.ppm') as screen:
+     self.assertEqual(screen.crop(reel).tobytes(),scanning_reel)
+    data['filament_activity']['action']='rfid_refresh'
+    self.render('filament',[{'advance_ms':200}],data)
+    with Image.open(self.path/'screen.ppm') as screen:
+     self.assertNotEqual(screen.crop(reel).tobytes(),scanning_reel)
+  self.render('home',data=data)
+  with Image.open(self.path/'screen.ppm') as screen:
+   self.assertNotEqual(screen.crop(strip).tobytes(),idle_strip)
 
  def test_home_cfs_loading_uses_ring_without_extra_caption_and_keeps_sidebar_status(self):
   import sys
@@ -1392,7 +2379,7 @@ class NativeUI(unittest.TestCase):
   awake=copy.deepcopy(data);awake['platform']['asleep']=False
   items,commands=self.render(data=data,actions=[{'tap':[43,281]},{'snapshot':awake},{'tap':[43,281]}])
   self.assertTrue(any(i['action'].startswith('file_open:') for i in items))
-  self.assertEqual(commands,[{'action':'files','source':'gcodes','automatic':True}])
+  self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
 
  def test_temperature_layout_is_aligned_for_off_and_numeric_targets(self):
   for heater in ('extruder','heater_bed','chamber'):
@@ -1420,6 +2407,61 @@ class NativeUI(unittest.TestCase):
   self.assertFalse(any(item['action']=='close' for item in items))
   self.assertEqual(commands,[])
 
+ def test_suspended_start_has_retry_and_confirmed_cancel_after_web_close(self):
+  self.service.merge_display_status({'print_watch':{'blocked':True,'startup_retry_pending':True},
+                                     'print_stats':{'state':'paused'}},10)
+  self.service.stream_message({'method':'notify_gcode_response','params':['// action:prompt_end']})
+  data=self.service.snapshot()
+  data['first_run']['required']=False
+  items,commands=self.render('bed_debris',data=data,actions=['gcode_prompt_button:0'])
+  self.assertTrue(any(item['action']=='cancel_print' for item in items))
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':data['gcode_prompt']['id'],'index':0}])
+  _,commands=self.render('bed_debris',data=data,actions=['cancel_print','confirmed'])
+  self.assertEqual(commands,[{'action':'cancel','confirm':True}])
+  data['status']['print_stats']['state']='cancelled'
+  items,_=self.render('bed_debris',data=data)
+  self.assertFalse(any(item['action']=='cancel_print' for item in items))
+
+ def test_bed_warning_allows_disabling_detection_without_retrying(self):
+  data=copy.deepcopy(self.data)
+  data['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
+  data['software_controls']['bed_debris']={'available':True,'enabled':True,'pending':False}
+  self.service.merge_display_status({'print_watch':{'blocked':True}},10)
+  data['gcode_prompt']=self.service.snapshot()['gcode_prompt']
+  _,commands=self.render('print_watch',data=data,actions=['bed_debris_toggle'])
+  self.assertEqual(commands,[{'action':'print_watch_set','feature':'bed_debris','enabled':False}])
+  items,commands=self.render('bed_debris',data=data,
+      actions=['route:settings','route:software','route:print_watch','bed_debris_toggle'])
+  self.assertEqual(commands,[{'action':'print_watch_set','feature':'bed_debris','enabled':False}])
+  self.assertTrue(any(i['action']=='bed_debris_toggle' for i in items))
+  data['software_controls']['bed_debris']['pending']=True
+  _,commands=self.render('print_watch',data=data,actions=['bed_debris_toggle'])
+  self.assertEqual(commands,[])
+
+ def test_bed_warning_cancel_homing_and_return_to_home(self):
+  data=copy.deepcopy(self.data)
+  self.service.merge_display_status({'print_watch':{'blocked':True}},10)
+  data['status']['bed_inspection']={'blocked':True}
+  data['gcode_prompt']=self.service.snapshot()['gcode_prompt']
+  prompt=data['gcode_prompt']
+  index=next(i for i,b in enumerate(prompt['buttons']) if b['script']=='CANCEL_BED_INSPECTION')
+  action='gcode_prompt_button:'+str(index)
+  items,commands=self.render('bed_debris',data=data,actions=[action])
+  self.assertTrue(any(i['action']==action and i['enabled'] for i in items))
+  self.assertEqual({i['action'] for i in items if i['action'].startswith('gcode_prompt_button:')},
+                   {'gcode_prompt_button:0',action})
+  self.assertFalse(any(i['action'] in ('route:print_watch','bed_debris_toggle') for i in items))
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':prompt['id'],'index':index}])
+  cleared=copy.deepcopy(data)
+  cleared['status']['bed_inspection']['blocked']=False
+  cleared['gcode_prompt']=None
+  items,commands=self.render('bed_debris',data=data,actions=[{'snapshot':cleared}])
+  self.assertTrue(any(i['action']=='home_filament_strip' for i in items))
+  self.assertFalse(any(i['action'].startswith('gcode_prompt_button:') for i in items))
+  data['gcode_prompt']['busy']=True
+  _,commands=self.render('bed_debris',data=data,actions=[action])
+  self.assertEqual(commands,[])
+
  def test_gcode_prompt_has_retry_without_close(self):
   data=copy.deepcopy(self.data)
   data['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
@@ -1436,6 +2478,147 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(item['action']=='gcode_prompt_button:0' for item in items))
   _,commands=self.render('bed_debris',data=data,actions=['gcode_prompt_button:0'])
   self.assertEqual(commands,[{'action':'gcode_prompt_button','id':7,'index':0}])
+
+ def test_cleared_alerts_do_not_return_after_failed_package_update(self):
+  for route in ('bed_debris','failed_print','no_extrusion'):
+   with self.subTest(route=route):
+    blocked=copy.deepcopy(self.data)
+    if route=='bed_debris':
+     blocked['status']['bed_inspection']={'blocked':True}
+    else:
+     blocked['status']['print_watch']={
+         'failed_prompt_active' if route=='failed_print' else 'no_extrusion_prompt_active':True}
+    updating=copy.deepcopy(self.data)
+    updating['package_updating']=True
+    failed=copy.deepcopy(self.data)
+    failed['software']={'connected':True,'package_result':'Package update failed'}
+    steps=['route:settings','route:system','route:update',{'snapshot':updating},
+           {'snapshot':failed},'back','back','back']
+    items,commands=self.render(route,steps,blocked)
+    self.assertIn('open_files',{i['action'] for i in items})
+    self.assertFalse({'gcode_prompt_button:0','failed_print_continue'} &
+                     {i['action'] for i in items})
+    self.assertEqual(commands,[])
+
+ def test_replaced_print_alert_is_removed_from_back_history(self):
+  failed=copy.deepcopy(self.data)
+  failed['status']['print_watch']={'failed_prompt_active':True}
+  extrusion=copy.deepcopy(self.data)
+  extrusion['status']['print_watch']={'no_extrusion_prompt_active':True}
+  steps=['route:settings',{'snapshot':extrusion},'route:system',
+         {'snapshot':self.data},'back','back']
+  items,commands=self.render('failed_print',steps,failed)
+  self.assertIn('open_files',{i['action'] for i in items})
+  self.assertNotIn('failed_print_continue',{i['action'] for i in items})
+  self.assertEqual(commands,[])
+
+ def test_inactive_alert_routes_cannot_display_an_action_screen(self):
+  for route in ('bed_debris','failed_print','no_extrusion'):
+   with self.subTest(route=route):
+    items,commands=self.render(actions=['route:'+route])
+    self.assertIn('open_files',{i['action'] for i in items})
+    self.assertFalse({'gcode_prompt_button:0','failed_print_continue'} &
+                     {i['action'] for i in items})
+    self.assertEqual(commands,[])
+
+ def test_ended_gcode_prompt_does_not_close_a_replacement_dialog(self):
+  prompt=copy.deepcopy(self.data)
+  prompt['gcode_prompt']={'id':7,'title':'Check printer','detail':'Check filament',
+                        'buttons':[{'label':'Continue','script':'RESUME'}]}
+  steps=['route:restart','restart:klipper',{'snapshot':self.data}]
+  items,commands=self.render(actions=steps,data=prompt)
+  self.assertIn('confirmed',{i['action'] for i in items})
+  self.assertEqual(commands,[])
+
+ def test_withdrawn_notices_close_their_own_dialog(self):
+  for filament in (False,True):
+   with self.subTest(filament=filament):
+    data=copy.deepcopy(self.data)
+    notice={'id':1,'title':'Operation failed','detail':'Test notice'}
+    if filament:notice['filament_slot']='A'
+    data['notices']=[notice]
+    items,commands=self.render(actions=[{'snapshot':self.data}],data=data)
+    self.assertFalse(any(i['action'].startswith(('notice_ack:','filament_notice:')) for i in items))
+    self.assertEqual(commands,[])
+    replacement=['route:restart','restart:klipper',{'snapshot':self.data}]
+    items,commands=self.render(actions=replacement,data=data)
+    self.assertIn('confirmed',{i['action'] for i in items})
+    self.assertEqual(commands,[])
+
+ def test_reconnected_notifications_with_reused_ids_replace_old_content(self):
+  for key in ('notices','gcode_prompt'):
+   with self.subTest(key=key):
+    data=copy.deepcopy(self.data)
+    message={'id':1,'title':'Old notification','detail':'Old details',
+             'buttons':[{'label':'Continue','script':'RESUME'}]}
+    data[key]=[message] if key=='notices' else message
+    self.render(data=data)
+    original=(self.path/'screen.ppm').read_bytes()
+    changed=copy.deepcopy(data)
+    changed['session']='replacement-backend'
+    message=changed[key][0] if key=='notices' else changed[key]
+    message.update(title='New notification',detail='New details')
+    self.render(actions=[{'snapshot':changed}],data=data)
+    self.assertNotEqual((self.path/'screen.ppm').read_bytes(),original)
+
+ def test_unacknowledged_notice_returns_after_gcode_prompt_ends(self):
+  for filament in (False,True):
+   with self.subTest(filament=filament):
+    data=copy.deepcopy(self.data)
+    notice={'id':1,'title':'Operation failed','detail':'Test notice'}
+    if filament:notice['filament_slot']='A'
+    data['notices']=[notice]
+    prompt=copy.deepcopy(data)
+    prompt['gcode_prompt']={'id':7,'title':'Check printer','detail':'Check filament',
+                          'buttons':[{'label':'Continue','script':'RESUME'}]}
+    items,commands=self.render(actions=[{'snapshot':prompt},{'snapshot':data}],data=data)
+    prefix='filament_notice:' if filament else 'notice_ack:'
+    self.assertTrue(any(i['action'].startswith(prefix) for i in items))
+    self.assertEqual(commands,[])
+
+ def test_no_extrusion_prompt_opens_its_screen_and_uses_klipper_buttons(self):
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats']={'state':'paused','filename':'part.gcode'}
+  data['status']['print_watch']={'print_active':True,'no_extrusion_prompt_active':True}
+  data['gcode_prompt']={'id':9,'title':'Filament may not be extruding',
+   "detail":"Oh-oh… It looks like filament isn't extruding as expected. "
+            'Check whether the nozzle or extruder is blocked.',
+   'buttons':[{'label':'Continue print','script':'RESUME','style':'primary'},
+              {'label':'Cancel print','script':'CANCEL_PRINT','style':'error'}]}
+  items,_=self.render('home',actions=[{'snapshot':data}])
+  actions={item['action'] for item in items}
+  self.assertIn('route:no_extrusion',actions)
+  self.assertIn('failed_print_continue',actions)
+  self.assertNotIn('route:objects',actions)
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='route:move'))
+  data['status']['toolhead']['homed_axes']='xyz'
+  data['status']['extruder'].update(can_extrude=True,temperature=210)
+  parking=copy.deepcopy(data)
+  parking['gcode_prompt']=None
+  parking['status']['print_watch']={'no_extrusion_parking':True}
+  items,_=self.render('home',actions=['route:move'],data=parking)
+  controls={item['action']:item['enabled'] for item in items}
+  self.assertTrue(controls['temperature:extruder'])
+  self.assertFalse(controls['jog:X:1'])
+  for parked in (False,True):
+   data['status']['print_watch']['no_extrusion_service_ready']=parked
+   items,_=self.render('no_extrusion',actions=['route:move'],data=data)
+   controls={item['action']:item['enabled'] for item in items}
+   self.assertTrue(controls['temperature:extruder'])
+   for key in ('jog:X:1','jog:Y:1','position:X','position:Y','extrude:1'):
+    self.assertEqual(controls[key],parked,key)
+   for key in ('jog:Z:1','position:Z','motor_toggle','route:heat','route:filament'):
+    self.assertFalse(controls[key],key)
+  _,commands=self.render('no_extrusion',actions=['failed_print_continue'],data=data)
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':9,'index':0}])
+  _,commands=self.render('no_extrusion',actions=['failed_print_cancel','confirmed'],data=data)
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':9,'index':1}])
+  resumed=copy.deepcopy(data)
+  resumed['status']['print_watch']['no_extrusion_prompt_active']=False
+  resumed['status']['print_stats']['state']='printing'
+  resumed['gcode_prompt']=None
+  items,_=self.render('no_extrusion',actions=[{'snapshot':resumed}],data=data)
+  self.assertFalse(any(item['action']=='failed_print_continue' for item in items))
 
  def test_failed_print_actions_and_object_picker(self):
   data=copy.deepcopy(self.data)
@@ -1506,6 +2689,18 @@ class NativeUI(unittest.TestCase):
   data['status']['exclude_object']['objects']=[]
   items,_=self.render('failed_print',data=data)
   self.assertFalse(any(item['action']=='route:objects' for item in items))
+
+ def test_printer_unavailable_shows_eight_lines_without_scrolling(self):
+  from PIL import Image
+  fault={'state':'shutdown','state_message':'MCU shutdown\n'*7}
+  self.data['status']['webhooks']=fault
+  def message_pixels():
+   self.render('printer_status',data=self.data)
+   with Image.open(self.path/'screen.ppm') as screen:
+    return hashlib.sha256(screen.crop((385,120,765,363)).tobytes()).digest()
+  first_seven=message_pixels()
+  fault['state_message']+='Restart required'
+  self.assertNotEqual(first_seven,message_pixels())
 
  def test_status_screens_share_printer_art_with_distinct_overlays(self):
   from PIL import Image
@@ -1593,6 +2788,7 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[{'action':'start','path':'part.gcode','mapping':{'0':'A'},'calibrate':False}])
 
  def test_no_cfs_and_multiple_cfs_use_correct_layout_variants(self):
+  from PIL import Image
   data=copy.deepcopy(self.data);data['status']['k2_cfs'].update(fitted=False,active_slot=None)
   data['cfs_units']=0
   items,_=self.render('filament',data=data)
@@ -1606,6 +2802,11 @@ class NativeUI(unittest.TestCase):
   data=copy.deepcopy(self.data)
   for unit in (2,3):
    for letter in 'ABCD':data['slots'].append(dict(data['slots'][0],slot=str(unit)+letter))
+  holder=next((record for record in data['slots'] if record['slot']=='E'),None)
+  if holder is None:
+   holder={'slot':'E'}
+   data['slots'].append(holder)
+  holder.update(color='933297',type='PLA')
   data['cfs_units']=3
   items,_=self.render('filament',data=data)
   self.assertFalse(any(item['action']=='units' for item in items))
@@ -1615,6 +2816,25 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(item['action']=='slot:2A' for item in items))
   self.assertFalse(any(item['action']=='slot:A' for item in items))
   self.assert_rect(items,'slot:E',[651,88,126,292])
+  with Image.open(self.path/'screen.ppm') as screen:
+   def rim_rows(center_x):
+    return [y for y in range(180,275) if screen.getpixel((center_x,y))==(144,153,168)]
+   self.assertTrue(rim_rows(164))
+   self.assertEqual(rim_rows(164),rim_rows(714))
+   for center_x in (164,297,430,563):
+    left,top=center_x-14,219
+    ink=screen.crop((left,top,center_x+15,242)).convert('L').point([0]*206+[255]*50)
+    l,t,r,b=ink.getbbox()
+    self.assertAlmostEqual(left+(l+r-1)/2,center_x,delta=1)
+    self.assertAlmostEqual(top+(t+b-1)/2,230.5,delta=1)
+   holder_caption=screen.crop((660,274,768,295)).tobytes()
+  data['slots'].remove(holder)
+  saved=copy.deepcopy(data)
+  saved['slots'].append({
+   'slot':'E','loaded':False,'color':'933297','type':'PA612-CF','rfid_identified':True})
+  self.render('filament',['unit:2',{'snapshot':saved}],data)
+  with Image.open(self.path/'screen.ppm') as screen:
+   self.assertNotEqual(screen.crop((660,274,768,295)).tobytes(),holder_caption)
   self.assertEqual(commands,[])
   items,commands=self.render('filament',['unit:2','edit_slot'],data)
   self.assertTrue(any(item.get('text')=='Slot CFS 2 · A' for item in items) or
@@ -1638,8 +2858,41 @@ class NativeUI(unittest.TestCase):
  def test_sidebar_files_refreshes_printer_storage(self):
   data=copy.deepcopy(self.data);data['source']='usb';data['platform']['usb']={'mounted':True}
   items,commands=self.render('home',['route:files'],data)
-  self.assertEqual(commands,[{'action':'files','source':'gcodes','automatic':True}])
+  self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
   self.assertFalse(any(item['action'].startswith('files:') for item in items))
+
+ def test_save_configuration_confirms_without_restart(self):
+  for page,actions in [('save',[]),('calibration',['save_config'])]:
+   with self.subTest(page=page):
+    items,commands=self.render(page,actions)
+    self.assertIn('confirmed' if page=='calibration' else 'save_config',{i['action'] for i in items})
+    self.assertFalse(commands)
+    _,commands=self.render(page,actions+(['save_config'] if page=='save' else [])+['confirmed'])
+    self.assertEqual(commands,[{'action':'save_config','confirm':True}])
+
+ def test_calibration_rerun_opens_existing_wizard_after_backend_success(self):
+  data=copy.deepcopy(self.data)
+  data['first_run']['live_fixture']=True
+  items,_=self.render('calibration',data=data)
+  actions=[i['action'] for i in items]
+  self.assertNotIn('calibrate:mesh',actions)
+  self.assertLess(actions.index('calibrate:setup'),actions.index('calibrate:save'))
+  items,commands=self.render('calibration',['calibrate:setup'],data)
+  self.assertIn({'action':'first_run_restart'},commands)
+  self.assertFalse(any(i['action']=='first_run:start' for i in items))
+  restarted=copy.deepcopy(data)
+  restarted['first_run']['required']=True
+  restarted['result']={'id':1,'action':'first_run_restart','success':True}
+  items,commands=self.render('calibration',['calibrate:setup',{'snapshot':restarted}],data)
+  self.assertTrue(any(i['action']=='first_run:start' for i in items))
+  failed=copy.deepcopy(data)
+  failed['result']={'id':1,'action':'first_run_restart','success':False,'error':'Disk full'}
+  items,_=self.render('calibration',['calibrate:setup',{'snapshot':failed}],data)
+  self.assertFalse(any(i['action']=='first_run:start' for i in items))
+  failed['result']['rejected']=True
+  _,commands=self.render('calibration',['calibrate:setup',{'snapshot':failed},
+                                       'close','calibrate:setup'],data)
+  self.assertEqual(sum(c['action']=='first_run_restart' for c in commands),2)
 
  def test_calibration_grid_never_overlaps_save(self):
   items,_=self.render('calibration')
@@ -1709,34 +2962,33 @@ class NativeUI(unittest.TestCase):
   _,commands=self.render('timezone',['timezone_pick:Europe/Athens']+drag,data=data)
   self.assertEqual(commands,[])
 
- def test_file_list_refreshes_on_entry_but_not_on_backtracking(self):
+ def test_file_lists_refresh_once_on_each_entry(self):
+  files={'action':'files','source':'gcodes'}
+  recordings={'action':'recordings'}
   _,commands=self.render('home',['route:files','route:file','back'])
-  refreshes=[c for c in commands if c['action']=='files']
-  self.assertEqual(len(refreshes),1)
-  self.assertTrue(refreshes[0]['automatic'])
-  _,commands=self.render('home',['route:files','route:home','route:files'])
-  self.assertEqual(len([c for c in commands if c['action']=='files']),2)
-  _,commands=self.render('files',['route:file','route:files'])
-  self.assertFalse(any(c['action']=='files' for c in commands))
+  self.assertEqual(commands,[files,files])
+  _,commands=self.render('home',['route:files','route:recordings','route:home','route:recordings','route:files'])
+  self.assertEqual(commands,[files,recordings,recordings,files])
+  _,commands=self.render('files',['route:file','route:files','route:files'])
+  self.assertEqual(commands,[files])
 
  def test_files_refresh_keeps_list_visible_and_navigation_available(self):
-  from PIL import Image
-  self.render('files');before=Image.open(self.path/'screen.ppm').crop((103,77,781,390)).copy()
-  data=copy.deepcopy(self.data);data['files_refresh']={'busy':True,'error':''}
+  idle,_=self.render('files')
+  data=copy.deepcopy(self.data);data['files_refresh']['busy']=True
   data['operation']={'id':1,'action':'files','label':'Reading files'}
-  self.render('files',data=data)
-  after=Image.open(self.path/'screen.ppm').crop((103,77,781,390))
-  self.assertEqual(before.tobytes(),after.tobytes())
+  busy,_=self.render('files',data=data)
+  row=lambda items:next(item['rect'] for item in items if item['action'].startswith('file_open:'))
+  self.assertEqual(row(busy)[1]-row(idle)[1],row(idle)[3]+10)
   data['operation']=None
   items,commands=self.render('files',[{'snapshot':data},{'tap':[43,117]}],data=self.data)
   self.assertTrue(any(i['action']=='open_files' for i in items))
-  self.assertTrue(all(c['action']=='files' for c in commands))
+  self.assertEqual(commands,[])
 
  def test_long_file_list_does_not_wrap_coordinates(self):
   data=copy.deepcopy(self.data);data['files']=[{'path':str(i)+'.gcode','modified':1} for i in range(150)]
   items,_=self.render('files',data=data)
   files=[i for i in items if i['action'].startswith('file_open:')]
-  self.assertEqual(len(files),150)
+  self.assertEqual(len(files),8)
   for a,b in zip(files,files[1:]):self.assertGreaterEqual(b['rect'][1],a['rect'][1]+a['rect'][3])
 
  def test_initial_printer_fault_is_visible_and_resolves_after_restart(self):
@@ -1766,6 +3018,67 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(any(item['action']=='open_files' for item in items))
   self.assertTrue(all(c['action']=='files' for c in commands))
 
+ def test_batched_navigation_does_not_submit_old_page_motion(self):
+  burst=[[43,325,True],[43,325,False],[300,230,True],[300,230,False]]
+  items,commands=self.render('move',[{'burst_touch':burst}])
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='route:display' for i in items))
+  items,commands=self.render('move',[{'burst_touch':burst},'route:move',{'tap':[300,230]}])
+  self.assertEqual(commands,[{'action':'jog','axis':'X','value':10}])
+
+ def test_batched_navigation_does_not_open_old_page_dialog(self):
+  burst=[[43,325,True],[43,325,False],[650,55,True],[650,55,False]]
+  items,commands=self.render('home',[{'burst_touch':burst}])
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='route:display' for i in items))
+  self.assertFalse(any(i['action']=='temp_set' for i in items))
+  items,_=self.render('home',[{'burst_touch':burst},'route:home',{'tap':[650,55]}])
+  self.assertTrue(any(i['action']=='temp_set' for i in items))
+
+ def test_batched_navigation_does_not_submit_old_fan_slider(self):
+  burst=[[43,325,True],[43,325,False],[500,150,True],[500,150,False]]
+  items,commands=self.render('fans',[{'burst_touch':burst}])
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='route:display' for i in items))
+  _,commands=self.render('fans',[{'burst_touch':burst},'route:fans',{'tap':[500,150]}])
+  self.assertEqual(len(commands),1)
+  self.assertEqual(commands[0]['action'],'fan')
+
+ def test_batched_sidebar_navigation_keeps_last_route(self):
+  burst=sum(([[43,y,True],[43,y,False]] for y in [160,245,325,80]*8),[])
+  items,commands=self.render('home',[{'burst_touch':burst}])
+  self.assertTrue(any(i['action']=='open_files' for i in items))
+  self.assertTrue(all(c['action']=='files' for c in commands))
+
+ def test_batched_navigation_does_not_follow_stale_page_tabs(self):
+  burst=[[43,325,True],[43,325,False],[250,48,True],[250,48,False]]
+  items,_=self.render('move',[{'burst_touch':burst}])
+  self.assertTrue(any(i['action']=='route:display' for i in items))
+
+ def test_batched_leave_and_return_does_not_reactivate_old_page_controls(self):
+  burst=[[43,325,True],[43,325,False],[43,160,True],[43,160,False],
+         [300,230,True],[300,230,False]]
+  items,commands=self.render('move',[{'burst_touch':burst}])
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='jog:X:1' for i in items))
+
+ def test_backend_navigation_drops_release_on_old_page_control(self):
+  completed=copy.deepcopy(self.data)
+  completed['results']=[{'id':40,'action':'start','success':True}]
+  items,commands=self.render('move',[{'queue_touch':[300,230,True]},
+      {'snapshot':completed,'queue_touch':[300,230,False]}])
+  self.assertEqual(commands,[])
+  self.assertTrue(any(i['action']=='open_files' for i in items))
+
+ def test_new_modal_accepts_taps_while_backend_navigation_awaits_render(self):
+  completed=copy.deepcopy(self.data)
+  completed['results']=[{'id':40,'action':'start','success':True}]
+  completed['notices']=[{'id':25,'title':'Test notice','detail':'Test detail','fault':False}]
+  burst=[[400,370,True],[400,370,False]]
+  items,commands=self.render('move',[{'snapshot':completed,'burst_touch':burst}])
+  self.assertEqual(commands,[{'action':'ack','id':25}])
+  self.assertTrue(any(i['action']=='open_files' for i in items))
+
  def test_restart_requires_confirmation_even_during_print(self):
   data=copy.deepcopy(self.data);data['status']['print_stats']['state']='printing'
   for choice,action in (('klipper','restart'),('firmware','firmware_restart')):
@@ -1773,6 +3086,92 @@ class NativeUI(unittest.TestCase):
    self.assertEqual(commands,[])
    _,commands=self.render('restart',['restart:'+choice,'confirmed'],data)
    self.assertEqual(commands,[{'action':action,'confirm':True}])
+
+ def test_system_reboot_is_a_confirmed_idle_restart_option(self):
+  items,commands=self.render('restart')
+  self.assertTrue(next(i['enabled'] for i in items if i['action']=='system_reboot'))
+  self.assertEqual(commands,[])
+  _,commands=self.render('restart',['system_reboot','close'])
+  self.assertEqual(commands,[])
+  _,commands=self.render('restart',['system_reboot','confirmed'])
+  self.assertEqual(commands,[{'action':'system_reboot','confirm':True}])
+
+  self.service.status['print_stats']['state']='printing'
+  data=self.service.snapshot()
+  data['first_run']['required']=False
+  items,commands=self.render('restart',['system_reboot','confirmed'],data)
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='system_reboot'))
+  self.assertEqual(commands,[])
+
+ def test_system_reboot_is_available_without_klipper_or_applied_hardware(self):
+  self.service.connected=False
+  self.service.status['webhooks']['state']='shutdown'
+  self.service.status['print_stats']['state']='printing'  # Cached before disconnect.
+  self.service.hardware_draft={'dxc2':True}
+  data=self.service.snapshot()
+  data['first_run']['required']=False
+  items,_=self.render('restart',data=data)
+  self.assertTrue(next(i['enabled'] for i in items if i['action']=='system_reboot'))
+  _,commands=self.render('restart',['system_reboot','confirmed'],data)
+  self.assertEqual(commands,[{'action':'system_reboot','confirm':True}])
+
+ def test_system_reboot_confirmation_uses_verified_boot_firmware(self):
+  data=copy.deepcopy(self.data)
+  frames=[]
+  for firmware in ('unlocked','creality',''):
+   data['boot_firmware']={'id':firmware,'checking':False,'pending':False}
+   items,commands=self.render('restart',['system_reboot'],data)
+   self.assertTrue(any(i['action']=='confirmed' for i in items))
+   self.assertEqual(commands,[])
+   frames.append((self.path/'screen.ppm').read_bytes())
+  self.assertEqual(len(set(frames)),3)
+
+  data['boot_firmware']={'id':'unlocked','checking':True,'pending':False}
+  items,commands=self.render('restart',['system_reboot','confirmed'],data)
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='system_reboot'))
+  self.assertEqual(commands,[])
+  ready=copy.deepcopy(data)
+  ready['boot_firmware']['checking']=False
+  items,_=self.render('restart',[{'snapshot':ready}],data)
+  self.assertTrue(next(i['enabled'] for i in items if i['action']=='system_reboot'))
+
+ def test_system_reboot_progress_waits_through_backend_disconnect(self):
+  from PIL import Image
+  steps=['system_reboot','confirmed']
+  items,commands=self.render('restart',steps+['route:home','confirmed'])
+  self.assertEqual(items,[])
+  self.assertEqual(commands,[{'action':'system_reboot','confirm':True}])
+  accepted=copy.deepcopy(self.data)
+  accepted['results']=[{'id':1,'action':'system_reboot','success':True}]
+  klipper_stopped=copy.deepcopy(accepted)
+  klipper_stopped['status']['webhooks']['state']='shutdown'
+  waiting=steps+[{'snapshot':accepted},{'snapshot':klipper_stopped},{'transport_lost':True}]
+  items,_=self.render('restart',waiting)
+  self.assertEqual(items,[])
+  spinner_region=(375,268,425,315)
+  first=Image.open(self.path/'screen.ppm').crop(spinner_region).tobytes()
+  items,_=self.render('restart',waiting+[{'advance_ms':300}])
+  self.assertEqual(items,[])
+  self.assertNotEqual(Image.open(self.path/'screen.ppm').crop(spinner_region).tobytes(),first)
+  booted=copy.deepcopy(self.data)
+  booted['session']='new-backend'
+  starting=copy.deepcopy(booted)
+  starting['status']['motor_control']['motor_ready']=False
+  items,_=self.render('restart',waiting+[{'snapshot':starting}])
+  self.assertEqual(items,[])
+  items,_=self.render('restart',waiting+[{'snapshot':starting},{'snapshot':booted}])
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='system_reboot'))
+
+ def test_system_reboot_failure_replaces_progress_with_notice(self):
+  failed=copy.deepcopy(self.data)
+  message='Unsaved changes. Open Calibration and tap Save configuration.'
+  failed['results']=[{'id':1,'action':'system_reboot','success':False,'error':message}]
+  failed['notices']=[{'id':4,'title':'Reboot failed','detail':message,'fault':False}]
+  steps=['system_reboot','confirmed']
+  items,_=self.render('restart',steps+[{'snapshot':failed}])
+  self.assertIn('notice_ack:4',{item['action'] for item in items})
+  items,_=self.render('restart',steps+[{'advance_ms':120001}])
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='system_reboot'))
 
  def test_unacknowledged_notice_reappears_after_connection_recovery(self):
   for filament in (False,True):
@@ -1845,43 +3244,77 @@ class NativeUI(unittest.TestCase):
   data['software_controls']['ssh'].update(running=True,enabled=False)
   data['software_controls']['bridge'].update(running=False,enabled=True)
   data['software_controls']['bed_debris']['enabled']=True
+  data['software_controls']['timelapse']={'available':True,'enabled':False,'pending':False}
   return data
 
  def test_first_run_feature_help_and_no_changes(self):
   data=self.feature_data()
   actions=['first_run:features']
-  items,_=self.render('first_run',actions,data)
-  for name in ('webui','foreign_object','failed_print','ssh','bridge'):
-   help_action=name+'_help'
-   self.assertIn(help_action,[i['action'] for i in items])
-   modal,commands=self.render('first_run',actions+[help_action],data)
-   self.assertIn('close',[i['action'] for i in modal])
-   self.assertFalse(commands)
+  steps=[(actions,{'webui_help','ssh_help','bridge_help','timelapse_help'}),
+         (actions+['first_run:experimental'],{'foreign_object_help','failed_print_help','no_extrusion_help'})]
+  for step,help_actions in steps:
+   items,_=self.render('first_run',step,data)
+   self.assertEqual({i['action'] for i in items if i['action'].endswith('_help')},help_actions)
+   for help_action in help_actions:
+    modal,commands=self.render('first_run',step+[help_action],data)
+    self.assertIn('close',[i['action'] for i in modal])
+    self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
   items,commands=self.render('first_run',actions+['first_run:ssh','first_run:ssh',
-       'first_run:mainsail','first_run:hardware'],data)
-  self.assertFalse(commands)
-  self.assertIn('first_run:features',[i['action'] for i in items])
+       'first_run:mainsail','first_run:experimental','first_run:hardware'],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
+  self.assertIn('first_run:hardware_confirm',[i['action'] for i in items])
+
+ def test_first_run_refresh_does_not_require_klipper_ready(self):
+  for connected,state in ((False,'ready'),(True,'startup'),(True,'shutdown')):
+   with self.subTest(connected=connected,state=state):
+    data=self.feature_data()
+    data['connected']=connected
+    data['status']['webhooks']['state']=state
+    _,commands=self.render('first_run',['first_run:features'],data)
+    self.assertIn({'action':'first_run_features_refresh'},commands)
+
+ def test_first_run_refresh_keeps_experimental_open_on_backend_reconnect(self):
+  data=self.feature_data()
+  restarted=copy.deepcopy(data)
+  restarted['session']='replacement-backend-session'
+  actions=['first_run:features','first_run:experimental',{'snapshot':restarted}]
+  items,commands=self.render('first_run',actions,data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'}]*2)
+  self.assertIn('failed_print_help',[i['action'] for i in items])
 
  def test_first_run_feature_batch_and_result(self):
   data=self.feature_data()
+  data['status']['motor_control']={'motor_ready':True}
   actions=['first_run:features','first_run:fluidd','first_run:ssh','ssh_help','close',
-           'first_run:bridge','first_run:debris','first_run:failed_print']
-  _,commands=self.render('first_run',actions,data)
-  self.assertFalse(commands)
-  actions+=['first_run:hardware','first_run:hardware']
+           'first_run:bridge','first_run:timelapse','first_run:experimental','first_run:debris','first_run:failed_print',
+           'first_run:no_extrusion',
+           'first_run:features','first_run:experimental','first_run:hardware','hardware_preview:dxc2',
+           'first_run:hardware_confirm']
   items,commands=self.render('first_run',actions,data)
-  self.assertEqual(commands,[{'action':'first_run_features','changes':{
-   'webui':'fluidd','ssh':False,'bridge':False,'bed_debris':False,'failed_print':True}}])
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
+  self.assertIn('confirmed',[i['action'] for i in items])
+  _,commands=self.render('first_run',actions+['close'],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
+
+  actions+=['confirmed','first_run:hardware_confirm']
+  items,commands=self.render('first_run',actions,data)
+  batch={'action':'hardware_apply','changes':{'dxc2':True},'cartographer_offsets':{},
+         'confirm':True,'wizard_calibration':True,'software_changes':{
+          'webui':'fluidd','ssh':False,'bridge':False,'bed_debris':False,'failed_print':True,'no_extrusion':True,'timelapse':True}}
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},batch])
   self.assertFalse(any(i['action'].startswith('first_run:') for i in items))
+
   updated=copy.deepcopy(data)
-  updated['result']={'id':1,'action':'first_run_features','success':True}
-  items,_=self.render('first_run',actions+[{'snapshot':updated}],data)
-  self.assertIn('first_run:hardware_confirm',[i['action'] for i in items])
-  updated['result'].update(success=False,error='SSH failed')
-  items,_=self.render('first_run',actions+[{'snapshot':updated}],data)
+  updated['result']={'id':1,'action':'hardware_apply','success':True}
+  _,commands=self.render('first_run',actions+[{'snapshot':updated}],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},batch,{'action':'first_run_calibrate','confirm':True}])
+
+  updated['result'].update(success=False,error='Could not confirm: SSH.')
+  items,commands=self.render('first_run',actions+[{'snapshot':updated}],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},batch])
   self.assertIn('close',[i['action'] for i in items])
-  items,commands=self.render('first_run',actions+[{'snapshot':updated},'close','first_run:hardware'],data)
-  self.assertEqual(len(commands),1)
+  items,commands=self.render('first_run',actions+[{'snapshot':updated},'close'],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},batch])
   self.assertIn('first_run:hardware_confirm',[i['action'] for i in items])
 
  def test_first_run_loading_and_unavailable_controls(self):
@@ -1890,12 +3323,22 @@ class NativeUI(unittest.TestCase):
   data['software_controls']['bridge']['checking']=True
   actions=['first_run:features']
   items,_=self.render('first_run',actions,data)
-  self.assertIn('first_run:hardware',[i['action'] for i in items])
+  self.assertIn('first_run:experimental',[i['action'] for i in items])
   self.assertIn('first_run:start',[i['action'] for i in items])
   self.assertIn('first_run:ssh',[i['action'] for i in items])
   self.assertNotIn('first_run:bridge',[i['action'] for i in items])
-  _,commands=self.render('first_run',actions+['first_run:bridge','first_run:ssh','first_run:hardware'],data)
-  self.assertEqual(commands,[{'action':'first_run_features','changes':{'ssh':False}}])
+  staged=actions+['first_run:bridge','first_run:ssh','first_run:experimental','first_run:hardware',
+                  'first_run:hardware_confirm']
+  _,commands=self.render('first_run',staged,data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'}])
+  software={'action':'first_run_features','changes':{'ssh':False}}
+  _,commands=self.render('first_run',staged+['close'],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},software])
+  applied=copy.deepcopy(data)
+  applied['status']['motor_control']={'motor_ready':True}
+  applied['result']={'id':1,'action':'first_run_features','success':True}
+  _,commands=self.render('first_run',staged+['close',{'snapshot':applied}],data)
+  self.assertEqual(commands,[{'action':'first_run_features_refresh'},software,{'action':'first_run_calibrate','confirm':True}])
   ready=copy.deepcopy(data)
   ready['software_controls']['bridge'].pop('checking')
   ready['first_run']['features_loading']=False
@@ -1942,6 +3385,28 @@ class NativeUI(unittest.TestCase):
    with Image.open(self.path/'screen.ppm') as picture:
     art.append(picture.crop((50,75,250,350)).tobytes())
   self.assertTrue(all(pixels==art[0] for pixels in art[1:]))
+
+ def test_first_run_defers_filament_notice_in_cartographer_editor(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  actions=['first_run:start','first_run:hardware','first_run:cartographer']
+  inserted=copy.deepcopy(data)
+  inserted['notices']=[{'id':1,'title':'New filament in slot 1A','filament_slot':'A'}]
+  items,commands=self.render('first_run',actions+[{'snapshot':inserted}],data)
+  self.assertTrue(any(item['action']=='hardware_preview:apply' for item in items))
+  self.assertFalse(any(item['action'].startswith('filament_notice:') for item in items))
+  self.assertFalse(any(command['action']=='ack' for command in commands))
+
+  with_error=copy.deepcopy(inserted)
+  with_error['notices'].append({'id':2,'title':'Request failed'})
+  items,_=self.render('first_run',actions+[{'snapshot':with_error}],data)
+  self.assertTrue(any(item['action']=='notice_ack:2' for item in items))
+
+  completed=copy.deepcopy(inserted)
+  completed['first_run']['required']=False
+  items,_=self.render('first_run',actions+[{'snapshot':with_error},'notice_ack:2',
+                                          {'snapshot':completed}],data)
+  self.assertTrue(any(item['action'].startswith('filament_notice:') for item in items))
 
  def test_first_run_cartographer_done_applies_only_after_wizard_confirm(self):
   data=copy.deepcopy(self.data)
@@ -2124,6 +3589,25 @@ class NativeUI(unittest.TestCase):
   self.assertIsNone(ImageChops.difference(completed.crop((160,185,620,260)),
                                              timed_out.crop((160,185,620,260))).getbbox())
 
+ def test_first_run_scan_failure_is_shown_once_even_after_spinner_timeout(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  failed=copy.deepcopy(data)
+  failed['result']={'id':1,'action':'wifi_scan','success':False,'error':'Scan timed out'}
+  failed['results']=[failed['result']]
+  for delay in ([],[{'advance_ms':15001}]):
+   with self.subTest(delay=delay):
+    actions=['first_run:start']+delay+[{'snapshot':failed}]
+    items,_=self.render('first_run',actions,data)
+    self.assertIn('close',{i['action'] for i in items})
+    items,_=self.render('first_run',actions+['close',{'snapshot':failed}],data)
+    self.assertNotIn('close',{i['action'] for i in items})
+    self.assertFalse(any(i['action'].startswith('notice_ack:') for i in items))
+  actions=['first_run:start',{'advance_ms':15001},'first_run:features',{'snapshot':failed}]
+  items,_=self.render('first_run',actions,data)
+  self.assertNotIn('close',{i['action'] for i in items})
+  self.assertIn('first_run:experimental',{i['action'] for i in items})
+
  def test_first_run_rejected_calibration_returns_to_hardware(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
@@ -2149,6 +3633,27 @@ class NativeUI(unittest.TestCase):
   items,commands=self.render('first_run',actions,data)
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
   self.assertFalse(any(command['action']=='first_run_finish' for command in commands))
+
+ def test_first_run_initialization_timeout_exits_to_home_after_acknowledgement(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  timed_out=copy.deepcopy(data)
+  timed_out['first_run'].update(stage='initialization_failed',step=6,failed=['save'])
+  timed_out['result']={'id':1,'action':'first_run_calibrate','success':True}
+  timed_out['results']=[timed_out['result']]
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm',
+           'close',{'snapshot':timed_out}]
+  items,commands=self.render('first_run',actions,data)
+  self.assertIn('close',[item['action'] for item in items])
+  self.assertFalse(any(command['action']=='first_run_finish' for command in commands))
+
+  finished=copy.deepcopy(timed_out)
+  finished['first_run']['required']=False
+  finished['result']={'id':2,'action':'first_run_finish','success':True}
+  finished['results'].append(finished['result'])
+  items,commands=self.render('first_run',actions+['close',{'snapshot':finished}],data)
+  self.assertEqual(sum(command['action']=='first_run_finish' for command in commands),1)
+  self.assertIn('open_files',[item['action'] for item in items])
 
  def test_first_run_debris_retry_returns_to_calibration(self):
   data=copy.deepcopy(self.data)
@@ -2229,6 +3734,37 @@ class NativeUI(unittest.TestCase):
                                                 {'snapshot':cleared}],data)
   self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_debris_allows_cancelling_without_recalibration(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  blocked=copy.deepcopy(data)
+  blocked['first_run'].update(stage='complete',step=1,failed=['home'])
+  blocked['status']['bed_inspection']={'blocked':True}
+  self.service.merge_display_status({'print_watch':{'blocked':True}},10)
+  blocked['gcode_prompt']=self.service.snapshot()['gcode_prompt']
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm','close',
+           {'snapshot':blocked},'gcode_prompt_button:1']
+  _,commands=self.render('first_run',actions,data)
+  self.assertIn({'action':'gcode_prompt_button','id':blocked['gcode_prompt']['id'],'index':1},commands)
+  cleared=copy.deepcopy(blocked)
+  cleared['status']['bed_inspection']['blocked']=False
+  cleared['gcode_prompt']=None
+  cleared['result']={'id':2,'action':'bed_inspection_cancel','success':True,'error':''}
+  cleared['results'].append(cleared['result'])
+  items,commands=self.render('first_run',actions+[{'snapshot':cleared}],data)
+  self.assertTrue(any(i['action']=='first_run:hardware_confirm' for i in items))
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
+  failed=copy.deepcopy(blocked)
+  failed['result']={'id':2,'action':'bed_inspection_cancel','success':False,
+                    'error':'Wait for bed inspection to end'}
+  failed['results'].append(failed['result'])
+  cleared['result']['id']=3
+  cleared['results'].insert(0,failed['result'])
+  items,commands=self.render('first_run',actions+[{'snapshot':failed},
+      'gcode_prompt_button:1',{'snapshot':cleared}],data)
+  self.assertTrue(any(i['action']=='first_run:hardware_confirm' for i in items))
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
 
  def test_first_run_z_alignment_updates_calibration_timeline(self):
   data=copy.deepcopy(self.data)

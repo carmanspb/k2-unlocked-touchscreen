@@ -127,7 +127,7 @@ print-start/pause/resume/stop/recovery feedback through the centered status row.
 The Wi-Fi join page and network scanner own their respective progress states;
 the history page already lists operations. Other pages can show the same task in
 the sidebar. Errors remain modal notices. History is always reachable through
-Help & logs and through the Home print status row, without a permanent idle badge.
+Logs and through the Home print status row, without a permanent idle badge.
 
 Moonraker file-delete API reference:
 https://moonraker.readthedocs.io/en/latest/external_api/file_manager/#file-delete
@@ -148,13 +148,18 @@ visible but are muted and cannot be selected; repeated warning labels are omitte
 Start print remains disabled. The service revalidates against fresh slot data
 before sending any G-code. There is no override dialog or silent material fallback.
 
-Recording deletion uses Moonraker's published timelapse root and rechecks the
-completed-recordings list before deleting. The bundled time-lapse renderer writes
-in its temporary directory and publishes videos to that root after rendering.
-Only MP4/MKV filenames are eligible. Completed recordings can be deleted during
-printing; the shared action policy serializes deletion with recording reads and
-USB export. The list uses separate, borderless save/export and trash touch areas.
+Files has separate Print Files and Timelapses tabs. Timelapses lists finalized
+MP4/MKV files from Moonraker’s published timelapse root. The recorder writes
+scratch data outside that root and publishes recordings when rendering finishes.
+Visible rows use the matching JPEG sidecar for their thumbnail when available.
+The shared thumbnail worker bounds reads to the visible window and discards
+thumbnails for changed or deleted files.
 
+Completed recordings can be browsed, exported and deleted during a print or
+pause. Export requires a mounted USB drive. Export and deletion recheck the
+finalized list and reserve storage through the shared action policy. Browsing
+remains available when USB or a storage operation prevents those actions.
+Deletion requires confirmation.
 
 ## Axis homing and motor controls
 
@@ -193,7 +198,8 @@ issuing motion.
 ## Live state and recoverable errors
 
 The first healthy connection schedules one background file-list read. Snapshots
-publish `files_ready`, `calibrate_before_print` and `tune_limits`; macro section
+publish `files_ready`, `calibrate_before_print` and `tune_limits`. Print calibration
+requires the firmware's per-job calibration field and the print mesh macro. Macro section
 lookup is case-insensitive because Klipper settings normalize section names.
 Do not infer macro capabilities from capitalization.
 

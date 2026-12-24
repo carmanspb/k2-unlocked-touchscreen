@@ -9,6 +9,7 @@
 #define LEFT 103
 #define RIGHT 781
 enum {
+    SETTINGS_ROW_WIDTH = 674,
     SETTINGS_ROW_HEIGHT = 78,
     SETTINGS_CARD_GAP = 16,
     SETTINGS_ROW_PITCH = SETTINGS_ROW_HEIGHT + SETTINGS_CARD_GAP
@@ -32,6 +33,8 @@ typedef struct {
     cJSON *data;
     lv_obj_t *screen, *nav, *content, *overlay, *title, *body, *footer;
     lv_obj_t *update_install, *update_install_status;
+    uint64_t software_waiting;
+    lv_obj_t *release_list, *release_pages, *release_back;
     lv_obj_t *current[3], *target[3], *temperature_arrow[3], *positions[3], *position_targets[3],
         *position_arrows[3], *extrusion_temp, *status_label, *time_label, *layer_label, *progress,
         *percent;
@@ -41,9 +44,10 @@ typedef struct {
     int history_count;
     bool select_feeding_cfs;
     int shown_temperature[3];
-    bool temperature_shown[3], wifi_joining, file_waiting, nav_dirty;
+    bool temperature_shown[3], wifi_joining, preview_waiting, nav_dirty;
     char wifi_ssid[100], notice_slot[16];
     char assets[1024], socket[108], selected_slot[16], cfs_unit[16], file[1024], mapping_file[1024];
+    unsigned preview_id;
     char timezone_draft[128];
     char filter[20], number_text[32], number_title[100], number_kind[24], number_key[64];
     char confirm[16384], confirm_message[1024], pending_route[48], keyboard_kind[24];
@@ -52,9 +56,14 @@ typedef struct {
     double number_min, number_max, step, zoom, plate_x, plate_y;
     bool number_replace, number_open, keyboard_visible, password_visible, dirty, edit_dirty,
         connected, rendered, printer_fault_open, ever_ready, service_link, ever_service;
-    uint64_t last_notice, recovery_fault_id, filament_notice_id;
+    uint64_t last_notice, last_filament_notice, recovery_fault_id, notice_id;
+    bool gcode_prompt_open;
     uint64_t restart_generation, restart_result_after;
     uint32_t restart_started;
+    bool update_reconnecting, firmware_reconnecting, update_filament;
+    bool packages_complete;
+    char completed_package_job[129];
+    uint32_t update_disconnect_at;
     uint32_t backend_started;
     bool restart_waiting, restart_seen_disconnect, restart_expired;
     char restart_action[24];
@@ -111,6 +120,7 @@ void ui_render(void);
 ConnectionMode ui_connection_mode(void);
 void ui_transport_lost(void);
 void ui_update(void);
+bool ui_control_current(lv_obj_t *);
 void ui_action(const char *);
 void ui_send(cJSON *);
 void ui_command(const char *);
@@ -120,6 +130,7 @@ void ui_number(const char *, const char *, const char *, double, double, double)
 void ui_close(void);
 void ui_keyboard(const char *, const char *, const char *);
 bool ui_unavailable(const char *, const char *);
+bool ui_update_available(void);
 bool ui_view_changed(const cJSON *previous, const cJSON *current);
 bool json_equal(const cJSON *left, const cJSON *right);
 const cJSON *json_update_value(const cJSON *previous, const cJSON *update, const char *path);
@@ -130,6 +141,9 @@ void ui_header(const char *);
 void modal_message(const char *);
 void ui_tabs(bool, const char *);
 void ui_log_tabs(bool);
+void ui_file_tabs(bool recording);
+void ui_refresh_browser(bool recording, bool show_immediately);
+bool ui_browser_refreshing(bool recording);
 lv_obj_t *box(lv_obj_t *, int, int, int, int, bool);
 lv_obj_t *text(lv_obj_t *, const char *, int, int, int, const lv_font_t *, bool);
 lv_obj_t *ui_image_fit(lv_obj_t *, const char *, int, int, int, int);
@@ -140,7 +154,8 @@ const char *ui_control_reason(const char *);
 bool views_control_key(const char *, char *, size_t);
 lv_obj_t *button_with_icon(lv_obj_t *, const char *, const char *, int, int, int, int, const char *,
                            bool);
-void row(lv_obj_t *, int, const char *, const char *, const char *, const char *);
+lv_obj_t *row(lv_obj_t *, int, const char *, const char *, const char *, const char *);
+void ui_hold_label_scroll(lv_obj_t *target, lv_obj_t *label);
 typedef enum {
     SETTINGS_ITEM_SUBMENU,
     SETTINGS_ITEM_TOGGLE,
@@ -153,6 +168,10 @@ typedef struct {
     const char *label;
     const char *value;
     const char *action;
+    const char *leading_icon;
+    const char *accent_icon;
+    const char *subtitle;
+    bool pending;
     const char *status_icon;
     const char *trailing_icon;
     const char *help_action;
@@ -161,11 +180,20 @@ typedef struct {
     bool enabled;
 } SettingsItem;
 lv_obj_t *settings_item(lv_obj_t *, int, const SettingsItem *);
+void settings_submenu_pair(lv_obj_t *, int, const SettingsItem *, const SettingsItem *);
+typedef struct {
+    const char *label;
+    lv_color_t color;
+    const char *action;
+    bool selected;
+} SettingsChoice;
+void settings_choices(lv_obj_t *, int, const char *, const SettingsChoice *, int);
 void wifi_network_row(lv_obj_t *, int, const char *, const char *, int);
 void footer(const char *, const char *, const char *, const char *);
 void center_message(const char *, const char *, const char *, const char *);
 lv_obj_t *scroll_area(int, int);
 void ui_track_scroll(lv_obj_t *object);
+void ui_button_action(lv_obj_t *object, const char *action);
 void views_render(void);
 void views_action(const char *);
 void printer_spools(lv_obj_t *base, const char *unit);

@@ -20,6 +20,10 @@ class CalibrationCompletionUnknown(RuntimeError):
     """Klipper may still be executing a command after a request error."""
 
 
+class InitializationTimeout(RuntimeError):
+    """The touchscreen did not receive initialized printer state in time."""
+
+
 def run_command(service, command):
     try:
         service.gcode(command)
@@ -54,29 +58,37 @@ def _heater_target(settings, heater, target):
         raise ValueError(f"{heater} target is outside configured limits")
 
 
-def wait_reconnected(service, generation, timeout=None):
-    """Require a restart and Klipper readiness after SAVE_CONFIG."""
+def restart_pending_reason(service):
+    status = service.status
+    if (not service.klipper_restart_seen or service.klipper_restart_deadline is not None
+            or not service.connected
+            or status.get("webhooks", {}).get("state") != "ready"):
+        return "Klipper did not reconnect"
+    if service.settings_refresh_needed or not service.settings:
+        return "Printer settings did not reload"
+    if not status.get("motor_control", {}).get("motor_ready"):
+        return "Motors did not initialize"
+    if "box" in service.settings or "box" in status:
+        if (not status.get("box", {}).get("data_ready")
+                or not status.get("box_api", {}).get("backend_ready")):
+            return "CFS did not finish initializing"
+    return ""
+
+
+def wait_reconnected(service, timeout=None):
+    """Wait for the same post-restart state the touchscreen will display."""
     if timeout is None:
         timeout = service.timeouts.startup
     deadline = time.monotonic() + timeout
-    restart_seen = False
     while True:
         with service.lock:
-            restart_seen |= service.printer_generation != generation
-        try:
-            status = service.integration.status(service.mr.query(), {})
-            ready = status.get("webhooks", {}).get("state") == "ready"
-            if not ready:
-                restart_seen = True
-            elif restart_seen:
-                return
-        except (OSError, RuntimeError, KeyError, ValueError):
-            restart_seen = True
+            reason = restart_pending_reason(service)
+        if not reason:
+            return
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            break
+            raise InitializationTimeout(f"{reason} after saving calibration")
         time.sleep(min(0.5, remaining))
-    raise RuntimeError("Klipper did not reconnect after saving calibration")
 
 
 def run(service):
@@ -148,14 +160,15 @@ def run(service):
         publish(service, "calibrating", index + 1, failed, errors, steps)
 
     publish(service, "saving", completed_steps, failed, errors, steps)
+    final_stage = "complete"
     if save_needed:
         try:
-            with service.lock:
-                generation = service.printer_generation
-            run_command(service, service.action_command("config.save"))
+            run_command(service, service.action_command("config.save_and_restart"))
             publish(service, "reconnecting", completed_steps, failed, errors, steps)
-            wait_reconnected(service, generation)
+            wait_reconnected(service)
         except Exception as error:
+            if not failed and isinstance(error, InitializationTimeout):
+                final_stage = "initialization_failed"
             failed.append("save")
             errors["save"] = str(error)
-    publish(service, "complete", completed_steps, failed, errors, steps)
+    publish(service, final_stage, completed_steps, failed, errors, steps)

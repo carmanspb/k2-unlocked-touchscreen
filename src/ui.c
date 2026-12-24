@@ -15,11 +15,23 @@ static lv_obj_t *number_label, *number_set;
 static void number_validate(void);
 static char modal_kind[32];
 static bool rebuild;
+static bool browser_refresh_pending;
+static bool browser_pull_submitting;
+
+static bool browser_page(void) {
+    return !strcmp(app.route, "files") || !strcmp(app.route, "recordings");
+}
+
+bool ui_browser_refreshing(bool recording) {
+    return browser_refresh_pending ||
+           B(recording ? "recordings_refresh.busy" : "files_refresh.busy");
+}
 static lv_obj_t *current_scroll;
 void ui_track_scroll(lv_obj_t *object) {
     current_scroll = object;
 }
 static char rendered_route[48];
+static uint64_t route_generation, rendered_generation;
 static bool tune_entry_pending, tune_loading_visible;
 static uint32_t tune_entered_at, tune_loading_at;
 static bool tune_values_ready(void) {
@@ -70,13 +82,28 @@ static void restore_scroll(void) {
         }
 }
 
+bool ui_control_current(lv_obj_t *object) {
+    if (route_generation == rendered_generation && !strcmp(rendered_route, app.route))
+        return true;
+    /* A single input read can contain several completed taps. Navigation changes
+     * the route before its old content widgets can be safely replaced. Sidebar
+     * navigation and newly opened modal controls belong to separate trees. */
+    for (; object; object = lv_obj_get_parent(object))
+        if (object == app.content)
+            return false;
+    return true;
+}
 static void action_event(lv_event_t *event) {
     char *action = lv_event_get_user_data(event);
     if (lv_event_get_code(event) == LV_EVENT_DELETE) {
         free(action);
         return;
     }
-    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+    /* A hold on the print status scrolls the message without opening history. */
+    bool tap_only = app.status_label && !strcmp(action, "route:history");
+    if (lv_event_get_code(event) == (tap_only ? LV_EVENT_SHORT_CLICKED : LV_EVENT_CLICKED)) {
+        if (!ui_control_current(lv_event_get_current_target(event)))
+            return;
         char *copy = strdup(action);
         ui_action(copy);
         free(copy);
@@ -88,6 +115,17 @@ static void bind(lv_obj_t *object, const char *action) {
         lv_obj_set_user_data(object, copy);
         lv_obj_add_event_cb(object, action_event, LV_EVENT_ALL, copy);
     }
+}
+void ui_button_action(lv_obj_t *object, const char *action) {
+    lv_obj_remove_event_cb(object, action_event);
+    free(lv_obj_get_user_data(object));
+    lv_obj_set_user_data(object, NULL);
+    bind(object, action);
+    lv_obj_clear_state(object, LV_STATE_DISABLED | LV_STATE_USER_1);
+    bool blocked = !action || !*action || *ui_control_reason(action);
+    if (blocked)
+        lv_obj_add_state(object, LV_STATE_DISABLED | LV_STATE_USER_1);
+    lv_obj_set_style_opa(object, blocked ? 100 : 255, 0);
 }
 lv_obj_t *box(lv_obj_t *parent, int x, int y, int width, int height, bool selected) {
     lv_obj_t *o = lv_obj_create(parent);
@@ -152,7 +190,8 @@ void icon(lv_obj_t *parent, const char *name, int x, int y, int size, lv_color_t
 /* Connection handling owns the whole screen, independently of page layout. */
 static void restart_begin(const char *action) {
     app.restart_waiting = true;
-    app.restart_seen_disconnect = presentation_connection_state() != CONNECTION_READY;
+    app.restart_seen_disconnect =
+        strcmp(action, "system_reboot") && presentation_connection_state() != CONNECTION_READY;
     app.restart_expired = false;
     app.restart_started = lv_tick_get();
     app.restart_generation = (uint64_t)N("printer_generation");
@@ -161,12 +200,31 @@ static void restart_begin(const char *action) {
     platform_cancel_touch();
     app.dirty = true;
 }
-static void restart_sent(const char *command) {
+static void restart_end(bool expired) {
+    if (!strcmp(app.restart_action, "system_reboot"))
+        app.rendered = false;
+    app.restart_waiting = false;
+    app.restart_action[0] = 0;
+    app.restart_expired = expired;
+    app.dirty = true;
+}
+static void command_sent(const char *command) {
     cJSON *r = cJSON_Parse(command);
     cartographer_sent(r);
+    if (browser_pull_submitting)
+        browser_refresh_pending = true;
     const char *a = jstr(r, "action", "");
-    if (!strcmp(a, "restart") || !strcmp(a, "firmware_restart"))
+    if (!strcmp(a, "restart") || !strcmp(a, "firmware_restart") || !strcmp(a, "system_reboot"))
         restart_begin(a);
+    cJSON *selector = !strcmp(a, "boot_set")    ? J("boot_firmware")
+                      : !strcmp(a, "webui_set") ? J("software_controls.webui")
+                                                : NULL;
+    if (selector) {
+        cJSON_ReplaceItemInObjectCaseSensitive(selector, "id",
+                                               cJSON_CreateString(jstr(r, "id", "")));
+        cJSON_ReplaceItemInObjectCaseSensitive(selector, "pending", cJSON_CreateTrue());
+        app.dirty = app.nav_dirty = true;
+    }
     cJSON_Delete(r);
 }
 void ui_transport_lost(void) {
@@ -174,7 +232,14 @@ void ui_transport_lost(void) {
         return;
     platform_cancel_touch();
     app.connected = false;
+    /* Keep the last update view while OpenRC restarts the backend. */
+    app.update_reconnecting = B("package_updating");
+    app.firmware_reconnecting = app.firmware_reconnecting || B("firmware_updating");
+    /* The replacement backend reports job status, but cannot reply to the old request. */
+    app.software_waiting = 0;
+    app.update_disconnect_at = lv_tick_get();
     app.service_link = false;
+    browser_refresh_pending = false;
     app.initial_screen_pending = false;
     app.rendered = false;
     close_modal();
@@ -193,6 +258,10 @@ static bool recovery_action(const char *action) {
     cJSON_Delete(request);
     return allowed;
 }
+bool ui_update_available(void) {
+    return *S("software.release_id") || cJSON_GetArraySize(J("software.packages"));
+}
+
 const char *ui_control_reason(const char *action) {
     char key[160], path[200];
     if (!action)
@@ -205,8 +274,7 @@ const char *ui_control_reason(const char *action) {
         (!strcmp(action, "home_filament_strip") || !strcmp(action, "home_fans") ||
          (!strncmp(action, "hardware_preview:", 17) && strcmp(action, "hardware_preview:cancel"))))
         return "Clear the bed and retry homing";
-    if (!presentation_printer_ready() &&
-        (!strcmp(action, "home_filament_strip") || !strcmp(action, "export_logs")))
+    if (!presentation_printer_ready() && !strcmp(action, "home_filament_strip"))
         return "Printer unavailable";
     if ((!strcmp(action, "open_files") || !strcmp(action, "route:files") ||
          !strcmp(action, "home_fans")) &&
@@ -217,22 +285,34 @@ const char *ui_control_reason(const char *action) {
         return "Check the print before continuing";
     if (!views_control_key(action, key, sizeof(key)))
         return "";
-    if (presentation_failed_print_active()) {
+    if (!strcmp(key, "system_reboot") &&
+        (B("boot_firmware.checking") || B("boot_firmware.pending")))
+        return "Wait for the boot firmware selection";
+    if (presentation_failed_print_active() || presentation_no_extrusion_pause()) {
         char command[sizeof(key)];
         snprintf(command, sizeof(command), "%s", key);
         char *field = strchr(command, ':');
         if (field)
             *field = 0;
-        if (!presentation_allows_command(command))
+        if (!presentation_allows_command(command, field ? field + 1 : ""))
             return "Check the print before continuing";
     }
     if (!presentation_printer_ready() &&
         (!strcmp(key, "light") || !strcmp(key, "pause") || !strcmp(key, "resume") ||
          !strcmp(key, "cancel") || !strcmp(key, "timelapse") || !strcmp(key, "recordings") ||
-         !strcmp(key, "delete_recording") || !strcmp(key, "export") || !strcmp(key, "file_window")))
+         !strcmp(key, "delete_recording") || !strcmp(key, "export_recording") ||
+         !strcmp(key, "file_window")))
         return "Printer unavailable";
+    if (!strcmp(key, "export_recording") && !B("platform.usb.mounted"))
+        return "Mount a USB drive before exporting files";
     snprintf(path, sizeof(path), "availability.%s", key);
     cJSON *value = J(path);
+    if ((!strcmp(key, "slot_save") || !strcmp(key, "slot_clear")) && *app.selected_slot) {
+        snprintf(path, sizeof(path), "availability.%s:%s", key, app.selected_slot);
+        cJSON *selected = J(path);
+        if (selected)
+            value = selected;
+    }
     return cJSON_IsObject(value) && !jbool(value, "enabled", true)
                ? jstr(value, "reason", "Unavailable")
                : "";
@@ -260,12 +340,10 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *label, int x, int y, 
         int target = app.keyboard_visible ? 52 : 60;
         bool header = parent == app.content && action &&
                       ((!strcmp(action, "back") && label && !strncmp(label, "icon:", 5)) ||
-                       !strcmp(action, "refresh_files"));
+                       !strcmp(action, "update_check"));
         if (header) {
             width = height = 56;
             y = 15;
-            if (!strcmp(action, "refresh_files"))
-                x = 617;
         } else if (height < target) {
             y -= (target - height) / 2;
             height = target;
@@ -321,8 +399,22 @@ lv_obj_t *button_with_icon(lv_obj_t *parent, const char *name, const char *capti
     (void)label;
     return b;
 }
-void row(lv_obj_t *parent, int y, const char *label, const char *value, const char *detail,
-         const char *action) {
+static void hold_scroll_event(lv_event_t *event) {
+    lv_obj_t *label = lv_event_get_user_data(event);
+    lv_event_code_t code = lv_event_get_code(event);
+    if (code == LV_EVENT_LONG_PRESSED)
+        lv_label_set_long_mode(label, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST)
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+}
+
+void ui_hold_label_scroll(lv_obj_t *target, lv_obj_t *label) {
+    lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(target, hold_scroll_event, LV_EVENT_ALL, label);
+}
+
+lv_obj_t *row(lv_obj_t *parent, int y, const char *label, const char *value, const char *detail,
+              const char *action) {
     /* List rows use a consistent touch-sized pitch, including scrolled lists.
      * Their callers own the spacing so adjacent rows cannot overlap. */
     int x = 0, w = 673, h = ui_section_root() && parent == app.content ? 96 : SETTINGS_ROW_HEIGHT;
@@ -340,15 +432,19 @@ void row(lv_obj_t *parent, int y, const char *label, const char *value, const ch
         }
     }
     bool two = detail && *detail;
+    bool has_value = value && *value;
     int top = (h - (two ? 46 : 23)) / 2;
-    lv_obj_t *title = text(o, label, 16, top, 430, &font_ui_20, false);
+    int title_width = has_value ? 430 : w - 32;
+    lv_obj_t *title = text(o, label, 16, top, title_width, &font_ui_20, false);
     lv_obj_set_height(title, 26);
     lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-    if (two)
-        text(o, detail, 16, top + 28, 584, &font_ui_14, true);
-    if (value && !strcmp(value, "›"))
+    if (!has_value && !two &&
+        lv_txt_get_width(label, strlen(label), &font_ui_20, 0, LV_TEXT_FLAG_NONE) > title_width)
+        ui_hold_label_scroll(o, title);
+    lv_obj_t *subtitle = two ? text(o, detail, 16, top + 28, 584, &font_ui_14, true) : NULL;
+    if (has_value && !strcmp(value, "›"))
         icon(o, "chevron-right", w - 34, (h - 28) / 2, 28, fg);
-    else {
+    else if (has_value) {
         lv_obj_t *v =
             text(o, value, 460, (h - 23) / 2, w - 460 - SETTINGS_CARD_GAP, &font_ui_18, true);
         lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
@@ -358,10 +454,12 @@ void row(lv_obj_t *parent, int y, const char *label, const char *value, const ch
     lv_obj_set_style_radius(o, 12, 0);
     lv_obj_set_style_border_width(o, 0, 0);
     lv_obj_set_style_bg_color(o, lv_color_mix(app.accent, panel, 55), LV_STATE_PRESSED);
+    return subtitle;
 }
 
-static lv_obj_t *settings_item_base(lv_obj_t *parent, int y, const SettingsItem *item) {
-    lv_obj_t *card = box(parent, 0, y, 674, SETTINGS_ROW_HEIGHT, false);
+static lv_obj_t *settings_item_base(lv_obj_t *parent, int x, int y, int width,
+                                    const SettingsItem *item) {
+    lv_obj_t *card = box(parent, x, y, width, SETTINGS_ROW_HEIGHT, false);
     lv_obj_set_style_border_width(card, 0, 0);
     lv_obj_set_style_bg_color(card, lv_color_mix(app.accent, panel, 55), LV_STATE_PRESSED);
     if (item->action) {
@@ -370,10 +468,25 @@ static lv_obj_t *settings_item_base(lv_obj_t *parent, int y, const SettingsItem 
         if (*ui_control_reason(item->action))
             lv_obj_add_state(card, LV_STATE_DISABLED | LV_STATE_USER_1);
     }
-    lv_obj_t *label = text(card, item->label, 16, 0, 430, &font_ui_20, false);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
+    int left = item->leading_icon ? 56 : 16;
+    if (item->leading_icon) {
+        icon(card, item->leading_icon, 20, (SETTINGS_ROW_HEIGHT - 24) / 2 - 2, 24, fg);
+        lv_obj_set_style_img_recolor_opa(lv_obj_get_child(card, -1), 0, 0);
+    }
+    const lv_font_t *font = item->leading_icon ? &font_ui_22 : &font_ui_20;
+    int max_width = LV_MIN(width - left - 48, item->leading_icon ? 480 : 430);
+    lv_obj_t *label = text(card, item->label, left, 0, max_width, font, false);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, left, item->subtitle ? -12 : 0);
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-    lv_obj_set_height(label, 26);
+    lv_obj_set_height(label, item->leading_icon ? 28 : 26);
+    if (item->subtitle)
+        text(card, item->subtitle, left, 44, max_width, &font_ui_14, true);
+    if (item->pending) {
+        lv_point_t size;
+        lv_txt_get_size(&size, item->label, font, 0, 0, max_width, LV_TEXT_FLAG_NONE);
+        icon(card, "pending", left + size.x + 12, (SETTINGS_ROW_HEIGHT - 24) / 2, 24,
+             lv_color_hex(0xe5ad42));
+    }
     return card;
 }
 
@@ -401,6 +514,7 @@ static void settings_item_selector(lv_obj_t *card, const SettingsItem *item) {
     lv_obj_set_style_radius(track, 14, 0);
     lv_obj_set_style_border_width(track, 0, 0);
     lv_obj_set_style_bg_color(track, lv_color_hex(0x252c36), 0);
+    bool available = item->choice_actions[0] || item->choice_actions[1];
     int chosen = item->value && !strcmp(item->value, item->choices[0])   ? 0
                  : item->value && !strcmp(item->value, item->choices[1]) ? 1
                                                                          : -1;
@@ -410,15 +524,19 @@ static void settings_item_selector(lv_obj_t *card, const SettingsItem *item) {
         lv_obj_clear_flag(selected, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_radius(selected, 10, 0);
         lv_obj_set_style_border_width(selected, 0, 0);
-        lv_obj_set_style_bg_color(selected, app.accent, 0);
+        lv_obj_set_style_bg_color(selected, available ? app.accent : lv_color_hex(0x596371), 0);
     }
     for (int i = 0; i < 2; i++) {
         lv_obj_t *label =
             text(track, item->choices[i], i * width / 2, 0, width / 2, &font_ui_20, false);
         lv_obj_align(label, i ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, 0, 0);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        if (!available)
+            lv_obj_set_style_text_color(label, muted, 0);
         if (item->choice_actions[i]) {
-            lv_obj_t *target = box(track, i * width / 2, 0, width / 2, height, false);
+            // Keep the visible track compact while giving each half a full touch target.
+            lv_obj_t *target = box(card, 0, 0, width / 2, 52, false);
+            lv_obj_align(target, LV_ALIGN_RIGHT_MID, -16 - (1 - i) * width / 2, 0);
             lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_set_style_bg_opa(target, LV_OPA_TRANSP, 0);
             lv_obj_set_style_border_width(target, 0, 0);
@@ -435,8 +553,9 @@ static void settings_item_help(lv_obj_t *card, const SettingsItem *item) {
     lv_point_t size;
     lv_txt_get_size(&size, item->label, &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
     int x = 16 + size.x + 5;
-    lv_obj_t *help = button_fixed(card, "", x, 0, 48, 48, item->help_action, false);
-    lv_obj_align(help, LV_ALIGN_LEFT_MID, x, 0);
+    lv_obj_t *help = button_fixed(card, "", x, 0, 52, 52, item->help_action, false);
+    lv_obj_set_size(help, 52, 52);
+    lv_obj_align(help, LV_ALIGN_LEFT_MID, x, item->subtitle ? -12 : 0);
     lv_obj_set_style_bg_opa(help, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(help, 0, 0);
     lv_obj_t *mark = box(help, 0, 0, 24, 24, false);
@@ -451,12 +570,17 @@ static void settings_item_help(lv_obj_t *card, const SettingsItem *item) {
     lv_obj_set_style_text_align(symbol, LV_TEXT_ALIGN_CENTER, 0);
 }
 
-lv_obj_t *settings_item(lv_obj_t *parent, int y, const SettingsItem *item) {
-    lv_obj_t *card = settings_item_base(parent, y, item);
+static lv_obj_t *settings_item_at(lv_obj_t *parent, int x, int y, int width,
+                                  const SettingsItem *item) {
+    lv_obj_t *card = settings_item_base(parent, x, y, width, item);
     if (item->kind == SETTINGS_ITEM_SUBMENU || item->kind == SETTINGS_ITEM_ACTION) {
         const char *trailing = item->trailing_icon ? item->trailing_icon : "chevron-right";
         int size = item->trailing_icon ? 24 : 28;
-        icon(card, trailing, 658 - size, (SETTINGS_ROW_HEIGHT - size) / 2, size, muted);
+        icon(card, trailing, width - 16 - size, (SETTINGS_ROW_HEIGHT - size) / 2, size,
+             item->leading_icon ? fg : muted);
+        if (item->accent_icon)
+            icon(card, item->accent_icon, width - 83, (SETTINGS_ROW_HEIGHT - 28) / 2, 28,
+                 app.accent);
         if (item->value) {
             lv_obj_t *value = text(card, item->value, 520, 0, 104, &font_ui_18, true);
             lv_obj_align(value, LV_ALIGN_RIGHT_MID, -48, 0);
@@ -485,51 +609,70 @@ lv_obj_t *settings_item(lv_obj_t *parent, int y, const SettingsItem *item) {
     return card;
 }
 
+lv_obj_t *settings_item(lv_obj_t *parent, int y, const SettingsItem *item) {
+    return settings_item_at(parent, 0, y, SETTINGS_ROW_WIDTH, item);
+}
+
+void settings_submenu_pair(lv_obj_t *parent, int y, const SettingsItem *left,
+                           const SettingsItem *right) {
+    int width = (SETTINGS_ROW_WIDTH - SETTINGS_CARD_GAP) / 2;
+    settings_item_at(parent, 0, y, width, left);
+    settings_item_at(parent, width + SETTINGS_CARD_GAP, y, width, right);
+}
+
 void wifi_network_row(lv_obj_t *parent, int y, const char *ssid, const char *action,
                       int signal_level) {
-    lv_obj_t *item = box(parent, 0, y, 673, SETTINGS_ROW_HEIGHT, false);
-    lv_obj_add_flag(item, LV_OBJ_FLAG_CLICKABLE);
-    bind(item, action);
-    lv_obj_set_style_border_width(item, 0, 0);
-    lv_obj_set_style_bg_color(item, lv_color_mix(app.accent, panel, 55), LV_STATE_PRESSED);
-
     char signal_icon[24];
     snprintf(signal_icon, sizeof(signal_icon), "wifi-signal-%d", signal_level);
-    lv_point_t name_size;
-    lv_txt_get_size(&name_size, ssid, &font_ui_22, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    int name_width = name_size.x + 2;
-    if (name_width > 480)
-        name_width = 480;
-    int start = 20;
-    icon(item, signal_icon, start, (SETTINGS_ROW_HEIGHT - 24) / 2 - 2, 24, fg);
-    lv_obj_set_style_img_recolor_opa(lv_obj_get_child(item, -1), 0, 0);
+    SettingsItem item = {.kind = SETTINGS_ITEM_SUBMENU,
+                         .label = ssid,
+                         .action = action,
+                         .leading_icon = signal_icon};
+    settings_item(parent, y, &item);
+}
 
-    lv_obj_t *name = text(item, ssid, start + 24 + 12, (SETTINGS_ROW_HEIGHT - 28) / 2, name_width,
-                          &font_ui_22, false);
-    lv_obj_set_height(name, 28);
-    lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
-    icon(item, "chevron-right", 639, (SETTINGS_ROW_HEIGHT - 28) / 2, 28, fg);
+void settings_choices(lv_obj_t *parent, int y, const char *title, const SettingsChoice *options,
+                      int count) {
+    if (count <= 0)
+        return;
+    text(parent, title, 2, y, SETTINGS_ROW_WIDTH - 1, &font_ui_20, false);
+    bool colors = options[0].label == NULL;
+    int inset = colors ? 6 : 0, gap = colors ? 11 : 10;
+    int width = (SETTINGS_ROW_WIDTH - 2 * inset - gap * (count - 1)) / count;
+    for (int i = 0; i < count; i++) {
+        const SettingsChoice *choice = &options[i];
+        int x = inset + i * (width + gap);
+        if (!colors) {
+            button(parent, choice->label, x, y + 32, width, 64, choice->action, choice->selected);
+            continue;
+        }
+        lv_obj_t *b =
+            button_fixed(parent, "", x, y + 32, width, 76, choice->action, choice->selected);
+        lv_obj_set_style_bg_color(b, choice->color, 0);
+        lv_obj_set_style_radius(b, 11, 0);
+        lv_obj_set_style_border_width(b, 2, 0);
+        if (choice->selected) {
+            lv_obj_set_style_outline_color(b, app.accent, 0);
+            lv_obj_set_style_outline_width(b, 3, 0);
+            lv_obj_set_style_outline_pad(b, 3, 0);
+        }
+    }
 }
 
 bool ui_section_root(void) {
-    const char *routes[] = {"move",        "heat",     "fans",     "filament", "tune",
-                            "calibration", "files",    "settings", "network",  "software",
-                            "storage",     "hardware", "system"};
+    const char *routes[] = {"move",        "heat",    "fans",       "filament", "tune",
+                            "calibration", "files",   "recordings", "settings", "network",
+                            "software",    "storage", "hardware",   "system"};
     for (unsigned i = 0; i < sizeof(routes) / sizeof(routes[0]); i++)
         if (!strcmp(app.route, routes[i]))
             return true;
     return false;
 }
 void ui_header(const char *title) {
-    if (ui_section_root()) {
-        /* Sidebar and selected tab already identify these sections. */
-        if (strcmp(app.route, "files"))
-            return;
-        text(app.content, title, 0, 23, 602, &font_heading_28, false);
-    } else {
-        button(app.content, "icon:arrow-left", 0, 19, 44, 44, "back", false);
-        text(app.content, title, 64, 23, 602, &font_heading_28, false);
-    }
+    if (ui_section_root())
+        return; /* Sidebar and selected tab already identify these sections. */
+    button(app.content, "icon:arrow-left", 0, 19, 44, 44, "back", false);
+    text(app.content, title, 64, 23, 602, &font_heading_28, false);
 }
 
 void footer(const char *left, const char *la, const char *right, const char *ra) {
@@ -577,7 +720,8 @@ static void presentation_dialog(const char *title, const char *detail, const cha
 }
 bool ui_unavailable(const char *title, const char *verb) {
     const PresentationPolicy *policy = presentation_policy();
-    if (policy->stage != PRESENTATION_PRINTING)
+    if (policy->stage != PRESENTATION_PRINTING ||
+        (!strcmp(app.route, "move") && presentation_no_extrusion_pause()))
         return false;
     char heading[200], detail[350];
     snprintf(heading, sizeof(heading), "%s %s", title, policy->title);
@@ -632,7 +776,7 @@ void ui_tabs(bool settings, const char *selected) {
         {"tune", "Tune", "gauge"}, {"calibration", "Calibrate", "activity"}};
     const char *options[][3] = {
         {"settings", "General", "monitor"},   {"network", "Network", "wifi"},
-        {"storage", "Storage", "hard-drive"}, {"software", "Software", "app-window"},
+        {"storage", "Storage", "hard-drive"}, {"software", "Features", "puzzle"},
         {"hardware", "Hardware", "nozzle"},   {"system", "System", "settings"}};
     tab_row(settings ? options : control, 6, selected, !settings);
 }
@@ -641,10 +785,18 @@ void ui_log_tabs(bool errors) {
                              {"errors", "Error log", "warning"}};
     tab_row(logs, 2, errors ? "errors" : "history", false);
 }
+void ui_file_tabs(bool recording) {
+    const char *tabs[][3] = {{"files", "Print Files", "folder-open"},
+                             {"recordings", "Timelapses", "video"}};
+    tab_row(tabs, 2, recording ? "recordings" : "files", false);
+}
 void close_modal(void) {
+    app.release_list = app.release_pages = app.release_back = NULL;
     app.update_install = NULL;
+    app.update_filament = false;
     app.update_install_status = NULL;
-    app.filament_notice_id = 0;
+    app.notice_id = 0;
+    app.gcode_prompt_open = false;
     if (app.overlay) {
         lv_obj_del(app.overlay);
         app.overlay = NULL;
@@ -666,6 +818,13 @@ static void outside(lv_event_t *e) {
     }
 }
 void modal_frame(const char *title, int x, int y, int w, int h, bool critical) {
+    /* Preemption is not acknowledgement. Revisit the notice after this dialog. */
+    if (app.notice_id) {
+        if (app.last_notice == app.notice_id)
+            app.last_notice--;
+        if (app.last_filament_notice == app.notice_id)
+            app.last_filament_notice--;
+    }
     close_modal();
     app.overlay = lv_obj_create(app.screen);
     lv_obj_remove_style_all(app.overlay);
@@ -723,6 +882,7 @@ void ui_confirm(const char *message, const char *command) {
         : !strcmp(kind, "hardware_apply")     ? "Apply hardware settings?"
         : !strcmp(command, "hardware_unload") ? "Unload filament"
         : !strcmp(kind, "firmware_restart")   ? "Restart controller firmware?"
+        : !strcmp(kind, "system_reboot")      ? "Reboot system?"
                                               : "Confirm";
     modal_frame(title, 120, 60, 560, 360, false);
     modal_message(message);
@@ -751,6 +911,8 @@ void ui_confirm(const char *message, const char *command) {
         label = "Restart Klipper";
     else if (!strcmp(kind, "firmware_restart"))
         label = "Firmware restart";
+    else if (!strcmp(kind, "system_reboot"))
+        label = "Reboot system";
     else if (!strcmp(kind, "usb_format"))
         label = "Format USB";
     else if (!strcmp(kind, "micro_swiss"))
@@ -758,7 +920,7 @@ void ui_confirm(const char *message, const char *command) {
     else if (!strcmp(kind, "calibrate"))
         label = "Start calibration";
     else if (!strcmp(kind, "save_config"))
-        label = "Save and restart";
+        label = "Save configuration";
     button(app.body, label, 306, 282, 230, 56, "confirmed", true);
     cJSON_Delete(parsed);
 }
@@ -812,7 +974,9 @@ void ui_command(const char *command) {
     if (app.restart_waiting && !app.restart_expired && recovery_action(command))
         return;
     cJSON *request = cJSON_Parse(command);
-    bool allowed = request && presentation_allows_command(jstr(request, "action", ""));
+    const char *action = jstr(request, "action", "");
+    const char *argument = jstr(request, !strcmp(action, "temperature") ? "heater" : "axis", "");
+    bool allowed = request && presentation_allows_command(action, argument);
     cJSON_Delete(request);
     if (!allowed)
         return;
@@ -827,13 +991,13 @@ void ui_command(const char *command) {
             }
         }
         fixture_action(command);
-        restart_sent(command);
+        command_sent(command);
         return;
     }
     if (!platform_send(command))
         ui_transport_lost();
     else
-        restart_sent(command);
+        command_sent(command);
 }
 static void number_draw(void) {
     modal_frame(app.number_title, 150, 22, 500, 436, false);
@@ -1019,7 +1183,44 @@ static bool unread_printer_error(void) {
 
 static bool automatic_recovery;
 
+void ui_refresh_browser(bool recording, bool show_immediately) {
+    cJSON *request = cJSON_CreateObject();
+    cJSON_AddStringToObject(request, "action", recording ? "recordings" : "files");
+    if (!recording)
+        cJSON_AddStringToObject(request, "source", "gcodes");
+    browser_pull_submitting = show_immediately;
+    ui_send(request);
+    browser_pull_submitting = false;
+}
+
+/* Alert pages describe live conditions, never historical notifications. */
+static bool route_available(const char *route) {
+    if (!strcmp(route, "bed_debris"))
+        return B("status.bed_inspection.blocked");
+    if (!strcmp(route, "failed_print") || !strcmp(route, "no_extrusion"))
+        return !strcmp(route, presentation_print_alert_route());
+    return true;
+}
+
+static void discard_inactive_alerts(void) {
+    bool from_alert = !route_available(app.route);
+    int retained = 0;
+    for (int i = 0; i < app.history_count; i++) {
+        if (route_available(app.history[i])) {
+            if (retained != i)
+                memcpy(app.history[retained], app.history[i], sizeof(app.history[0]));
+            retained++;
+        } else if (!strcmp(app.route, "objects"))
+            from_alert = true;
+    }
+    app.history_count = retained;
+    if (from_alert)
+        ui_route(B("first_run.required") ? "first_run" : "home", true);
+}
+
 void ui_route(const char *route, bool back) {
+    if (!route_available(route))
+        return;
     bool editing = !strcmp(app.route, "edit") || !strcmp(app.route, "materials") ||
                    !strcmp(app.route, "colors");
     bool saving = false;
@@ -1037,14 +1238,19 @@ void ui_route(const char *route, bool back) {
     if (!strcmp(route, "filament") && strcmp(app.route, "filament") && !editing)
         app.select_feeding_cfs = true;
     close_modal();
-    if (!back && strcmp(route, app.route) && app.history_count < 80)
-        snprintf(app.history[app.history_count++], 48, "%s", app.route);
-    if (!strcmp(route, "timezone") && strcmp(app.route, "timezone")) {
-        const char *current = *S("prefs.timezone") ? S("prefs.timezone") : S("platform.timezone");
-        snprintf(app.timezone_draft, sizeof(app.timezone_draft), "%s", current);
+    bool route_changed = strcmp(route, app.route) != 0;
+    if (route_changed) {
+        browser_refresh_pending = false;
+        route_generation++;
     }
-    bool enter_files = !back && !strcmp(route, "files") && strcmp(app.route, "files") &&
-                       strcmp(app.route, "file") && strncmp(app.route, "mapping", 7);
+    bool switch_file_tabs = (!strcmp(route, "files") && !strcmp(app.route, "recordings")) ||
+                            (!strcmp(route, "recordings") && !strcmp(app.route, "files"));
+    if (!back && !switch_file_tabs && strcmp(route, app.route) && app.history_count < 80)
+        snprintf(app.history[app.history_count++], 48, "%s", app.route);
+    if (!strcmp(route, "timezone") && strcmp(app.route, "timezone"))
+        app.timezone_draft[0] = '\0';
+    if (strcmp(route, "file"))
+        app.preview_waiting = false;
     tune_entry_pending = app.rendered && !strcmp(route, "tune") && strcmp(app.route, "tune") &&
                          (app.printing || app.paused) && !tune_values_ready();
     tune_entered_at = lv_tick_get();
@@ -1056,13 +1262,8 @@ void ui_route(const char *route, bool back) {
         cJSON_AddStringToObject(request, "action", "ack_errors");
         ui_send(request);
     }
-    if (enter_files) {
-        cJSON *r = cJSON_CreateObject();
-        cJSON_AddStringToObject(r, "action", "files");
-        cJSON_AddStringToObject(r, "source", "gcodes");
-        cJSON_AddBoolToObject(r, "automatic", true);
-        ui_send(r);
-    }
+    if (route_changed && browser_page() && (app.rendered || (!app.fixture && app.service_link)))
+        ui_refresh_browser(!strcmp(app.route, "recordings"), false);
     const char *controls[] = {"move", "heat", "fans", "filament", "tune", "calibration"};
     const char *settings[] = {"settings", "network", "storage", "software", "hardware", "system"};
     for (int i = 0; i < 6; i++)
@@ -1074,6 +1275,16 @@ void ui_route(const char *route, bool back) {
     app.dirty = true;
 }
 void ui_action(const char *action) {
+    if (presentation_policy()->stage == PRESENTATION_PACKAGE_COMPLETE &&
+        !strcmp(action, "packages_ok")) {
+        app.packages_complete = false;
+        app.history_count = 0;
+        app.nav_dirty = true;
+        ui_route("home", true);
+        return;
+    }
+    if (presentation_policy()->surface == EXCEPTION)
+        return;
     if (first_run_action(action))
         return;
     if (B("first_run.required") && !strcmp(app.route, "bed_debris") &&
@@ -1084,8 +1295,6 @@ void ui_action(const char *action) {
     if (app.fixture && !*ui_control_reason(action) && bed_screw_wizard_action(action))
         return;
     PresentationStage stage = presentation_policy()->stage;
-    if (stage == PRESENTATION_BACKEND_LOST)
-        return;
     if (stage == PRESENTATION_HARDWARE_WORKFLOW && strcmp(action, "cartographer_dismiss"))
         return;
     bool navigating = !strncmp(action, "route:", 6) || !strcmp(action, "back");
@@ -1116,6 +1325,8 @@ void ui_action(const char *action) {
         return;
     }
     if (!strcmp(action, "back")) {
+        while (app.history_count && !route_available(app.history[app.history_count - 1]))
+            app.history_count--;
         if (app.history_count)
             ui_route(app.history[--app.history_count], true);
         else
@@ -1210,8 +1421,8 @@ static void home_state(char *buffer, size_t size) {
         if (!B("status.k2_cfs.fitted") && !strcmp(jstr(record, "slot", ""), "E")) {
             used = strlen(buffer);
             if (used < size)
-                snprintf(buffer + used, size - used, "|%s:%s", jstr(record, "type", ""),
-                         jstr(record, "color", ""));
+                snprintf(buffer + used, size - used, "|%s:%s:%d", jstr(record, "type", ""),
+                         jstr(record, "color", ""), jbool(record, "rfid_identified", false));
         }
     }
 }
@@ -1269,6 +1480,7 @@ void ui_data(cJSON *data) {
     static unsigned result_cursor;
     PresentationStage previous_stage = presentation_policy()->stage;
     bool previous_motors = presentation_motors_pending();
+    bool was_klipper_restarting = B("klipper_restarting");
     bool previous_link = app.service_link;
     bool was_faulted = klipper_fault();
     bool previous_error_warning = unread_printer_error();
@@ -1285,77 +1497,105 @@ void ui_data(cJSON *data) {
     char previous_move[256];
     move_state(previous_move, sizeof(previous_move));
     bool old_asleep = B("platform.asleep");
-    bool files_busy = B("files_refresh.busy");
+    bool refresh_changed =
+        !json_equal(J("files_refresh"), json_update_value(app.data, data, "files_refresh")) ||
+        !json_equal(J("recordings_refresh"),
+                    json_update_value(app.data, data, "recordings_refresh"));
     bool wifi_busy = B("wifi.busy");
+    bool boot_pending = B("boot_firmware.pending");
     bool webui_pending = B("software_controls.webui.pending");
     bool old_print = app.printing, old_pause = app.paused;
+    bool old_service_pause = presentation_no_extrusion_pause();
     char previous_file[1024];
     snprintf(previous_file, sizeof(previous_file), "%s", S("status.print_stats.filename"));
     int old_heaters = cJSON_GetArraySize(J("heaters"));
     bool old_fitted = B("status.k2_cfs.fitted");
+    bool had_update = ui_update_available();
+    if (!json_equal(J("software.stage"), json_update_value(app.data, data, "software.stage")))
+        app.dirty = true;
     bool was_bed_blocked = B("status.bed_inspection.blocked");
-    bool had_failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
+    const char *previous_alert = presentation_print_alert_route();
+    if (browser_refresh_pending) {
+        const char *key = !strcmp(app.route, "recordings") ? "recordings_refresh" : "files_refresh";
+        const cJSON *next = json_update_value(app.data, data, key);
+        if (session_changed || jbool(next, "busy", false) ||
+            jnum(next, "revision", 0) != jnum(J(key), "revision", 0)) {
+            browser_refresh_pending = false;
+            app.dirty = true;
+        }
+    }
     app.data = json_update(app.data, data);
     data = app.data;
-    if (activity_changed || files_busy != B("files_refresh.busy") || wifi_busy != B("wifi.busy") ||
+    if (had_update != ui_update_available() || activity_changed || refresh_changed ||
+        wifi_busy != B("wifi.busy") || boot_pending != B("boot_firmware.pending") ||
         webui_pending != B("software_controls.webui.pending") ||
         previous_error_warning != unread_printer_error())
         app.nav_dirty = true;
-    if (app.file_waiting && !strcmp(S("file"), app.file) && B("file_read.busy"))
-        app.file_waiting = false;
-    if (app.filament_notice_id) {
+    if (app.preview_waiting && (session_changed || N("file_read.preview_id") == app.preview_id))
+        app.preview_waiting = false;
+    if (session_changed && (app.notice_id || app.gcode_prompt_open))
+        close_modal();
+    if (app.notice_id) {
         bool pending = false;
         cJSON *notice;
         cJSON_ArrayForEach(notice, J("notices")) pending |=
-            (uint64_t)jnum(notice, "id", 0) == app.filament_notice_id;
+            (uint64_t)jnum(notice, "id", 0) == app.notice_id;
         if (!pending) {
             close_modal();
             app.dirty = true;
         }
     }
     app.connected = B("connected");
+    app.update_reconnecting = false;
+    /* Keep the result through refreshes, including a restarted touchscreen's first status. */
+    const char *job = S("software.package_success");
+    if (B("package_updating"))
+        app.packages_complete = false;
+    else if (*job && strcmp(job, app.completed_package_job)) {
+        snprintf(app.completed_package_job, sizeof(app.completed_package_job), "%s", job);
+        app.packages_complete = true;
+    }
+    /* A fresh backend snapshot can arrive before its first firmware.status reply. */
+    if (!B("firmware_status_pending") || B("firmware_updating"))
+        app.firmware_reconnecting = false;
     app.service_link = true;
     bool bed_blocked = B("status.bed_inspection.blocked");
-    bool failed_prompt = !strcmp(S("gcode_prompt.title"), "Print needs attention");
-    if (failed_prompt != had_failed_prompt || (session_changed && failed_prompt))
+    const char *alert = presentation_print_alert_route();
+    bool alert_changed = strcmp(previous_alert, alert) != 0;
+    if (alert_changed || (session_changed && *alert))
         app.nav_dirty = true;
-    if (failed_prompt && (!had_failed_prompt || session_changed)) {
-        ui_route("failed_print", false);
-    } else if (!failed_prompt && had_failed_prompt) {
-        bool from_failed_print = !strcmp(app.route, "failed_print");
-        if (!strcmp(app.route, "objects"))
-            for (int i = 0; i < app.history_count; i++)
-                from_failed_print |= !strcmp(app.history[i], "failed_print");
-        if (from_failed_print)
-            ui_route("home", true);
-        for (int i = 0; i < app.history_count;)
-            if (!strcmp(app.history[i], "failed_print")) {
-                memmove(app.history[i], app.history[i + 1],
-                        (app.history_count - i - 1) * sizeof(app.history[0]));
-                app.history_count--;
-            } else
-                i++;
+    if (*alert && (alert_changed || session_changed) &&
+        !(old_service_pause && !session_changed && !strcmp(alert, "no_extrusion") &&
+          !strcmp(app.route, "move"))) {
+        ui_route(alert, false);
     }
     if (bed_blocked != was_bed_blocked || (session_changed && bed_blocked)) {
         app.nav_dirty = true;
         if (bed_blocked)
             ui_route("bed_debris", false);
-        else if (!strcmp(app.route, "bed_debris"))
-            ui_route(B("first_run.required") ? "first_run" : "home", true);
     }
+    discard_inactive_alerts();
     if (!previous_link || !patch)
         report_visible_page();
+    if (!previous_link && !app.fixture && app.service_link && browser_page())
+        ui_refresh_browser(!strcmp(app.route, "recordings"), false);
     app.ever_service = true;
     ConnectionMode actual = presentation_connection_state();
     if (app.restart_waiting) {
-        if (actual != CONNECTION_READY)
+        bool startup_fault =
+            !B("klipper_restarting") && klipper_fault() && (was_klipper_restarting || !was_faulted);
+        if (!strcmp(app.restart_action, "system_reboot")) {
+            /* The backend session changes after reboot. Klipper can stop first. */
+            app.restart_seen_disconnect |= session_changed;
+            if (app.restart_seen_disconnect && (actual == CONNECTION_READY || klipper_fault()))
+                restart_end(false);
+        } else if (startup_fault ||
+                   (actual == CONNECTION_READY &&
+                    (app.restart_seen_disconnect ||
+                     (uint64_t)N("printer_generation") != app.restart_generation))) {
+            restart_end(false);
+        } else if (actual != CONNECTION_READY) {
             app.restart_seen_disconnect = true;
-        else if (app.restart_seen_disconnect ||
-                 (uint64_t)N("printer_generation") != app.restart_generation) {
-            app.restart_waiting = false;
-            app.restart_action[0] = 0;
-            app.restart_expired = false;
-            app.dirty = true;
         }
     }
     ConnectionMode connection = ui_connection_mode();
@@ -1367,7 +1607,8 @@ void ui_data(cJSON *data) {
         app.restart_started = lv_tick_get();
         app.restart_expired = false;
     }
-    if (previous_stage != presentation_policy()->stage || !previous_link) {
+    const PresentationPolicy *policy = presentation_policy();
+    if (previous_stage != policy->stage || !previous_link) {
         app.nav_dirty = true;
         app.dirty = true;
         if (!previous_link || presentation_blocks_page(app.route) ||
@@ -1375,12 +1616,13 @@ void ui_data(cJSON *data) {
             platform_cancel_touch();
             close_modal();
         }
-        if (presentation_policy()->surface == WARNING && app.number_open)
+        if (policy->surface == WARNING && app.number_open)
             close_modal();
-        if (presentation_policy()->surface != NORMAL && !strcmp(modal_kind, "fault"))
+        if ((policy->surface != NORMAL || policy->stage == PRESENTATION_EXPECTED_RESTART) &&
+            !strcmp(modal_kind, "fault"))
             close_modal();
-        if (presentation_policy()->surface != NORMAL) {
-            app.last_notice = 0;
+        if (policy->surface != NORMAL) {
+            app.last_notice = app.last_filament_notice = 0;
             app.rendered = false;
         }
     }
@@ -1406,6 +1648,8 @@ void ui_data(cJSON *data) {
         app.dirty = true;
     app.printing = !strcmp(S("status.print_stats.state"), "printing");
     app.paused = !strcmp(S("status.print_stats.state"), "paused");
+    if (old_service_pause != presentation_no_extrusion_pause())
+        app.nav_dirty = true;
     const char *accent = jstr(data, "prefs.accent", "#3d8bfd");
     lv_color_t previous = app.accent;
     if (strlen(accent) == 7)
@@ -1435,7 +1679,7 @@ void ui_data(cJSON *data) {
         app.dirty = true;
         memset(result_ids, 0, sizeof(result_ids));
         result_cursor = 0;
-        app.last_notice = 0;
+        app.last_notice = app.last_filament_notice = 0;
         app.recovery_fault_id = 0;
         app.last_fault[0] = 0;
         memset(app.temperature_shown, 0, sizeof(app.temperature_shown));
@@ -1460,27 +1704,22 @@ void ui_data(cJSON *data) {
             continue;
         result_ids[result_cursor++ % 32] = id;
         const char *result_action = jstr(result, "action", "");
+        if (app.preview_waiting && jbool(result, "rejected", false) &&
+            !strcmp(app.route, result_action) && jnum(result, "preview_id", 0) == app.preview_id)
+            ui_action("back");
         if (ui_connection_mode() != CONNECTION_READY)
             app.dirty = true;
         if (app.restart_waiting && id > app.restart_result_after &&
-            (!strcmp(result_action, "restart") || !strcmp(result_action, "firmware_restart")) &&
-            !jbool(result, "success", false)) {
-            app.restart_waiting = false;
-            app.restart_expired = true;
-            app.restart_action[0] = 0;
-            app.dirty = true;
-        }
-        if (!strcmp(result_action, "file") && !strcmp(jstr(result, "path", ""), app.file)) {
-            app.file_waiting = false;
-            app.dirty = true;
-        }
+            !strcmp(result_action, app.restart_action) && !jbool(result, "success", false))
+            restart_end(true);
         if (!strcmp(result_action, "wifi_join")) {
             app.wifi_joining = false;
             app.dirty = true;
         }
         if (jbool(result, "success", false)) {
             const char *action = result_action;
-            if (!strcmp(action, "exclude") && presentation_failed_print_active()) {
+            if (!strcmp(action, "exclude") &&
+                !strcmp(presentation_print_alert_route(), "failed_print")) {
                 cJSON_Delete(app.object_selection);
                 app.object_selection = cJSON_CreateArray();
                 if (!strcmp(app.route, "objects")) {
@@ -1530,16 +1769,18 @@ static const ActivitySpec activities[] = {{"home", "Homing"},
                                           {"extrude", "Moving\nfilament"},
                                           {"load", "Loading\nfilament"},
                                           {"unload", "Unloading\nfilament"},
+                                          {"rfid_refresh", "Reading\nRFID"},
                                           {"calibrate", "Calibrating"},
                                           {"calibration_result", "Saving\ncalibration"},
                                           {"save_config", "Saving\nsettings"},
                                           {"slot_save", "Saving\nfilament"},
                                           {"files", "Refreshing\nfiles"},
                                           {"file", "Reading\nfile"},
-                                          {"recordings", "Reading\nvideos"},
+                                          {"recordings", "Refreshing\nvideos"},
+                                          {"export_recording", "Exporting"},
                                           {"delete_file", "Deleting\nfile"},
                                           {"delete_recording", "Deleting\nvideo"},
-                                          {"export", "Exporting\nfiles"},
+                                          {"export", "Collecting\nlogs"},
                                           {"usb_eject", "Ejecting\nUSB"},
                                           {"usb_format", "Formatting\nUSB"},
                                           {"start", "Starting\nprint"},
@@ -1571,18 +1812,30 @@ static const ActivitySpec *activity_spec(const char *action) {
 static int activity_priority(const ActivitySpec *spec) {
     bool files = !strcmp(app.route, "files") || !strcmp(app.route, "file") ||
                  !strncmp(app.route, "mapping", 7);
-    bool storage = !strcmp(app.route, "recordings") || !strcmp(app.route, "storage") ||
-                   !strcmp(app.route, "usb");
+    bool recordings = !strcmp(app.route, "recordings");
+    bool storage = !strcmp(app.route, "storage") || !strcmp(app.route, "usb");
     const char *action = spec->action;
     if ((files &&
          (!strcmp(action, "files") || !strcmp(action, "file") || !strcmp(action, "delete_file"))) ||
-        (storage && (!strcmp(action, "recordings") || !strcmp(action, "delete_recording") ||
-                     !strcmp(action, "export") || !strncmp(action, "usb_", 4))))
+        (recordings && (!strcmp(action, "recordings") || !strcmp(action, "delete_recording") ||
+                        !strcmp(action, "export_recording"))) ||
+        (storage && (!strcmp(action, "export") || !strncmp(action, "usb_", 4))))
         return 3;
     return !strcmp(action, "files") || !strcmp(action, "recordings") ? 1 : 2;
 }
+static bool sidebar_shows_activity(const ActivitySpec *activity) {
+    return activity && (!browser_page() || (strcmp(activity->action, "files") &&
+                                            strcmp(activity->action, "recordings")));
+}
+
 static const ActivitySpec *sidebar_activity(void) {
-    const ActivitySpec *selected = B("files_refresh.busy") ? activity_spec("files") : NULL;
+    const ActivitySpec *selected = NULL;
+    if (!browser_page()) {
+        if (B("files_refresh.busy"))
+            selected = activity_spec("files");
+        else if (B("recordings_refresh.busy"))
+            selected = activity_spec("recordings");
+    }
     if (B("wifi.busy")) {
         const char *message = S("wifi.message");
         const ActivitySpec *network = !strncmp(message, "Scanning", 8) ? activity_spec("wifi_scan")
@@ -1595,18 +1848,24 @@ static const ActivitySpec *sidebar_activity(void) {
     cJSON *operations = J("operations"), *op;
     cJSON_ArrayForEach(op, operations) {
         const ActivitySpec *spec = activity_spec(jstr(op, "action", ""));
-        if (spec && (!selected || activity_priority(spec) > activity_priority(selected)))
+        if (sidebar_shows_activity(spec) &&
+            (!selected || activity_priority(spec) > activity_priority(selected)))
             selected = spec;
     }
     /* Older snapshots may only have the single-operation mirror. */
     if (!cJSON_GetArraySize(operations)) {
         const ActivitySpec *spec = activity_spec(jstr(J("operation"), "action", ""));
-        if (spec && (!selected || activity_priority(spec) > activity_priority(selected)))
+        if (sidebar_shows_activity(spec) &&
+            (!selected || activity_priority(spec) > activity_priority(selected)))
             selected = spec;
     }
     const ActivitySpec *filament = activity_spec(S("filament_activity.action"));
     if (filament && (!selected || activity_priority(filament) >= activity_priority(selected)))
         selected = filament;
+    static const ActivitySpec boot = {"boot_set", "Saving\nsettings"};
+    if (B("boot_firmware.pending") &&
+        (!selected || activity_priority(&boot) >= activity_priority(selected)))
+        selected = &boot;
     static const ActivitySpec webui = {"webui_set", "Switching\nWeb UI"};
     if (B("software_controls.webui.pending") &&
         (!selected || activity_priority(&webui) >= activity_priority(selected)))
@@ -1623,6 +1882,9 @@ static void navigation(void) {
     if (policy->surface == EXCLUSIVE || policy->surface == EXCEPTION)
         return;
     app.nav = lv_obj_create(app.screen);
+    /* Background updates may rebuild navigation while a modal owns the screen. */
+    if (app.overlay)
+        lv_obj_move_foreground(app.overlay);
     lv_obj_remove_style_all(app.nav);
     lv_obj_set_pos(app.nav, 0, 0);
     lv_obj_set_size(app.nav, 84, 480);
@@ -1630,12 +1892,13 @@ static void navigation(void) {
     lv_obj_set_style_border_side(app.nav, LV_BORDER_SIDE_RIGHT, 0);
     lv_obj_set_style_border_color(app.nav, edge, 0);
     const char *names[] = {"house", "printer-3d", "folder-open", "settings"};
-    const char *routes[] = {"home",
-                            B("status.bed_inspection.blocked") ? "bed_debris" : app.control_tab,
-                            "files", app.settings_tab};
+    const char *printer_route = B("status.bed_inspection.blocked")  ? "bed_debris"
+                                : presentation_no_extrusion_pause() ? "move"
+                                                                    : app.control_tab;
+    const char *routes[] = {"home", printer_route, "files", app.settings_tab};
     int current = (!strcmp(app.route, "home") || !strcmp(app.route, "objects")) ? 0
                   : (!strcmp(app.route, "files") || !strcmp(app.route, "file") ||
-                     !strncmp(app.route, "mapping", 7))
+                     !strcmp(app.route, "recordings") || !strncmp(app.route, "mapping", 7))
                       ? 2
                   : (!strcmp(app.route, "bed_debris") || !strcmp(app.route, app.control_tab) ||
                      !strcmp(app.route, "edit") || !strcmp(app.route, "materials") ||
@@ -1643,7 +1906,8 @@ static void navigation(void) {
                      !strcmp(app.route, "bed_screw"))
                       ? 1
                       : 3;
-    if (!strcmp(app.route, "printer_status") || !strcmp(app.route, "failed_print"))
+    if (!strcmp(app.route, "printer_status") || !strcmp(app.route, "failed_print") ||
+        !strcmp(app.route, "no_extrusion"))
         current = -1;
     for (int i = 0; i < 4; i++) {
         char action[70];
@@ -1656,6 +1920,13 @@ static void navigation(void) {
         char nav_icon[80];
         snprintf(nav_icon, sizeof(nav_icon), "nav-%s", names[i]);
         icon(b, nav_icon, 5, 6, 56, blocked ? muted : i == current ? app.accent : fg);
+        if (i == 3 && ui_update_available()) {
+            lv_obj_t *badge = box(b, 49, 3, 14, 14, false);
+            lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_style_radius(badge, 7, 0);
+            lv_obj_set_style_bg_color(badge, app.accent, 0);
+            lv_obj_set_style_border_width(badge, 0, 0);
+        }
     }
     const ActivitySpec *activity = sidebar_activity();
     bool warning = policy->surface == WARNING;
@@ -1672,14 +1943,17 @@ static void navigation(void) {
                           : error_warning ? "Printer\nerror"
                           : progress      ? policy->caption
                                           : activity->caption;
-    lv_obj_t *control = button_fixed(app.nav, "", 4, 391, 76, 70,
-                                     warning         ? "route:printer_status"
-                                     : bed_blocked   ? "route:bed_debris"
-                                     : failed_print  ? "route:failed_print"
-                                     : error_warning ? "route:errors"
-                                     : progress      ? NULL
-                                                     : "route:history",
-                                     false);
+    lv_obj_t *control =
+        button_fixed(app.nav, "", 4, 391, 76, 70,
+                     warning         ? "route:printer_status"
+                     : bed_blocked   ? "route:bed_debris"
+                     : failed_print  ? (!strcmp(presentation_print_alert_route(), "no_extrusion")
+                                            ? "route:no_extrusion"
+                                            : "route:failed_print")
+                     : error_warning ? "route:errors"
+                     : progress      ? NULL
+                                     : "route:history",
+                     false);
     lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(control, 0, 0);
     if (progress)
@@ -1744,7 +2018,11 @@ static void printer_status_view(const PresentationPolicy *policy) {
         }
     } else if (policy->surface == NORMAL) {
         text(app.content, "Printer status", 0, 23, 674, &font_heading_28, false);
-        status_message_panel("Printer ready", "Printer control is connected.", source);
+        if (policy->stage == PRESENTATION_EXPECTED_RESTART)
+            status_message_panel("Printer controls unavailable",
+                                 "Controls will become available shortly.", source);
+        else
+            status_message_panel("Printer ready", "Printer control is connected.", source);
         return;
     } else if (policy->surface == PROGRESS) {
         detail = "The touchscreen will update when initialization finishes.";
@@ -1753,6 +2031,7 @@ static void printer_status_view(const PresentationPolicy *policy) {
         StatusScreen screen = {
             .title = policy->title,
             .detail = detail,
+            .align_title_to_printer = true,
             .overlay = "status-connection-overlay",
             .overlay_x = 94,
             .overlay_y = 190,
@@ -1779,6 +2058,7 @@ void ui_render(void) {
     save_scroll();
     current_scroll = NULL;
     snprintf(rendered_route, 48, "%s", app.route);
+    rendered_generation = route_generation;
     app.dirty = false;
     rebuild = false;
     printer_spools_reset();
@@ -1805,7 +2085,9 @@ void ui_render(void) {
         navigation();
         lv_obj_set_pos(app.content, 0, 0);
         lv_obj_set_size(app.content, WIDTH, HEIGHT);
-        status_screen_reconnecting(policy->title, policy->detail);
+        bool firmware = policy->stage == PRESENTATION_FIRMWARE_UPDATE;
+        const char *title = firmware && *S("software.stage") ? S("software.stage") : policy->title;
+        status_screen_progress(title, policy);
         app.rendered = true;
         lv_obj_update_layout(app.screen);
         return;
@@ -1820,7 +2102,7 @@ void ui_render(void) {
     else
         views_render();
     restore_scroll();
-    if (current_scroll && !strcmp(app.route, "files"))
+    if (current_scroll && (!strcmp(app.route, "files") || !strcmp(app.route, "recordings")))
         files_window_report(current_scroll);
     ui_update();
     app.rendered = true;
@@ -1833,12 +2115,18 @@ void ui_update(void) {
         views_refresh();
 }
 void ui_tick(void) {
+    if (app.update_reconnecting && lv_tick_elaps(app.update_disconnect_at) >= 15000) {
+        app.update_reconnecting = false;
+        app.dirty = true;
+    }
     cartographer_tick();
     first_run_tick();
     if (!app.restart_expired &&
         (app.restart_waiting || presentation_motors_pending() ||
          presentation_connection_state() == CONNECTION_STARTING) &&
         (uint32_t)(lv_tick_get() - app.restart_started) >= printer_startup_timeout_ms()) {
+        if (!strcmp(app.restart_action, "system_reboot"))
+            restart_end(true);
         app.restart_expired = true;
         app.nav_dirty = true;
         app.dirty = true;
@@ -1856,7 +2144,8 @@ void ui_tick(void) {
         app.dirty = false;
     /* Keep the splash while the printer starts. A disconnect releases it in ui_transport_lost. */
     if (app.initial_screen_pending && app.service_link &&
-        (B("first_run.required") || presentation_connection_state() == CONNECTION_READY ||
+        (B("first_run.required") || B("package_updating") || B("firmware_updating") ||
+         presentation_connection_state() == CONNECTION_READY ||
          presentation_policy()->stage == PRESENTATION_PRINTER_LOST))
         app.initial_screen_pending = false;
     if ((app.dirty || rebuild) && !app.initial_screen_pending && !pressing && !app.overlay &&

@@ -13,8 +13,14 @@
     "motion.position": {
       "gcode": "SAVE_GCODE_STATE NAME=NATIVE_MOVE\nG90\nG1 {axis}{value:.4f} F{speed:.1f}\nRESTORE_GCODE_STATE NAME=NATIVE_MOVE"
     },
+    "motion.no_extrusion_position": {
+      "gcode": "PRINT_WATCH_SERVICE_MOVE AXIS={axis} POSITION={value:.4f} SPEED={speed:.2f}"
+    },
     "motion.extrude": {
       "gcode": "SAVE_GCODE_STATE NAME=NATIVE_EXTRUDE\nM83\nG1 E{value:.4f} F{speed:.1f}\nRESTORE_GCODE_STATE NAME=NATIVE_EXTRUDE"
+    },
+    "motion.no_extrusion_extrude": {
+      "gcode": "PRINT_WATCH_SERVICE_EXTRUDE LENGTH={value:.4f} SPEED={speed:.2f}"
     },
     "motors.unlock": {
       "gcode": "M84"
@@ -53,7 +59,8 @@
       "gcode": "RESUME"
     },
     "print.cancel": {
-      "gcode": "CANCEL_PRINT"
+      "path": "/printer/print/cancel",
+      "method": "POST"
     },
     "print.speed": {
       "gcode": "M220 S{value:g}"
@@ -89,6 +96,9 @@
       "gcode": "SAVE_CONFIG RESTART=0"
     },
     "config.save": {
+      "gcode": "SAVE_CONFIG RESTART=0"
+    },
+    "config.save_and_restart": {
       "gcode": "SAVE_CONFIG"
     },
     "printer.idle_timeout": {
@@ -170,14 +180,6 @@
     "recordings.delete": {
       "path": "/server/files/timelapse/{path}",
       "method": "DELETE"
-    },
-    "timelapse.get": {
-      "path": "/machine/timelapse/settings",
-      "method": "GET"
-    },
-    "timelapse.set": {
-      "path": "/machine/timelapse/settings",
-      "method": "POST"
     },
     "cfs.info": {
       "path": "/printer/box/api/info",

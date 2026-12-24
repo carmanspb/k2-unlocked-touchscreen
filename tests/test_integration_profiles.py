@@ -45,10 +45,11 @@ class Profiles(unittest.TestCase):
             "rfid_insert_reading_enabled": False,
             "rfid_startup_reading_enabled": True,
         }
-        status = {"box": fields, "print_stats": {"state": "standby"}}
+        status = {"box": fields, "print_stats": {"state": "printing"}}
         with tempfile.TemporaryDirectory() as directory:
             service = Service(Path(directory) / "screen.cfg", mr)
             service.integration = client
+            service.connected = True
             service.prefs = {"cfs_startup_read": False}
             service.status = status
             service.use_input_revisions = True
@@ -60,6 +61,7 @@ class Profiles(unittest.TestCase):
                 ("cfs_startup_read", "_BOX_SET_RFID_STARTUP_READING"),
             ):
                 with self.subTest(key=key):
+                    self.assertTrue(service.snapshot()["availability"]["preference:" + key]["enabled"])
                     service.preference({"key": key, "value": True}, status, {})
                     mr.run_gcode.assert_called_with(command + " ENABLE=1")
             self.assertEqual(service.prefs, {"cfs_startup_read": False})
@@ -69,7 +71,7 @@ class Profiles(unittest.TestCase):
             service.status["box"] = {"driver_ready": False}
             self.assertNotIn("cfs_startup_read", service.snapshot()["prefs"])
             mr.run_gcode.reset_mock()
-            with self.assertRaisesRegex(ValueError, "unavailable"):
+            with self.assertRaisesRegex(ValueError, "does not support changing that CFS setting"):
                 service.preference({"key": "cfs_startup_read", "value": True}, service.status, {})
             mr.run_gcode.assert_not_called()
 
@@ -159,9 +161,24 @@ class Profiles(unittest.TestCase):
             '_BOX_SLOT_SET SLOT=2 MATERIAL="PLA" COLOR=112233 NAME="PLA"')
         native.clear_slot(mr, status, "E")
         mr.run_gcode.assert_called_with("_BOX_SLOT_CLEAR SLOT=4")
-        with self.assertRaisesRegex(ValueError, "known native"):
+        with self.assertRaisesRegex(ValueError, "filament slot shown"):
             native.clear_slot(mr, status, "2A")
         self.assertEqual(mr.run_gcode.call_count, 2)
+
+    def test_live_slot_metadata_uses_guarded_per_slot_commands(self):
+        native = Unlocked()
+        mr = mock.Mock()
+        status = native.status({"box": {
+            "data_ready": True, "print_locked_slots": [0],
+            "slots": [{"index": 0}, {"index": 1}],
+        }}, {})
+        self.assertEqual(status["k2_cfs"]["print_locked_slots"], ["1A"])
+        native.save_slot(mr, status, "1B", {"name": "PLA"}, "112233", 220.)
+        mr.run_gcode.assert_called_once_with(
+            '_BOX_SLOT_SET SLOT=1 MATERIAL="PLA" COLOR=112233 NAME="PLA"'
+            ' TARGET_TEMP=220 BRAND="" GUARD_PRINT=1')
+        native.clear_slot(mr, status, "1B")
+        mr.run_gcode.assert_called_with("_BOX_SLOT_CLEAR SLOT=1 GUARD_PRINT=1")
 
     def test_native_cfs_uses_backend_id_and_topology_and_submits_once(self):
         mr=mock.Mock();client=Unlocked()
@@ -180,7 +197,65 @@ class Profiles(unittest.TestCase):
         self.assertEqual(mr.request.call_count,2)  # completion arrived through the existing subscription
         mr.run_gcode.assert_not_called()
 
-    def test_rfid_state_locks_motion_and_keeps_other_untagged_slots_editable(self):
+    def test_external_rfid_status_identifies_unloaded_editable_spool(self):
+        from service import Service
+
+        client = Unlocked()
+        box = {
+            "data_ready": True,
+            "filament_detected": False,
+            "print_locked_slots": [0],
+            "boxes": [{"online": True, "slots": [0]}],
+            "slots": [{"index": 0, "present": True},
+                      {"index": 4, "external": True, "rfid_identified": True,
+                       "material": "PLA", "name": "Hyper PLA", "color": "#9E007E"}],
+        }
+        state = client.status({"box": box}, {})
+        spool = state["hark_cfs_slots"]["slots"]["E"]
+        self.assertTrue(spool["rfid_identified"])
+        self.assertFalse(spool["loaded"])
+        self.assertEqual(spool["color"], "#9E007E")
+        self.assertEqual(client.metadata_slot(state, "E"), 4)
+        state["print_stats"] = {"state": "paused"}
+        self.assertFalse(action_policy.slot_edit_interlock(
+            {"action": "slot_save", "slot": "E"}, state))
+        with tempfile.TemporaryDirectory() as directory:
+            service = Service(Path(directory) / "screen.cfg", mock.Mock())
+            service.status = state
+            projected = next(slot for slot in service.snapshot()["slots"] if slot["slot"] == "E")
+            self.assertFalse(projected["loaded"])
+            self.assertTrue(projected["rfid_identified"])
+            self.assertEqual(projected["type"], "PLA")
+            self.assertEqual(projected["color"], "#9E007E")
+
+            # Older Klipper builds publish the saved material and color without a tag flag.
+            del box["slots"][1]["rfid_identified"]
+            service.status = client.status({"box": box}, state)
+            projected = next(slot for slot in service.snapshot()["slots"] if slot["slot"] == "E")
+            self.assertFalse(projected["rfid_identified"])
+            self.assertEqual(projected["type"], "PLA")
+
+    def test_print_change_tracks_driver_steps_without_a_screen_request(self):
+        from service import Service
+        box = {"data_ready": True, "boxes": [{"online": True, "slots": [0, 1]}],
+               "slots": [{"index": 0, "present": True}, {"index": 1, "present": True}]}
+        with tempfile.TemporaryDirectory() as directory:
+            service = Service(Path(directory) / "screen.cfg", mock.Mock())
+            service.merge_status({"box": box, "print_stats": {"state": "printing"}})
+            for step, expected in (("heat", None), ("unload", {"action": "unload", "slot": "1A"}),
+                                   ("load", {"action": "load", "slot": "1B"}),
+                                   ("purge", {"action": "load", "slot": "1B"}), ("return", None)):
+                operation = {"state": "running", "source": 0, "target": 1,
+                             "steps": [{"name": step, "state": "active"}]}
+                service.merge_status({"box": {"operation": operation}})
+                self.assertEqual(service.snapshot()["filament_activity"], expected, step)
+            for state, target in (("failed", 1), ("running", None), ("running", 9)):
+                operation = {"state": state, "target": target,
+                             "steps": [{"name": "load", "state": "active"}]}
+                service.merge_status({"box": {"operation": operation}})
+                self.assertIsNone(service.snapshot()["filament_activity"])
+
+    def test_rfid_state_blocks_conflicts_but_allows_jogging_and_other_slot_edits(self):
         client = Unlocked()
         box = {
             "data_ready": True,
@@ -208,7 +283,7 @@ class Profiles(unittest.TestCase):
             "resources": action_policy.describe({"action": "rfid_refresh"}).resources,
         }
         for status, operations in ((state, ()), ({"motor_control": {"motor_ready": True}}, (local_scan,))):
-            for action in ("load", "unload", "rfid_refresh", "jog", "extrude", "home",
+            for action in ("load", "unload", "rfid_refresh", "extrude", "home",
                            "start", "motors", "save_config"):
                 with self.subTest(action=action, driver_reported=not operations):
                     self.assertIn("RFID", action_policy.reason(
@@ -245,6 +320,38 @@ class Profiles(unittest.TestCase):
         self.assertEqual(result["result"]["outcome"], "no_tag")
         request = mr.request.call_args.args[1]["request"]
         self.assertEqual((request["operation"], request["slot"]), ("rfid_refresh", 1))
+
+    def test_rfid_failure_uses_cfs_guidance_when_no_error_message_is_available(self):
+        client = Unlocked()
+        status = {
+            "box": {"slots": [{"index": 0, "present": True}]},
+            "k2_cfs": {"rfid_supported": True},
+        }
+        info = {
+            "ok": True, "api_version": 1, "backend_ready": True,
+            "next_request_id": "session:1", "topology": "current",
+            "capabilities": {"operations": ["rfid_refresh"]},
+        }
+        for outcome, error, expected in (
+            (None, None, "The CFS operation did not report success. Check the filament before trying again."),
+            ("invalid", {"message": ""}, "The CFS couldn't use the filament details from the RFID tag. Try scanning the spool again."),
+            ("unmapped", None, "The CFS read the RFID tag, but its material code has no match in the printer's filament list."),
+            (None, {"message": "Unload the filament and try again."}, "Unload the filament and try again."),
+        ):
+            with self.subTest(outcome=outcome, error=error):
+                mr = mock.Mock()
+                mr.request.side_effect = [info, {
+                    "ok": True, "api_version": 1,
+                    "operation": {
+                        "terminal": True,
+                        "state": "waiting_for_user" if outcome == "unmapped" else "failed",
+                        "error": error,
+                        "result": {"outcome": outcome},
+                    },
+                }]
+                with self.assertRaises(RuntimeError) as raised:
+                    client.filament(mr, "rfid_refresh", {"slot": "1A"}, status=status)
+                self.assertEqual(str(raised.exception), expected)
 
     def test_native_errors_unknown_version_and_lost_response_never_fall_back(self):
         client=Unlocked()
@@ -368,6 +475,11 @@ class Profiles(unittest.TestCase):
         client.start_print(mr, 'part.gcode', {0: '1A', 3: '2B'}, status)
         mr.run_gcode.assert_called_once_with('BOX_PRINT_START FILENAME="part.gcode" MAP=0:0,3:5')
         mr.request.assert_not_called()
+        mr.reset_mock()
+        status["virtual_sdcard"] = {"calibrate": False}
+        client.start_print(mr, 'part.gcode', {0: '1A', 3: '2B'}, status, calibrate=True)
+        mr.run_gcode.assert_called_once_with(
+            'BOX_PRINT_START FILENAME="part.gcode" MAP=0:0,3:5 CALIBRATE=1')
         for path, mapping in [('bad\nCFS_LOAD_SLOT', {0: '1A'}), ('part.gcode', {0: '4D'})]:
             mr.reset_mock()
             with self.assertRaises(ValueError):
@@ -380,6 +492,21 @@ class Profiles(unittest.TestCase):
         mr = mock.Mock()
         Unlocked().start_print(mr, 'part.gcode', {0: 'E'}, {'box': {'boxes': []}})
         mr.request.assert_called_once_with('/printer/print/start', {'filename': 'part.gcode'})
+        mr.run_gcode.assert_not_called()
+        mr.reset_mock()
+        status = {'box': {'boxes': []}, 'virtual_sdcard': {'calibrate': False}}
+        path = 'folder/Part "A"; test.gcode'
+        Unlocked().start_print(mr, path, {0: 'E'}, status, calibrate=True)
+        mr.run_gcode.assert_called_once_with(
+            r'SDCARD_PRINT_FILE FILENAME="folder/Part \"A\"; test.gcode" CALIBRATE=1')
+        mr.request.assert_not_called()
+        mr.reset_mock()
+        unchecked_firmware = {'box': {'boxes': []}}
+        for filename, printer_status in (("part.gcode", unchecked_firmware),
+                                         ("bad\nfile.gcode", status)):
+            with self.assertRaises(ValueError):
+                Unlocked().start_print(mr, filename, {0: 'E'}, printer_status, calibrate=True)
+        mr.request.assert_not_called()
         mr.run_gcode.assert_not_called()
 
 

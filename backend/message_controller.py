@@ -4,6 +4,9 @@ import time
 
 from gcode_prompts import GcodePrompts
 
+STATUS_HISTORY_LIMIT = 200
+ERROR_HISTORY_LIMIT = 50
+
 
 class MessageController:
     def __init__(self):
@@ -11,6 +14,18 @@ class MessageController:
         self.notices = []
         self.history_id = 0
         self.prompts = GcodePrompts()
+
+    @staticmethod
+    def retained(records):
+        """Keep independent RAM budgets without changing chronological order."""
+        remaining = {False: STATUS_HISTORY_LIMIT, True: ERROR_HISTORY_LIMIT}
+        result = []
+        for record in reversed(records):
+            fault = bool(record.get("fault"))
+            if remaining[fault]:
+                result.append(record)
+                remaining[fault] -= 1
+        return result[::-1]
 
     def event(self, title, detail="", *, fault=False, modal=False, filament_slot=None,
               history_only=False, silent=False):
@@ -28,10 +43,21 @@ class MessageController:
         }
         if filament_slot is not None:
             record["filament_slot"] = filament_slot
-        self.events = (self.events + [record])[-200:]
+        self.events = self.retained(self.events + [record])
         if not history_only and (fault or modal or filament_slot is not None):
-            self.notices.append(record)
+            self.notices = self.retained(self.notices + [record])
         return record
+
+    def clear_errors(self):
+        """A confirmed Klipper restart clears errors, preserving Status history."""
+        events = [item for item in self.events if not item.get("fault")]
+        notices = [item for item in self.notices if not item.get("fault")]
+        if len(events) == len(self.events) and len(notices) == len(self.notices):
+            return False
+        self.events, self.notices = events, notices
+        # Snapshot encoders use this revision to skip unchanged history lists.
+        self.history_id += 1
+        return True
 
     def acknowledge(self, identifier):
         self.notices = [item for item in self.notices if item["id"] != identifier]
@@ -42,8 +68,21 @@ class MessageController:
     def clear_filament_slot(self, slot):
         self.notices = [item for item in self.notices if item.get("filament_slot") != slot]
 
-    def response_line(self, line):
-        return self.prompts.response(line)
+    def response_line(self, line, status):
+        previous = self.prompts.current
+        handled = self.prompts.response(line)
+        if line == "// action:prompt_end":
+            # Web dismissal and Klipper resolution send the same event.
+            # Keep Print Watch controls available until status clears the alert.
+            self.prompts.restore_bed_inspection(status.get("bed_inspection", {}))
+            self.prompts.restore_failed_print(status.get("print_watch", {}))
+            restored = self.prompts.current
+            if previous and restored and previous["title"] == restored["title"]:
+                previous_actions = {button["script"] for button in previous["buttons"]}
+                restored_actions = {button["script"] for button in restored["buttons"]}
+                if restored_actions <= previous_actions:
+                    self.prompts.current = previous
+        return handled
 
     def restore_bed_inspection(self, status):
         before = self.prompts.current
@@ -59,21 +98,27 @@ class MessageController:
         self.prompts.current = None
         self.prompts.pending = None
 
-    def model(self, status, connected, *, include_history=False):
+    def model(self, status, connected, *, restarting=False, include_history=False):
         """One semantic contract; legacy snapshot fields remain view adapters."""
         active = [self._notice_model(event) for event in self.notices]
         inspection = status.get("bed_inspection") or {}
         if inspection.get("blocked"):
+            startup = (status.get("print_watch") or {}).get("startup_retry_pending", False)
             active.append({
                 "id": "bed_inspection", "source": "klipper", "severity": "action_required",
                 "title": "Bed debris detected",
-                "detail": "Remove the object from the bed before retrying homing.",
-                "actions": [{"label": "Retry homing", "command": "RETRY_BED_INSPECTION"}],
+                "detail": "Remove the object from the bed before retrying homing",
+                "actions": [
+                    {"label": "Retry and continue" if startup else "Retry homing",
+                     "command": "RETRY_BED_INSPECTION"},
+                    {"label": "Cancel print" if startup else "Cancel homing",
+                     "command": "CANCEL_PRINT" if startup else "CANCEL_BED_INSPECTION"},
+                ],
                 "clear_when": "bed_inspection.blocked=false", "surface": "bed_debris",
             })
         webhooks = status.get("webhooks") or {}
-        if webhooks.get("state") in ("error", "shutdown") or (
-                not connected and webhooks.get("state") == "ready"):
+        if not restarting and (webhooks.get("state") in ("error", "shutdown") or
+                               (not connected and webhooks.get("state") == "ready")):
             active.append({
                 "id": "printer_unavailable", "source": "klipper", "severity": "blocking",
                 "title": "Printer unavailable", "detail": webhooks.get("state_message") or

@@ -42,9 +42,11 @@ class GcodePrompts:
                 self.current = {
                     "id": self.generation,
                     "title": "Bed debris detected",
-                    "detail": "Remove the object from the bed before retrying homing.",
+                    "detail": "Remove the object from the bed before retrying homing",
                     "buttons": [{"label": "Retry homing", "script": "RETRY_BED_INSPECTION",
-                                 "style": "primary"}],
+                                 "style": "primary"},
+                                {"label": "Cancel homing", "script": "CANCEL_BED_INSPECTION",
+                                 "style": "error"}],
                 }
         elif self.current and any(button["script"] == "RETRY_BED_INSPECTION"
                                   for button in self.current["buttons"]):
@@ -52,21 +54,34 @@ class GcodePrompts:
             self.current = None
 
     def restore_failed_print(self, status):
-        active = status.get("print_active") and status.get("failed_prompt_active")
-        failed = (self.current and self.current.get("title") == "Print needs attention" and
-                  {button["script"] for button in self.current["buttons"]} >=
-                  {"RESUME", "CANCEL_PRINT"})
-        if active and self.current is None:
-            self.generation += 1
-            self.current = {
-                "id": self.generation,
-                "title": "Print needs attention",
-                "detail": "Something appears to have gone wrong with the print. Check it before continuing.",
-                "buttons": [
-                    {"label": "Continue print", "script": "RESUME", "style": "primary"},
-                    {"label": "Cancel print", "script": "CANCEL_PRINT", "style": "error"},
-                ],
-            }
-        elif not active and failed:
-            self.generation += 1
-            self.current = None
+        alerts = {
+            "Print needs attention": (
+                "failed_prompt_active",
+                "Something appears to have gone wrong with the print. Check it before continuing",
+            ),
+            "Filament may not be extruding": (
+                "no_extrusion_prompt_active",
+                "Oh-oh… It looks like filament isn't extruding as expected. "
+                "Check whether the nozzle or extruder is blocked.",
+            ),
+        }
+        printing = status.get("print_active")
+        if self.current and self.current.get("title") in alerts:
+            flag, _ = alerts[self.current["title"]]
+            controls = {button["script"] for button in self.current["buttons"]}
+            if (not printing or not status.get(flag)) and controls >= {"RESUME", "CANCEL_PRINT"}:
+                self.generation += 1
+                self.current = None
+        if not printing or self.current is not None:
+            return
+        for title, (flag, detail) in alerts.items():
+            if status.get(flag):
+                self.generation += 1
+                self.current = {
+                    "id": self.generation, "title": title, "detail": detail,
+                    "buttons": [
+                        {"label": "Continue print", "script": "RESUME", "style": "primary"},
+                        {"label": "Cancel print", "script": "CANCEL_PRINT", "style": "error"},
+                    ],
+                }
+                return

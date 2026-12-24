@@ -54,7 +54,7 @@ def settings():
         "stepper_x": {"position_min": -9, "position_max": 352.5},
         "stepper_y": {"position_min": 0, "position_max": 350},
         "stepper_z": {"position_min": -10, "position_max": 360},
-        "gcode_macro START_PRINT": {"variable_screen_full_mesh": 0},
+        "gcode_macro _prepare_print_mesh": {},
         "fan": {},
         "heater_fan hotend_fan": {},
         "output_pin chamber_led": {},
@@ -84,6 +84,81 @@ class ServiceTests(unittest.TestCase):
         self.s.settings = copy.deepcopy(self.config)
         self.s.connected = True
         self.s.materials = [{"name": "PLA", "type": "PLA", "nozzle_temp": 220}]
+
+    def test_confirmed_cancel_uses_moonraker_interrupt(self):
+        for state in ("printing", "paused"):
+            with self.subTest(state=state):
+                self.state["print_stats"] = {"state": state}
+                self.mr.reset_mock()
+                with self.assertRaisesRegex(ValueError, "confirmation"):
+                    self.s.execute({"action": "cancel"})
+                self.mr.request.assert_not_called()
+                self.s.execute({"action": "cancel", "confirm": True})
+                self.mr.request.assert_called_once_with("/printer/print/cancel", {})
+                self.mr.run_gcode.assert_not_called()
+
+    def test_screen_restart_ignores_expected_disconnect_until_klipper_is_ready(self):
+        for action in ("restart", "firmware_restart"):
+            with self.subTest(action=action):
+                self.s.execute({"action": action, "confirm": True})
+                self.s.merge_display_status({"webhooks": {"state": "ready"}})
+                self.assertTrue(self.s.snapshot()["klipper_restarting"])
+                with self.assertRaises(EOFError):
+                    self.s.stream_message({"method": "notify_klippy_disconnected"})
+                snapshot = self.s.snapshot()
+                self.assertTrue(snapshot["klipper_restarting"])
+                self.assertFalse(snapshot["connected"])
+                self.assertFalse(any(m["id"] == "printer_unavailable"
+                                     for m in snapshot["messages"]["active"]))
+                self.s.merge_display_status({"webhooks": {"state": "startup"}})
+                self.assertTrue(self.s.snapshot()["klipper_restarting"])
+                self.s.merge_display_status({"webhooks": {"state": "ready"}})
+                self.assertFalse(self.s.snapshot()["klipper_restarting"])
+        self.assertFalse(any(event["fault"] for event in self.s.events))
+
+    def test_restart_recovers_from_ready_clock_reset_without_disconnect_notification(self):
+        for options in ({"new_epoch": True}, {"clock_baseline": 100}):
+            with self.subTest(options=options):
+                self.s.merge_display_status(status(), eventtime=100, full=True, new_epoch=True)
+                self.s.execute({"action": "restart", "confirm": True})
+                self.s.merge_display_status(status(), eventtime=1, full=True, **options)
+                self.assertFalse(self.s.snapshot()["klipper_restarting"])
+                self.assertFalse(any(event["fault"] for event in self.s.events))
+
+    def test_uncorrelated_disconnect_still_reports_unavailability(self):
+        with self.assertRaises(EOFError):
+            self.s.stream_message({"method": "notify_klippy_disconnected"})
+        snapshot = self.s.snapshot()
+        self.assertFalse(snapshot["klipper_restarting"])
+        self.assertIn("printer_unavailable", [m["id"] for m in snapshot["messages"]["active"]])
+
+    def test_restart_startup_error_is_visible_and_logged(self):
+        self.s.execute({"action": "restart", "confirm": True})
+        self.s.merge_display_status({"webhooks": {"state": "error", "state_message": "Invalid config"}})
+        snapshot = self.s.snapshot()
+        self.assertFalse(snapshot["klipper_restarting"])
+        self.assertIn("printer_unavailable", [m["id"] for m in snapshot["messages"]["active"]])
+        self.assertEqual([event["detail"] for event in self.s.events if event["fault"]],
+                         ["Invalid config"])
+
+    def test_restart_timeout_does_not_keep_suppressing_disconnect(self):
+        self.s.execute({"action": "restart", "confirm": True})
+        with self.assertRaises(EOFError):
+            self.s.stream_message({"method": "notify_klippy_disconnected"})
+        with mock.patch("service.time.monotonic", return_value=self.s.klipper_restart_deadline):
+            self.s.expire_klipper_restart()
+        self.s.expire_klipper_restart()
+        snapshot = self.s.snapshot()
+        self.assertFalse(snapshot["klipper_restarting"])
+        self.assertIn("printer_unavailable", [m["id"] for m in snapshot["messages"]["active"]])
+        self.assertEqual([event["title"] for event in self.s.events if event["fault"]],
+                         ["Klipper restart timed out"])
+
+    def test_rejected_restart_clears_expectation(self):
+        self.s.action_request = mock.Mock(side_effect=RuntimeError("Request rejected"))
+        with self.assertRaisesRegex(RuntimeError, "Request rejected"):
+            self.s.execute({"action": "restart", "confirm": True})
+        self.assertFalse(self.s.snapshot()["klipper_restarting"])
 
     def test_motor_startup_blocks_motion_and_leaves_independent_actions_available(self):
         state = status()
@@ -198,18 +273,19 @@ class ServiceTests(unittest.TestCase):
                 return {}
             return dict(current)
 
-        self.mr.request.side_effect = request
+        self.s.system.api.call = mock.Mock(side_effect=request)
         for value in (True, False):
             self.run_action("timelapse", enabled=value)
-            self.assertIn(
-                mock.call("/machine/timelapse/settings", {"enabled": value}),
-                self.mr.request.call_args_list,
-            )
+            self.s.system.api.call.assert_has_calls([
+                mock.call("timelapse.set", {"enabled": value}),
+                mock.call("timelapse.get"),
+            ])
             self.assertEqual(self.s.platform["timelapse"]["enabled"], value)
+        self.mr.request.assert_not_called()
 
     def test_lost_timelapse_response_uses_actual_setting(self):
         self.s.platform["timelapse"] = {"enabled": False}
-        self.mr.request.side_effect = [TimeoutError("response lost"), {"enabled": True}]
+        self.s.system.api.call = mock.Mock(side_effect=[TimeoutError("response lost"), {"enabled": True}])
         self.run_action("timelapse", enabled=True)
         self.assertTrue(self.s.platform["timelapse"]["enabled"])
 
@@ -350,8 +426,6 @@ class ServiceTests(unittest.TestCase):
                 ("home", {}),
                 ("motors", {}),
                 ("extrude", {"value": 1}),
-                ("load", {"slot": "A"}),
-                ("unload", {}),
                 ("heaters_off", {}),
                 ("calibrate", {"kind": "home", "confirm": True}),
             ]:
@@ -747,6 +821,7 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse(self.s.timer_preferences_pending)
 
     def test_settings_are_cached_until_klipper_requires_refresh(self):
+        self.s.system.timelapse = mock.Mock(return_value={"enabled": True})
         self.s.settings_refresh_needed = False
         self.s.stream_connected = True
         self.s.update_screen_idle = mock.Mock()
@@ -808,22 +883,46 @@ class ServiceTests(unittest.TestCase):
                         self.s.poll()
                 self.assertEqual(self.s.connected, live)
 
-    def test_timezone_auto_uses_live_system_zone_without_rewriting_preference(self):
-        self.s.prefs["timezone"] = "auto"
-        for zone in ("EET", "EST"):
-            self.s.platform["timezone"] = zone
-            self.assertEqual(self.s.current_preferences()["timezone"], zone)
-            self.assertEqual(self.s.prefs["timezone"], "auto")
-        self.s.prefs["timezone"] = "America/Detroit"
-        self.assertEqual(self.s.current_preferences()["timezone"], "America/Detroit")
+    def test_timezone_view_requests_a_refresh_when_opened(self):
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.submit({"action": "view", "page": "timezone"})
+            thread.assert_called_once_with(target=self.s.refresh_timezone, daemon=True)
+            thread.return_value.start.assert_called_once_with()
+            self.s.submit({"action": "view", "page": "timezone"})
+            self.assertEqual(thread.call_count, 1)
 
-    def test_timezone_setting_uses_system_service(self):
+    def test_timezone_refresh_publishes_the_system_zone(self):
+        self.s.system.timezone = mock.Mock(return_value="America/Detroit")
+        self.s.refresh_timezone()
+        self.assertEqual(self.s.platform["timezone"], "America/Detroit")
+        self.assertNotIn("timezone", self.s.current_preferences())
+
+    def test_timezone_setting_uses_system_service_without_saving_a_preference(self):
         self.s.system.api.call = mock.Mock(return_value={"zone": "America/Detroit"})
-        self.s.execute({"action": "timezone", "name": "America/Detroit"})
-        self.s.system.api.call.assert_called_with(
+        with mock.patch.object(self.s, "save_preferences") as save:
+            self.s.execute({"action": "timezone", "name": "America/Detroit"})
+        self.s.system.api.call.assert_called_once_with(
             "timezone.set", {"zone": "America/Detroit"}
         )
-        self.assertEqual(self.s.prefs["timezone"], "America/Detroit")
+        self.assertEqual(self.s.platform["timezone"], "America/Detroit")
+        self.assertNotIn("timezone", self.s.prefs)
+        save.assert_not_called()
+        event, = self.s.snapshot()["events"]
+        self.assertEqual((event["title"], event["detail"]), ("Time zone set to America/Detroit", ""))
+
+    def test_preference_log_records_only_successful_saves(self):
+        self.s.system.set_backlight = mock.Mock()
+        self.s.run_operation({"action": "preference", "key": "brightness", "value": 50}, 1)
+        self.s.run_operation({"action": "preference", "key": "brightness", "value": 42}, 2)
+
+        snapshot = self.s.snapshot()
+        self.assertEqual(snapshot["prefs"]["brightness"], 50)
+        self.assertEqual(
+            [(event["title"], event["detail"]) for event in snapshot["events"]],
+            [("Brightness set to 50%", ""), ("Saving settings failed", "Invalid preference value")],
+        )
+        notice, = snapshot["notices"]
+        self.assertEqual(notice["title"], "Saving settings failed")
 
     def test_timezone_presets_read_retained_firmware_mapping(self):
         import storage
@@ -1079,9 +1178,18 @@ class ServiceTests(unittest.TestCase):
         self.run_action("restart", confirm=True)
         self.mr.request.assert_called_with("/printer/restart", {})
 
-    def test_save_config_uses_client_without_a_second_reconnect_wait(self):
-        self.run_action("save_config", confirm=True)
-        self.mr.run_gcode.assert_called_with("SAVE_CONFIG")
+    def test_save_config_saves_without_restart_or_reconnect_wait(self):
+        with mock.patch.object(self.s, "request_klipper_restart") as restart:
+            self.run_action("save_config", confirm=True)
+        self.mr.run_gcode.assert_called_once_with("SAVE_CONFIG RESTART=0")
+        restart.assert_not_called()
+        self.assertIsNone(self.s.klipper_restart_deadline)
+
+    def test_save_config_reports_write_failure_without_restart(self):
+        self.mr.run_gcode.side_effect = RuntimeError("Unable to write config file")
+        with self.assertRaisesRegex(RuntimeError, "Unable to write config file"):
+            self.run_action("save_config", confirm=True)
+        self.assertIsNone(self.s.klipper_restart_deadline)
 
     def test_lost_calibration_response_blocks_retry_as_unconfirmed(self):
         import first_run

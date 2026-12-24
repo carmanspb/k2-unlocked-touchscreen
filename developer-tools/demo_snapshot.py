@@ -13,6 +13,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 CASES = FIXTURES / "cases"
 sys.path.insert(0, str(ROOT / "backend"))
 import action_policy
+import firmware_updates
 import model
 from service import Service
 
@@ -23,6 +24,7 @@ def snapshot(printing=False):
         config.write_text("[brand]\nmodel: Demo 3D printer\n[screen]\n")
         service = Service(config)
         service.connected = True
+        service.boot_firmware["id"] = "unlocked"
         service.settings = {
             "extruder": {"min_temp": 0, "max_temp": 300, "min_extrude_temp": 170},
             "heater_bed": {"min_temp": 0, "max_temp": 110},
@@ -32,7 +34,7 @@ def snapshot(printing=False):
             "stepper_y": {"position_min": 0, "position_max": 300},
             "stepper_z": {"position_min": 0, "position_max": 300},
             "bed_mesh": {"mesh_min": [10, 10], "mesh_max": [290, 290]},
-            "gcode_macro START_PRINT": {"variable_screen_full_mesh": 0},
+            "gcode_macro _prepare_print_mesh": {},
             "z_tilt": {},
             "resonance_tester": {},
             "k2_belt_tension": {},
@@ -50,7 +52,7 @@ def snapshot(printing=False):
                 "filename": "Demo print.gcode" if printing else "",
                 "print_duration": 1800 if printing else 0,
             },
-            "virtual_sdcard": {"progress": 0.4 if printing else 0},
+            "virtual_sdcard": {"calibrate": False, "progress": 0.4 if printing else 0},
             "toolhead": {"homed_axes": "xyz"},
             "stepper_enable": {
                 "steppers": {"stepper_x": True, "stepper_y": True, "stepper_z": True}
@@ -124,8 +126,10 @@ def snapshot(printing=False):
             "usb_free": "8 GB free",
             "timelapse": {"enabled": True},
             "recordings": [
-                {"path": name}
-                for name in ("Storage tray.mp4", "Cable clips.mp4", "Tool stand.mp4")
+                {"path": name, "modified": 1795387354 - index * 3600}
+                for index, name in enumerate(
+                    ("Storage tray.mp4", "Cable clips.mp4", "Tool stand.mp4")
+                )
             ],
             "interfaces": {"ethernet": {"link": True, "address": "192.0.2.20"}},
             "wifi": {
@@ -181,6 +185,7 @@ SCENARIOS = (
     "shutdown",
     "calibrating",
     "refreshing-files",
+    "log-export",
     "wifi-scanning",
     "wifi-connecting",
     "usb-ejected",
@@ -263,6 +268,7 @@ def preview_scenario(name="idle", printing=False):
         printer_spools=True,
         thumbnail=str(ROOT / "developer-tools/fixtures/assets/demo-part.png"),
         file_thumbnail=str(ROOT / "developer-tools/fixtures/assets/demo-part.png"),
+        recording_thumbnails={"Storage tray.mp4": str(FIXTURES / "assets/demo-part.png")},
         file_thumbnails={
             row["path"]: str(ROOT / "developer-tools/fixtures/assets/demo-part.png")
             for row in data["files"][:3]
@@ -417,16 +423,14 @@ def preview_scenario(name="idle", printing=False):
         data["availability"] = action_policy.availability(data["status"], True, [])
     if name in ("printing-long", "printing-extreme", "printing-status", "dark-preview"):
         data = preview_scenario("printing")
-        data["platform"]["estimated_time"] = (
-            data["status"]["print_stats"]["print_duration"] + 8100
-        )
+        elapsed = 35999940 if name == "printing-extreme" else 8100
+        data["status"]["print_stats"]["print_duration"] = elapsed
+        data["status"]["virtual_sdcard"]["progress"] = 0.5
+        data["platform"]["estimated_time"] = 2 * elapsed
         if name == "dark-preview":
             image = str(ROOT / "developer-tools/fixtures/assets/demo-part-dark.png")
             data["platform"].update(thumbnail=image, file_thumbnail=image)
     if name == "printing-extreme":
-        data["platform"]["estimated_time"] = (
-            data["status"]["print_stats"]["print_duration"] + 35999940
-        )
         data["status"]["print_stats"]["info"] = {
             "current_layer": 999999,
             "total_layer": 999999,
@@ -462,6 +466,8 @@ def preview_scenario(name="idle", printing=False):
     if name == "printing-no-preview":
         data = preview_scenario("printing")
         data["platform"].pop("thumbnail", None)
+    if name == "log-export":
+        data["operations"] = [{"id": 1, "action": "export", "label": "Saving logs", "resources": ["storage"]}]
     if name == "refreshing-files":
         data["files_refresh"] = {"busy": True, "error": ""}
     if name == "calibrating":
@@ -499,14 +505,14 @@ def preview_scenario(name="idle", printing=False):
         }
     elif name == "error":
         data["error"] = (
-            "No trigger on probe after full movement. Check the nozzle and bed before retrying."
+            "No trigger on probe after full movement. Check the nozzle and bed before retrying"
         )
         data["status"]["webhooks"]["state"] = "ready"
     elif name == "shutdown":
         data["status"]["webhooks"].update(
-            state="shutdown", state_message="Lost communication with the toolhead MCU."
+            state="shutdown", state_message="Lost communication with the toolhead MCU"
         )
-        data["error"] = "Lost communication with the toolhead MCU."
+        data["error"] = "Lost communication with the toolhead MCU"
     elif name == "notice":
         data["notices"] = [
             {
@@ -601,6 +607,9 @@ def preview_case(name):
         )
     if "software" in recipe:
         data["software"] = recipe["software"]
+        data["software"].update(firmware_updates.release_notes(
+            data["software"].get("fixture_notes", "")))
+        data["first_run"]["required"] = False
     if "software_controls" in recipe:
         data["software_controls"] = recipe["software_controls"]
     if "cartographer" in recipe:

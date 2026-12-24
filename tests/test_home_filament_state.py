@@ -43,8 +43,10 @@ class HomeFilamentStateTests(unittest.TestCase):
         data["availability"] = action_policy.availability(data["status"], True, [])
         items, _ = self.render("filament", data=data)
         self.assertTrue(any(i["action"] == "slot:D" for i in items))
-        for action in ("load", "unload", "edit_slot"):
+        for action in ("load", "unload"):
             self.assertFalse(next(i for i in items if i["action"] == action)["enabled"])
+        self.assertTrue(next(i for i in items if i["action"] == "rfid_details")["enabled"])
+        self.assertFalse(any(i["action"] == "edit_slot" for i in items))
 
     def test_light_state_changes_icon_without_selected_background(self):
         on = copy.deepcopy(self.data)

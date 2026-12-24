@@ -22,13 +22,10 @@ static void remember_profile_scroll(lv_event_t *event) {
 /* Holding a name reveals it without turning the release into a selection. */
 static void name_event(lv_event_t *event) {
     lv_obj_t *target = lv_event_get_target(event);
-    lv_obj_t *label = lv_event_get_user_data(event);
     lv_event_code_t code = lv_event_get_code(event);
-    if (code == LV_EVENT_LONG_PRESSED)
-        lv_label_set_long_mode(label, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST)
-        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-    else if (code == LV_EVENT_SHORT_CLICKED) {
+    if (code == LV_EVENT_SHORT_CLICKED) {
+        if (!ui_control_current(target))
+            return;
         const char *action = lv_obj_get_user_data(target);
         if (action)
             ui_action(action);
@@ -196,6 +193,8 @@ static void draw_mesh(lv_event_t *e) {
         return;
     }
     if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
+        if (!ui_control_current(plot))
+            return;
         lv_indev_t *input = lv_indev_get_act();
         if (!input)
             return;
@@ -427,8 +426,8 @@ void mesh_view(void) {
              16, 16, shown_loaded ? 180 : 128, &font_ui_20, false);
     lv_obj_set_height(name, lv_font_get_line_height(&font_ui_20));
     lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
-    lv_obj_add_flag(name, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(name, name_event, LV_EVENT_ALL, name);
+    ui_hold_label_scroll(name, name);
+    lv_obj_add_event_cb(name, name_event, LV_EVENT_ALL, NULL);
     int shown_index = 0;
     cJSON *shown_item;
     cJSON_ArrayForEach(shown_item, J("status.bed_mesh.profiles")) {
@@ -492,7 +491,6 @@ void mesh_view(void) {
         char action[48];
         snprintf(action, sizeof(action), "mesh:preview:%d", index);
         lv_obj_t *choose = box(row, 0, 0, 128, 64, false);
-        lv_obj_add_flag(choose, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_user_data(choose, strdup(action));
         lv_obj_set_style_bg_opa(choose, 0, 0);
         lv_obj_set_style_border_width(choose, 0, 0);
@@ -500,7 +498,8 @@ void mesh_view(void) {
         lv_obj_clear_flag(label, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_height(label, lv_font_get_line_height(&font_ui_17));
         lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-        lv_obj_add_event_cb(choose, name_event, LV_EVENT_ALL, label);
+        ui_hold_label_scroll(choose, label);
+        lv_obj_add_event_cb(choose, name_event, LV_EVENT_ALL, NULL);
         snprintf(action, sizeof(action), "mesh:load:%d", index);
         lv_obj_t *load = button_fixed(row, "", 128, 0, 52, 64, active ? NULL : action, false);
         lv_obj_set_style_bg_opa(load, 0, 0);
