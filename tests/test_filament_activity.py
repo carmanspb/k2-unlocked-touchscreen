@@ -42,6 +42,14 @@ class PrinterActivityLogTests(unittest.TestCase):
         self.assertEqual([(e['title'], e['detail']) for e in self.s.events],
                          [('File deleted', 'part.gcode')])
 
+    def test_print_stage_fits_one_line_without_changing_the_log(self):
+        self.s.merge_display_status({"print_stats": {"state": "printing"}}, 9)
+        message = "Printing\r\nfront_panel.gcode"
+        self.s.merge_display_status({"display_status": {"message": message}}, 10)
+        snapshot = self.s.snapshot()
+        self.assertEqual(snapshot["print_stage"], "Printing front_panel.gcode")
+        self.assertIn(message, [event["title"] for event in snapshot["events"]])
+
     def test_logs_new_messages_during_active_print_without_a_phase_allowlist(self):
         self.s.merge_display_status({"print_stats": {"state": "printing"}}, 9)
         self.s.merge_display_status({"display_status": {

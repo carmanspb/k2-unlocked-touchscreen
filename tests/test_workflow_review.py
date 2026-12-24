@@ -276,8 +276,7 @@ class UIReview(unittest.TestCase):
             ]
             self.assertTrue(rows)
             self.assertLessEqual(abs((min(rows) + max(rows)) / 2 - 329), 3)
-            if stage != "Printing":
-                self.assertGreater(max(rows) - min(rows), 30)
+            self.assertLessEqual(max(rows) - min(rows), 24)
         items, _ = self.render("home", [{"tap": [310, 330]}], data=data)
         self.assertFalse(any(i["action"] == "cancel_print" for i in items))
 

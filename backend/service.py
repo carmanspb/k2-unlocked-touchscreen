@@ -1530,7 +1530,7 @@ class Service:
                 "printer_startup_timeout_ms": int(self.timeouts.startup * 1000),
                 "sequence": self.sequence,
                 "connected": self.connected,
-                "print_stage": model.printer_activity(status),
+                "print_stage": " ".join(model.printer_activity(status).splitlines()),
                 "stream": self.stream_connected,
                 "status": status,
                 "settings": settings,

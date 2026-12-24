@@ -99,7 +99,9 @@ static void action_event(lv_event_t *event) {
         free(action);
         return;
     }
-    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+    /* A hold on the print status scrolls the message without opening history. */
+    bool tap_only = app.status_label && !strcmp(action, "route:history");
+    if (lv_event_get_code(event) == (tap_only ? LV_EVENT_SHORT_CLICKED : LV_EVENT_CLICKED)) {
         if (!ui_control_current(lv_event_get_current_target(event)))
             return;
         char *copy = strdup(action);
