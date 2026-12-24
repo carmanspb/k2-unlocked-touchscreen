@@ -644,6 +644,14 @@ void first_run_data(bool session_changed) {
     if (software_waiting)
         finish_feature_apply(session_changed);
     if (debris_recovery_pending) {
+        const cJSON *cancel = new_result("bed_inspection_cancel", retry_result_after);
+        if (cancel && jbool(cancel, "success", false) && !B("status.bed_inspection.blocked")) {
+            debris_recovery_pending = false;
+            calibration_started = false;
+            screen = HARDWARE_SETUP;
+            app.dirty = true;
+            return;
+        }
         const cJSON *retry = latest_retry_result();
         if (!retry || B("status.bed_inspection.blocked") || retry_homing_in_progress()) {
             screen = CALIBRATION;

@@ -1637,6 +1637,12 @@ class Service:
                               "success": success, "error": failure}
                     self.result = result
                     self.results.append(result)
+                elif script == "CANCEL_BED_INSPECTION":
+                    self.operation_id += 1
+                    result = {"id": self.operation_id, "action": "bed_inspection_cancel",
+                              "success": success, "error": failure}
+                    self.result = result
+                    self.results.append(result)
                 prompt = self.gcode_prompts.current
                 if prompt and prompt["id"] == prompt_id:
                     prompt["busy"] = False

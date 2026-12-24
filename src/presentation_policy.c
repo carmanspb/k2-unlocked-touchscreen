@@ -194,6 +194,7 @@ bool presentation_allows_command(const char *name) {
                                         "bridge_print_set",
                                         "bridge_cloud_set",
                                         "webui_set",
+                                        "print_watch_set",
                                         "ssh_set"};
     static const char *const motor[] = {"home",
                                         "jog",

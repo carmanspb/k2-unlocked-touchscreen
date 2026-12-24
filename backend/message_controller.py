@@ -103,11 +103,17 @@ class MessageController:
         active = [self._notice_model(event) for event in self.notices]
         inspection = status.get("bed_inspection") or {}
         if inspection.get("blocked"):
+            startup = (status.get("print_watch") or {}).get("startup_retry_pending", False)
             active.append({
                 "id": "bed_inspection", "source": "klipper", "severity": "action_required",
                 "title": "Bed debris detected",
                 "detail": "Remove the object from the bed before retrying homing",
-                "actions": [{"label": "Retry homing", "command": "RETRY_BED_INSPECTION"}],
+                "actions": [
+                    {"label": "Retry and continue" if startup else "Retry homing",
+                     "command": "RETRY_BED_INSPECTION"},
+                    {"label": "Cancel print" if startup else "Cancel homing",
+                     "command": "CANCEL_PRINT" if startup else "CANCEL_BED_INSPECTION"},
+                ],
                 "clear_when": "bed_inspection.blocked=false", "surface": "bed_debris",
             })
         webhooks = status.get("webhooks") or {}

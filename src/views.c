@@ -19,17 +19,7 @@ static uint64_t shown_gcode_prompt_id;
 static bool shown_gcode_prompt_busy;
 static char shown_gcode_prompt_error[256];
 static void browser_window_refresh(void);
-static bool bed_debris_prompt(const cJSON *prompt) {
-    cJSON *button;
-    cJSON_ArrayForEach(button,
-                       jget(prompt, "buttons")) if (!strcmp(jstr(button, "script", ""),
-                                                            "RETRY_BED_INSPECTION")) return true;
-    return false;
-}
-static int failed_print_button(const cJSON *prompt, const char *script) {
-    const char *title = jstr(prompt, "title", "");
-    if (strcmp(title, "Print needs attention") && strcmp(title, "Filament may not be extruding"))
-        return -1;
+static int prompt_button_index(const cJSON *prompt, const char *script) {
     cJSON *button;
     int index = 0;
     cJSON_ArrayForEach(button, jget(prompt, "buttons")) {
@@ -38,6 +28,15 @@ static int failed_print_button(const cJSON *prompt, const char *script) {
         index++;
     }
     return -1;
+}
+static bool bed_debris_prompt(const cJSON *prompt) {
+    return prompt_button_index(prompt, "RETRY_BED_INSPECTION") >= 0;
+}
+static int failed_print_button(const cJSON *prompt, const char *script) {
+    const char *title = jstr(prompt, "title", "");
+    if (strcmp(title, "Print needs attention") && strcmp(title, "Filament may not be extruding"))
+        return -1;
+    return prompt_button_index(prompt, script);
 }
 static bool failed_print_prompt(const cJSON *prompt) {
     return failed_print_button(prompt, "RESUME") >= 0 &&
@@ -100,10 +99,18 @@ static void bed_debris_view(void) {
     char detail[1200];
     bool startup = B("status.print_watch.startup_retry_pending") &&
                    !strcmp(S("status.print_stats.state"), "paused");
+    bool setup = B("first_run.required");
+    bool detection_available =
+        B("software_controls.bed_debris.available") && !B("software_controls.bed_debris.pending");
+    if (setup && !*error)
+        error = S("software_controls.bed_debris.error");
+    int cancel_index = prompt_button_index(J("gcode_prompt"), "CANCEL_BED_INSPECTION");
+    char cancel_action[48];
+    snprintf(cancel_action, sizeof(cancel_action), "gcode_prompt_button:%d", cancel_index);
     const char *instruction = startup ? "Clear the bed. Retrying homing will restart setup "
                                         "and continue this print."
                                       : "Remove the object from the bed before retrying homing.";
-    snprintf(detail, sizeof(detail), "%s%s%s", instruction, *error ? "\n\nRetry failed: " : "",
+    snprintf(detail, sizeof(detail), "%s%s%s", instruction, *error ? "\n\nAction failed: " : "",
              error);
     StatusScreen screen = {
         .title = "Bed debris detected",
@@ -113,11 +120,19 @@ static void bed_debris_view(void) {
         .overlay_y = 244,
         .overlay_width = 38,
         .overlay_height = 28,
-        .primary_label = busy      ? "Retrying homing…"
+        .primary_label = busy      ? "Please wait…"
                          : startup ? "Retry and continue"
                                    : "Retry homing",
-        .secondary_label = startup ? "Cancel print" : NULL,
-        .secondary_action = startup && !busy ? "cancel_print" : NULL,
+        .secondary_label = startup ? "Cancel print" : "Cancel homing",
+        .secondary_action = busy                ? NULL
+                            : startup           ? "cancel_print"
+                            : cancel_index >= 0 ? cancel_action
+                                                : NULL,
+        .tertiary_label = setup ? B("software_controls.bed_debris.enabled") ? "Disable detection"
+                                                                            : "Enable detection"
+                                : "Detection settings",
+        .tertiary_action =
+            setup ? detection_available ? "bed_debris_toggle" : NULL : "route:print_watch",
         .primary_action = busy ? NULL : "gcode_prompt_button:0",
     };
     status_screen_render(&screen);
