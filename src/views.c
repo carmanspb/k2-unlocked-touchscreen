@@ -2625,10 +2625,19 @@ static void update_view(void) {
                                  .subtitle = "Review changes",
                                  .action = ready ? "update_review" : NULL};
         settings_item(list, y, &packages);
-    } else if (*S("software.message"))
-        text(list, S("software.message"), 16, y + 16, 642, &font_ui_20, false);
-    else if (*S("software.package_result"))
-        text(list, S("software.package_result"), 16, y + 16, 642, &font_ui_20, false);
+        y += SETTINGS_ROW_PITCH;
+    }
+    const char *message = S("software.message");
+    const char *result = S("software.package_result");
+    if (*message) {
+        lv_obj_t *label = text(list, message, 16, y + 16, 642, &font_ui_20, false);
+        if (*result) {
+            lv_obj_update_layout(label);
+            y += lv_obj_get_height(label) + 8;
+        }
+    }
+    if (*result)
+        text(list, result, 16, y + 16, 642, &font_ui_20, false);
 }
 
 static void software_inventory(void) {

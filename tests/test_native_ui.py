@@ -72,6 +72,18 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('home')
   self.assertNotIn('update_details',[item['action'] for item in items])
 
+ def test_package_result_and_firmware_message_are_both_visible(self):
+  software={'connected':True,'message':'Firmware updated.','package_result':'Package update failed.'}
+  self.data['software']=software
+  self.render('update')
+  screen=self.path/'screen.ppm'
+  both=screen.read_bytes()
+  for key in ('package_result','message'):
+   with self.subTest(hidden=key):
+    self.data['software']={k:v for k,v in software.items() if k!=key}
+    self.render('update')
+    self.assertTrue(screen.read_bytes()!=both)
+
  def test_update_navigation_and_grouped_package_review(self):
   self.data['software']={'connected':True,'automatic':True,'package_id':'set-2','packages':[
       {'name':'Camera','version':'2.0-r1','installed':'1.0-r0'},
