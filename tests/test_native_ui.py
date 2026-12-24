@@ -1793,6 +1793,45 @@ while True:
   self.assertTrue(next(i['enabled'] for i in items if i['action']=='edit_slot'))
   self.assertEqual(commands,[])
 
+ def test_filament_activity_keeps_unit_tabs_and_empty_rfid_slot_static(self):
+  import sys
+  sys.path.insert(0,str(ROOT/'developer-tools'))
+  import demo_snapshot
+  from PIL import Image
+  data=demo_snapshot.preview_case('multi-cfs-loading')
+  for action in ('load','unload','rfid_refresh'):
+   with self.subTest(action=action):
+    data['filament_activity']={'action':action,'slot':'2B'}
+    items,commands=self.render('filament',['unit:2'],data)
+    tabs=[item['rect'] for item in items if item['action'].startswith('unit:')]
+    def tab_pixels():
+     with Image.open(self.path/'screen.ppm') as screen:
+      return [screen.crop((x,y,x+w,y+h)).tobytes() for x,y,w,h in tabs]
+    initial=tab_pixels()
+    self.render('filament',['unit:2',{'advance_ms':200}],data)
+    self.assertEqual(tab_pixels(),initial)
+    self.assertEqual(commands,[])
+  next(slot for slot in data['slots'] if slot['slot']=='2B')['loaded']=False
+  data['filament_activity']=None
+  items,_=self.render('filament',['unit:2'],data)
+  x,y,w,h=next(item['rect'] for item in items if item['action']=='slot:2B')
+  cx,cy=x+w//2,y+(h-166)//2+68
+  bounds=(cx-35,cy-35,cx+35,cy+35)
+  with Image.open(self.path/'screen.ppm') as screen:
+   empty=screen.crop(bounds).tobytes()
+  data['filament_activity']={'action':'rfid_refresh','slot':'2B'}
+  for elapsed in (0,200):
+   items,commands=self.render('filament',['unit:2',{'advance_ms':elapsed}],data)
+   self.assert_rect(items,'route:history',[4,391,76,70])
+   with Image.open(self.path/'screen.ppm') as screen:
+    self.assertEqual(screen.crop(bounds).tobytes(),empty)
+    sidebar=screen.crop((4,391,80,461)).tobytes()
+   if elapsed==0:
+    initial_sidebar=sidebar
+   else:
+    self.assertNotEqual(sidebar,initial_sidebar)
+   self.assertEqual(commands,[])
+
  def test_cfs_telemetry_does_not_restart_the_busy_animation(self):
   import sys
   sys.path.insert(0,str(ROOT/'developer-tools'))
@@ -1872,7 +1911,7 @@ while True:
      self.assertEqual(badge,page!='filament')
      self.assertEqual(commands,[])
 
- def test_rfid_reading_uses_sidebar_and_keeps_spool_spinner_and_refresh_control(self):
+ def test_rfid_reading_uses_rotating_reel_and_keeps_sidebar_and_refresh_control(self):
   from PIL import Image
   data=copy.deepcopy(self.data)
   data['status']['k2_cfs']['rfid_supported']=True
@@ -1881,9 +1920,9 @@ while True:
   x,y,w,h=next(i['rect'] for i in idle if i['action']=='slot:C')
   cx=x+w//2
   cy=y+(h-166)//2+68
-  ring=(cx-27,cy-27,cx+27,cy+27)
+  reel=(cx-27,cy-27,cx+27,cy+27)
   with Image.open(self.path/'screen.ppm') as screen:
-   idle_ring=screen.crop(ring).tobytes()
+   idle_reel=screen.crop(reel).tobytes()
   home,_=self.render('home',data=data)
   x,y,w,h=next(i['rect'] for i in home if i['action']=='home_filament_strip')
   strip=(x,y,x+w,y+h)
@@ -1895,8 +1934,21 @@ while True:
   refresh=next(i['rect'] for i in idle if i['action']=='rfid_refresh:C')
   self.assert_rect(busy,'rfid_refresh:C',refresh)
   with Image.open(self.path/'screen.ppm') as screen:
-   self.assertNotEqual(screen.crop(ring).tobytes(),idle_ring)
+   self.assertNotEqual(screen.crop(reel).tobytes(),idle_reel)
   self.assertEqual(commands,[])
+  with Image.open(self.path/'screen.ppm') as screen:
+   scanning_reel=screen.crop(reel).tobytes()
+  for identified in (False,True):
+   with self.subTest(identified=identified):
+    next(r for r in data['slots'] if r['slot']=='C')['rfid_identified']=identified
+    data['filament_activity']['action']='load'
+    self.render('filament',data=data)
+    with Image.open(self.path/'screen.ppm') as screen:
+     self.assertEqual(screen.crop(reel).tobytes(),scanning_reel)
+    data['filament_activity']['action']='rfid_refresh'
+    self.render('filament',[{'advance_ms':200}],data)
+    with Image.open(self.path/'screen.ppm') as screen:
+     self.assertNotEqual(screen.crop(reel).tobytes(),scanning_reel)
   self.render('home',data=data)
   with Image.open(self.path/'screen.ppm') as screen:
    self.assertNotEqual(screen.crop(strip).tobytes(),idle_strip)
@@ -2308,6 +2360,46 @@ while True:
   data['status']['print_stats']['state']='cancelled'
   items,_=self.render('bed_debris',data=data)
   self.assertFalse(any(item['action']=='cancel_print' for item in items))
+
+ def test_bed_warning_allows_disabling_detection_without_retrying(self):
+  data=copy.deepcopy(self.data)
+  data['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
+  data['software_controls']['bed_debris']={'available':True,'enabled':True,'pending':False}
+  self.service.merge_display_status({'print_watch':{'blocked':True}},10)
+  data['gcode_prompt']=self.service.snapshot()['gcode_prompt']
+  _,commands=self.render('print_watch',data=data,actions=['bed_debris_toggle'])
+  self.assertEqual(commands,[{'action':'print_watch_set','feature':'bed_debris','enabled':False}])
+  items,commands=self.render('bed_debris',data=data,
+      actions=['route:settings','route:software','route:print_watch','bed_debris_toggle'])
+  self.assertEqual(commands,[{'action':'print_watch_set','feature':'bed_debris','enabled':False}])
+  self.assertTrue(any(i['action']=='bed_debris_toggle' for i in items))
+  data['software_controls']['bed_debris']['pending']=True
+  _,commands=self.render('print_watch',data=data,actions=['bed_debris_toggle'])
+  self.assertEqual(commands,[])
+
+ def test_bed_warning_cancel_homing_and_return_to_home(self):
+  data=copy.deepcopy(self.data)
+  self.service.merge_display_status({'print_watch':{'blocked':True}},10)
+  data['status']['bed_inspection']={'blocked':True}
+  data['gcode_prompt']=self.service.snapshot()['gcode_prompt']
+  prompt=data['gcode_prompt']
+  index=next(i for i,b in enumerate(prompt['buttons']) if b['script']=='CANCEL_BED_INSPECTION')
+  action='gcode_prompt_button:'+str(index)
+  items,commands=self.render('bed_debris',data=data,actions=[action])
+  self.assertTrue(any(i['action']==action and i['enabled'] for i in items))
+  self.assertEqual({i['action'] for i in items if i['action'].startswith('gcode_prompt_button:')},
+                   {'gcode_prompt_button:0',action})
+  self.assertFalse(any(i['action'] in ('route:print_watch','bed_debris_toggle') for i in items))
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':prompt['id'],'index':index}])
+  cleared=copy.deepcopy(data)
+  cleared['status']['bed_inspection']['blocked']=False
+  cleared['gcode_prompt']=None
+  items,commands=self.render('bed_debris',data=data,actions=[{'snapshot':cleared}])
+  self.assertTrue(any(i['action']=='home_filament_strip' for i in items))
+  self.assertFalse(any(i['action'].startswith('gcode_prompt_button:') for i in items))
+  data['gcode_prompt']['busy']=True
+  _,commands=self.render('bed_debris',data=data,actions=[action])
+  self.assertEqual(commands,[])
 
  def test_gcode_prompt_has_retry_without_close(self):
   data=copy.deepcopy(self.data)
@@ -3562,6 +3654,37 @@ while True:
                                                 {'snapshot':cleared}],data)
   self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_debris_allows_cancelling_without_recalibration(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  blocked=copy.deepcopy(data)
+  blocked['first_run'].update(stage='complete',step=1,failed=['home'])
+  blocked['status']['bed_inspection']={'blocked':True}
+  self.service.merge_display_status({'print_watch':{'blocked':True}},10)
+  blocked['gcode_prompt']=self.service.snapshot()['gcode_prompt']
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm','close',
+           {'snapshot':blocked},'gcode_prompt_button:1']
+  _,commands=self.render('first_run',actions,data)
+  self.assertIn({'action':'gcode_prompt_button','id':blocked['gcode_prompt']['id'],'index':1},commands)
+  cleared=copy.deepcopy(blocked)
+  cleared['status']['bed_inspection']['blocked']=False
+  cleared['gcode_prompt']=None
+  cleared['result']={'id':2,'action':'bed_inspection_cancel','success':True,'error':''}
+  cleared['results'].append(cleared['result'])
+  items,commands=self.render('first_run',actions+[{'snapshot':cleared}],data)
+  self.assertTrue(any(i['action']=='first_run:hardware_confirm' for i in items))
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
+  failed=copy.deepcopy(blocked)
+  failed['result']={'id':2,'action':'bed_inspection_cancel','success':False,
+                    'error':'Wait for bed inspection to end'}
+  failed['results'].append(failed['result'])
+  cleared['result']['id']=3
+  cleared['results'].insert(0,failed['result'])
+  items,commands=self.render('first_run',actions+[{'snapshot':failed},
+      'gcode_prompt_button:1',{'snapshot':cleared}],data)
+  self.assertTrue(any(i['action']=='first_run:hardware_confirm' for i in items))
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
 
  def test_first_run_z_alignment_updates_calibration_timeline(self):
   data=copy.deepcopy(self.data)

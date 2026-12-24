@@ -19,17 +19,7 @@ static uint64_t shown_gcode_prompt_id;
 static bool shown_gcode_prompt_busy;
 static char shown_gcode_prompt_error[256];
 static void browser_window_refresh(void);
-static bool bed_debris_prompt(const cJSON *prompt) {
-    cJSON *button;
-    cJSON_ArrayForEach(button,
-                       jget(prompt, "buttons")) if (!strcmp(jstr(button, "script", ""),
-                                                            "RETRY_BED_INSPECTION")) return true;
-    return false;
-}
-static int failed_print_button(const cJSON *prompt, const char *script) {
-    const char *title = jstr(prompt, "title", "");
-    if (strcmp(title, "Print needs attention") && strcmp(title, "Filament may not be extruding"))
-        return -1;
+static int prompt_button_index(const cJSON *prompt, const char *script) {
     cJSON *button;
     int index = 0;
     cJSON_ArrayForEach(button, jget(prompt, "buttons")) {
@@ -38,6 +28,15 @@ static int failed_print_button(const cJSON *prompt, const char *script) {
         index++;
     }
     return -1;
+}
+static bool bed_debris_prompt(const cJSON *prompt) {
+    return prompt_button_index(prompt, "RETRY_BED_INSPECTION") >= 0;
+}
+static int failed_print_button(const cJSON *prompt, const char *script) {
+    const char *title = jstr(prompt, "title", "");
+    if (strcmp(title, "Print needs attention") && strcmp(title, "Filament may not be extruding"))
+        return -1;
+    return prompt_button_index(prompt, script);
 }
 static bool failed_print_prompt(const cJSON *prompt) {
     return failed_print_button(prompt, "RESUME") >= 0 &&
@@ -100,10 +99,13 @@ static void bed_debris_view(void) {
     char detail[1200];
     bool startup = B("status.print_watch.startup_retry_pending") &&
                    !strcmp(S("status.print_stats.state"), "paused");
+    int cancel_index = prompt_button_index(J("gcode_prompt"), "CANCEL_BED_INSPECTION");
+    char cancel_action[48];
+    snprintf(cancel_action, sizeof(cancel_action), "gcode_prompt_button:%d", cancel_index);
     const char *instruction = startup ? "Clear the bed. Retrying homing will restart setup "
                                         "and continue this print."
                                       : "Remove the object from the bed before retrying homing.";
-    snprintf(detail, sizeof(detail), "%s%s%s", instruction, *error ? "\n\nRetry failed: " : "",
+    snprintf(detail, sizeof(detail), "%s%s%s", instruction, *error ? "\n\nAction failed: " : "",
              error);
     StatusScreen screen = {
         .title = "Bed debris detected",
@@ -113,11 +115,14 @@ static void bed_debris_view(void) {
         .overlay_y = 244,
         .overlay_width = 38,
         .overlay_height = 28,
-        .primary_label = busy      ? "Retrying homing…"
+        .primary_label = busy      ? "Please wait…"
                          : startup ? "Retry and continue"
                                    : "Retry homing",
-        .secondary_label = startup ? "Cancel print" : NULL,
-        .secondary_action = startup && !busy ? "cancel_print" : NULL,
+        .secondary_label = startup ? "Cancel print" : "Cancel homing",
+        .secondary_action = busy                ? NULL
+                            : startup           ? "cancel_print"
+                            : cancel_index >= 0 ? cancel_action
+                                                : NULL,
         .primary_action = busy ? NULL : "gcode_prompt_button:0",
     };
     status_screen_render(&screen);
@@ -971,7 +976,7 @@ static lv_obj_t *filament_reel(lv_obj_t *parent, int x, int y, int size, const c
     lv_obj_add_event_cb(reel, draw_reel_face, LV_EVENT_ALL, face);
 
     const char *activity = S("filament_activity.action");
-    if (face->occupied && filament_slot_busy(slot) && strcmp(activity, "rfid_refresh")) {
+    if (face->occupied && filament_slot_busy(slot)) {
         face->reverse = !strcmp(activity, "unload");
         face->rotation = lv_timer_create(redraw_reel, LV_DISP_DEF_REFR_PERIOD, reel);
     }
@@ -1116,11 +1121,6 @@ static void filament_view(void) {
             lv_obj_t *tab = button(app.content, "", i * (tab_width + 8), 88, tab_width, 56, action,
                                    !strcmp(app.cfs_unit, groups[i]));
             centered(text(tab, label, 2, 5, tab_width - 4, &font_ui_16, false));
-            char busy_unit[16];
-            slot_unit(S("filament_activity.slot"), busy_unit, sizeof(busy_unit));
-            if (*filament_activity_label() && *S("filament_activity.slot") &&
-                strcmp(S("filament_activity.slot"), "E") && !strcmp(groups[i], busy_unit))
-                filament_spinner(tab, tab_width - 22, 10, 14);
             int dot_index = 0;
             cJSON *record;
             cJSON_ArrayForEach(record, J("slots")) {
@@ -1213,10 +1213,7 @@ static void filament_view(void) {
             filament_material_label(tile, material, 0, content_y + 109, tile_width, identified,
                                     &font_ui_16);
         if (busy) {
-            if (scanning) {
-                lv_obj_t *spinner = filament_spinner(tile, 0, 0, external ? 30 : 52);
-                lv_obj_align_to(spinner, spool, LV_ALIGN_CENTER, 0, 0);
-            } else
+            if (!scanning)
                 centered(text(tile, filament_activity_label(), 2, content_y + 140, tile_width - 4,
                               &font_ui_14, false));
         } else if (feeding_slot(slot))

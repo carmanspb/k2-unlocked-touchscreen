@@ -345,6 +345,21 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid"):
             self.s.submit({"action": "print_watch_set", "feature": "bed_debris", "enabled": "yes"})
 
+    def test_debris_can_be_disabled_during_warning_without_releasing_homing(self):
+        self.s.merge_display_status({"print_watch": {"blocked": True}}, 10)
+        self.s.print_watch.state = mock.Mock(return_value={
+            "feature": "bed_debris", "available": True, "enabled": False})
+        self.s.print_watch.set_enabled = mock.Mock()
+        self.s.software_controls["bed_debris"].update(available=True, enabled=True)
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "print_watch_set", "feature": "bed_debris", "enabled": False})
+        self.s.print_watch.set_enabled.assert_called_once_with("bed_debris", False)
+        snapshot = self.s.snapshot()
+        self.assertFalse(snapshot["software_controls"]["bed_debris"]["enabled"])
+        self.assertTrue(snapshot["status"]["bed_inspection"]["blocked"])
+        self.assertIsNotNone(snapshot["gcode_prompt"])
+        self.mr.run_gcode.assert_not_called()
+
     def test_ssh_change_confirms_state_and_rejects_invalid_value(self):
         self.s.system.set_ssh_enabled = mock.Mock()
         self.s.system.ssh_status = mock.Mock(return_value={"running": True, "enabled": True})
