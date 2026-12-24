@@ -1304,6 +1304,10 @@ class Service:
     def run_operation(self, request, token):
         action = request.get("action")
         spec = action_policy.describe(request)
+        # These results have their own dialogs; keep failures in history only.
+        wizard_result = action in (
+            "first_run_restart", "first_run_finish", "first_run_calibrate",
+        ) or (action in ("wifi_join", "wifi_scan") and self.visible_page == "first_run")
         success, failure = False, ""
         try:
             self.execute(request)
@@ -1337,7 +1341,7 @@ class Service:
                 failure,
                 fault=printer_fault,
                 modal=not printer_fault and action != "screw_wizard",
-                history_only=action in ("hardware_apply", "first_run_features"),
+                history_only=action in ("hardware_apply", "first_run_features") or wizard_result,
                 silent=action in ("load", "unload", "extrude"),
             )
         finally:

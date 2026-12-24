@@ -3417,6 +3417,25 @@ while True:
   self.assertIsNone(ImageChops.difference(completed.crop((160,185,620,260)),
                                              timed_out.crop((160,185,620,260))).getbbox())
 
+ def test_first_run_scan_failure_is_shown_once_even_after_spinner_timeout(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  failed=copy.deepcopy(data)
+  failed['result']={'id':1,'action':'wifi_scan','success':False,'error':'Scan timed out'}
+  failed['results']=[failed['result']]
+  for delay in ([],[{'advance_ms':15001}]):
+   with self.subTest(delay=delay):
+    actions=['first_run:start']+delay+[{'snapshot':failed}]
+    items,_=self.render('first_run',actions,data)
+    self.assertIn('close',{i['action'] for i in items})
+    items,_=self.render('first_run',actions+['close',{'snapshot':failed}],data)
+    self.assertNotIn('close',{i['action'] for i in items})
+    self.assertFalse(any(i['action'].startswith('notice_ack:') for i in items))
+  actions=['first_run:start',{'advance_ms':15001},'first_run:features',{'snapshot':failed}]
+  items,_=self.render('first_run',actions,data)
+  self.assertNotIn('close',{i['action'] for i in items})
+  self.assertIn('first_run:experimental',{i['action'] for i in items})
+
  def test_first_run_rejected_calibration_returns_to_hardware(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
