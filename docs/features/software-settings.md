@@ -4,6 +4,19 @@ Choose [Fluidd or Mainsail](fluidd-and-mainsail.md) for the printer’s default 
 
 ![Features](images/software.png)
 
+## Creality Cloud registration
+
+Turn on **Creality Bridge** and tap **Register with Creality Cloud**.
+You can leave **Creality Cloud** off. The printer tries to turn it on
+automatically after registration.
+
+![Registration confirmation](images/cloud-confirmation.png)
+
+Tap **OK** to return to Creality Bridge. If Cloud access failed to start,
+the printer keeps its registration.
+
+![Creality Bridge after registration](images/cloud-registered.png)
+
 ## Print Watch
 
 Open **Features → Print Watch** for **Foreign object detection**,

@@ -1340,7 +1340,7 @@ while True:
 
  def test_status_log_shows_only_messages_and_scrolls_long_entries_while_held(self):
   from PIL import Image
-  event={'id':1,'title':'Creality Cloud registration succeeded','detail':'Remove the imported key file.',
+  event={'id':1,'title':'Creality Cloud registration succeeded','detail':'The printer used the key file and deleted it.',
          'time':1700000000,'fault':False}
   self.data['events']=[event]
   self.render('history')
