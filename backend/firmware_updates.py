@@ -12,6 +12,7 @@ from system_api import SystemAPI, SystemAPIError
 
 FIRMWARE = Path("/etc/k2-unlocked/firmware-version")
 APK_DB = Path("/lib/apk/db/installed")
+COMPONENT_VERSIONS = Path("/usr/share/k2-unlocked/versions")
 RUNTIME = Path("/run/k2-unlocked/update")
 MAX_MESSAGE = 65536
 
@@ -118,6 +119,21 @@ def read_object(path):
     return value
 
 
+def installed_version(package, apk_version):
+    """Use the component release only when its marker belongs to the installed APK."""
+    if "/" in package or "\x00" in package:
+        return apk_version
+    try:
+        marker = read_object(COMPONENT_VERSIONS / f"{package}.json")
+    except (OSError, ValueError):
+        return apk_version
+    version = marker.get("component_version")
+    if (marker.get("apk_version") == apk_version and isinstance(version, str)
+            and 0 < len(version) <= 128 and version.isprintable() and not version.isspace()):
+        return version
+    return apk_version
+
+
 def installed_components():
     """Read the running root's APK inventory, including packages added after assembly."""
     try:
@@ -140,7 +156,8 @@ def installed_components():
                 if line.startswith("P:"):
                     package = line[2:].strip()
                 elif line.startswith("V:") and package.startswith("k2-"):
-                    packages.append({"name": package_name(package), "version": line[2:].strip()})
+                    packages.append({"name": package_name(package),
+                                     "version": installed_version(package, line[2:].strip())})
                     package = ""
     except OSError:
         return items + [{"name": "Package list unavailable", "version": ""}]
