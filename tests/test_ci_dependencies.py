@@ -1,5 +1,7 @@
 """CI setup must not install unused toolchains or replace existing runner tools."""
+import hashlib
 import importlib.util
+import tempfile
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -47,3 +49,46 @@ class Dependencies(unittest.TestCase):
             ci.install("host")
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args.args[0][-1], "pillow")
+
+    def test_arm_cache_key_tracks_dependency_hashes_and_ignores_mirror(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.dict(ci.os.environ, {"GITHUB_OUTPUT": str(Path(tmp) / "output")}), \
+             mock.patch.object(ci, "missing_packages", return_value=["gcc-arm-linux-gnueabihf"]), \
+             mock.patch.object(ci.subprocess, "run") as run:
+            for mirror, digest in (("a", "1"), ("b", "1"), ("b", "2")):
+                run.return_value.stdout = (
+                    "Reading package lists...\n"
+                    f"'https://{mirror}/gcc.deb' gcc.deb 42 SHA256:{'a' * 64}\n"
+                    f"'https://{mirror}/lib.deb' lib.deb 12 SHA256:{digest * 64}\n"
+                )
+                ci.plan_arm()
+            first, mirror, changed = (Path(tmp) / "output").read_text().splitlines()
+            self.assertEqual(first, mirror)
+            self.assertNotEqual(first, changed)
+            self.assertIn("Acquire::ForceHash=SHA256", run.call_args.args[0])
+
+    def test_only_matching_arm_archives_reach_apt(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.dict(ci.os.environ, {"RUNNER_TEMP": tmp}), \
+             mock.patch.object(ci, "missing_packages", return_value=["gcc-arm-linux-gnueabihf"]), \
+             mock.patch.object(ci.subprocess, "run") as run:
+            directory = Path(tmp) / "arm-debs"
+            directory.mkdir()
+            (directory / "good.deb").write_bytes(b"good")
+            (directory / "bad.deb").write_bytes(b"evil")
+            (directory / "old.deb").write_bytes(b"old")
+            (directory / "link.deb").symlink_to("good.deb")
+            digest = hashlib.sha256(b"good").hexdigest()
+            expected = dict.fromkeys(["good.deb", "bad.deb", "link.deb", "missing.deb"], digest)
+            with mock.patch.object(ci, "arm_archives", return_value=expected):
+                ci.install("arm", planned=True)
+            self.assertEqual(list(directory.iterdir()), [directory / "good.deb"])
+            self.assertIn(f"Dir::Cache::archives={directory}", run.call_args.args[0])
+            self.assertIn("gcc-arm-linux-gnueabihf", run.call_args.args[0])
+
+    def test_installed_arm_tools_skip_planning_and_downloads(self):
+        with mock.patch.object(ci, "missing_packages", return_value=[]), \
+             mock.patch.object(ci.subprocess, "run") as run:
+            ci.plan_arm()
+            ci.install("arm", planned=True)
+        run.assert_not_called()

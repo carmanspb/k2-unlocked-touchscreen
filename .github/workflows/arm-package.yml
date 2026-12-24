@@ -85,19 +85,31 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'
-      - name: Cache this PR’s tested native builds and assets
+      - name: Identify prepared package inputs
+        id: inputs
+        working-directory: component
+        run: |
+          python - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          from installation.validate_package import fingerprint, source_inputs
+          print("package=" + fingerprint(source_inputs(".")))
+          PYTHON
+      - name: Cache this PR’s host build
         if: needs.metadata.outputs.same_repo == 'true'
-        id: native-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            component/out
-            component/assets/generated
-          key: pr-${{ needs.metadata.outputs.number }}-ubuntu24-x64-v1-${{ hashFiles('component/src/**', 'component/backend/**', 'component/build/**', 'component/assets/**', 'component/features/**', 'component/runtime/**', 'component/openrc/**', 'component/installation/**', 'component/developer-tools/**', 'component/tests/**') }}
+          path: component/out/host
+          key: host-ubuntu24-v1-${{ needs.metadata.outputs.number }}-${{ steps.inputs.outputs.package }}
+      - name: Reuse generated fonts, icons and printer layers
+        if: needs.metadata.outputs.same_repo == 'true'
+        id: assets
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: component/assets/generated
+          key: assets-ubuntu24-node22-v1-${{ hashFiles('component/assets/**', 'component/backend/storage.py', 'component/developer-tools/build_assets.py', 'component/developer-tools/build_printer_layers.py', 'component/developer-tools/package*.json') }}
       - name: Use runner tools and install missing host dependencies
         run: python3 automation/developer-tools/ci_dependencies.py host
-      - name: Generate assets on a native cache miss
-        if: steps.native-cache.outputs.cache-hit != 'true'
+      - name: Generate missing assets
+        if: steps.assets.outputs.cache-hit != 'true'
         working-directory: component
         run: |
           python3 ../automation/developer-tools/ci_dependencies.py assets
@@ -121,20 +133,57 @@ jobs:
           cmake -S build -B out/host -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
           PYTHONPATH="$PWD/backend:$PWD/tests" \
             python -m unittest discover -s features/cartographer-toggle/tests -v
-      - name: Rebuild the package only when stale
+      - name: Restore this PR’s ARM package for matching source inputs
+        if: needs.metadata.outputs.same_repo == 'true'
+        id: arm-package
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: component/precompiled/armv7
+          # A rebase can invalidate ancestry without changing the package inputs.
+          key: arm-package-v1-${{ needs.metadata.outputs.number }}-${{ steps.inputs.outputs.package }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            arm-package-v1-${{ needs.metadata.outputs.number }}-${{ steps.inputs.outputs.package }}-
+      - name: Verify package contents and ancestry before reuse
+        id: package
         working-directory: component
         run: |
           if ! python installation/validate_package.py --source . \
               --package precompiled/armv7 --require-ancestor; then
-            python3 ../automation/developer-tools/ci_dependencies.py arm
-            cmake -S build -B out/arm -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_TOOLCHAIN_FILE="$PWD/build/arm-linux.cmake" -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
-            cmake --build out/arm --parallel 4
-            python developer-tools/package_arm.py --build out/arm
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Resolve ARM compiler dependencies
+        if: steps.package.outputs.rebuild == 'true'
+        id: arm
+        run: python3 automation/developer-tools/ci_dependencies.py arm --plan
+      - name: Reuse ARM compiler downloads across builds
+        if: needs.metadata.outputs.same_repo == 'true' && steps.arm.outputs.key != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/arm-debs/*.deb
+          key: arm-debs-ubuntu24-x64-v1-${{ steps.arm.outputs.key }}
+          restore-keys: |
+            arm-debs-ubuntu24-x64-v1-
+      - name: Rebuild the package only when stale
+        if: steps.package.outputs.rebuild == 'true'
+        working-directory: component
+        run: |
+          python3 ../automation/developer-tools/ci_dependencies.py arm --install-plan
+          cmake -S build -B out/arm -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/build/arm-linux.cmake" -DSCREEN_BED_SCREW_ADJUST=OFF -DBED_SCREW_PREVIEW=OFF
+          cmake --build out/arm --parallel 4
+          python developer-tools/package_arm.py --build out/arm
+      - name: Validate the package before upload
+        working-directory: component
+        run: |
           python installation/validate_package.py --source . \
             --package precompiled/armv7 --require-ancestor
           git diff --exit-code -- . ':!precompiled/armv7'
+      - name: Cache the newly validated package
+        if: needs.metadata.outputs.same_repo == 'true' && steps.package.outputs.rebuild == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: component/precompiled/armv7
+          key: ${{ steps.arm-package.outputs.cache-primary-key }}
       - name: Upload validated package data
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
