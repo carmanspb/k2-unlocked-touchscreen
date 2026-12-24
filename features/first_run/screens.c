@@ -361,12 +361,12 @@ static const cJSON *new_result(const char *action, uint64_t after) {
                : NULL;
 }
 
-static const cJSON *latest_retry_result(void) {
+static const cJSON *latest_inspection_result(const char *action) {
     const cJSON *latest = NULL;
     const cJSON *result;
     cJSON_ArrayForEach(result, J("results")) {
         if ((uint64_t)jnum(result, "id", 0) > retry_result_after &&
-            !strcmp(jstr(result, "action", ""), "bed_inspection_retry"))
+            !strcmp(jstr(result, "action", ""), action))
             latest = result;
     }
     return latest;
@@ -644,7 +644,7 @@ void first_run_data(bool session_changed) {
     if (software_waiting)
         finish_feature_apply(session_changed);
     if (debris_recovery_pending) {
-        const cJSON *cancel = new_result("bed_inspection_cancel", retry_result_after);
+        const cJSON *cancel = latest_inspection_result("bed_inspection_cancel");
         if (cancel && jbool(cancel, "success", false) && !B("status.bed_inspection.blocked")) {
             debris_recovery_pending = false;
             calibration_started = false;
@@ -652,7 +652,7 @@ void first_run_data(bool session_changed) {
             app.dirty = true;
             return;
         }
-        const cJSON *retry = latest_retry_result();
+        const cJSON *retry = latest_inspection_result("bed_inspection_retry");
         if (!retry || B("status.bed_inspection.blocked") || retry_homing_in_progress()) {
             screen = CALIBRATION;
             app.dirty = true;

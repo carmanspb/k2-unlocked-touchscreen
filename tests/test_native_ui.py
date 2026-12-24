@@ -3604,6 +3604,16 @@ while True:
   items,commands=self.render('first_run',actions+[{'snapshot':cleared}],data)
   self.assertTrue(any(i['action']=='first_run:hardware_confirm' for i in items))
   self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
+  failed=copy.deepcopy(blocked)
+  failed['result']={'id':2,'action':'bed_inspection_cancel','success':False,
+                    'error':'Wait for bed inspection to end'}
+  failed['results'].append(failed['result'])
+  cleared['result']['id']=3
+  cleared['results'].insert(0,failed['result'])
+  items,commands=self.render('first_run',actions+[{'snapshot':failed},
+      'gcode_prompt_button:1',{'snapshot':cleared}],data)
+  self.assertTrue(any(i['action']=='first_run:hardware_confirm' for i in items))
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
 
  def test_first_run_z_alignment_updates_calibration_timeline(self):
   data=copy.deepcopy(self.data)
