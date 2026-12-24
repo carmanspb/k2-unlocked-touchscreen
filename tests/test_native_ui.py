@@ -1872,7 +1872,7 @@ while True:
      self.assertEqual(badge,page!='filament')
      self.assertEqual(commands,[])
 
- def test_rfid_reading_uses_sidebar_and_keeps_spool_spinner_and_refresh_control(self):
+ def test_rfid_reading_uses_rotating_reel_and_keeps_sidebar_and_refresh_control(self):
   from PIL import Image
   data=copy.deepcopy(self.data)
   data['status']['k2_cfs']['rfid_supported']=True
@@ -1897,6 +1897,19 @@ while True:
   with Image.open(self.path/'screen.ppm') as screen:
    self.assertNotEqual(screen.crop(ring).tobytes(),idle_ring)
   self.assertEqual(commands,[])
+  with Image.open(self.path/'screen.ppm') as screen:
+   scanning_ring=screen.crop(ring).tobytes()
+  for identified in (False,True):
+   with self.subTest(identified=identified):
+    next(r for r in data['slots'] if r['slot']=='C')['rfid_identified']=identified
+    data['filament_activity']['action']='load'
+    self.render('filament',data=data)
+    with Image.open(self.path/'screen.ppm') as screen:
+     self.assertEqual(screen.crop(ring).tobytes(),scanning_ring)
+    data['filament_activity']['action']='rfid_refresh'
+    self.render('filament',[{'advance_ms':200}],data)
+    with Image.open(self.path/'screen.ppm') as screen:
+     self.assertNotEqual(screen.crop(ring).tobytes(),scanning_ring)
   self.render('home',data=data)
   with Image.open(self.path/'screen.ppm') as screen:
    self.assertNotEqual(screen.crop(strip).tobytes(),idle_strip)

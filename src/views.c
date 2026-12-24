@@ -971,7 +971,7 @@ static lv_obj_t *filament_reel(lv_obj_t *parent, int x, int y, int size, const c
     lv_obj_add_event_cb(reel, draw_reel_face, LV_EVENT_ALL, face);
 
     const char *activity = S("filament_activity.action");
-    if (face->occupied && filament_slot_busy(slot) && strcmp(activity, "rfid_refresh")) {
+    if (face->occupied && filament_slot_busy(slot)) {
         face->reverse = !strcmp(activity, "unload");
         face->rotation = lv_timer_create(redraw_reel, LV_DISP_DEF_REFR_PERIOD, reel);
     }
@@ -1213,10 +1213,10 @@ static void filament_view(void) {
             filament_material_label(tile, material, 0, content_y + 109, tile_width, identified,
                                     &font_ui_16);
         if (busy) {
-            if (scanning) {
+            if (scanning && !show_reel) {
                 lv_obj_t *spinner = filament_spinner(tile, 0, 0, external ? 30 : 52);
                 lv_obj_align_to(spinner, spool, LV_ALIGN_CENTER, 0, 0);
-            } else
+            } else if (!scanning)
                 centered(text(tile, filament_activity_label(), 2, content_y + 140, tile_width - 4,
                               &font_ui_14, false));
         } else if (feeding_slot(slot))
