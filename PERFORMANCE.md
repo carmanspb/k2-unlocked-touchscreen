@@ -1,8 +1,12 @@
 # Performance and responsiveness
 
-Compared with stock Creality and K2 OpenKlipper with HarkScreen, the native
-touchscreen had the lowest screen CPU usage and fastest tap response, both idle
-and during printing.
+This benchmark records CPU usage and tap response for stock Creality firmware,
+an earlier K2 Unlocked native touchscreen build, and HarkScreen on K2 OpenKlipper.
+The tables below include the full measurements and test conditions for that comparison.
+
+For the newer stock Creality comparison, see
+[Touchscreen performance and responsiveness](https://k2unlocked.org/touchscreen-performance.html)
+on the K2 Unlocked website.
 
 ## Measurement approach
 

@@ -1,5 +1,10 @@
 # Native touchscreen developer guide
 
+For printer setup, see the [installation guide](https://k2unlocked.org/install.html)
+([Markdown source](https://github.com/carmanspb/k2-unlocked/blob/861d4722cb1ac5912631e554466ae149f7eb07d3/site/content/get-k2-unlocked/02-install.md)).
+For touchscreen use, see the [touchscreen features](https://k2unlocked.org/features/touchscreen/index.html)
+([Markdown source](https://github.com/carmanspb/k2-unlocked/blob/861d4722cb1ac5912631e554466ae149f7eb07d3/site/content/features/03-touchscreen/overview.md)).
+
 This guide covers building, changing and testing the native touchscreen, then
 shipping the matching printer binary. All commands run from the repository root.
 Use `out/` for local outputs; it is ignored by Git.
@@ -528,8 +533,10 @@ python3 developer-tools/build_fixtures.py
 python3 developer-tools/render_screenshots.py
 ```
 
-Commit reviewed fixture artwork and documentation screenshots. Do not commit
-`out/`, `node_modules/` or `assets/generated/`.
+The renderer writes to `out/generated-screenshots/` by default. Review the
+captures there and copy the ones you want to publish into `screenshots/`.
+Generated previews are ignored by Git. Commit reviewed fixture artwork and
+documentation screenshots.
 
 The default boot firmware selector only saves the next startup choice. It works
 while printing, moving, heating, calibrating, or while Klipper is unavailable.

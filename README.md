@@ -1,24 +1,44 @@
-![K2 Unlocked](https://raw.githubusercontent.com/carmanspb/k2-unlocked/main/assets/banner.png)
+<p align="center">
+  <img src="https://raw.githubusercontent.com/carmanspb/k2-unlocked/main/assets/banner.png" alt="K2 Unlocked" width="830">
+</p>
 
-<h1 align="center"> K2 Unlocked • Touchscreen </h1>
+<p align="center">
+  <a href="https://github.com/carmanspb/k2-unlocked-touchscreen/releases/latest"><img alt="Touchscreen stable release" src="https://img.shields.io/github/v/release/carmanspb/k2-unlocked-touchscreen?filter=%21%2A-%2A&amp;label=Stable&amp;color=238636"></a>
+  &ensp;
+  <a href="LICENSE"><img alt="License GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-0969DA?style=flat"></a>
+  &ensp;
+  <a href="https://github.com/sponsors/carmanspb"><img alt="Sponsor on GitHub" src="https://img.shields.io/badge/Sponsor%20Me!-white?style=social&amp;logo=github"></a>
+  &ensp;
+  <a href="https://ko-fi.com/k2unlocked"><img alt="Support K2 Unlocked on Ko-fi" src="https://img.shields.io/badge/Ko--fi-white?logo=kofi&amp;logoColor=F16061&amp;style=social"></a>
+</p>
 
+<h4 align="center">
+  <a href="https://k2unlocked.org/install.html"><strong>Get K2 Unlocked</strong></a> &middot;
+  <a href="https://k2unlocked.org/features/touchscreen/index.html">Touchscreen features</a> &middot;
+  <a href="https://k2unlocked.org/touchscreen-performance.html">Performance</a> &middot;
+  <a href="https://k2unlocked.org/want-to-help.html">Contributing</a>
+</h4>
 
+## K2 Unlocked Touchscreen
 
 A fast, responsive native LVGL interface for [K2 Unlocked](https://github.com/carmanspb/k2-unlocked).
 
 Printer identity, heater and travel limits, homing state and available features
 come from the printer configuration. The interface is currently in English.
-Screenshots show the native application with example data.
 
 ## Performance and responsiveness
 
-In the recorded comparison, the native screen had the lowest screen CPU usage
-and fastest tap response both idle and during printing. Without taps, the screen
-and backend together used 7.4% of one core while idle and 9.5% while printing.
+On a K2 Plus with one CFS, the touchscreen showed its first visible response
+to an automated tap in a median of **0.18 seconds while printing**, versus
+**0.30 seconds** on stock Creality firmware. At idle, the medians were
+**0.19 seconds** and **0.28 seconds**, respectively.
 
-Moonraker is measured separately: native used more CPU during idle navigation
-and less during printing than HarkScreen. See [performance and responsiveness](PERFORMANCE.md)
-for the tables and test conditions.
+During printing without taps, the touchscreen and its backend averaged
+**4.75% CPU** on K2 Unlocked versus **9.80%** on stock Creality, counting both
+cores together as 100%.
+
+[Touchscreen performance and responsiveness](https://k2unlocked.org/touchscreen-performance.html)
+· [Markdown source](https://github.com/carmanspb/k2-unlocked/blob/861d4722cb1ac5912631e554466ae149f7eb07d3/site/content/features/02-performance-comparisons/02-touchscreen-performance.md)
 
 ## Installation
 
@@ -30,65 +50,33 @@ If you use K2 OpenKlipper, see
 Experimental bed screw adjustment remains in source and tests but is excluded
 from regular builds. See [the feature guide](features/bed_screw_adjust/README.md).
 
+[Follow the firmware installation guide](https://k2unlocked.org/install.html)
+· [Markdown source](https://github.com/carmanspb/k2-unlocked/blob/861d4722cb1ac5912631e554466ae149f7eb07d3/site/content/get-k2-unlocked/02-install.md)
+
 ## Screenshots
-| First-run setup |
-| --- |
-| ![Welcome to K2 Unlocked setup](docs/features/images/first-run-latest.png) |
 
-| Home | During a print |
-| --- | --- |
-| ![Home with CFS](docs/features/images/idle.png) | ![Live print status and controls](docs/features/images/home.png) |
+Captured from the native touchscreen simulator with sample data.
 
-| Movement | Temperatures |
+| First-run setup | Home with CFS |
 | --- | --- |
-| ![Head and bed movement](docs/features/images/move.png) | ![Nozzle, bed and chamber temperatures](screenshots/thermals.png) |
+| ![Welcome to K2 Unlocked setup](screenshots/first-run-latest.png) | ![Idle Home screen with CFS and status history access](screenshots/idle.png) |
 
-| Bed mesh | Four CFS units |
+| Printer calibration | Timelapses |
 | --- | --- |
-| ![Interactive 3D bed mesh](docs/features/images/mesh.png) | ![Four CFS units and their filament slots](docs/features/images/multi-cfs.png) |
+| ![Calibration controls on the K2 Plus](screenshots/calibrate.png) | ![Saved timelapses in Files](screenshots/recordings.png) |
+
+| RFID at startup | Creality Cloud registration |
+| --- | --- |
+| ![CFS reading spool RFID tags during startup](screenshots/rfid-startup.png) | ![Successful Creality Cloud registration confirmation](screenshots/cloud-confirmation.png) |
 
 | Bed debris detected | Print needs attention |
 | --- | --- |
-| ![Bed debris alert and retry homing](docs/features/images/bed-debris-latest.png) | ![Print attention with continue, cancel and exclude choices](docs/features/images/failed-print-latest.png) |
+| ![Bed debris alert with an option to retry homing](screenshots/bed-debris-latest.png) | ![Print attention alert with options to continue, cancel, or exclude an object](screenshots/failed-print-latest.png) |
 
-### Feature List with more details
+## Feature List with more details
 
-1. [Home screen](docs/features/home-screen.md)
-2. [Live print status](docs/features/live-print-status.md)
-3. [Status history](docs/features/status-history.md)
-4. [Error logs](docs/features/error-logs.md)
-5. [Controls when the printer is busy](docs/features/control-availability.md)
-6. [Temperature control](docs/features/temperature-control.md)
-7. [Head and bed movement](docs/features/head-and-bed-movement.md)
-8. [Fan control](docs/features/fan-control.md)
-9. [Light control](docs/features/light-control.md)
-10. [Printer calibration](docs/features/printer-calibration.md)
-11. [3D bed mesh viewer](docs/features/bed-mesh-viewer.md)
-12. [Saved bed meshes](docs/features/saved-bed-meshes.md)
-13. [Bed probing](docs/features/bed-probing.md)
-14. [CFS support](docs/features/cfs-support.md)
-15. [External spool](docs/features/external-spool.md)
-16. [RFID filament identification](docs/features/rfid-filament-identification.md)
-17. [Automatic filament refill](docs/features/automatic-filament-refill.md)
-18. [Filament-change progress](docs/features/filament-change-progress.md)
-19. [Print files and previews](docs/features/print-files-and-previews.md)
-20. [Material-aware filament mapping](docs/features/material-aware-filament-mapping.md)
-21. [Start a print](docs/features/start-a-print.md)
-22. [Print controls](docs/features/print-controls.md)
-23. [Skip print objects](docs/features/skip-print-objects.md)
-24. [Live print tuning](docs/features/live-print-tuning.md)
-25. [First-run setup and calibration](docs/features/first-run-setup-and-calibration.md)
-26. [Cartographer integration](docs/features/cartographer-integration.md)
-27. [DXC2 extruder integration](docs/features/dxc2-extruder-integration.md)
-28. [Micro Swiss FlowTech hotend integration](docs/features/flowtech-hotend-integration.md)
-29. [Bed-debris detection](docs/features/bed-debris-detection.md)
-30. [Failed-print detection](docs/features/failed-print-detection.md)
-31. [Network settings](docs/features/network-settings.md)
-32. [Features](docs/features/software-settings.md)
-33. [USB storage and recordings](docs/features/usb-storage-and-recordings.md)
-34. [Display settings](docs/features/display-settings.md)
-35. [System information](docs/features/system-information.md)
-36. [Fluidd and Mainsail](docs/features/fluidd-and-mainsail.md)
+[Explore the touchscreen features](https://k2unlocked.org/features/touchscreen/index.html)
+· [Markdown source](https://github.com/carmanspb/k2-unlocked/blob/861d4722cb1ac5912631e554466ae149f7eb07d3/site/content/features/03-touchscreen/overview.md)
 
 ## K2 OpenKlipper compatibility
 
@@ -128,4 +116,9 @@ Report bugs and suggest improvements through [Issues](https://github.com/carmans
 Code changes go through pull requests reviewed by @carmanspb. Read the
 [contribution guidelines](CONTRIBUTING.md) before submitting a PR.
 
-The experimental [Bed Screw Adjust wizard](features/bed_screw_adjust/README.md) uses the measured bed surface to guide approximate knob turns.
+### Affiliation
+
+K2 Unlocked Touchscreen is part of K2 Unlocked, an independent open-source project for Creality K2 printers.
+Creality has no affiliation with K2 Unlocked and does not endorse it.
+K2 Unlocked does not bundle proprietary Creality code, scripts, or binaries.
+The printer's controllers and MCUs continue to run the Creality firmware already installed on them.
