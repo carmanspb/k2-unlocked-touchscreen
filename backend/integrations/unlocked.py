@@ -161,7 +161,7 @@ class Unlocked:
         response = self.profile.request(
             mr, 'cfs.' + method, None if request is None else {'request': request})
         if response.get('api_version') != 1 or response.get('ok') is not True:
-            raise RuntimeError(response.get('error', {}).get('message', 'The touchscreen cannot use the printer’s CFS controls. Check that the touchscreen and printer software are up to date.'))
+            raise RuntimeError(response.get('error', {}).get('message', 'The touchscreen cannot use the printer\'s CFS controls. Check that the touchscreen and printer software are up to date.'))
         return response
 
     @staticmethod
@@ -210,7 +210,7 @@ class Unlocked:
             with self.condition:
                 api=self.api_status
                 if api.get('session_id') and api['session_id'] != info.get('session_id',payload['request_id'].split(':')[0]):
-                    raise RuntimeError('The printer’s CFS controls restarted during the request. Check whether the filament moved before trying again.')
+                    raise RuntimeError('The printer\'s CFS controls restarted during the request. Check whether the filament moved before trying again.')
                 recorded=next((r for r in api.get('results',[]) if r.get('request_id')==payload['request_id']),None)
                 if recorded and recorded.get('terminal'):
                     operation=recorded
@@ -222,7 +222,7 @@ class Unlocked:
             # One reconciliation query, using the original ID, after a status gap.
             operation=self.call(mr,'result',{'api_version':1,'request_id':payload['request_id']})['operation']
             if not operation.get('terminal'):
-                raise TimeoutError('The printer hasn’t confirmed that the CFS operation finished. Check the filament and wait for any movement to stop before trying again.')
+                raise TimeoutError('The printer hasn\'t confirmed that the CFS operation finished. Check the filament and wait for any movement to stop before trying again.')
         if operation.get('state') != 'succeeded' or operation.get('uncertain'):
             error = operation.get('error') or {}
             if error.get('message'):
@@ -231,10 +231,10 @@ class Unlocked:
                 outcome = (operation.get('result') or {}).get('outcome')
                 if outcome == 'unmapped':
                     raise RuntimeError(
-                        'The CFS read the RFID tag, but its material code has no match in the printer’s filament list.')
+                        'The CFS read the RFID tag, but its material code has no match in the printer\'s filament list.')
                 if outcome == 'invalid':
                     raise RuntimeError(
-                        'The CFS couldn’t use the filament details from the RFID tag. Try scanning the spool again.')
+                        'The CFS couldn\'t use the filament details from the RFID tag. Try scanning the spool again.')
             raise RuntimeError(
                 'The CFS operation did not report success. Check the filament before trying again.')
         return operation
@@ -299,10 +299,10 @@ class Unlocked:
                     raise ValueError("This CFS unit is offline. Check its connection and try again when it reappears.")
                 if not record.get('external'):
                     if self.rfid_identified(record):
-                        raise ValueError('This spool’s filament details come from its RFID tag and can’t be edited here.')
+                        raise ValueError('This spool\'s filament details come from its RFID tag and can\'t be edited here.')
                     activity = (status.get('k2_cfs') or {}).get('filament_activity') or {}
                     if activity.get('action') == 'rfid_refresh' and activity.get('slot') and self.slot(activity['slot']) == slot:
-                        raise ValueError('Wait for this slot’s RFID scan to finish')
+                        raise ValueError('Wait for this slot\'s RFID scan to finish')
                 return record['index']
         raise ValueError('Choose a filament slot shown on the Filament screen.')
 

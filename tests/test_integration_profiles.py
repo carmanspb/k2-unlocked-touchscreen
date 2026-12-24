@@ -314,8 +314,8 @@ class Profiles(unittest.TestCase):
         }
         for outcome, error, expected in (
             (None, None, "The CFS operation did not report success. Check the filament before trying again."),
-            ("invalid", {"message": ""}, "The CFS couldn’t use the filament details from the RFID tag. Try scanning the spool again."),
-            ("unmapped", None, "The CFS read the RFID tag, but its material code has no match in the printer’s filament list."),
+            ("invalid", {"message": ""}, "The CFS couldn't use the filament details from the RFID tag. Try scanning the spool again."),
+            ("unmapped", None, "The CFS read the RFID tag, but its material code has no match in the printer's filament list."),
             (None, {"message": "Unload the filament and try again."}, "Unload the filament and try again."),
         ):
             with self.subTest(outcome=outcome, error=error):

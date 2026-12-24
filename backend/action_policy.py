@@ -306,7 +306,7 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
     if scan.get("action") == "rfid_refresh":
         if slot_write:
             if request.get("slot") and request["slot"] == scan.get("slot"):
-                return "Wait for this slot’s RFID scan to finish"
+                return "Wait for this slot's RFID scan to finish"
         elif not spec.interrupt and (spec.resources & MACHINE or "*" in spec.resources):
             return "Wait for the RFID scan to finish"
     if (
@@ -321,7 +321,7 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
     for operation in operations:
         if slot_write and operation.get("action") == "rfid_refresh":
             if request.get("slot") and request["slot"] == operation.get("slot"):
-                return "Wait for this slot’s RFID scan to finish"
+                return "Wait for this slot's RFID scan to finish"
             continue
         held = set(operation["resources"])
         # Explicit restart/print-interruption commands must not wait behind a
