@@ -4,6 +4,8 @@ Tagged spools show an RFID mark. When supported by the CFS driver, refresh an un
 
 During a read, the affected spool rotates on the Filament page. The bottom-left sidebar shows the reading status. Empty slots stay still.
 
+![RFID read on slot 1C with the status in the sidebar](images/rfid-reading.png)
+
 On a K2 Plus or K2 Pro, hold the spool's tag against the side-panel reader. The spool holder shows the scanned filament and RFID mark even before filament is loaded. You can edit the spool holder's details while it is free or while the print uses other assigned slots.
 
 ![RFID indicators with CFS temperature and relative humidity](images/rfid-filament.png)
