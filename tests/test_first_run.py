@@ -18,6 +18,22 @@ from tests.test_service import settings, status
 
 
 class FirstRunTests(unittest.TestCase):
+    def test_wizard_owned_failures_are_logged_without_duplicate_notices(self):
+        actions = ("first_run_restart", "first_run_finish", "first_run_calibrate",
+                   "first_run_features", "hardware_apply")
+        for action in actions:
+            with self.subTest(action=action):
+                self.service.events = []
+                self.service.notices = []
+                with mock.patch.object(self.service, "execute", side_effect=OSError("Test failure")):
+                    self.service.run_operation({"action": action}, 1)
+                self.assertFalse(self.service.result["success"])
+                self.assertEqual(self.service.result["error"], "Test failure")
+                self.assertEqual(self.service.notices, [])
+                self.assertEqual(self.service.events[-1]["detail"], "Test failure")
+                self.assertEqual(self.service.events[-1]["fault"],
+                                 action in action_policy.PRINTER_ERROR_ACTIONS)
+
     def test_gcode_request_has_no_fixed_completion_timeout(self):
         moonraker = Moonraker("http://localhost")
         with mock.patch.object(moonraker, "request") as request:
