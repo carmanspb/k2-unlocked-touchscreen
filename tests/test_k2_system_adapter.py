@@ -345,6 +345,21 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid"):
             self.s.submit({"action": "print_watch_set", "feature": "bed_debris", "enabled": "yes"})
 
+    def test_debris_can_be_disabled_during_warning_without_releasing_homing(self):
+        self.s.merge_display_status({"print_watch": {"blocked": True}}, 10)
+        self.s.print_watch.state = mock.Mock(return_value={
+            "feature": "bed_debris", "available": True, "enabled": False})
+        self.s.print_watch.set_enabled = mock.Mock()
+        self.s.software_controls["bed_debris"].update(available=True, enabled=True)
+        with mock.patch("service.threading.Thread", side_effect=self.immediate_thread):
+            self.s.submit({"action": "print_watch_set", "feature": "bed_debris", "enabled": False})
+        self.s.print_watch.set_enabled.assert_called_once_with("bed_debris", False)
+        snapshot = self.s.snapshot()
+        self.assertFalse(snapshot["software_controls"]["bed_debris"]["enabled"])
+        self.assertTrue(snapshot["status"]["bed_inspection"]["blocked"])
+        self.assertIsNotNone(snapshot["gcode_prompt"])
+        self.mr.run_gcode.assert_not_called()
+
     def test_ssh_change_confirms_state_and_rejects_invalid_value(self):
         self.s.system.set_ssh_enabled = mock.Mock()
         self.s.system.ssh_status = mock.Mock(return_value={"running": True, "enabled": True})
@@ -384,7 +399,10 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
                 self.s.submit({"action": "bridge_delete"})
             self.s.submit({"action": "bridge_register"})
             self.assertTrue(self.s.software_controls["bridge"]["cloud_enabled"])
-            self.assertFalse(self.s.snapshot()["notices"])
+            notice, = self.s.snapshot()["notices"]
+            self.assertEqual(notice["title"], "Creality Cloud registration succeeded")
+            self.assertEqual(notice["detail"], "The printer used the key file and deleted it.")
+            self.s.submit({"action": "ack", "id": notice["id"]})
             self.s.submit({"action": "bridge_print_set", "enabled": False})
             state = self.s.snapshot()["software_controls"]["bridge"]
             self.assertTrue(state["cloud_enabled"])
@@ -397,7 +415,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.assertEqual(self.s.software_controls["bridge"]["registration"], {})
         self.assertEqual(
             [(event["title"], event["detail"]) for event in self.s.snapshot()["events"]],
-            [("Creality Cloud registration succeeded", ""), ("Creality Print disabled", ""),
+            [("Creality Cloud registration succeeded", "The printer used the key file and deleted it."), ("Creality Print disabled", ""),
              ("Creality Cloud registration removed", "")],
         )
         self.assertEqual(api.call.call_args_list, [
@@ -435,7 +453,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
             state = client.controls("bridge_register")
         self.assertTrue(state["registration"]["registered"])
         self.assertFalse(state["cloud_enabled"])
-        self.assertIn("Remove the imported .tk file", state["registration"]["error"])
+        self.assertIn("could not confirm deletion", state["registration"]["error"])
         self.assertIn("Could not start Creality Cloud", state["registration"]["error"])
         self.assertEqual(exchange.call_args_list, [mock.call("register"), mock.call("cloud.on")])
 

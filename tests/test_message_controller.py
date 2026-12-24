@@ -34,9 +34,13 @@ class MessageControllerTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in active],
                          ["bed_inspection", "printer_unavailable"])
         self.assertEqual(active[0]["actions"][0]["command"], "RETRY_BED_INSPECTION")
+        self.assertEqual(active[0]["actions"][1]["command"], "CANCEL_BED_INSPECTION")
         self.assertEqual(active[0]["clear_when"], "bed_inspection.blocked=false")
         self.assertEqual(active[1]["actions"][1]["action"], "firmware_restart")
         self.assertEqual(messages.model({"webhooks": {"state": "ready"}}, True)["active"], [])
+        status["print_watch"] = {"startup_retry_pending": True}
+        self.assertEqual(messages.model(status, True)["active"][0]["actions"][1]["command"],
+                         "CANCEL_PRINT")
 
     def test_unknown_gcode_prompt_uses_same_action_contract(self):
         messages = MessageController()

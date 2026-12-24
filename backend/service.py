@@ -89,7 +89,8 @@ LIVE_FIELDS = {
     "bed_inspection": ("blocked", "reason"),
     "print_watch": ("blocked", "reason", "startup_retry_pending",
                     "print_active", "pause_requested",
-                    "failed_prompt_active", "no_extrusion_prompt_active"),
+                    "failed_prompt_active", "no_extrusion_prompt_active",
+                    "no_extrusion_service_ready", "no_extrusion_parking"),
     "toolhead": ("homed_axes", "position"),
     "gcode_move": ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin"),
     "extruder": ("temperature", "target", "can_extrude"),
@@ -129,7 +130,7 @@ PRESENTATION_OBJECTS = {
     "refill": ("hark_cfs_slots",),
     "heaters": ("extruder", "heater_bed", "hark_chamber", "temperature_sensor chamber_temperature"),
     "axes": ("gcode_move",),
-    "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "configfile", "motor_control"),
+    "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "print_watch", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "configfile", "motor_control"),
     "prefs": ("idle_timeout",),
     "filament_activity": ("k2_cfs", "hark_cfs_slots"),
     "cfs_units": ("k2_cfs", "hark_cfs_slots"),
@@ -1304,6 +1305,10 @@ class Service:
     def run_operation(self, request, token):
         action = request.get("action")
         spec = action_policy.describe(request)
+        # These results have their own dialogs; keep failures in history only.
+        wizard_result = action in (
+            "first_run_restart", "first_run_finish", "first_run_calibrate",
+        ) or (action in ("wifi_join", "wifi_scan") and self.visible_page == "first_run")
         success, failure = False, ""
         try:
             self.execute(request)
@@ -1337,7 +1342,7 @@ class Service:
                 failure,
                 fault=printer_fault,
                 modal=not printer_fault and action != "screw_wizard",
-                history_only=action in ("hardware_apply", "first_run_features"),
+                history_only=action in ("hardware_apply", "first_run_features") or wizard_result,
                 silent=action in ("load", "unload", "extrude"),
             )
         finally:
@@ -1637,6 +1642,12 @@ class Service:
                               "success": success, "error": failure}
                     self.result = result
                     self.results.append(result)
+                elif script == "CANCEL_BED_INSPECTION":
+                    self.operation_id += 1
+                    result = {"id": self.operation_id, "action": "bed_inspection_cancel",
+                              "success": success, "error": failure}
+                    self.result = result
+                    self.results.append(result)
                 prompt = self.gcode_prompts.current
                 if prompt and prompt["id"] == prompt_id:
                     prompt["busy"] = False
@@ -1740,7 +1751,12 @@ class Service:
         if action in local_actions and not spec.idle_only and not spec.requires_ready:
             status, settings = self.status, self.settings
         else:
-            status, settings = self.fresh(spec.idle_only)
+            status, settings = self.fresh(
+                spec.idle_only and action not in ("jog", "position", "extrude", "move_step")
+            )
+        activity_reason = action_policy.activity_interlock(r, spec, status)
+        if activity_reason:
+            raise action_policy.ActionBusy(activity_reason)
         pause_reason = action_policy.print_pause_interlock(spec, status)
         if pause_reason:
             raise action_policy.ActionBusy(pause_reason)
@@ -1792,6 +1808,11 @@ class Service:
                     speed,
                     float(settings.get("printer", {}).get("max_z_velocity", 5)) * 60,
                 )
+            if (status.get("print_stats", {}).get("state") == "paused"
+                    and (status.get("print_watch") or {}).get("no_extrusion_prompt_active") is True):
+                self.gcode(self.action_command("motion.no_extrusion_position",
+                                               axis=axis.upper(), value=value, speed=speed / 60))
+                return
             self.gcode(
                 self.action_command("motion.position", axis=axis.upper(),
                                     value=value, speed=speed)
@@ -1825,6 +1846,11 @@ class Service:
             speed = min(float(config.get("max_extrude_only_velocity", 5)), 5)
             if not math.isfinite(speed) or speed <= 0:
                 raise ValueError("Extrusion speed is unavailable")
+            if (status.get("print_stats", {}).get("state") == "paused"
+                    and (status.get("print_watch") or {}).get("no_extrusion_prompt_active") is True):
+                self.gcode(self.action_command("motion.no_extrusion_extrude",
+                                               value=value, speed=speed))
+                return
             self.gcode(
                 self.action_command("motion.extrude", value=value, speed=speed * 60)
             )
@@ -3551,7 +3577,9 @@ class Service:
                 previous = self.software_controls["bridge"].get("registration", {})
                 registered = registration.get("registered")
                 if registered is True and previous.get("registered") is not True:
-                    self.event("Creality Cloud registration succeeded", message, modal=bool(message))
+                    if not message and registration.get("key_status") == "missing":
+                        message = "The printer used the key file and deleted it."
+                    self.event("Creality Cloud registration succeeded", message, modal=True)
                 elif message:
                     title = {
                         True: "Creality Cloud already registered",

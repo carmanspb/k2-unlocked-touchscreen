@@ -35,6 +35,7 @@ static bool debris_recovery_pending;
 static bool hardware_waiting_for_motors;
 static uint32_t motors_wait_started;
 static bool wifi_scan_pending, wifi_scan_seen_busy, hardware_spinner_visible;
+static bool wifi_scan_waiting;
 static uint32_t wifi_scan_started;
 static bool finish_waiting, first_launch_done, restart_waiting;
 static uint64_t restart_result_after;
@@ -361,12 +362,12 @@ static const cJSON *new_result(const char *action, uint64_t after) {
                : NULL;
 }
 
-static const cJSON *latest_retry_result(void) {
+static const cJSON *latest_inspection_result(const char *action) {
     const cJSON *latest = NULL;
     const cJSON *result;
     cJSON_ArrayForEach(result, J("results")) {
         if ((uint64_t)jnum(result, "id", 0) > retry_result_after &&
-            !strcmp(jstr(result, "action", ""), "bed_inspection_retry"))
+            !strcmp(jstr(result, "action", ""), action))
             latest = result;
     }
     return latest;
@@ -449,7 +450,7 @@ static const char *settings_block_reason(const char *command, const char *action
     const char *reason = ui_control_reason(command);
     if (*reason)
         return reason;
-    return presentation_allows_command(action) ? "" : "Check printer status";
+    return presentation_allows_command(action, "") ? "" : "Check printer status";
 }
 
 static void preview_feature_changes(const cJSON *changes) {
@@ -597,7 +598,7 @@ static void reopen_setup(void) {
     connection_notice_pending = hardware_confirm_pending = chamber_notice_pending = false;
     hardware_failure_pending = hardware_failure_notice_pending = false;
     calibration_failure_notice_pending = hardware_spinner_visible = false;
-    wifi_scan_pending = software_waiting = false;
+    wifi_scan_pending = wifi_scan_waiting = software_waiting = false;
     reset_features();
     first_launch_done = true;
     ui_route("first_run", true);
@@ -633,6 +634,7 @@ void first_run_data(bool session_changed) {
             ui_route("first_run", true);
     }
     if (session_changed) {
+        wifi_scan_waiting = false;
         reset_features();
         if (!strcmp(app.route, "first_run") && !simulated_fixture() &&
             (screen == FEATURES || screen == EXPERIMENTAL || screen == HARDWARE_SETUP ||
@@ -644,7 +646,15 @@ void first_run_data(bool session_changed) {
     if (software_waiting)
         finish_feature_apply(session_changed);
     if (debris_recovery_pending) {
-        const cJSON *retry = latest_retry_result();
+        const cJSON *cancel = latest_inspection_result("bed_inspection_cancel");
+        if (cancel && jbool(cancel, "success", false) && !B("status.bed_inspection.blocked")) {
+            debris_recovery_pending = false;
+            calibration_started = false;
+            screen = HARDWARE_SETUP;
+            app.dirty = true;
+            return;
+        }
+        const cJSON *retry = latest_inspection_result("bed_inspection_retry");
         if (!retry || B("status.bed_inspection.blocked") || retry_homing_in_progress()) {
             screen = CALIBRATION;
             app.dirty = true;
@@ -682,6 +692,13 @@ void first_run_data(bool session_changed) {
         wifi_connected = true;
         app.dirty = true;
     }
+    const cJSON *result;
+    if (wifi_scan_waiting && (result = new_result("wifi_scan", wifi_scan_result_after))) {
+        wifi_scan_waiting = wifi_scan_pending = false;
+        app.dirty = true;
+        if (!jbool(result, "success", false) && screen == NETWORK)
+            ui_notice("Could not scan for Wi-Fi", jstr(result, "error", "Try again"));
+    }
     if (wifi_scan_pending) {
         if (B("wifi.busy"))
             wifi_scan_seen_busy = true;
@@ -690,7 +707,6 @@ void first_run_data(bool session_changed) {
             app.dirty = true;
         }
     }
-    const cJSON *result;
     if (wifi_joining && (result = new_result("wifi_join", wifi_result_after))) {
         wifi_joining = false;
         connection_succeeded = jbool(result, "success", false);
@@ -939,7 +955,7 @@ bool first_run_action(const char *action) {
     if (!strcmp(a, "start")) {
         screen = NETWORK;
         if (!simulated_fixture()) {
-            wifi_scan_pending = true;
+            wifi_scan_pending = wifi_scan_waiting = true;
             wifi_scan_seen_busy = false;
             wifi_scan_started = lv_tick_get();
             wifi_scan_result_after = (uint64_t)N("result.id");

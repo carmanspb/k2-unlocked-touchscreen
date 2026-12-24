@@ -189,6 +189,29 @@ def slot_edit_interlock(request, status):
     return ""
 
 
+def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
+    state = status.get("print_stats", {}).get("state")
+    watch = status.get("print_watch") or {}
+    action = request.get("action")
+    if state == "paused" and (watch.get("no_extrusion_prompt_active") is True
+                              or watch.get("no_extrusion_parking") is True):
+        if action == "temperature" and request.get("heater") != "extruder":
+            return "Only nozzle temperature can be adjusted during this pause"
+        if (action in ("extrude", "move_step")
+                or (action in ("jog", "position")
+                    and str(request.get("axis", "")).lower() in ("x", "y"))):
+            if (watch.get("no_extrusion_prompt_active") is True
+                    and watch.get("no_extrusion_service_ready") is True
+                    and status.get("toolhead", {}).get("homed_axes") == "xyz"):
+                return ""
+            return "Wait until the printer has parked with enough bed clearance"
+    if spec.idle_only and (
+        state == "printing" or (state == "paused" and not bed_inspection_retry)
+    ):
+        return "Unavailable during printing"
+    return ""
+
+
 def reason(request, status, connected, operations, *, bed_inspection_retry=False):
     spec = describe(request)
     operations = tuple(operations)
@@ -287,10 +310,9 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
         and request["path"] == status.get("print_stats", {}).get("filename")
     ):
         return "Cannot delete the file being printed"
-    if spec.idle_only:
-        state = status.get("print_stats", {}).get("state")
-        if state == "printing" or (state == "paused" and not bed_inspection_retry):
-            return "Unavailable during printing"
+    activity_reason = activity_interlock(request, spec, status, bed_inspection_retry=bed_inspection_retry)
+    if activity_reason:
+        return activity_reason
     pause_reason = print_pause_interlock(spec, status)
     if pause_reason:
         return pause_reason
@@ -305,13 +327,14 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
         return "Waiting for tuning update"
     action = request.get("action")
     slot_write = action in SLOT_WRITES
+    idle_jog = status.get("print_stats", {}).get("state") not in ("printing", "paused")
     cfs = status.get("k2_cfs", {})
     scan = cfs.get("filament_activity") or {}
     if scan.get("action") == "rfid_refresh":
         if slot_write:
             if request.get("slot") and request["slot"] == scan.get("slot"):
-                return "Wait for this slot’s RFID scan to finish"
-        elif (action not in JOG_ACTIONS and not spec.interrupt
+                return "Wait for this slot's RFID scan to finish"
+        elif (not (idle_jog and action in JOG_ACTIONS) and not spec.interrupt
               and (spec.resources & MACHINE or "*" in spec.resources)):
             return "Wait for the RFID scan to finish"
     if (
@@ -325,14 +348,14 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
         return "Wait for the filament change to finish"
     for operation in operations:
         running = operation.get("action")
-        if (action in JOG_ACTIONS and running == "rfid_refresh"
-                or action == "rfid_refresh" and running in JOG_ACTIONS
+        if (idle_jog and ((action in JOG_ACTIONS and running == "rfid_refresh")
+                          or (action == "rfid_refresh" and running in JOG_ACTIONS))
                 or slot_write and running == "home"
                 or action == "home" and running in SLOT_WRITES):
             continue
         if slot_write and running == "rfid_refresh":
             if request.get("slot") and request["slot"] == operation.get("slot"):
-                return "Wait for this slot’s RFID scan to finish"
+                return "Wait for this slot's RFID scan to finish"
             continue
         held = set(operation["resources"])
         # Explicit restart/print-interruption commands must not wait behind a
@@ -401,7 +424,12 @@ def display_telemetry(page, status, connected):
     Operation locks do not hide progress of an already running jog or home.
     Commands still fetch and validate a fresh, full printer snapshot.
     """
-    motion = page == "move" and not reason({"action": "jog"}, status, connected, ())
+    # Step selection has the same motion admission rules as a recovery jog
+    # without depending on the coordinates this subscription supplies.
+    motion = page == "move" and (
+        not reason({"action": "jog"}, status, connected, ())
+        or not reason({"action": "move_step"}, status, connected, ())
+    )
     tuning = page == "tune" and connected and status.get("print_stats", {}).get("state") in ("printing", "paused")
     return bool(motion), bool(tuning)
 
@@ -409,12 +437,15 @@ def display_telemetry(page, status, connected):
 def availability_inputs(status, connected, operations):
     """Only fields read by controls/reason; telemetry alone cannot change policy."""
     cfs = status.get("k2_cfs", {})
+    watch = status.get("print_watch") or {}
     return (
         connected,
         status.get("webhooks", {}).get("state", "ready"),
         (status.get("toolhead", {}).get("homed_axes") or ""),
         bool(status.get("extruder", {}).get("can_extrude", False)),
         status.get("print_stats", {}).get("state"),
+        watch.get("no_extrusion_prompt_active"), watch.get("no_extrusion_service_ready"),
+        watch.get("no_extrusion_parking"),
         status.get("idle_timeout", {}).get("state"),
         status.get("configfile", {}).get("save_config_pending"),
         status.get("motor_control", {}).get("motor_ready"),

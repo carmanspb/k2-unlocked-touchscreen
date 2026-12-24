@@ -15,6 +15,7 @@ LINES = (
     "// action:prompt_begin Bed debris detected",
     "// action:prompt_text Remove the object from the bed before retrying homing.",
     "// action:prompt_button Retry homing|RETRY_BED_INSPECTION|primary",
+    "// action:prompt_button Cancel homing|CANCEL_BED_INSPECTION|error",
     "// action:prompt_show",
 )
 
@@ -34,6 +35,7 @@ class PromptParserTests(unittest.TestCase):
         prompts = GcodePrompts()
         prompts.restore_bed_inspection({"blocked": True, "reason": LINES[0]})
         self.assertEqual(prompts.current["buttons"][0]["label"], "Retry homing")
+        self.assertEqual(prompts.current["buttons"][1]["script"], "CANCEL_BED_INSPECTION")
         prompts.restore_bed_inspection({"blocked": False, "reason": None})
         self.assertIsNone(prompts.current)
 
@@ -58,6 +60,21 @@ class PromptParserTests(unittest.TestCase):
 
 class PromptServiceTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
+
+    def test_cancel_homing_uses_shared_command_without_starting_motion(self):
+        self.s.merge_status({"bed_inspection": {"blocked": True}}, 10)
+        prompt = self.s.snapshot()["gcode_prompt"]
+        index = next(i for i, button in enumerate(prompt["buttons"])
+                     if button["script"] == "CANCEL_BED_INSPECTION")
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": index})
+        self.assertFalse(self.s.operations)
+        self.s.run_gcode_prompt_button(*thread.call_args.kwargs["args"])
+        self.mr.run_gcode.assert_called_once_with("CANCEL_BED_INSPECTION")
+        self.assertEqual(self.s.result["action"], "bed_inspection_cancel")
+        self.assertTrue(self.s.result["success"])
+        self.s.merge_status({"bed_inspection": {"blocked": False}}, 11)
+        self.assertIsNone(self.s.snapshot()["gcode_prompt"])
 
     def test_print_watch_block_survives_reconnect_and_clears_on_retry(self):
         reason = LINES[0][3:]

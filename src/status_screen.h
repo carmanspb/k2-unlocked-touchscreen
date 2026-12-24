@@ -13,7 +13,6 @@ typedef struct {
     const char *primary_label, *primary_action;
     const char *secondary_label, *secondary_action;
     const char *tertiary_label, *tertiary_action;
-    const char *extra_label, *extra_action;
 } StatusScreen;
 
 void status_screen_progress(const char *title, const PresentationPolicy *policy);

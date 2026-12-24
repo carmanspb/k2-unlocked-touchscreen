@@ -65,7 +65,7 @@ void status_screen_render(const StatusScreen *screen) {
 
     /* The first visible pixels of font_ui_36 sit 10 px below the label top. */
     const int title_y = screen->align_title_to_printer ? 71 - 10 : 132;
-    const int detail_y = title_y + (screen->toolhead_overlay ? 91 : 64);
+    const int detail_y = title_y + (screen->toolhead_overlay ? 101 : 64);
     lv_obj_t *heading = text(app.content, screen->title, 282, title_y, 418, &font_ui_36, false);
     lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(heading, lv_color_hex(0xf2f4f7), 0);
@@ -75,16 +75,7 @@ void status_screen_render(const StatusScreen *screen) {
     lv_obj_t *detail = text(area, screen->detail, 0, 0, 392, &font_ui_20, true);
     lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
 
-    if (screen->extra_label) {
-        button_fixed(app.content, screen->secondary_label, 0, 379, 158, 70,
-                     screen->secondary_action, false);
-        button_fixed(app.content, screen->tertiary_label, 172, 379, 158, 70,
-                     screen->tertiary_action, false);
-        button_fixed(app.content, screen->extra_label, 344, 379, 158, 70, screen->extra_action,
-                     false);
-        button_fixed(app.content, screen->primary_label, 516, 379, 158, 70, screen->primary_action,
-                     true);
-    } else if (screen->tertiary_label) {
+    if (screen->tertiary_label) {
         button_fixed(app.content, screen->secondary_label, 0, 379, 210, 70,
                      screen->secondary_action, false);
         button_fixed(app.content, screen->tertiary_label, 232, 379, 210, 70,
