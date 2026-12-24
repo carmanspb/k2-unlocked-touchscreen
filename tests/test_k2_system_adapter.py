@@ -384,7 +384,10 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
                 self.s.submit({"action": "bridge_delete"})
             self.s.submit({"action": "bridge_register"})
             self.assertTrue(self.s.software_controls["bridge"]["cloud_enabled"])
-            self.assertFalse(self.s.snapshot()["notices"])
+            notice, = self.s.snapshot()["notices"]
+            self.assertEqual(notice["title"], "Creality Cloud registration succeeded")
+            self.assertEqual(notice["detail"], "The printer used the key file and deleted it.")
+            self.s.submit({"action": "ack", "id": notice["id"]})
             self.s.submit({"action": "bridge_print_set", "enabled": False})
             state = self.s.snapshot()["software_controls"]["bridge"]
             self.assertTrue(state["cloud_enabled"])
@@ -397,7 +400,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.assertEqual(self.s.software_controls["bridge"]["registration"], {})
         self.assertEqual(
             [(event["title"], event["detail"]) for event in self.s.snapshot()["events"]],
-            [("Creality Cloud registration succeeded", ""), ("Creality Print disabled", ""),
+            [("Creality Cloud registration succeeded", "The printer used the key file and deleted it."), ("Creality Print disabled", ""),
              ("Creality Cloud registration removed", "")],
         )
         self.assertEqual(api.call.call_args_list, [
@@ -435,7 +438,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
             state = client.controls("bridge_register")
         self.assertTrue(state["registration"]["registered"])
         self.assertFalse(state["cloud_enabled"])
-        self.assertIn("Remove the imported .tk file", state["registration"]["error"])
+        self.assertIn("could not confirm deletion", state["registration"]["error"])
         self.assertIn("Could not start Creality Cloud", state["registration"]["error"])
         self.assertEqual(exchange.call_args_list, [mock.call("register"), mock.call("cloud.on")])
 

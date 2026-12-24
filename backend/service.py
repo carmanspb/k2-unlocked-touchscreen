@@ -3551,7 +3551,9 @@ class Service:
                 previous = self.software_controls["bridge"].get("registration", {})
                 registered = registration.get("registered")
                 if registered is True and previous.get("registered") is not True:
-                    self.event("Creality Cloud registration succeeded", message, modal=bool(message))
+                    if not message and registration.get("key_status") == "missing":
+                        message = "The printer used the key file and deleted it."
+                    self.event("Creality Cloud registration succeeded", message, modal=True)
                 elif message:
                     title = {
                         True: "Creality Cloud already registered",

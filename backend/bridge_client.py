@@ -7,7 +7,7 @@ import time
 
 _MESSAGES = {
     "registration_failed": "Registration failed. Check the .tk file and internet connection.",
-    "cleanup_needed": "Registered. Remove the imported .tk file from the configuration folder.",
+    "cleanup_needed": "The printer could not confirm deletion of the key file.",
     "settings_failed": "Could not save Bridge settings.",
     "credentials_invalid": "The saved Cloud registration is invalid.",
     "delete_failed": "Could not remove the local Cloud registration.",
