@@ -2,7 +2,9 @@
 
 Tagged spools show an RFID mark. When supported by the CFS driver, refresh an unidentified slot or enable reads at insertion and startup.
 
-During a read, the affected spool rotates on the Filament page. The bottom-left sidebar shows the reading status. Empty slots stay still.
+During a manual, startup or insertion read, each spool being scanned rotates on the Filament page. The bottom-left sidebar shows the reading status. The selected CFS tab stays open.
+
+![Two spools being scanned at startup](images/rfid-startup.png)
 
 ![RFID read on slot 1C with the status in the sidebar](images/rfid-reading.png)
 

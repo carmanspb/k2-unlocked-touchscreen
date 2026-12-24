@@ -1793,6 +1793,37 @@ while True:
   self.assertTrue(next(i['enabled'] for i in items if i['action']=='edit_slot'))
   self.assertEqual(commands,[])
 
+ def test_native_spool_motion_tracks_reads_and_manual_driver_steps(self):
+  from PIL import Image, ImageChops
+  slots=[dict(index=i,present=False,material='PLA',color='5035CE',rfid_reading=i<2) for i in range(4)]
+  self.service.merge_status({'box':{'data_ready':False,'slots':slots,
+                            'boxes':[{'address':1,'slots':[0,1,2,3],'online':True}]}})
+  def moving():
+   data=self.service.snapshot()
+   data['first_run']['required']=False
+   frames=[]
+   for elapsed in (0,200):
+    items,_=self.render('filament',[{'advance_ms':elapsed}],data)
+    with Image.open(self.path/'screen.ppm') as screen:
+     frames.append(screen.copy())
+   diff=ImageChops.difference(*frames)
+   tiles=[item for item in items if item['action'].startswith('slot:1')]
+   self.assertEqual(len(tiles),4)
+   return [item['action'] for item in tiles for x,y,w,h in [item['rect']]
+           if diff.crop((x,y,x+w,y+h)).getbbox()]
+  self.assertEqual(moving(),['slot:1A','slot:1B'])
+  slots=[dict(slot,present=True,rfid_reading=slot['index']==2) for slot in slots]
+  self.service.merge_status({'box':{'data_ready':True,'slots':slots}})
+  self.assertEqual(moving(),['slot:1C'])
+  self.service.merge_status({'box':{'slots':[dict(slot,rfid_reading=False) for slot in slots]}})
+  self.service.operations[1]={'action':'load','slot':'1B','resources':[],'id':1,'label':'Loading'}
+  for step,expected in [('heat',[]),('cut',[]),('unload',['slot:1A']),('insert',[]),
+                        ('load',['slot:1B']),('purge',['slot:1B']),('return',[])]:
+   with self.subTest(step=step):
+    operation={'state':'running','source':0,'target':1,'steps':[{'name':step,'state':'active'}]}
+    self.service.merge_status({'box':{'operation':operation}})
+    self.assertEqual(moving(),expected)
+
  def test_filament_activity_keeps_unit_tabs_and_empty_rfid_slot_static(self):
   import sys
   sys.path.insert(0,str(ROOT/'developer-tools'))

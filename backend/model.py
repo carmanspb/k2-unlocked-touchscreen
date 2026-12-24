@@ -234,6 +234,10 @@ def filament_activity(status, operations=()):
     cfs = status.get("k2_cfs") or {}
     known = set(slots(status)) | {"E"}
     driver = cfs.get("filament_activity")
+    if not driver:
+        for key, record in records(status).items():
+            if key != 'E' and record.get('rfid_reading'):
+                return {"action": "rfid_refresh", "slot": key}
     sources = ([driver] if isinstance(driver, dict) else []) + list(operations)
     for operation in sources:
         action = operation.get("action")
@@ -242,10 +246,11 @@ def filament_activity(status, operations=()):
         slot = operation.get("slot", "")
         if action == "unload" and not slot:
             slot = cfs.get("active_slot") or "E"
-        return {
-            "action": action,
-            "slot": slot if isinstance(slot, str) and slot in known else "",
-        }
+        activity = {"action": action, "slot": slot if isinstance(slot, str) and slot in known else ""}
+        # A manual request outlives motion, including heating and user prompts.
+        if action in ("load", "unload") and operation is not driver and "box" in status:
+            activity["rotating"] = False
+        return activity
     # Hardware operating modes and change_pending are not transaction lifetimes.
     return None
 
