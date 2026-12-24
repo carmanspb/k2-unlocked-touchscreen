@@ -144,6 +144,8 @@ static void failed_print_view(bool no_extrusion) {
             cJSON_IsString(entry) && !strcmp(entry->valuestring, name);
         objects |= *name && !excluded;
     }
+    const bool can_exclude = objects && !no_extrusion;
+    const bool can_service_filament = app.paused;
     StatusScreen screen = {
         .title = no_extrusion ? "Filament may not be extruding" : "Print needs attention",
         .detail = detail,
@@ -157,8 +159,14 @@ static void failed_print_view(bool no_extrusion) {
         .primary_action = busy ? NULL : "failed_print_continue",
         .secondary_label = "Cancel print",
         .secondary_action = busy ? NULL : "failed_print_cancel",
-        .tertiary_label = objects && !no_extrusion ? "Exclude object" : NULL,
-        .tertiary_action = busy ? NULL : "route:objects",
+        .tertiary_label = can_exclude            ? "Exclude object"
+                          : can_service_filament ? "Filament"
+                                                 : NULL,
+        .tertiary_action = busy          ? NULL
+                           : can_exclude ? "route:objects"
+                                         : "route:filament",
+        .extra_label = can_exclude && can_service_filament ? "Filament" : NULL,
+        .extra_action = busy ? NULL : "route:filament",
     };
     status_screen_render(&screen);
 }

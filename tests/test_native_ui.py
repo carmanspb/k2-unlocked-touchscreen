@@ -2426,6 +2426,7 @@ while True:
  def test_no_extrusion_prompt_opens_its_screen_and_uses_klipper_buttons(self):
   data=copy.deepcopy(self.data)
   data['status']['print_stats']={'state':'paused','filename':'part.gcode'}
+  data['status']['k2_cfs']['print_locked_slots']=['D']
   data['status']['print_watch']={'print_active':True,'no_extrusion_prompt_active':True}
   data['gcode_prompt']={'id':9,'title':'Filament may not be extruding',
    "detail":"Oh-oh… It looks like filament isn't extruding as expected. "
@@ -2437,6 +2438,9 @@ while True:
   self.assertIn('route:no_extrusion',actions)
   self.assertIn('failed_print_continue',actions)
   self.assertNotIn('route:objects',actions)
+  items,_=self.render('no_extrusion',actions=['route:filament','slot:A'],data=data)
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='load'))
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='edit_slot'))
   _,commands=self.render('no_extrusion',actions=['failed_print_continue'],data=data)
   self.assertEqual(commands,[{'action':'gcode_prompt_button','id':9,'index':0}])
   _,commands=self.render('no_extrusion',actions=['failed_print_cancel','confirmed'],data=data)
@@ -2458,7 +2462,7 @@ while True:
    'buttons':[{'label':'Continue print','script':'RESUME','style':'primary'},
               {'label':'Cancel print','script':'CANCEL_PRINT','style':'error'}]}
   items,_=self.render('failed_print',data=data)
-  for action in ('failed_print_continue','failed_print_cancel','route:objects'):
+  for action in ('failed_print_continue','failed_print_cancel','route:objects','route:filament'):
    self.assertTrue(any(item['action']==action for item in items),action)
   self.assertTrue(any(item['action']=='route:failed_print' for item in items))
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='route:files'))

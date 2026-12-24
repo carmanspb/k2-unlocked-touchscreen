@@ -151,6 +151,9 @@ static bool listed(const char *value, const char *const *entries, size_t count) 
 enum PageScope { PRINTER, MOTORS };
 
 bool presentation_blocks_page(const char *route) {
+    const bool filament_recovery =
+        app.paused && (!strcmp(route, "filament") || !strcmp(route, "edit") ||
+                       !strcmp(route, "materials") || !strcmp(route, "colors"));
     static const struct {
         const char *route;
         enum PageScope scope;
@@ -162,7 +165,8 @@ bool presentation_blocks_page(const char *route) {
     for (size_t i = 0; i < sizeof(pages) / sizeof(*pages); i++) {
         if (!strcmp(route, pages[i].route))
             return B("status.bed_inspection.blocked") ||
-                   (presentation_failed_print_active() && strcmp(route, "objects")) ||
+                   (presentation_failed_print_active() && strcmp(route, "objects") &&
+                    !filament_recovery) ||
                    !presentation_printer_ready() ||
                    (pages[i].scope == MOTORS && presentation_motors_pending());
     }
@@ -170,6 +174,9 @@ bool presentation_blocks_page(const char *route) {
 }
 
 bool presentation_allows_command(const char *name) {
+    const bool filament_recovery =
+        app.paused && (!strcmp(name, "load") || !strcmp(name, "unload") ||
+                       !strcmp(name, "slot_save") || !strcmp(name, "slot_clear"));
     static const char *const local[] = {"boot_set",
                                         "system_reboot",
                                         "wifi_scan",
@@ -222,7 +229,7 @@ bool presentation_allows_command(const char *name) {
     if (B("status.bed_inspection.blocked") && strcmp(name, "cancel"))
         return false;
     if (presentation_failed_print_active() && strcmp(name, "exclude") && strcmp(name, "cancel") &&
-        strcmp(name, "light"))
+        strcmp(name, "light") && !filament_recovery)
         return false;
     return presentation_printer_ready() &&
            (!presentation_motors_pending() || !listed(name, motor, sizeof(motor) / sizeof(*motor)));

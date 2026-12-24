@@ -216,7 +216,7 @@ class Profiles(unittest.TestCase):
         self.assertFalse(spool["loaded"])
         self.assertEqual(spool["color"], "#9E007E")
         self.assertEqual(client.metadata_slot(state, "E"), 4)
-        state["print_stats"] = {"state": "printing"}
+        state["print_stats"] = {"state": "paused"}
         self.assertFalse(action_policy.slot_edit_interlock(
             {"action": "slot_save", "slot": "E"}, state))
         with tempfile.TemporaryDirectory() as directory:
@@ -235,7 +235,7 @@ class Profiles(unittest.TestCase):
             self.assertFalse(projected["rfid_identified"])
             self.assertEqual(projected["type"], "PLA")
 
-    def test_rfid_state_locks_motion_and_keeps_other_untagged_slots_editable(self):
+    def test_rfid_state_blocks_conflicts_but_allows_jogging_and_other_slot_edits(self):
         client = Unlocked()
         box = {
             "data_ready": True,
@@ -263,7 +263,7 @@ class Profiles(unittest.TestCase):
             "resources": action_policy.describe({"action": "rfid_refresh"}).resources,
         }
         for status, operations in ((state, ()), ({"motor_control": {"motor_ready": True}}, (local_scan,))):
-            for action in ("load", "unload", "rfid_refresh", "jog", "extrude", "home",
+            for action in ("load", "unload", "rfid_refresh", "extrude", "home",
                            "start", "motors", "save_config"):
                 with self.subTest(action=action, driver_reported=not operations):
                     self.assertIn("RFID", action_policy.reason(

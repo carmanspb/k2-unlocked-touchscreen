@@ -180,9 +180,9 @@ class FlowTests(unittest.TestCase):
                 )
                 self.assertEqual(commands, [expected])
 
-    def test_print_allows_editing_only_unassigned_slots(self):
+    def test_paused_print_allows_editing_only_unassigned_slots(self):
         data = copy.deepcopy(self.data)
-        data["status"]["print_stats"]["state"] = "printing"
+        data["status"]["print_stats"]["state"] = "paused"
         data["status"]["k2_cfs"]["print_locked_slots"] = ["D"]
         data["availability"] = action_policy.availability(data["status"], True, [])
         items, commands = self.render("filament", ["rfid_details", "save_slot"], data=data)
@@ -246,9 +246,10 @@ class FlowTests(unittest.TestCase):
                     self.assertTrue(by_action["rfid_details"])
                     self.assertNotIn("edit_slot", by_action)
                 else:
-                    self.assertTrue(by_action["edit_slot"])
+                    self.assertEqual(by_action["edit_slot"], service_available)
                     _, commands = self.render("filament", select + ["edit_slot", "save_slot"], data=data)
-                    self.assertEqual([(cmd["action"], cmd["slot"]) for cmd in commands], [("slot_save", "4B")])
+                    expected_edits = [("slot_save", "4B")] if service_available else []
+                    self.assertEqual([(cmd["action"], cmd["slot"]) for cmd in commands], expected_edits)
 
     def test_spool_ring_touch_selects_the_slot_then_loads_that_slot(self):
         # Slot C's decorative ring used to intercept the card's click.

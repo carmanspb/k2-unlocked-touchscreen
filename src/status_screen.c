@@ -75,7 +75,16 @@ void status_screen_render(const StatusScreen *screen) {
     lv_obj_t *detail = text(area, screen->detail, 0, 0, 392, &font_ui_20, true);
     lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
 
-    if (screen->tertiary_label) {
+    if (screen->extra_label) {
+        button_fixed(app.content, screen->secondary_label, 0, 379, 158, 70,
+                     screen->secondary_action, false);
+        button_fixed(app.content, screen->tertiary_label, 172, 379, 158, 70,
+                     screen->tertiary_action, false);
+        button_fixed(app.content, screen->extra_label, 344, 379, 158, 70, screen->extra_action,
+                     false);
+        button_fixed(app.content, screen->primary_label, 516, 379, 158, 70, screen->primary_action,
+                     true);
+    } else if (screen->tertiary_label) {
         button_fixed(app.content, screen->secondary_label, 0, 379, 210, 70,
                      screen->secondary_action, false);
         button_fixed(app.content, screen->tertiary_label, 232, 379, 210, 70,
