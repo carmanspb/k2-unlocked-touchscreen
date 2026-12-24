@@ -133,6 +133,30 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaises(action_policy.ActionBusy):
                 self.s.submit({"action": "timezone", "name": "Europe/Athens"})
 
+    def test_no_extrusion_pause_allows_only_clearance_checked_service_controls(self):
+        self.state["print_stats"] = {"state": "paused"}
+        self.state["toolhead"]["homed_axes"] = "xyz"
+        watch = self.state["print_watch"] = {"no_extrusion_prompt_active": True}
+        commands = ("jog:X", "jog:Y", "position:X", "position:Y", "extrude", "move_step")
+        for ready in (False, True):
+            watch["no_extrusion_service_ready"] = ready
+            available = action_policy.availability(self.state, True, ())
+            for key in commands:
+                self.assertEqual(available[key]["enabled"], ready, key)
+            for key in ("jog:Z", "position:Z", "home", "motors", "temperature:heater_bed"):
+                self.assertFalse(available[key]["enabled"], key)
+            self.assertTrue(available["temperature:extruder"]["enabled"])
+        watch["no_extrusion_prompt_active"] = False
+        with self.assertRaises(action_policy.ActionBusy):
+            self.s.execute({"action": "jog", "axis": "X", "value": 1})
+        watch["no_extrusion_prompt_active"] = True
+        with self.assertRaises(action_policy.ActionBusy):
+            self.s.execute({"action": "jog", "axis": "Z", "value": 1})
+        self.mr.run_gcode.assert_not_called()
+        self.s.execute({"action": "jog", "axis": "X", "value": 1})
+        self.assertTrue(self.mr.run_gcode.call_args.args[0].startswith(
+            "PRINT_WATCH_SERVICE_MOVE AXIS=X "))
+
     def test_native_cfs_actions_follow_print_state(self):
         actions = ("load", "unload", "rfid_refresh")
         for state, enabled in (("standby", True), ("printing", False), ("paused", True)):

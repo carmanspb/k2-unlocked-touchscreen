@@ -2437,6 +2437,25 @@ while True:
   self.assertIn('route:no_extrusion',actions)
   self.assertIn('failed_print_continue',actions)
   self.assertNotIn('route:objects',actions)
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='route:move'))
+  data['status']['toolhead']['homed_axes']='xyz'
+  data['status']['extruder'].update(can_extrude=True,temperature=210)
+  parking=copy.deepcopy(data)
+  parking['gcode_prompt']=None
+  parking['status']['print_watch']={'no_extrusion_parking':True}
+  items,_=self.render('home',actions=['route:move'],data=parking)
+  controls={item['action']:item['enabled'] for item in items}
+  self.assertTrue(controls['temperature:extruder'])
+  self.assertFalse(controls['jog:X:1'])
+  for parked in (False,True):
+   data['status']['print_watch']['no_extrusion_service_ready']=parked
+   items,_=self.render('no_extrusion',actions=['route:move'],data=data)
+   controls={item['action']:item['enabled'] for item in items}
+   self.assertTrue(controls['temperature:extruder'])
+   for key in ('jog:X:1','jog:Y:1','position:X','position:Y','extrude:1'):
+    self.assertEqual(controls[key],parked,key)
+   for key in ('jog:Z:1','position:Z','motor_toggle','route:heat','route:filament'):
+    self.assertFalse(controls[key],key)
   _,commands=self.render('no_extrusion',actions=['failed_print_continue'],data=data)
   self.assertEqual(commands,[{'action':'gcode_prompt_button','id':9,'index':0}])
   _,commands=self.render('no_extrusion',actions=['failed_print_cancel','confirmed'],data=data)
