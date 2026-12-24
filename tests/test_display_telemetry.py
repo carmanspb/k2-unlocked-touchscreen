@@ -38,6 +38,22 @@ class DisplayTelemetry(unittest.TestCase):
         self.message({'gcode_move': {'gcode_position': [999, 999, 999]}}, 101)
         self.assertNotIn('gcode_move', self.s.status)
 
+    def test_recovery_move_subscribes_before_coordinates_are_available(self):
+        self.message({
+            'print_stats': {'state': 'paused'},
+            'toolhead': {'homed_axes': 'xyz'},
+            'print_watch': {'no_extrusion_prompt_active': True,
+                            'no_extrusion_service_ready': True},
+        })
+        self.s.submit({'action': 'view', 'page': 'move'})
+        self.assertNotIn('gcode_move', self.s.status)
+        self.assertIn('gcode_position', self.s.subscription_objects()['gcode_move'])
+        self.assertFalse(self.s.snapshot()['availability']['position:X']['enabled'])
+        self.message({'gcode_move': {'position': [110, 100, 60],
+                                     'gcode_position': [110, 100, 60]}}, 101, True)
+        self.assertTrue(self.s.snapshot()['availability']['position:X']['enabled'])
+        self.assertFalse(self.s.snapshot()['availability']['position:Z']['enabled'])
+
     def test_print_pause_and_cancel_renew_motion_using_control_availability(self):
         self.s.submit({'action': 'view', 'page': 'move'})
         for when, state in enumerate(('printing', 'paused', 'standby'), 100):

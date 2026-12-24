@@ -412,9 +412,11 @@ def display_telemetry(page, status, connected):
     Operation locks do not hide progress of an already running jog or home.
     Commands still fetch and validate a fresh, full printer snapshot.
     """
+    # Step selection has the same motion admission rules as a recovery jog
+    # without depending on the coordinates this subscription supplies.
     motion = page == "move" and (
         not reason({"action": "jog"}, status, connected, ())
-        or not reason({"action": "jog", "axis": "X"}, status, connected, ())
+        or not reason({"action": "move_step"}, status, connected, ())
     )
     tuning = page == "tune" and connected and status.get("print_stats", {}).get("state") in ("printing", "paused")
     return bool(motion), bool(tuning)
