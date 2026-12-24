@@ -158,11 +158,7 @@ class PolicyTests(unittest.TestCase):
             "PRINT_WATCH_SERVICE_MOVE AXIS=X "))
 
     def test_reader_changes_invalidate_controls_and_block_stale_requests(self):
-        requests = [{"action": "rfid_refresh", "slot": "1A"}] + [
-            {"action": "preference", "key": key, "value": False}
-            for key in ("cfs_insertion_read", "cfs_startup_read")]
-        controls = ("rfid_refresh", "preference:cfs_insertion_read",
-                    "preference:cfs_startup_read")
+        request = {"action": "rfid_refresh", "slot": "1A"}
         self.s.wake_screen = mock.Mock()
         for reading, preload, locked in ((False, False, False), (True, False, True),
                                          (False, True, True), (False, False, False)):
@@ -173,12 +169,12 @@ class PolicyTests(unittest.TestCase):
                           {"index": 1, "present": True, "rfid_reading": reading,
                            "rfid_pending": True}]}})
             availability = self.s.screen_snapshot()["availability"]
-            for key, request in zip(controls, requests):
+            for key in ("rfid_refresh", "cfs_settings"):
                 self.assertEqual(availability[key]["enabled"], not locked)
-                reason = action_policy.reason(request, self.s.status, True, ())
-                self.assertEqual(bool(reason), locked)
-                if locked:
-                    self.assertIn("RFID", reason)
+            reason = action_policy.reason(request, self.s.status, True, ())
+            self.assertEqual(bool(reason), locked)
+            for key in ("cfs_insertion_read", "cfs_startup_read"):
+                self.assertTrue(availability["preference:" + key]["enabled"])
 
     def test_native_cfs_actions_follow_print_state(self):
         actions = ("load", "unload", "rfid_refresh")

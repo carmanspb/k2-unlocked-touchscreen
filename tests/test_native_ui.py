@@ -1990,10 +1990,16 @@ while True:
    self.assertIn('rfid_refresh:C',scans)
    self.assertNotIn('rfid_refresh:D',scans)
    self.assertEqual(set(scans.values()),{not (manual or active)})
+   for page in ('filament','hardware'):
+    controls,_=self.render(page,data=data)
+    settings=next(i for i in controls if i['action']=='route:refill')
+    self.assertEqual(settings['enabled'],not (manual or active))
+   if manual:
+    continue
    items,_=self.render('refill',data=data)
    switches={json.loads(i['action'])['key']:i['enabled'] for i in items if '"key":"cfs_' in i['action']}
    for key in ('cfs_insertion_read','cfs_startup_read'):
-    self.assertEqual(switches[key],not (manual or active))
+    self.assertTrue(switches[key])
    if not manual:
     self.assertTrue(switches['cfs_auto_refill'])
 

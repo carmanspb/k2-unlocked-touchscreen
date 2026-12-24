@@ -344,11 +344,8 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
     idle_jog = status.get("print_stats", {}).get("state") not in ("printing", "paused")
     cfs = status.get("k2_cfs", {})
     scan = cfs.get("filament_activity") or {}
-    if (action == "rfid_refresh" or (
-            action == "preference" and request.get("key") in
-            ("cfs_insertion_read", "cfs_startup_read"))):
-        if automatic_rfid_reading(status):
-            return "Wait for the RFID scan to finish"
+    if action == "rfid_refresh" and automatic_rfid_reading(status):
+        return "Wait for the RFID scan to finish"
     if scan.get("action") == "rfid_refresh":
         if slot_write:
             if request.get("slot") and request["slot"] == scan.get("slot"):
@@ -434,6 +431,15 @@ def availability(status, connected, operations):
     for key, request in controls(status).items():
         blocked = reason(request, status, connected, operations)
         result[key] = {"enabled": not bool(blocked), "reason": blocked}
+    # Both entry points open the same CFS preferences page.
+    activity = (status.get("k2_cfs") or {}).get("filament_activity") or {}
+    reading = (automatic_rfid_reading(status)
+               or activity.get("action") == "rfid_refresh"
+               or any(op.get("action") == "rfid_refresh" for op in operations))
+    result["cfs_settings"] = {
+        "enabled": not reading,
+        "reason": "Wait for the RFID scan to finish" if reading else "",
+    }
     return result
 
 
