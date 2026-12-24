@@ -78,6 +78,20 @@ class Unlocked:
             objects.update(box=None,box_api=None)
         return objects
 
+    @staticmethod
+    def spool_motion(box):
+        """Automatic changes report physical slots directly, without a box_api request."""
+        operation = box.get('operation') or {}
+        if not box.get('data_ready') or operation.get('state') != 'running':
+            return None, None
+        step = next((item.get('name') for item in operation.get('steps') or []
+                     if item.get('state') == 'active'), None)
+        if step == 'unload':
+            return 'unload', operation.get('source')
+        if step in ('load', 'purge'):
+            return 'load', operation.get('target')
+        return None, None
+
     def status(self, delta, previous):
         """Adapt native status to UI presentation fields; never change native data."""
         # Print Watch now owns the block. Keep the UI's bed_inspection
@@ -112,6 +126,8 @@ class Unlocked:
                      if request_id and record.get('request_id') == request_id), {})
         scan_slot = scan.get('slot') if scan.get('operation') == 'rfid_refresh' else None
         rfid_activity = {'action': 'rfid_refresh', 'slot': ''} if type(scan_slot) is int else None
+        action, moving_slot = self.spool_motion(box)
+        motion = None
         materials = box.get('materials') or {}
         locked_indices = box.get('print_locked_slots')
         locked_slots = [] if box.get('data_ready') and isinstance(locked_indices, list) else None
@@ -124,6 +140,8 @@ class Unlocked:
             if not slot.get('external') and not self.slot_online(box, slot['index']):
                 continue
             targets.append(key)
+            if type(moving_slot) is int and slot['index'] == moving_slot:
+                motion = {'action': action, 'slot': key}
             external = bool(slot.get('external'))
             if rfid_activity is not None and not external and slot['index'] == scan_slot:
                 rfid_activity['slot'] = key
@@ -143,7 +161,7 @@ class Unlocked:
                'print_locked_slots': locked_slots,
                'rfid_supported': api.get('backend_ready') is True
                                  and 'rfid_refresh' in (api.get('capabilities') or {}).get('operations', []),
-               'filament_activity': rfid_activity,
+               'filament_activity': rfid_activity or motion,
                'change_pending': (bool(request_id) and rfid_activity is None)
                                  or (box.get('operation') or {}).get('state') == 'running'}
         return dict(delta, k2_cfs=cfs, hark_cfs_slots={'slots': records, 'map_targets': targets})

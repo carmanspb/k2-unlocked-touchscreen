@@ -235,6 +235,26 @@ class Profiles(unittest.TestCase):
             self.assertFalse(projected["rfid_identified"])
             self.assertEqual(projected["type"], "PLA")
 
+    def test_print_change_tracks_driver_steps_without_a_screen_request(self):
+        from service import Service
+        box = {"data_ready": True, "boxes": [{"online": True, "slots": [0, 1]}],
+               "slots": [{"index": 0, "present": True}, {"index": 1, "present": True}]}
+        with tempfile.TemporaryDirectory() as directory:
+            service = Service(Path(directory) / "screen.cfg", mock.Mock())
+            service.merge_status({"box": box, "print_stats": {"state": "printing"}})
+            for step, expected in (("heat", None), ("unload", {"action": "unload", "slot": "1A"}),
+                                   ("load", {"action": "load", "slot": "1B"}),
+                                   ("purge", {"action": "load", "slot": "1B"}), ("return", None)):
+                operation = {"state": "running", "source": 0, "target": 1,
+                             "steps": [{"name": step, "state": "active"}]}
+                service.merge_status({"box": {"operation": operation}})
+                self.assertEqual(service.snapshot()["filament_activity"], expected, step)
+            for state, target in (("failed", 1), ("running", None), ("running", 9)):
+                operation = {"state": state, "target": target,
+                             "steps": [{"name": "load", "state": "active"}]}
+                service.merge_status({"box": {"operation": operation}})
+                self.assertIsNone(service.snapshot()["filament_activity"])
+
     def test_rfid_state_locks_motion_and_keeps_other_untagged_slots_editable(self):
         client = Unlocked()
         box = {
