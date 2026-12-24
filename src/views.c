@@ -418,7 +418,9 @@ void view_home(void) {
         lv_obj_set_style_border_width(status, 0, 0);
         app.status_label = text(status, "", 0, 0, HOME_MAIN - 52, &font_ui_20, false);
         lv_label_set_long_mode(app.status_label, LV_LABEL_LONG_DOT);
-        lv_obj_set_style_max_height(app.status_label, 56, 0);
+        lv_obj_set_height(app.status_label, lv_font_get_line_height(&font_ui_20));
+        lv_obj_align(app.status_label, LV_ALIGN_LEFT_MID, 0, 0);
+        ui_hold_label_scroll(status, app.status_label);
         icon(status, "history", HOME_MAIN - 36, 26, 28, colour("a4aebb"));
         app.percent = text(app.content, "", 0, 416, 60, &font_ui_20, false);
         lv_label_set_long_mode(app.percent, LV_LABEL_LONG_CLIP);
@@ -602,12 +604,7 @@ void views_refresh(void) {
                             : app.paused                   ? "Paused"
                             : app.printing                 ? "Printing"
                                                            : "";
-        lv_point_t size;
-        lv_txt_get_size(&size, state, &font_ui_20, 0, 0, HOME_MAIN - 52, LV_TEXT_FLAG_NONE);
-        lv_obj_set_height(app.status_label, size.y > 56 ? 56 : size.y);
         label_update(app.status_label, state);
-        lv_obj_update_layout(app.status_label);
-        lv_obj_align(app.status_label, LV_ALIGN_LEFT_MID, 0, 0);
     }
     bool starting = *S("platform.starting_file") != 0;
     double progress = starting ? 0 : N("status.virtual_sdcard.progress");

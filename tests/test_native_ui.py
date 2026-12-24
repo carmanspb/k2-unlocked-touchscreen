@@ -849,6 +849,24 @@ while True:
   self.assertIn('route:errors',{i['action'] for i in items})
   self.assertEqual(commands,[])
 
+ def test_print_status_overflow_scrolls_only_while_held(self):
+  from PIL import Image
+  self.data['status']['print_stats']['state']='printing'
+  self.data['print_stage']='Printing enclosure_front_panel_revision_12_textured_plate_0.20mm_PLA.gcode'
+  def status_image(actions):
+   items,commands=self.render(actions=actions)
+   self.assertEqual(commands,[])
+   self.assert_rect(items,'route:history',[103,289,470,80])
+   with Image.open(self.path/'screen.ppm') as screen:
+    return screen.crop((103,289,521,369))
+  idle=status_image([])
+  self.assertEqual(status_image([{'advance_ms':1800}]).tobytes(),idle.tobytes())
+  hold=[{'queue_touch':[300,329,True]},{'advance_ms':700},{'advance_ms':1200}]
+  self.assertNotEqual(status_image(hold).tobytes(),idle.tobytes())
+  self.assertEqual(status_image(hold+[{'queue_touch':[300,329,False]}]).tobytes(),idle.tobytes())
+  items,_=self.render(actions=[{'tap':[300,329]}])
+  self.assertIn('route:errors',{i['action'] for i in items})
+
  def test_print_messages_remain_visible_and_clear_when_returning_to_idle(self):
   from PIL import Image
   for state in ('printing','paused'):
