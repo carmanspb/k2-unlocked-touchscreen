@@ -44,7 +44,9 @@ class GcodePrompts:
                     "title": "Bed debris detected",
                     "detail": "Remove the object from the bed before retrying homing",
                     "buttons": [{"label": "Retry homing", "script": "RETRY_BED_INSPECTION",
-                                 "style": "primary"}],
+                                 "style": "primary"},
+                                {"label": "Cancel homing", "script": "CANCEL_BED_INSPECTION",
+                                 "style": "error"}],
                 }
         elif self.current and any(button["script"] == "RETRY_BED_INSPECTION"
                                   for button in self.current["buttons"]):

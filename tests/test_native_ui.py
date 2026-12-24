@@ -2309,6 +2309,46 @@ while True:
   items,_=self.render('bed_debris',data=data)
   self.assertFalse(any(item['action']=='cancel_print' for item in items))
 
+ def test_bed_warning_allows_disabling_detection_without_retrying(self):
+  data=copy.deepcopy(self.data)
+  data['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
+  data['software_controls']['bed_debris']={'available':True,'enabled':True,'pending':False}
+  self.service.merge_display_status({'print_watch':{'blocked':True}},10)
+  data['gcode_prompt']=self.service.snapshot()['gcode_prompt']
+  _,commands=self.render('print_watch',data=data,actions=['bed_debris_toggle'])
+  self.assertEqual(commands,[{'action':'print_watch_set','feature':'bed_debris','enabled':False}])
+  items,commands=self.render('bed_debris',data=data,
+      actions=['route:settings','route:software','route:print_watch','bed_debris_toggle'])
+  self.assertEqual(commands,[{'action':'print_watch_set','feature':'bed_debris','enabled':False}])
+  self.assertTrue(any(i['action']=='bed_debris_toggle' for i in items))
+  data['software_controls']['bed_debris']['pending']=True
+  _,commands=self.render('print_watch',data=data,actions=['bed_debris_toggle'])
+  self.assertEqual(commands,[])
+
+ def test_bed_warning_cancel_homing_and_return_to_home(self):
+  data=copy.deepcopy(self.data)
+  self.service.merge_display_status({'print_watch':{'blocked':True}},10)
+  data['status']['bed_inspection']={'blocked':True}
+  data['gcode_prompt']=self.service.snapshot()['gcode_prompt']
+  prompt=data['gcode_prompt']
+  index=next(i for i,b in enumerate(prompt['buttons']) if b['script']=='CANCEL_BED_INSPECTION')
+  action='gcode_prompt_button:'+str(index)
+  items,commands=self.render('bed_debris',data=data,actions=[action])
+  self.assertTrue(any(i['action']==action and i['enabled'] for i in items))
+  self.assertEqual({i['action'] for i in items if i['action'].startswith('gcode_prompt_button:')},
+                   {'gcode_prompt_button:0',action})
+  self.assertFalse(any(i['action'] in ('route:print_watch','bed_debris_toggle') for i in items))
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':prompt['id'],'index':index}])
+  cleared=copy.deepcopy(data)
+  cleared['status']['bed_inspection']['blocked']=False
+  cleared['gcode_prompt']=None
+  items,commands=self.render('bed_debris',data=data,actions=[{'snapshot':cleared}])
+  self.assertTrue(any(i['action']=='home_filament_strip' for i in items))
+  self.assertFalse(any(i['action'].startswith('gcode_prompt_button:') for i in items))
+  data['gcode_prompt']['busy']=True
+  _,commands=self.render('bed_debris',data=data,actions=[action])
+  self.assertEqual(commands,[])
+
  def test_gcode_prompt_has_retry_without_close(self):
   data=copy.deepcopy(self.data)
   data['status']['bed_inspection']={'blocked':True,'reason':'Bed debris detected'}
@@ -3562,6 +3602,37 @@ while True:
                                                 {'snapshot':cleared}],data)
   self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
+
+ def test_first_run_debris_allows_cancelling_without_recalibration(self):
+  data=copy.deepcopy(self.data)
+  data['first_run'].update(required=True,live_fixture=True)
+  blocked=copy.deepcopy(data)
+  blocked['first_run'].update(stage='complete',step=1,failed=['home'])
+  blocked['status']['bed_inspection']={'blocked':True}
+  self.service.merge_display_status({'print_watch':{'blocked':True}},10)
+  blocked['gcode_prompt']=self.service.snapshot()['gcode_prompt']
+  actions=['first_run:start','first_run:hardware','first_run:hardware_confirm','close',
+           {'snapshot':blocked},'gcode_prompt_button:1']
+  _,commands=self.render('first_run',actions,data)
+  self.assertIn({'action':'gcode_prompt_button','id':blocked['gcode_prompt']['id'],'index':1},commands)
+  cleared=copy.deepcopy(blocked)
+  cleared['status']['bed_inspection']['blocked']=False
+  cleared['gcode_prompt']=None
+  cleared['result']={'id':2,'action':'bed_inspection_cancel','success':True,'error':''}
+  cleared['results'].append(cleared['result'])
+  items,commands=self.render('first_run',actions+[{'snapshot':cleared}],data)
+  self.assertTrue(any(i['action']=='first_run:hardware_confirm' for i in items))
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
+  failed=copy.deepcopy(blocked)
+  failed['result']={'id':2,'action':'bed_inspection_cancel','success':False,
+                    'error':'Wait for bed inspection to end'}
+  failed['results'].append(failed['result'])
+  cleared['result']['id']=3
+  cleared['results'].insert(0,failed['result'])
+  items,commands=self.render('first_run',actions+[{'snapshot':failed},
+      'gcode_prompt_button:1',{'snapshot':cleared}],data)
+  self.assertTrue(any(i['action']=='first_run:hardware_confirm' for i in items))
+  self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
 
  def test_first_run_z_alignment_updates_calibration_timeline(self):
   data=copy.deepcopy(self.data)
