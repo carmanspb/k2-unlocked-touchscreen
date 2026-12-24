@@ -40,6 +40,7 @@ def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report
 
 HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss", "hardware_apply")
 SLOT_WRITES = ("slot_save", "slot_clear")
+JOG_ACTIONS = frozenset({"jog", "position"})
 
 
 ACTIONS = {
@@ -174,7 +175,10 @@ def print_pause_interlock(spec, status):
 def slot_edit_interlock(request, status):
     if request.get("action") not in SLOT_WRITES:
         return ""
-    if status.get("print_stats", {}).get("state") not in ("printing", "paused"):
+    state = status.get("print_stats", {}).get("state")
+    if state == "printing":
+        return "Pause the print before editing filament details."
+    if state != "paused":
         return ""
     slot = request.get("slot")
     locked = status.get("k2_cfs", {}).get("print_locked_slots")
@@ -323,25 +327,33 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
         return "Waiting for tuning update"
     action = request.get("action")
     slot_write = action in SLOT_WRITES
+    idle_jog = status.get("print_stats", {}).get("state") not in ("printing", "paused")
     cfs = status.get("k2_cfs", {})
     scan = cfs.get("filament_activity") or {}
     if scan.get("action") == "rfid_refresh":
         if slot_write:
             if request.get("slot") and request["slot"] == scan.get("slot"):
                 return "Wait for this slot's RFID scan to finish"
-        elif not spec.interrupt and (spec.resources & MACHINE or "*" in spec.resources):
+        elif (not (idle_jog and action in JOG_ACTIONS) and not spec.interrupt
+              and (spec.resources & MACHINE or "*" in spec.resources)):
             return "Wait for the RFID scan to finish"
     if (
         (
             cfs.get("change_pending")
             or scan.get("action") in ("load", "unload")
         )
-        and (spec.resources & MACHINE or action == "first_run_calibrate")
+        and (slot_write or spec.resources & MACHINE or action == "first_run_calibrate")
         and not spec.interrupt
     ):
         return "Wait for the filament change to finish"
     for operation in operations:
-        if slot_write and operation.get("action") == "rfid_refresh":
+        running = operation.get("action")
+        if (idle_jog and ((action in JOG_ACTIONS and running == "rfid_refresh")
+                          or (action == "rfid_refresh" and running in JOG_ACTIONS))
+                or slot_write and running == "home"
+                or action == "home" and running in SLOT_WRITES):
+            continue
+        if slot_write and running == "rfid_refresh":
             if request.get("slot") and request["slot"] == operation.get("slot"):
                 return "Wait for this slot's RFID scan to finish"
             continue

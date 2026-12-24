@@ -184,14 +184,19 @@ class PolicyTests(unittest.TestCase):
                     self.s.execute(request)
                 run.assert_not_called()
 
-    def test_printing_locks_metadata_only_for_assigned_slots(self):
+    def test_printing_blocks_metadata_and_pause_allows_unassigned_slots(self):
         self.s.status["print_stats"] = {"state": "printing"}
         self.s.status["k2_cfs"]["print_locked_slots"] = ["A"]
+        available = self.s.snapshot()["availability"]
+        for action in ("slot_save", "slot_clear"):
+            self.assertFalse(available[action + ":A"]["enabled"])
+            self.assertFalse(available[action + ":B"]["enabled"])
+        self.assertFalse(available["rfid_refresh"]["enabled"])
+        self.s.status["print_stats"] = {"state": "paused"}
         for action in ("slot_save", "slot_clear"):
             available = self.s.snapshot()["availability"]
             self.assertFalse(available[action + ":A"]["enabled"])
             self.assertTrue(available[action + ":B"]["enabled"])
-            self.assertFalse(available["rfid_refresh"]["enabled"])
         self.s.status["k2_cfs"]["print_locked_slots"] = ["B"]
         available = self.s.snapshot()["availability"]
         self.assertTrue(available["slot_save:A"]["enabled"])
@@ -200,7 +205,7 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(self.s.snapshot()["availability"]["slot_save:A"]["enabled"])
 
     def test_slot_writes_recheck_assignments_after_admission(self):
-        self.s.status["print_stats"] = self.state["print_stats"] = {"state": "printing"}
+        self.s.status["print_stats"] = self.state["print_stats"] = {"state": "paused"}
         self.s.status["k2_cfs"]["print_locked_slots"] = []
         self.state["k2_cfs"]["print_locked_slots"] = ["B"]
         requests = ({"action": "slot_save", "slot": "B"},
@@ -212,6 +217,33 @@ class PolicyTests(unittest.TestCase):
                     self.s.execute(request)
                 self.s.status["k2_cfs"]["print_locked_slots"] = []
         self.mr.run_gcode.assert_not_called()
+
+    def test_manual_motion_and_rfid_can_overlap_in_either_order(self):
+        def running(action):
+            spec = action_policy.ACTIONS[action]
+            return {"action": action, "resources": spec.resources, "label": spec.label}
+
+        scan = {"action": "rfid_refresh", "slot": "A"}
+        self.state["k2_cfs"]["filament_activity"] = scan
+        for action in ("jog", "position"):
+            with self.subTest(action=action):
+                self.assertEqual(action_policy.reason(
+                    {"action": action}, self.state, True, [running("rfid_refresh")]), "")
+        self.state["k2_cfs"]["filament_activity"] = None
+        for action in ("jog", "position"):
+            with self.subTest(action=action):
+                for request in (scan, {"action": "slot_save", "slot": "B"}):
+                    self.assertEqual(action_policy.reason(
+                        request, self.state, True, [running(action)]), "")
+        self.assertEqual(action_policy.reason(
+            {"action": "slot_save", "slot": "B"}, self.state, True, [running("home")]), "")
+        for action in ("home", "calibrate", "load", "unload", "start"):
+            with self.subTest(action=action):
+                self.assertTrue(action_policy.reason(
+                    scan, self.state, True, [running(action)]))
+        self.state["print_stats"] = {"state": "paused"}
+        self.assertIn("Moving", action_policy.reason(
+            scan, self.state, True, [running("jog")]))
 
     def test_bounded_admission_reserves_an_interrupt_slot(self):
         with mock.patch("service.threading.Thread"):
