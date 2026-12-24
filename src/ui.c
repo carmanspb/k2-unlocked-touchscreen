@@ -286,13 +286,13 @@ const char *ui_control_reason(const char *action) {
     if (!strcmp(key, "system_reboot") &&
         (B("boot_firmware.checking") || B("boot_firmware.pending")))
         return "Wait for the boot firmware selection";
-    if (presentation_failed_print_active()) {
+    if (presentation_failed_print_active() || presentation_no_extrusion_pause()) {
         char command[sizeof(key)];
         snprintf(command, sizeof(command), "%s", key);
         char *field = strchr(command, ':');
         if (field)
             *field = 0;
-        if (!presentation_allows_command(command))
+        if (!presentation_allows_command(command, field ? field + 1 : ""))
             return "Check the print before continuing";
     }
     if (!presentation_printer_ready() &&
@@ -718,7 +718,8 @@ static void presentation_dialog(const char *title, const char *detail, const cha
 }
 bool ui_unavailable(const char *title, const char *verb) {
     const PresentationPolicy *policy = presentation_policy();
-    if (policy->stage != PRESENTATION_PRINTING)
+    if (policy->stage != PRESENTATION_PRINTING ||
+        (!strcmp(app.route, "move") && presentation_no_extrusion_pause()))
         return false;
     char heading[200], detail[350];
     snprintf(heading, sizeof(heading), "%s %s", title, policy->title);
@@ -971,7 +972,9 @@ void ui_command(const char *command) {
     if (app.restart_waiting && !app.restart_expired && recovery_action(command))
         return;
     cJSON *request = cJSON_Parse(command);
-    bool allowed = request && presentation_allows_command(jstr(request, "action", ""));
+    const char *action = jstr(request, "action", "");
+    const char *argument = jstr(request, !strcmp(action, "temperature") ? "heater" : "axis", "");
+    bool allowed = request && presentation_allows_command(action, argument);
     cJSON_Delete(request);
     if (!allowed)
         return;
@@ -1500,6 +1503,7 @@ void ui_data(cJSON *data) {
     bool boot_pending = B("boot_firmware.pending");
     bool webui_pending = B("software_controls.webui.pending");
     bool old_print = app.printing, old_pause = app.paused;
+    bool old_service_pause = presentation_no_extrusion_pause();
     char previous_file[1024];
     snprintf(previous_file, sizeof(previous_file), "%s", S("status.print_stats.filename"));
     int old_heaters = cJSON_GetArraySize(J("heaters"));
@@ -1558,7 +1562,9 @@ void ui_data(cJSON *data) {
     bool alert_changed = strcmp(previous_alert, alert) != 0;
     if (alert_changed || (session_changed && *alert))
         app.nav_dirty = true;
-    if (*alert && (alert_changed || session_changed)) {
+    if (*alert && (alert_changed || session_changed) &&
+        !(old_service_pause && !session_changed && !strcmp(alert, "no_extrusion") &&
+          !strcmp(app.route, "move"))) {
         ui_route(alert, false);
     }
     if (bed_blocked != was_bed_blocked || (session_changed && bed_blocked)) {
@@ -1640,6 +1646,8 @@ void ui_data(cJSON *data) {
         app.dirty = true;
     app.printing = !strcmp(S("status.print_stats.state"), "printing");
     app.paused = !strcmp(S("status.print_stats.state"), "paused");
+    if (old_service_pause != presentation_no_extrusion_pause())
+        app.nav_dirty = true;
     const char *accent = jstr(data, "prefs.accent", "#3d8bfd");
     lv_color_t previous = app.accent;
     if (strlen(accent) == 7)
@@ -1882,9 +1890,10 @@ static void navigation(void) {
     lv_obj_set_style_border_side(app.nav, LV_BORDER_SIDE_RIGHT, 0);
     lv_obj_set_style_border_color(app.nav, edge, 0);
     const char *names[] = {"house", "printer-3d", "folder-open", "settings"};
-    const char *routes[] = {"home",
-                            B("status.bed_inspection.blocked") ? "bed_debris" : app.control_tab,
-                            "files", app.settings_tab};
+    const char *printer_route = B("status.bed_inspection.blocked")  ? "bed_debris"
+                                : presentation_no_extrusion_pause() ? "move"
+                                                                    : app.control_tab;
+    const char *routes[] = {"home", printer_route, "files", app.settings_tab};
     int current = (!strcmp(app.route, "home") || !strcmp(app.route, "objects")) ? 0
                   : (!strcmp(app.route, "files") || !strcmp(app.route, "file") ||
                      !strcmp(app.route, "recordings") || !strncmp(app.route, "mapping", 7))

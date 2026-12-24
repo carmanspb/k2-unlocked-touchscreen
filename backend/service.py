@@ -89,7 +89,8 @@ LIVE_FIELDS = {
     "bed_inspection": ("blocked", "reason"),
     "print_watch": ("blocked", "reason", "startup_retry_pending",
                     "print_active", "pause_requested",
-                    "failed_prompt_active", "no_extrusion_prompt_active"),
+                    "failed_prompt_active", "no_extrusion_prompt_active",
+                    "no_extrusion_service_ready", "no_extrusion_parking"),
     "toolhead": ("homed_axes", "position"),
     "gcode_move": ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin"),
     "extruder": ("temperature", "target", "can_extrude"),
@@ -129,7 +130,7 @@ PRESENTATION_OBJECTS = {
     "refill": ("hark_cfs_slots",),
     "heaters": ("extruder", "heater_bed", "hark_chamber", "temperature_sensor chamber_temperature"),
     "axes": ("gcode_move",),
-    "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "configfile", "motor_control"),
+    "availability": ("webhooks", "toolhead", "gcode_move", "print_stats", "print_watch", "k2_cfs", "filament_switch_sensor filament_sensor", "idle_timeout", "configfile", "motor_control"),
     "prefs": ("idle_timeout",),
     "filament_activity": ("k2_cfs", "hark_cfs_slots"),
     "cfs_units": ("k2_cfs", "hark_cfs_slots"),
@@ -1750,7 +1751,12 @@ class Service:
         if action in local_actions and not spec.idle_only and not spec.requires_ready:
             status, settings = self.status, self.settings
         else:
-            status, settings = self.fresh(spec.idle_only)
+            status, settings = self.fresh(
+                spec.idle_only and action not in ("jog", "position", "extrude", "move_step")
+            )
+        activity_reason = action_policy.activity_interlock(r, spec, status)
+        if activity_reason:
+            raise action_policy.ActionBusy(activity_reason)
         pause_reason = action_policy.print_pause_interlock(spec, status)
         if pause_reason:
             raise action_policy.ActionBusy(pause_reason)
@@ -1802,6 +1808,11 @@ class Service:
                     speed,
                     float(settings.get("printer", {}).get("max_z_velocity", 5)) * 60,
                 )
+            if (status.get("print_stats", {}).get("state") == "paused"
+                    and (status.get("print_watch") or {}).get("no_extrusion_prompt_active") is True):
+                self.gcode(self.action_command("motion.no_extrusion_position",
+                                               axis=axis.upper(), value=value, speed=speed / 60))
+                return
             self.gcode(
                 self.action_command("motion.position", axis=axis.upper(),
                                     value=value, speed=speed)
@@ -1835,6 +1846,11 @@ class Service:
             speed = min(float(config.get("max_extrude_only_velocity", 5)), 5)
             if not math.isfinite(speed) or speed <= 0:
                 raise ValueError("Extrusion speed is unavailable")
+            if (status.get("print_stats", {}).get("state") == "paused"
+                    and (status.get("print_watch") or {}).get("no_extrusion_prompt_active") is True):
+                self.gcode(self.action_command("motion.no_extrusion_extrude",
+                                               value=value, speed=speed))
+                return
             self.gcode(
                 self.action_command("motion.extrude", value=value, speed=speed * 60)
             )

@@ -450,7 +450,7 @@ static const char *settings_block_reason(const char *command, const char *action
     const char *reason = ui_control_reason(command);
     if (*reason)
         return reason;
-    return presentation_allows_command(action) ? "" : "Check printer status";
+    return presentation_allows_command(action, "") ? "" : "Check printer status";
 }
 
 static void preview_feature_changes(const cJSON *changes) {
