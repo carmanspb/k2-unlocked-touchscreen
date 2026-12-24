@@ -976,8 +976,10 @@ static lv_obj_t *filament_reel(lv_obj_t *parent, int x, int y, int size, const c
     lv_obj_add_event_cb(reel, draw_reel_face, LV_EVENT_ALL, face);
 
     const char *activity = S("filament_activity.action");
-    if (face->occupied && filament_slot_busy(slot)) {
-        face->reverse = !strcmp(activity, "unload");
+    bool reading = jbool(record, "rfid_reading", false);
+    bool rotating = filament_slot_busy(slot) && jbool(J("filament_activity"), "rotating", true);
+    if (face->occupied && (reading || rotating)) {
+        face->reverse = !reading && !strcmp(activity, "unload");
         face->rotation = lv_timer_create(redraw_reel, LV_DISP_DEF_REFR_PERIOD, reel);
     }
     return reel;
@@ -1033,7 +1035,8 @@ static void filament_view(void) {
     if ((!app.connected || strcmp(S("status.webhooks.state"), "ready")) &&
         ui_unavailable("Filament controls", "loading, retracting or editing filament"))
         return;
-    if (fitted() && !B("status.k2_cfs.online")) {
+    bool initializing = fitted() && !B("status.k2_cfs.online");
+    if (initializing && strcmp(S("filament_activity.action"), "rfid_refresh")) {
         center_message("CFS connection lost",
                        "Check the CFS cable and power before changing filament.", "Back to print",
                        "route:home");
@@ -1187,7 +1190,7 @@ static void filament_view(void) {
             external ? slot_has_profile(r) || feeding_slot("E") : jbool(r, "loaded", false);
         if (external)
             centered(text(tile, "Spool holder", 4, 13, tile_width - 8, &font_ui_17, false));
-        if (rfid_supported && present && !identified) {
+        if (!initializing && rfid_supported && present && !identified) {
             char scan_action[50];
             snprintf(scan_action, sizeof(scan_action), "rfid_refresh:%s", slot);
             lv_obj_t *refresh =
@@ -1200,7 +1203,7 @@ static void filament_view(void) {
         }
         bool busy = filament_slot_busy(slot);
         const char *color_hex = jstr(r, "color", "");
-        bool show_reel = present || (busy && !scanning);
+        bool show_reel = present || jbool(r, "rfid_reading", false) || (busy && !scanning);
         const char *hex = show_reel ? (*color_hex ? color_hex : "828b98") : NULL;
         const int spool_size = 70;
         lv_obj_t *spool = filament_reel(tile, (tile_width - spool_size) / 2, content_y + 33,
@@ -1208,7 +1211,10 @@ static void filament_view(void) {
         if (!external)
             reel_slot_label(spool, display_slot, spool_size);
         const char *kind = present ? jstr(r, "type", "") : "";
-        const char *material = *kind ? kind : external ? "" : present ? "Unknown" : "Empty";
+        const char *material = *kind                      ? kind
+                               : external || initializing ? ""
+                               : present                  ? "Unknown"
+                                                          : "Empty";
         if (*material)
             filament_material_label(tile, material, 0, content_y + 109, tile_width, identified,
                                     &font_ui_16);
@@ -1220,6 +1226,8 @@ static void filament_view(void) {
             icon(tile, "nozzle", (tile_width - 24) / 2, content_y + 134, 24, colour("f0f3f7"));
     }
 
+    if (initializing)
+        return;
     if (fitted()) {
         char temp[40], humidity[40];
         cJSON *unit, *reading = NULL;

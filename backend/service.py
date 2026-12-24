@@ -1486,7 +1486,7 @@ class Service:
             slots = self.cached_presentation(
                 "slots", records,
                 # Side RFID can populate the external profile before filament is loaded.
-                lambda: [dict(rec if key == "E" or rec.get("loaded") else {"loaded": False},
+                lambda: [dict(rec if key == "E" or rec.get("loaded") or rec.get("rfid_reading") else {"loaded": False},
                               slot=key, label=model.slot_label(key))
                          for key, rec in records.items()],
             )
@@ -2351,7 +2351,7 @@ class Service:
             index = records[slot]["index"]
             state = next((unit.get("state") for unit in box.get("boxes") or []
                           if index in unit.get("slots", [])), box.get("state"))
-            if self.spool_deadline is not None or state == "PRELOAD":
+            if self.spool_deadline is not None or state == "PRELOAD" or records[slot].get("rfid_reading"):
                 return
         if (cfs.get("filament_activity") or {}).get("slot") == slot:
             return
