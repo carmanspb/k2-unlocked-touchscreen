@@ -307,6 +307,28 @@ class FirmwareUpdatesTests(unittest.TestCase):
             })
         command.assert_called_once_with("set_automatic", enabled=False)
 
+    def test_installed_components_use_manifest_version_across_apk_revisions(self):
+        database = self.root / "installed"
+        marker = self.root / "k2-unlocked-camera.json"
+        with patch.object(firmware_updates, "APK_DB", database), \
+                patch.object(firmware_updates, "COMPONENT_VERSIONS", self.root):
+            for apk in ("3.2.0_beta1-r0", "3.2.0_beta1-r3"):
+                database.write_text(f"P:k2-unlocked-camera\nV:{apk}\n")
+                marker.write_text(json.dumps({"apk_version": apk, "component_version": "3.2.0-beta.1"}))
+                self.service.refresh_inventory()
+                self.assertEqual(self.service.software_summary["components"][-1],
+                                 {"name": "Camera", "version": "3.2.0-beta.1"})
+                self.assertEqual(database.read_text(), f"P:k2-unlocked-camera\nV:{apk}\n")
+
+    def test_stale_or_invalid_component_metadata_preserves_installed_apk_version(self):
+        marker = self.root / "k2-new-tool.json"
+        with patch.object(firmware_updates, "COMPONENT_VERSIONS", self.root):
+            for value in ("invalid", "[]", "{}", '{"apk_version":"2-r4","component_version":1}',
+                          '{"apk_version":"2-r3","component_version":"2"}'):
+                with self.subTest(value=value):
+                    marker.write_text(value)
+                    self.assertEqual(firmware_updates.installed_version("k2-new-tool", "2-r4"), "2-r4")
+
     def test_running_apk_inventory_includes_new_packages_and_revisions(self):
         database = self.root / "installed"
         database.write_text("P:busybox\nV:1.0\n\nP:k2-new-tool\nV:2.0-r3\n\n"
