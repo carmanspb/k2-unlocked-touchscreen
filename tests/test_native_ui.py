@@ -2317,10 +2317,8 @@ while True:
   data['gcode_prompt']=self.service.snapshot()['gcode_prompt']
   _,commands=self.render('print_watch',data=data,actions=['bed_debris_toggle'])
   self.assertEqual(commands,[{'action':'print_watch_set','feature':'bed_debris','enabled':False}])
-  items,_=self.render('bed_debris',data=data)
-  self.assertTrue(any(i['action']=='route:print_watch' and i['enabled'] for i in items))
   items,commands=self.render('bed_debris',data=data,
-      actions=['route:print_watch','bed_debris_toggle'])
+      actions=['route:settings','route:software','route:print_watch','bed_debris_toggle'])
   self.assertEqual(commands,[{'action':'print_watch_set','feature':'bed_debris','enabled':False}])
   self.assertTrue(any(i['action']=='bed_debris_toggle' for i in items))
   data['software_controls']['bed_debris']['pending']=True
@@ -2337,6 +2335,9 @@ while True:
   action='gcode_prompt_button:'+str(index)
   items,commands=self.render('bed_debris',data=data,actions=[action])
   self.assertTrue(any(i['action']==action and i['enabled'] for i in items))
+  self.assertEqual({i['action'] for i in items if i['action'].startswith('gcode_prompt_button:')},
+                   {'gcode_prompt_button:0',action})
+  self.assertFalse(any(i['action'] in ('route:print_watch','bed_debris_toggle') for i in items))
   self.assertEqual(commands,[{'action':'gcode_prompt_button','id':prompt['id'],'index':index}])
   cleared=copy.deepcopy(data)
   cleared['status']['bed_inspection']['blocked']=False
@@ -3583,19 +3584,17 @@ while True:
   self.assertEqual(sum(c['action']=='first_run_calibrate' for c in commands),1)
   self.assertTrue(any(item['action']=='first_run:hardware_confirm' for item in items))
 
- def test_first_run_debris_allows_disabling_and_cancelling_without_recalibration(self):
+ def test_first_run_debris_allows_cancelling_without_recalibration(self):
   data=copy.deepcopy(self.data)
   data['first_run'].update(required=True,live_fixture=True)
   blocked=copy.deepcopy(data)
   blocked['first_run'].update(stage='complete',step=1,failed=['home'])
   blocked['status']['bed_inspection']={'blocked':True}
-  blocked['software_controls']['bed_debris'].update(available=True,enabled=True,pending=False)
   self.service.merge_display_status({'print_watch':{'blocked':True}},10)
   blocked['gcode_prompt']=self.service.snapshot()['gcode_prompt']
   actions=['first_run:start','first_run:hardware','first_run:hardware_confirm','close',
-           {'snapshot':blocked},'bed_debris_toggle','gcode_prompt_button:1']
+           {'snapshot':blocked},'gcode_prompt_button:1']
   _,commands=self.render('first_run',actions,data)
-  self.assertIn({'action':'print_watch_set','feature':'bed_debris','enabled':False},commands)
   self.assertIn({'action':'gcode_prompt_button','id':blocked['gcode_prompt']['id'],'index':1},commands)
   cleared=copy.deepcopy(blocked)
   cleared['status']['bed_inspection']['blocked']=False

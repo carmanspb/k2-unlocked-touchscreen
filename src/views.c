@@ -99,11 +99,6 @@ static void bed_debris_view(void) {
     char detail[1200];
     bool startup = B("status.print_watch.startup_retry_pending") &&
                    !strcmp(S("status.print_stats.state"), "paused");
-    bool setup = B("first_run.required");
-    bool detection_available =
-        B("software_controls.bed_debris.available") && !B("software_controls.bed_debris.pending");
-    if (setup && !*error)
-        error = S("software_controls.bed_debris.error");
     int cancel_index = prompt_button_index(J("gcode_prompt"), "CANCEL_BED_INSPECTION");
     char cancel_action[48];
     snprintf(cancel_action, sizeof(cancel_action), "gcode_prompt_button:%d", cancel_index);
@@ -128,11 +123,6 @@ static void bed_debris_view(void) {
                             : startup           ? "cancel_print"
                             : cancel_index >= 0 ? cancel_action
                                                 : NULL,
-        .tertiary_label = setup ? B("software_controls.bed_debris.enabled") ? "Disable detection"
-                                                                            : "Enable detection"
-                                : "Detection settings",
-        .tertiary_action =
-            setup ? detection_available ? "bed_debris_toggle" : NULL : "route:print_watch",
         .primary_action = busy ? NULL : "gcode_prompt_button:0",
     };
     status_screen_render(&screen);

@@ -459,16 +459,15 @@ still saves and restarts Klipper before checking initialization.
 
 ### Bed debris warnings
 
-The **Bed debris detected** screen offers **Retry homing**, **Cancel homing**,
-and **Detection settings**. During interrupted print setup, it offers
-**Retry and continue** and **Cancel print** instead. Detection settings remain
-available during either warning, so a false alarm does not prevent disabling
+The **Bed debris detected** screen offers **Retry homing** and **Cancel homing**.
+During interrupted print setup, it offers **Retry and continue** and
+**Cancel print** instead. The existing detection toggle in **Settings → Features
+→ Print Watch** remains available during either warning, so a false alarm does not prevent disabling
 foreign object detection. Disabling detection stops monitoring and saves the
 setting; it does not clear the warning or restart motion. Cancel or retry the
 interrupted homing separately. Manual cancellation requires Klipper's
 `CANCEL_BED_INSPECTION` command and never moves or marks axes homed.
-During initial setup, the warning includes the detection toggle directly and
-cancelling homing returns to calibration settings.
+During initial setup, cancelling homing returns to calibration settings.
 
 ## 5. Verify the change
 
