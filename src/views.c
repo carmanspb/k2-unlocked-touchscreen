@@ -1609,7 +1609,7 @@ static void browser_scroll_event(lv_event_t *event) {
         started_at_top = false;
         if (refresh)
             ui_refresh_browser(recording, true);
-        RefreshRow next = ui_browser_refreshing(recording) ? REFRESH_LOADING : idle;
+        RefreshRow next = ui_browser_pull_pending() ? REFRESH_LOADING : idle;
         if (next != gesture)
             browser_refresh_layout(list, row, next, error);
     } else if (code == LV_EVENT_SCROLL_END) {
@@ -1803,9 +1803,9 @@ static void files_view(bool recording) {
     lv_obj_set_style_border_width(row, 0, 0);
     lv_obj_t *list = scroll_area(BROWSER_LIST_TOP, BROWSER_LIST_BOTTOM);
     browser_refresh_layout(list, row,
-                           loading  ? REFRESH_LOADING
-                           : *error ? REFRESH_ERROR
-                                    : REFRESH_HIDDEN,
+                           ui_browser_pull_pending() ? REFRESH_LOADING
+                           : *error                  ? REFRESH_ERROR
+                                                     : REFRESH_HIDDEN,
                            error);
     lv_obj_add_event_cb(list, browser_scroll_event, LV_EVENT_ALL, row);
     browser_window_create(list, recording);
