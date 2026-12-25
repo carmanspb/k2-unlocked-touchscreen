@@ -1019,6 +1019,16 @@ while True:
  def test_rfid_refresh_is_a_separate_per_slot_touch_target(self):
   data=copy.deepcopy(self.data)
   data['status']['k2_cfs']['rfid_supported']=True
+  import action_policy
+  sensor='filament_switch_sensor filament_sensor'
+  data['status'][sensor]={'filament_detected':True}
+  data['availability']=action_policy.availability(data['status'],True,[])
+  items,_=self.render('filament',data=data)
+  scans={item['action']:item['enabled'] for item in items if item['action'].startswith('rfid_refresh:')}
+  self.assertIn('rfid_refresh:C',scans)
+  self.assertFalse(any(scans.values()))
+  data['status'][sensor]['filament_detected']=False
+  data['availability']=action_policy.availability(data['status'],True,[])
   next(slot for slot in data['slots'] if slot['slot']=='D')['rfid_identified']=True
   items,_=self.render('filament',data=data)
   controls={item['action']:item for item in items}
@@ -1979,6 +1989,7 @@ while True:
   data['prefs'].update(cfs_auto_refill=True,cfs_insertion_read=True,cfs_startup_read=False)
   next(r for r in data['slots'] if r['slot']=='D')['rfid_identified']=True
   state=self.service.status
+  state["filament_switch_sensor filament_sensor"]["filament_detected"]=False
   slots=state['hark_cfs_slots']['slots']
   for manual,active in ((True,()),(False,('A','C')),(False,('A',)),(False,())):
    state['k2_cfs']['filament_activity']={'action':'rfid_refresh','slot':'C'} if manual else None

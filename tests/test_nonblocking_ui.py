@@ -238,10 +238,10 @@ class FlowTests(unittest.TestCase):
                 items, commands = self.render("filament", select + ["rfid_refresh:4B"], data=data)
                 by_action = {item["action"]: item["enabled"] for item in items}
                 service_available = state != "printing"
-                for action in ("load", "unload", "rfid_refresh:4B"):
+                for action in ("load", "unload"):
                     self.assertEqual(by_action[action], service_available)
-                expected = [{"action": "rfid_refresh", "slot": "4B"}] if service_available else []
-                self.assertEqual(commands, expected)
+                self.assertFalse(by_action["rfid_refresh:4B"])
+                self.assertEqual(commands, [])
                 if assigned:
                     self.assertTrue(by_action["rfid_details"])
                     self.assertNotIn("edit_slot", by_action)
