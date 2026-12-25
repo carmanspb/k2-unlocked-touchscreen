@@ -15,16 +15,19 @@ static lv_obj_t *number_label, *number_set;
 static void number_validate(void);
 static char modal_kind[32];
 static bool rebuild;
-static bool browser_refresh_pending;
+static bool browser_pull_pending;
 static bool browser_pull_submitting;
 
 static bool browser_page(void) {
     return !strcmp(app.route, "files") || !strcmp(app.route, "recordings");
 }
 
+bool ui_browser_pull_pending(void) {
+    return browser_pull_pending;
+}
+
 bool ui_browser_refreshing(bool recording) {
-    return browser_refresh_pending ||
-           B(recording ? "recordings_refresh.busy" : "files_refresh.busy");
+    return browser_pull_pending || B(recording ? "recordings_refresh.busy" : "files_refresh.busy");
 }
 static lv_obj_t *current_scroll;
 void ui_track_scroll(lv_obj_t *object) {
@@ -212,7 +215,7 @@ static void command_sent(const char *command) {
     cJSON *r = cJSON_Parse(command);
     cartographer_sent(r);
     if (browser_pull_submitting)
-        browser_refresh_pending = true;
+        browser_pull_pending = true;
     const char *a = jstr(r, "action", "");
     if (!strcmp(a, "restart") || !strcmp(a, "firmware_restart") || !strcmp(a, "system_reboot"))
         restart_begin(a);
@@ -239,7 +242,7 @@ void ui_transport_lost(void) {
     app.software_waiting = 0;
     app.update_disconnect_at = lv_tick_get();
     app.service_link = false;
-    browser_refresh_pending = false;
+    browser_pull_pending = false;
     app.initial_screen_pending = false;
     app.rendered = false;
     close_modal();
@@ -1240,7 +1243,7 @@ void ui_route(const char *route, bool back) {
     close_modal();
     bool route_changed = strcmp(route, app.route) != 0;
     if (route_changed) {
-        browser_refresh_pending = false;
+        browser_pull_pending = false;
         route_generation++;
     }
     bool switch_file_tabs = (!strcmp(route, "files") && !strcmp(app.route, "recordings")) ||
@@ -1530,12 +1533,11 @@ void ui_data(cJSON *data) {
         app.dirty = true;
     bool was_bed_blocked = B("status.bed_inspection.blocked");
     const char *previous_alert = presentation_print_alert_route();
-    if (browser_refresh_pending) {
+    if (browser_pull_pending) {
         const char *key = !strcmp(app.route, "recordings") ? "recordings_refresh" : "files_refresh";
         const cJSON *next = json_update_value(app.data, data, key);
-        if (session_changed || jbool(next, "busy", false) ||
-            jnum(next, "revision", 0) != jnum(J(key), "revision", 0)) {
-            browser_refresh_pending = false;
+        if (session_changed || jnum(next, "revision", 0) != jnum(J(key), "revision", 0)) {
+            browser_pull_pending = false;
             app.dirty = true;
         }
     }
