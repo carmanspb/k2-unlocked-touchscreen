@@ -15,6 +15,24 @@ import test_native_ui
 
 
 class HardwareOverridesTests(unittest.TestCase):
+    def test_hotend_tune_uses_profile_z_limit(self):
+        mr = mock.Mock()
+        mr.request.return_value = {"status": {"configfile": {"save_config_pending": False}}}
+        mr.query.return_value = {
+            "extruder": {"temperature": 50},
+            "toolhead": {"homed_axes": "xyz", "position": [0, 0, 100]},
+            "filament_switch_sensor filament_sensor": {"filament_detected": False}}
+        for speed, feed in ((30, 1800), (10, 600), (8.5, 510)):
+            mr.run_gcode.reset_mock()
+            cfg = dict(settings(), printer={"max_z_velocity": speed})
+            hardware_overrides.prepare_hotend_tune(mr, cfg)
+            self.assertEqual(mr.run_gcode.call_args_list, [
+                mock.call("G28 X Y Z"), mock.call("G90"), mock.call(f"G1 Z100 F{feed}")])
+        mr.run_gcode.reset_mock()
+        with self.assertRaisesRegex(ValueError, "velocity"):
+            hardware_overrides.prepare_hotend_tune(mr, dict(settings(), printer={}))
+        mr.run_gcode.assert_not_called()
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
