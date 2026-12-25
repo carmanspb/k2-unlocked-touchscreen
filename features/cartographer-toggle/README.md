@@ -42,7 +42,7 @@ files.
 When the hotend setting changes, the touchscreen checks that filament is
 unloaded before editing any settings and again before calibration. After the
 first restart and motor readiness check, it runs `G28 X Y Z`, `G90`, and
-`G1 Z100 F300`. It verifies homing and Z position before running
+a drop to Z100 at the configured `printer.max_z_velocity`. It verifies homing and Z position before running
 `PID_CALIBRATE HEATER=extruder TARGET=200`. It then checks the pending PID values,
 runs `SAVE_CONFIG`, and waits for Klipper and the motors again. If PID tuning
 does not confirm completion, check printer status before retrying.

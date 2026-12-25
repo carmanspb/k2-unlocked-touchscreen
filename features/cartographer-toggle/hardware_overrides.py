@@ -1,5 +1,6 @@
 """Moonraker based hotend calibration after K2 System switches an overlay."""
 
+import math
 import time
 
 HOTEND_PID_TARGET = 200
@@ -36,9 +37,12 @@ def prepare_hotend_tune(mr, settings):
     status = require_unloaded(mr)
     if float(status.get("extruder", {}).get("temperature", 999)) >= 150:
         raise ValueError("Let the nozzle cool below 150 °C before homing")
+    speed = float(settings.get("printer", {}).get("max_z_velocity", 0))
+    if not math.isfinite(speed) or speed <= 0:
+        raise ValueError("Check the configured Z velocity before hotend calibration")
     mr.run_gcode("G28 X Y Z")
     mr.run_gcode("G90")
-    mr.run_gcode("G1 Z100 F300")
+    mr.run_gcode(f"G1 Z100 F{speed * 60:g}")
     status = mr.query()
     if not set("xyz") <= set(status.get("toolhead", {}).get("homed_axes", "")):
         raise RuntimeError("Homing did not complete")
