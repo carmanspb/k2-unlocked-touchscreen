@@ -344,6 +344,10 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
     idle_jog = status.get("print_stats", {}).get("state") not in ("printing", "paused")
     cfs = status.get("k2_cfs", {})
     scan = cfs.get("filament_activity") or {}
+    if action == "rfid_refresh" and status.get(
+        "filament_switch_sensor filament_sensor", {}
+    ).get("filament_detected"):
+        return "Unload filament before scanning RFID"
     if action == "rfid_refresh" and automatic_rfid_reading(status):
         return "Wait for the RFID scan to finish"
     if scan.get("action") == "rfid_refresh":
