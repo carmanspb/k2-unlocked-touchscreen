@@ -1465,6 +1465,21 @@ static void show_printer_recovery(bool was_faulted) {
     }
 }
 
+static void finish_object_skip(void) {
+    cJSON_Delete(app.object_selection);
+    app.object_selection = cJSON_CreateArray();
+    if (strcmp(app.route, "objects"))
+        return;
+    if (!strcmp(presentation_print_alert_route(), "failed_print")) {
+        if (app.history_count && !strcmp(app.history[app.history_count - 1], "failed_print"))
+            app.history_count--;
+        ui_route("failed_print", true);
+    } else {
+        app.history_count = 0;
+        ui_route("home", true);
+    }
+}
+
 void ui_data(cJSON *data) {
     if (!cJSON_IsObject(data)) {
         cJSON_Delete(data);
@@ -1718,17 +1733,8 @@ void ui_data(cJSON *data) {
         }
         if (jbool(result, "success", false)) {
             const char *action = result_action;
-            if (!strcmp(action, "exclude") &&
-                !strcmp(presentation_print_alert_route(), "failed_print")) {
-                cJSON_Delete(app.object_selection);
-                app.object_selection = cJSON_CreateArray();
-                if (!strcmp(app.route, "objects")) {
-                    if (app.history_count &&
-                        !strcmp(app.history[app.history_count - 1], "failed_print"))
-                        app.history_count--;
-                    ui_route("failed_print", true);
-                }
-            }
+            if (!strcmp(action, "exclude"))
+                finish_object_skip();
             if (!strcmp(action, "slot_clear")) {
                 cJSON_Delete(app.draft);
                 app.draft = NULL;

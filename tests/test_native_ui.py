@@ -3236,6 +3236,21 @@ while True:
   items,commands=self.render('objects',[{'tap':[310,190]},'exclude','confirmed'],data=data)
   self.assertIn({'action':'exclude','names':['Part_1'],'confirm':True},commands)
   self.assertFalse(any(i['action']=='back' and i['rect'][1]<100 for i in items))
+  selection=[{'tap':[310,190]},'exclude']
+  items,commands=self.render('objects',selection+['close'],data=data)
+  self.assertFalse(any(c['action']=='exclude' for c in commands))
+  self.assertTrue(any(i['action']=='exclude' for i in items))
+  failed=copy.deepcopy(data)
+  failed['results']=[{'id':901,'action':'exclude','success':False,'error':'Object unavailable'}]
+  failed['result']=failed['results'][0]
+  items,_=self.render('objects',selection+['confirmed',{'snapshot':failed}],data=data)
+  self.assertTrue(any(i['action']=='exclude' for i in items))
+  completed=copy.deepcopy(data)
+  completed['results']=[{'id':900,'action':'exclude','success':True}]
+  completed['result']=completed['results'][0]
+  items,_=self.render('objects',selection+['confirmed',{'snapshot':completed}],data=data)
+  self.assertTrue(any(i['action']=='home_fans' for i in items))
+  self.assertFalse(any(i['action']=='exclude' for i in items))
 
 
 
