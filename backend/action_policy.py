@@ -212,6 +212,20 @@ def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
     return ""
 
 
+def automatic_rfid_reading(status):
+    # Insertion and startup reads have no manual API request. A deferred
+    # insertion can remain pending without the reader actually running.
+    slots = (status.get("hark_cfs_slots") or {}).get("slots") or {}
+    if any(slot.get("rfid_reading") for key, slot in slots.items() if key != "E"):
+        return True
+    # During simultaneous insertions PRELOAD may only identify the unit.
+    box = status.get("box") or {}
+    return bool(box.get("rfid_insert_reading_enabled") and (
+        box.get("state") == "PRELOAD" or
+        any(unit.get("state") == "PRELOAD" for unit in box.get("boxes") or [])
+    ))
+
+
 def reason(request, status, connected, operations, *, bed_inspection_retry=False):
     spec = describe(request)
     operations = tuple(operations)
@@ -330,6 +344,8 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
     idle_jog = status.get("print_stats", {}).get("state") not in ("printing", "paused")
     cfs = status.get("k2_cfs", {})
     scan = cfs.get("filament_activity") or {}
+    if action == "rfid_refresh" and automatic_rfid_reading(status):
+        return "Wait for the RFID scan to finish"
     if scan.get("action") == "rfid_refresh":
         if slot_write:
             if request.get("slot") and request["slot"] == scan.get("slot"):
@@ -415,6 +431,15 @@ def availability(status, connected, operations):
     for key, request in controls(status).items():
         blocked = reason(request, status, connected, operations)
         result[key] = {"enabled": not bool(blocked), "reason": blocked}
+    # Both entry points open the same CFS preferences page.
+    activity = (status.get("k2_cfs") or {}).get("filament_activity") or {}
+    reading = (automatic_rfid_reading(status)
+               or activity.get("action") == "rfid_refresh"
+               or any(op.get("action") == "rfid_refresh" for op in operations))
+    result["cfs_settings"] = {
+        "enabled": not reading,
+        "reason": "Wait for the RFID scan to finish" if reading else "",
+    }
     return result
 
 
@@ -453,7 +478,7 @@ def availability_inputs(status, connected, operations):
         status.get("print_stats", {}).get("filename", ""),
         tuple(key in status.get("gcode_move", {}) for key in ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin")),
         status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected"),
-        cfs.get("active_slot"), cfs.get("change_pending"),
+        cfs.get("active_slot"), cfs.get("change_pending"), automatic_rfid_reading(status),
         (cfs.get("filament_activity") or {}).get("action"),
         (cfs.get("filament_activity") or {}).get("slot"),
         cfs.get("print_locked_slots"),

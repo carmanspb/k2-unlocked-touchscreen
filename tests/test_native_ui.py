@@ -1972,6 +1972,37 @@ while True:
      self.assertEqual(badge,page!='filament')
      self.assertEqual(commands,[])
 
+ def test_rfid_controls_lock_across_slots_until_last_read_finishes(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  data['status']['k2_cfs'].update(rfid_supported=True,fitted=True)
+  data['prefs'].update(cfs_auto_refill=True,cfs_insertion_read=True,cfs_startup_read=False)
+  next(r for r in data['slots'] if r['slot']=='D')['rfid_identified']=True
+  state=self.service.status
+  slots=state['hark_cfs_slots']['slots']
+  for manual,active in ((True,()),(False,('A','C')),(False,('A',)),(False,())):
+   state['k2_cfs']['filament_activity']={'action':'rfid_refresh','slot':'C'} if manual else None
+   for key,record in slots.items():
+    record['rfid_reading']=key in active
+   data['availability']=action_policy.availability(state,True,[])
+   items,_=self.render('filament',data=data)
+   scans={i['action']:i['enabled'] for i in items if i['action'].startswith('rfid_refresh:')}
+   self.assertIn('rfid_refresh:C',scans)
+   self.assertNotIn('rfid_refresh:D',scans)
+   self.assertEqual(set(scans.values()),{not (manual or active)})
+   for page in ('filament','hardware'):
+    controls,_=self.render(page,data=data)
+    settings=next(i for i in controls if i['action']=='route:refill')
+    self.assertEqual(settings['enabled'],not (manual or active))
+   if manual:
+    continue
+   items,_=self.render('refill',data=data)
+   switches={json.loads(i['action'])['key']:i['enabled'] for i in items if '"key":"cfs_' in i['action']}
+   for key in ('cfs_insertion_read','cfs_startup_read'):
+    self.assertTrue(switches[key])
+   if not manual:
+    self.assertTrue(switches['cfs_auto_refill'])
+
  def test_rfid_reading_uses_rotating_reel_and_keeps_sidebar_and_refresh_control(self):
   from PIL import Image
   data=copy.deepcopy(self.data)

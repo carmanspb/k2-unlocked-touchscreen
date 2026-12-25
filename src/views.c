@@ -3665,6 +3665,10 @@ void ui_keyboard(const char *title, const char *kind, const char *value) {
 }
 bool views_control_key(const char *action, char *key, size_t size) {
     const char *a = !strcmp(action, "confirmed") ? app.confirm : action;
+    if (!strcmp(a, "route:refill")) {
+        snprintf(key, size, "cfs_settings");
+        return true;
+    }
     if (mesh_control_key(a, key, size))
         return true;
     if (!strncmp(a, "file_open:", 10))
