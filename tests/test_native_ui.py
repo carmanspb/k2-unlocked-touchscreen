@@ -1019,6 +1019,16 @@ while True:
  def test_rfid_refresh_is_a_separate_per_slot_touch_target(self):
   data=copy.deepcopy(self.data)
   data['status']['k2_cfs']['rfid_supported']=True
+  import action_policy
+  sensor='filament_switch_sensor filament_sensor'
+  data['status'][sensor]={'filament_detected':True}
+  data['availability']=action_policy.availability(data['status'],True,[])
+  items,_=self.render('filament',data=data)
+  scans={item['action']:item['enabled'] for item in items if item['action'].startswith('rfid_refresh:')}
+  self.assertIn('rfid_refresh:C',scans)
+  self.assertFalse(any(scans.values()))
+  data['status'][sensor]['filament_detected']=False
+  data['availability']=action_policy.availability(data['status'],True,[])
   next(slot for slot in data['slots'] if slot['slot']=='D')['rfid_identified']=True
   items,_=self.render('filament',data=data)
   controls={item['action']:item for item in items}
@@ -1971,6 +1981,38 @@ while True:
      badge=any(i['action']=='route:history' and i['rect'][0]<10 for i in items)
      self.assertEqual(badge,page!='filament')
      self.assertEqual(commands,[])
+
+ def test_rfid_controls_lock_across_slots_until_last_read_finishes(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  data['status']['k2_cfs'].update(rfid_supported=True,fitted=True)
+  data['prefs'].update(cfs_auto_refill=True,cfs_insertion_read=True,cfs_startup_read=False)
+  next(r for r in data['slots'] if r['slot']=='D')['rfid_identified']=True
+  state=self.service.status
+  state["filament_switch_sensor filament_sensor"]["filament_detected"]=False
+  slots=state['hark_cfs_slots']['slots']
+  for manual,active in ((True,()),(False,('A','C')),(False,('A',)),(False,())):
+   state['k2_cfs']['filament_activity']={'action':'rfid_refresh','slot':'C'} if manual else None
+   for key,record in slots.items():
+    record['rfid_reading']=key in active
+   data['availability']=action_policy.availability(state,True,[])
+   items,_=self.render('filament',data=data)
+   scans={i['action']:i['enabled'] for i in items if i['action'].startswith('rfid_refresh:')}
+   self.assertIn('rfid_refresh:C',scans)
+   self.assertNotIn('rfid_refresh:D',scans)
+   self.assertEqual(set(scans.values()),{not (manual or active)})
+   for page in ('filament','hardware'):
+    controls,_=self.render(page,data=data)
+    settings=next(i for i in controls if i['action']=='route:refill')
+    self.assertEqual(settings['enabled'],not (manual or active))
+   if manual:
+    continue
+   items,_=self.render('refill',data=data)
+   switches={json.loads(i['action'])['key']:i['enabled'] for i in items if '"key":"cfs_' in i['action']}
+   for key in ('cfs_insertion_read','cfs_startup_read'):
+    self.assertTrue(switches[key])
+   if not manual:
+    self.assertTrue(switches['cfs_auto_refill'])
 
  def test_rfid_reading_uses_rotating_reel_and_keeps_sidebar_and_refresh_control(self):
   from PIL import Image
@@ -2978,7 +3020,7 @@ while True:
   data['operation']={'id':1,'action':'files','label':'Reading files'}
   busy,_=self.render('files',data=data)
   row=lambda items:next(item['rect'] for item in items if item['action'].startswith('file_open:'))
-  self.assertEqual(row(busy)[1]-row(idle)[1],row(idle)[3]+10)
+  self.assertEqual(row(busy),row(idle))
   data['operation']=None
   items,commands=self.render('files',[{'snapshot':data},{'tap':[43,117]}],data=self.data)
   self.assertTrue(any(i['action']=='open_files' for i in items))
@@ -3205,6 +3247,21 @@ while True:
   items,commands=self.render('objects',[{'tap':[310,190]},'exclude','confirmed'],data=data)
   self.assertIn({'action':'exclude','names':['Part_1'],'confirm':True},commands)
   self.assertFalse(any(i['action']=='back' and i['rect'][1]<100 for i in items))
+  selection=[{'tap':[310,190]},'exclude']
+  items,commands=self.render('objects',selection+['close'],data=data)
+  self.assertFalse(any(c['action']=='exclude' for c in commands))
+  self.assertTrue(any(i['action']=='exclude' for i in items))
+  failed=copy.deepcopy(data)
+  failed['results']=[{'id':901,'action':'exclude','success':False,'error':'Object unavailable'}]
+  failed['result']=failed['results'][0]
+  items,_=self.render('objects',selection+['confirmed',{'snapshot':failed}],data=data)
+  self.assertTrue(any(i['action']=='exclude' for i in items))
+  completed=copy.deepcopy(data)
+  completed['results']=[{'id':900,'action':'exclude','success':True}]
+  completed['result']=completed['results'][0]
+  items,_=self.render('objects',selection+['confirmed',{'snapshot':completed}],data=data)
+  self.assertTrue(any(i['action']=='home_fans' for i in items))
+  self.assertFalse(any(i['action']=='exclude' for i in items))
 
 
 

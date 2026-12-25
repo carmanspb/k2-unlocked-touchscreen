@@ -2327,6 +2327,8 @@ class Service:
                     and self.connected and cfs.get("online")}
         previous, self.cfs_presence = self.cfs_presence, presence
 
+        auto_read = box.get("rfid_insert_reading_enabled")
+
         def needs_details(key):
             return (presence.get(key) and not records[key].get("rfid_identified")
                     and not (records[key].get("material") and records[key].get("color")))
@@ -2335,23 +2337,31 @@ class Service:
             slot = item.get("filament_slot")
             if slot:
                 if needs_details(slot):
-                    return
+                    if not auto_read or not records[slot].get("rfid_reading"):
+                        return
+                    # A delayed read supersedes an unanswered manual prompt.
+                    self.pending_spool = slot
                 self.messages.clear_filament_slot(slot)
         if not needs_details(self.pending_spool):
             self.spool_deadline = None
             self.pending_spool = next((key for key in presence
                                        if previous.get(key) is False and needs_details(key)), None)
-            if self.pending_spool and box.get("rfid_insert_reading_enabled"):
-                # Allow the CFS to enter PRELOAD before evaluating a missing tag.
-                self.spool_deadline = time.monotonic() + 3
+            if self.pending_spool and auto_read:
+                # Older hosts omit pending. Bound the wait for a read to
+                # start, since a deferred insertion may never enter PRELOAD.
+                self.spool_deadline = time.monotonic() + 15
         slot = self.pending_spool
         if not slot:
             return
-        if box.get("rfid_insert_reading_enabled"):
+        if auto_read:
             index = records[slot]["index"]
             state = next((unit.get("state") for unit in box.get("boxes") or []
                           if index in unit.get("slots", [])), box.get("state"))
-            if self.spool_deadline is not None or state == "PRELOAD" or records[slot].get("rfid_reading"):
+            if state == "PRELOAD" or records[slot].get("rfid_reading"):
+                if "rfid_pending" not in records[slot] and records[slot].get("rfid_reading"):
+                    self.spool_deadline = None
+                return
+            if self.spool_deadline is not None and records[slot].get("rfid_pending", True):
                 return
         if (cfs.get("filament_activity") or {}).get("slot") == slot:
             return

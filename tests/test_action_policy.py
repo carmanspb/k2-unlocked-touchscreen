@@ -157,7 +157,28 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(self.mr.run_gcode.call_args.args[0].startswith(
             "PRINT_WATCH_SERVICE_MOVE AXIS=X "))
 
+    def test_reader_changes_invalidate_controls_and_block_stale_requests(self):
+        self.s.status["filament_switch_sensor filament_sensor"]["filament_detected"] = False
+        request = {"action": "rfid_refresh", "slot": "1A"}
+        self.s.wake_screen = mock.Mock()
+        for reading, preload, locked in ((False, False, False), (True, False, True),
+                                         (False, True, True), (False, False, False)):
+            self.s.merge_status({"box": {
+                "data_ready": True, "rfid_insert_reading_enabled": True,
+                "boxes": [{"slots": [0, 1], "state": "PRELOAD" if preload else "IDLE"}],
+                "slots": [{"index": 0, "present": True},
+                          {"index": 1, "present": True, "rfid_reading": reading,
+                           "rfid_pending": True}]}})
+            availability = self.s.screen_snapshot()["availability"]
+            for key in ("rfid_refresh", "cfs_settings"):
+                self.assertEqual(availability[key]["enabled"], not locked)
+            reason = action_policy.reason(request, self.s.status, True, ())
+            self.assertEqual(bool(reason), locked)
+            for key in ("cfs_insertion_read", "cfs_startup_read"):
+                self.assertTrue(availability["preference:" + key]["enabled"])
+
     def test_native_cfs_actions_follow_print_state(self):
+        self.s.status["filament_switch_sensor filament_sensor"]["filament_detected"] = False
         actions = ("load", "unload", "rfid_refresh")
         for state, enabled in (("standby", True), ("printing", False), ("paused", True)):
             with self.subTest(state=state):
@@ -219,6 +240,7 @@ class PolicyTests(unittest.TestCase):
         self.mr.run_gcode.assert_not_called()
 
     def test_manual_motion_and_rfid_can_overlap_in_either_order(self):
+        self.state["filament_switch_sensor filament_sensor"]["filament_detected"] = False
         def running(action):
             spec = action_policy.ACTIONS[action]
             return {"action": action, "resources": spec.resources, "label": spec.label}

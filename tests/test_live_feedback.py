@@ -99,6 +99,28 @@ class BackendFeedback(unittest.TestCase):
         self.native_slots(dict(slot, material="PLA", color="FFFFFF"))
         self.assertFalse(self.s.notices)
 
+    def test_insertion_setting_controls_first_read_and_manual_fallback(self):
+        slot = {"index": 0, "present": True}
+        empty = dict(slot, present=False)
+        self.native_slots(empty, rfid_insert_reading_enabled=False,
+                          rfid_startup_reading_enabled=True)
+        self.native_slots(slot)
+        self.assertEqual(self.s.notices[0]["filament_slot"], "1A")
+        self.native_slots(empty, rfid_insert_reading_enabled=True)
+        self.native_slots(dict(slot, rfid_pending=True))
+        with mock.patch("service.time.monotonic", return_value=self.s.spool_deadline - 10):
+            self.s.screen_snapshot()
+        self.assertFalse(self.s.notices)
+        self.native_slots(dict(slot, rfid_reading=True))
+        self.native_slots(dict(slot, material="PLA", color="112233", rfid_percent=65))
+        self.assertFalse(self.s.notices)
+        reel = next(r for r in self.s.snapshot()["slots"] if r["slot"] == "1A")
+        self.assertEqual((reel["type"], reel["color"]), ("PLA", "112233"))
+        self.native_slots(empty)
+        self.native_slots(dict(slot, rfid_pending=True))
+        self.native_slots(dict(slot, rfid_pending=False))
+        self.assertEqual(self.s.notices[0]["filament_slot"], "1A")
+
     def test_auto_read_waits_for_preload_and_retracts_on_identification(self):
         slot = {"index": 3, "present": True}
         self.native_slots(dict(slot, present=False), rfid_insert_reading_enabled=True)
@@ -111,6 +133,23 @@ class BackendFeedback(unittest.TestCase):
         self.assertEqual(self.s.notices[0]["filament_slot"], "1D")
         self.native_slots(dict(slot, rfid_percent=0))
         self.assertFalse(self.s.notices)
+
+    def test_late_read_retracts_prompt_and_dismissal_does_not_hide_result(self):
+        slot = {"index": 0, "present": True}
+        for dismiss in (False, True):
+            self.native_slots(dict(slot, present=False), rfid_insert_reading_enabled=True)
+            self.native_slots(slot)
+            with mock.patch("service.time.monotonic", return_value=self.s.spool_deadline + 1):
+                self.s.screen_snapshot()
+            notice, = self.s.notices
+            if dismiss:
+                self.s.messages.acknowledge(notice["id"])
+            self.native_slots(dict(slot, rfid_reading=True))
+            self.assertFalse(self.s.notices)
+            self.native_slots(dict(slot, material="PETG", color="123456", rfid_percent=0))
+            self.assertFalse(self.s.notices)
+            reel = next(r for r in self.s.snapshot()["slots"] if r["slot"] == "1A")
+            self.assertEqual(reel["type"], "PETG")
 
     def test_auto_read_success_or_removal_cancels_pending_prompt(self):
         slot = {"index": 1, "present": True}

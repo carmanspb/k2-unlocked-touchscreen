@@ -740,6 +740,10 @@ On a printer, K2 System handles package updates through its general socket.
 The refresh button checks packages and firmware together. The Software updates
 row shows a box when packages are available and an up arrow for firmware.
 Installed software and the update review use the same K2 service names.
+Installed software shows the component release from the package-owned
+`/usr/share/k2-unlocked/versions/<package>.json` when its APK version matches
+the installed database. Older packages and missing or stale markers fall back
+to the full APK version. Update review retains packaging revisions.
 
 The touchscreen uses `packages.check` for the complete transaction and
 `packages.start` for the reviewed package ID. It reads `packages.status`
