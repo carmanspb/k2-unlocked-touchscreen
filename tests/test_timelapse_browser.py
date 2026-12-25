@@ -211,6 +211,11 @@ class PullRefreshUITests(unittest.TestCase):
 
                 busy = copy.deepcopy(data)
                 busy[page + "_refresh"]["busy"] = True
+                automatic, _ = self.render(page, data=busy)
+                self.assertEqual(
+                    next(i["rect"] for i in automatic if i["action"].startswith(row_action)),
+                    next(i["rect"] for i in idle_items if i["action"].startswith(row_action)),
+                )
                 steps = pull() + [{"snapshot": busy}] + pull(start=202) + [{"advance_ms": 1000}]
                 busy_items, commands = self.render(page, steps, data)
                 self.assertEqual(commands, [request])
