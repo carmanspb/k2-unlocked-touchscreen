@@ -35,6 +35,8 @@ start_pre() {
         return 1
     fi
 
+    export K2_SETUP_STATE=/mnt/UDISK/.k2-unlocked/system/platform/touchscreen/setup.json
+    checkpath --directory --mode 0700 --owner "$command_user" "${K2_SETUP_STATE%/*}" || return 1
     mkdir -p "${touchscreen_runtime%/*}" || return 1
     checkpath --directory --mode 0750 --owner "$command_user" "$touchscreen_runtime"
 }

@@ -207,7 +207,9 @@ class Service:
             self.mr.timeouts = self.timeouts
         self.prefs_path = self.config_path.with_name("touchscreen-preferences.cfg")
         self.prefs = preferences.load(self.prefs_path)
-        self.first_run_required = not self.prefs.get("first_run_complete", False)
+        state = os.environ.get("K2_SETUP_STATE")
+        self.setup_path = Path(state) if state else None
+        self.first_run_required = not preferences.setup_complete(self.setup_path, self.prefs)
         self.first_run_state = {"required": self.first_run_required, "stage": "idle",
                                 "step": 0, "failed": []}
         self.lock = threading.RLock()
@@ -845,6 +847,17 @@ class Service:
             })
             if settings_changed or previous_resource != self.resources.descriptor:
                 self.notify_state()
+
+    def save_setup(self, completed):
+        prefs = dict(self.prefs, first_run_complete=completed)
+        if self.setup_path is None:
+            preferences.save(self.prefs_path, prefs)
+        else:
+            prefs.pop("first_run_complete")
+            preferences.save(self.prefs_path, prefs)
+            preferences.save_setup(self.setup_path, completed)
+        self.prefs = prefs
+        self.first_run_required = not completed
 
     def save_preferences(self):
         preferences.save(self.prefs_path, self.prefs)
@@ -1690,19 +1703,14 @@ class Service:
             return
         if action == "first_run_restart":
             with self.lock:
-                prefs = dict(self.prefs, first_run_complete=False)
-                preferences.save(self.prefs_path, prefs)
-                self.prefs = prefs
-                self.first_run_required = True
+                self.save_setup(False)
                 self.first_run_state = {"required": True, "stage": "idle",
                                         "step": 0, "failed": []}
                 self.changed()
             return
         if action == "first_run_finish":
             with self.lock:
-                self.prefs["first_run_complete"] = True
-                self.save_preferences()
-                self.first_run_required = False
+                self.save_setup(True)
                 self.first_run_state = dict(self.first_run_state, required=False)
                 self.changed()
             return

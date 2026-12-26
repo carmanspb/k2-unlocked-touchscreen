@@ -1,7 +1,9 @@
 """Editable touchscreen preferences."""
 
 import configparser
+import json
 import os
+import tempfile
 from pathlib import Path
 
 
@@ -39,3 +41,32 @@ def save(path, values):
         config.write(stream)
     os.chmod(temporary, 0o600)
     temporary.replace(path)
+
+
+def save_setup(path, completed):
+    """Publish a complete record even if power is lost during an update."""
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump({"setup_version": 1, "completed": completed}, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def setup_complete(path, prefs):
+    legacy = prefs.get("first_run_complete") is True
+    if path is None:
+        return legacy
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if legacy:
+            save_setup(path, True)
+        return legacy
+    except (ValueError, OSError):
+        return False
+    return (isinstance(record, dict) and record.get("setup_version") == 1
+            and record.get("completed") is True)
