@@ -611,7 +611,8 @@ scheduling, lock or socket waits; high CPU time suggests expensive computation.
 Stream reconnects and background refresh failures are logged separately.
 
 Touchscreen history stays in backend RAM: up to 200 Status entries and 50 Error
-entries, with independent limits and bounded pending notices. Confirmed Klipper
+entries, with independent limits and bounded pending notices. A bed soak adds one
+Status entry when it starts, not one for each step of its countdown. Confirmed Klipper
 restart completion clears Error entries and unread error notices while preserving
 Status history. A non-ready-to-ready transition, a requested restart with an
 observed disconnect/ready cycle, or a remote clock reset followed by ready
