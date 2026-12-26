@@ -97,6 +97,81 @@ class ServiceTests(unittest.TestCase):
                 self.mr.request.assert_called_once_with("/printer/print/cancel", {})
                 self.mr.run_gcode.assert_not_called()
 
+    def assert_print_action_rejected(self, request, state):
+        self.mr.reset_mock()
+        with self.assertRaises(action_policy.ActionBusy):
+            self.s.submit(request)
+        # Simulate a request accepted by stale idle telemetry and verify
+        # the worker independently checks the live printer state.
+        self.s.status["print_stats"]["state"] = "standby"
+        with self.assertRaisesRegex(RuntimeError, "Unavailable during printing"):
+            self.s.execute(request)
+        self.assertEqual(self.s.status["print_stats"]["state"], state)
+        self.mr.run_gcode.assert_not_called()
+        self.mr.request.assert_not_called()
+
+    def test_calibration_admission_requires_terminal_print_telemetry(self):
+        # Some calibration routes call native Klipper commands directly.
+        # Refuse before sending G-code, regardless of the active print phase.
+        commands = {
+            "home": "G28",
+            "tilt": "Z_TILT_ADJUST",
+            "mesh": "BED_MESH_CALIBRATE",
+            "shaper": "SHAPER_CALIBRATE",
+            "belt": "BELT_TENSION CONFIRM=1",
+            "cutter": "CALIBRATE_CUT_POS",
+            "nozzle_pid": "PID_CALIBRATE HEATER=extruder TARGET=200",
+            "bed_heat": "M140 S40\nTEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=39\nM140 S0",
+        }
+        self.config.update({
+            key: {} for key in ("bed_mesh", "resonance_tester", "motor_control",
+                               "k2_belt_tension")
+        })
+        self.s.settings_refresh_needed = True
+        start = {"action": "start", "path": "next.gcode", "mapping": {"0": "E"}}
+        for state, phase in (("printing", None), ("printing", "checking_bed"),
+                             ("printing", "heating_chamber"),
+                             ("printing", "changing_filament"), ("paused", None)):
+            with self.subTest(state=state, phase=phase):
+                self.state["print_stats"] = {"state": state, "filename": "part.gcode"}
+                self.state["display_status"] = {"activity": {"phase": phase} if phase else None}
+                self.state["k2_cfs"]["change_pending"] = phase == "changing_filament"
+                self.s.status = copy.deepcopy(self.state)
+                self.assert_print_action_rejected(start, state)
+                for kind in commands:
+                    request = {"action": "calibrate", "kind": kind, "confirm": True}
+                    with self.subTest(kind=kind):
+                        self.assert_print_action_rejected(request, state)
+                self.mr.reset_mock()
+                self.s.execute({"action": "cancel", "confirm": True})
+                self.mr.request.assert_called_once_with("/printer/print/cancel", {})
+                self.mr.run_gcode.assert_not_called()
+                # An acknowledged request is not terminal printer telemetry.
+                self.assert_print_action_rejected(start, state)
+                for kind in commands:
+                    request = {"action": "calibrate", "kind": kind, "confirm": True}
+                    with self.subTest(kind=kind, after_cancel_request=True):
+                        self.assert_print_action_rejected(request, state)
+                self.state["print_stats"]["state"] = "cancelled"
+                self.state["display_status"] = {}
+                self.state["k2_cfs"]["change_pending"] = False
+                for kind, command in commands.items():
+                    with self.subTest(kind=kind, cancelled=True):
+                        self.mr.reset_mock()
+                        self.run_action("calibrate", kind=kind, confirm=True)
+                        self.mr.run_gcode.assert_called_once_with(command)
+        self.s.metadata["next.gcode"] = {"filaments": [{"tool": 0}]}
+        self.state["box"] = {
+            "data_ready": True, "boxes": [], "filament_detected": True,
+            "slots": [{"index": 16, "external": True, "material": "PLA",
+                       "color": "ABCDEF"}],
+        }
+        self.mr.reset_mock()
+        self.s.execute(start)
+        self.mr.request.assert_called_once_with(
+            "/printer/print/start", {"filename": "next.gcode"}
+        )
+
     def test_screen_restart_ignores_expected_disconnect_until_klipper_is_ready(self):
         for action in ("restart", "firmware_restart"):
             with self.subTest(action=action):
