@@ -596,7 +596,10 @@ Record the model and package revision alongside the test result.
 | Preferences | `touchscreen-preferences.cfg` beside the display configuration |
 
 The backend writes preferences in an editable `[preferences]` section, for example
-`brightness = 75` and `first_run_complete = true`.
+`brightness = 75`. On K2 Unlocked, the backend records setup completion in
+`/mnt/UDISK/.k2-unlocked/system/platform/touchscreen/setup.json`. On first use
+it imports a saved `first_run_complete = true` preference. Restart setup clears
+completion. A fresh installation without either record opens the wizard.
 
 
 ### Slow responses and connection recovery
