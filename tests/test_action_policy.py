@@ -22,7 +22,8 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(self.s.screen_snapshot()["availability"]["start"]["enabled"])
         self.s.merge_status({"box": {"cfs_ready": False, "startup_phase": "discovering"}})
         pending = self.s.screen_snapshot()["availability"]
-        for key in ("start", "load", "unload", "extrude", "rfid_refresh", "resume"):
+        for key in ("start", "load", "unload", "extrude", "rfid_refresh", "resume",
+                    "slot_save", "slot_clear"):
             self.assertFalse(pending[key]["enabled"], key)
             self.assertEqual(pending[key]["reason"], "Waiting for CFS", key)
         self.assertEqual(action_policy.reason({"action": "plr"}, self.s.status, True, ()), "Waiting for CFS")
@@ -37,8 +38,11 @@ class PolicyTests(unittest.TestCase):
                                      "startup_error": None, "boxes": []}})
         self.assertTrue(self.s.screen_snapshot()["availability"]["start"]["enabled"])
         self.state["box"] = {"cfs_ready": False, "startup_phase": "initializing"}
-        with self.assertRaisesRegex(action_policy.ActionBusy, "Waiting for CFS"):
-            self.s.execute({"action": "start", "path": "part.gcode"})
+        for request in ({"action": "start", "path": "part.gcode"},
+                        {"action": "slot_save", "slot": "E", "record": {}},
+                        {"action": "slot_clear", "slot": "E", "confirm": True}):
+            with self.assertRaisesRegex(action_policy.ActionBusy, "Waiting for CFS"):
+                self.s.execute(request)
         self.mr.run_gcode.assert_not_called()
 
     def test_bed_inspection_refreshes_printer_control_availability(self):
