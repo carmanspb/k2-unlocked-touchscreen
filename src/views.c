@@ -403,9 +403,7 @@ static void preview_placeholder(lv_obj_t *parent, int x, int y, int width, int h
 }
 void view_home(void) {
     bool starting = *S("platform.starting_file") != 0;
-    bool printing =
-        starting || app.printing || app.paused || !strcmp(S("status.print_stats.state"), "error");
-    if (printing) {
+    if (starting || app.printing || app.paused) {
         lv_obj_t *preview = box(app.content, 0, 19, HOME_MAIN, 260, false);
         lv_obj_set_style_bg_color(preview, colour("30343c"), 0);
         if (!ui_image_fit(app.content, S("platform.thumbnail"), 12, 43, HOME_MAIN - 24, 196))
@@ -598,9 +596,7 @@ void views_refresh(void) {
     }
     if (app.status_label) {
         const char *activity = S("print_stage");
-        bool failed = !strcmp(S("status.print_stats.state"), "error");
-        const char *state = failed                         ? "Print stopped"
-                            : *activity                    ? activity
+        const char *state = *activity                      ? activity
                             : *S("platform.starting_file") ? "Starting print…"
                             : app.paused                   ? "Paused"
                             : app.printing                 ? "Printing"
