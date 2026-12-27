@@ -71,6 +71,15 @@ bool presentation_printer_ready(void) {
            !app.restart_waiting && !B("klipper_restarting");
 }
 
+CfsStartup presentation_cfs_startup(void) {
+    /* Only an explicit false enables the startup UI on newer Klipper builds. */
+    if (!cJSON_IsFalse(J("status.box.cfs_ready")))
+        return CFS_NONE;
+    if (!strcmp(S("status.box.startup_phase"), "error") || *S("status.box.startup_error"))
+        return CFS_ERROR;
+    return CFS_WAITING;
+}
+
 bool presentation_motors_pending(void) {
     return app.connected && !strcmp(S("status.webhooks.state"), "ready") &&
            !B("status.motor_control.motor_ready");

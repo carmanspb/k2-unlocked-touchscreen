@@ -1528,6 +1528,7 @@ void ui_data(cJSON *data) {
     snprintf(previous_file, sizeof(previous_file), "%s", S("status.print_stats.filename"));
     int old_heaters = cJSON_GetArraySize(J("heaters"));
     bool old_fitted = B("status.k2_cfs.fitted");
+    CfsStartup old_cfs = presentation_cfs_startup();
     bool had_update = ui_update_available();
     if (!json_equal(J("software.stage"), json_update_value(app.data, data, "software.stage")))
         app.dirty = true;
@@ -1543,6 +1544,8 @@ void ui_data(cJSON *data) {
     }
     app.data = json_update(app.data, data);
     data = app.data;
+    if (old_cfs != presentation_cfs_startup())
+        app.nav_dirty = app.dirty = true;
     if (had_update != ui_update_available() || activity_changed || refresh_changed ||
         wifi_busy != B("wifi.busy") || boot_pending != B("boot_firmware.pending") ||
         webui_pending != B("software_controls.webui.pending") ||
@@ -1941,32 +1944,38 @@ static void navigation(void) {
     bool bed_blocked = !warning && app.connected && B("status.bed_inspection.blocked");
     bool failed_print =
         !warning && !bed_blocked && app.connected && presentation_failed_print_active();
-    bool progress = policy->surface == PROGRESS;
+    CfsStartup cfs = policy->surface == NORMAL ? presentation_cfs_startup() : CFS_NONE;
+    bool waiting_for_cfs = cfs == CFS_WAITING && !activity;
+    bool progress = policy->surface == PROGRESS || waiting_for_cfs;
     bool error_warning = !warning && !bed_blocked && !failed_print && unread_printer_error();
-    if (!warning && !bed_blocked && !failed_print && !error_warning && !progress && !activity)
+    if (!warning && !bed_blocked && !failed_print && !error_warning && cfs != CFS_ERROR &&
+        !progress && !activity)
         return;
-    const char *caption = warning         ? policy->caption
-                          : bed_blocked   ? "Bed\nblocked"
-                          : failed_print  ? "Print\nissue"
-                          : error_warning ? "Printer\nerror"
-                          : progress      ? policy->caption
-                                          : activity->caption;
+    const char *caption = warning            ? policy->caption
+                          : bed_blocked      ? "Bed\nblocked"
+                          : failed_print     ? "Print\nissue"
+                          : error_warning    ? "Printer\nerror"
+                          : cfs == CFS_ERROR ? "CFS\nerror"
+                          : waiting_for_cfs  ? "Waiting\nfor CFS"
+                          : progress         ? policy->caption
+                                             : activity->caption;
     lv_obj_t *control =
         button_fixed(app.nav, "", 4, 391, 76, 70,
-                     warning         ? "route:printer_status"
-                     : bed_blocked   ? "route:bed_debris"
-                     : failed_print  ? (!strcmp(presentation_print_alert_route(), "no_extrusion")
-                                            ? "route:no_extrusion"
-                                            : "route:failed_print")
-                     : error_warning ? "route:errors"
-                     : progress      ? NULL
-                                     : "route:history",
+                     warning            ? "route:printer_status"
+                     : bed_blocked      ? "route:bed_debris"
+                     : failed_print     ? (!strcmp(presentation_print_alert_route(), "no_extrusion")
+                                               ? "route:no_extrusion"
+                                               : "route:failed_print")
+                     : error_warning    ? "route:errors"
+                     : cfs == CFS_ERROR ? "route:filament"
+                     : progress         ? NULL
+                                        : "route:history",
                      false);
     lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(control, 0, 0);
     if (progress)
         lv_obj_set_style_opa(control, LV_OPA_COVER, 0);
-    if (warning || bed_blocked || failed_print || error_warning) {
+    if (warning || bed_blocked || failed_print || error_warning || cfs == CFS_ERROR) {
         icon(control, warning ? "printer-unavailable" : "warning", 22, 0, 32,
              lv_color_hex(bed_blocked || failed_print ? 0xe6a75e : 0xe44747));
     } else {

@@ -17,6 +17,30 @@ import test_service
 class PolicyTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
+    def test_cfs_startup_blocks_only_dependent_actions_and_rechecks_on_execution(self):
+        self.s.wake_screen = mock.Mock()
+        self.assertTrue(self.s.screen_snapshot()["availability"]["start"]["enabled"])
+        self.s.merge_status({"box": {"cfs_ready": False, "startup_phase": "discovering"}})
+        pending = self.s.screen_snapshot()["availability"]
+        for key in ("start", "load", "unload", "extrude", "rfid_refresh", "resume"):
+            self.assertFalse(pending[key]["enabled"], key)
+            self.assertEqual(pending[key]["reason"], "Waiting for CFS", key)
+        self.assertEqual(action_policy.reason({"action": "plr"}, self.s.status, True, ()), "Waiting for CFS")
+        for key in ("jog:X", "home", "calibrate", "temperature:heater_bed",
+                    "temperature:extruder", "cancel", "pause", "home_files"):
+            self.assertTrue(pending[key]["enabled"], key)
+        self.s.merge_status({"box": {"data_ready": True, "startup_phase": "initializing"}})
+        self.assertFalse(self.s.screen_snapshot()["availability"]["start"]["enabled"])
+        self.s.merge_status({"box": {"startup_phase": "error", "startup_error": "CFS 2 offline"}})
+        self.assertEqual(self.s.screen_snapshot()["availability"]["start"]["reason"], "CFS 2 offline")
+        self.s.merge_status({"box": {"cfs_ready": True, "startup_phase": "ready",
+                                     "startup_error": None, "boxes": []}})
+        self.assertTrue(self.s.screen_snapshot()["availability"]["start"]["enabled"])
+        self.state["box"] = {"cfs_ready": False, "startup_phase": "initializing"}
+        with self.assertRaisesRegex(action_policy.ActionBusy, "Waiting for CFS"):
+            self.s.execute({"action": "start", "path": "part.gcode"})
+        self.mr.run_gcode.assert_not_called()
+
     def test_bed_inspection_refreshes_printer_control_availability(self):
         ready = self.s.snapshot()["availability"]
         self.s.status["bed_inspection"] = {"blocked": True, "reason": "Bed debris detected"}

@@ -297,7 +297,7 @@ static void home_cfs(int top, int height) {
     lv_obj_t *tile = button(app.content, "", HOME_SIDE_X, top, HOME_SIDE_W, height,
                             "home_filament_strip", false);
     icon(tile, "cfs", 13, (height - 28) / 2, 28, colour(ready ? "a4aebb" : "596371"));
-    if (!B("status.k2_cfs.online")) {
+    if (!B("status.k2_cfs.online") && presentation_cfs_startup() == CFS_NONE) {
         text(tile, "Offline", 62, (height - 20) / 2, 116, &font_ui_18, true);
         return;
     }
@@ -1032,8 +1032,15 @@ static void filament_view(void) {
     if ((!app.connected || strcmp(S("status.webhooks.state"), "ready")) &&
         ui_unavailable("Filament controls", "loading, retracting or editing filament"))
         return;
-    bool initializing = fitted() && !B("status.k2_cfs.online");
-    if (initializing && strcmp(S("filament_activity.action"), "rfid_refresh")) {
+    if (presentation_cfs_startup() == CFS_ERROR) {
+        const char *reason = S("status.box.startup_error");
+        text(app.content, *reason ? reason : "CFS initialization failed", 8, 386, 655, &font_ui_16,
+             false);
+    }
+    bool offline = fitted() && !B("status.k2_cfs.online");
+    bool initializing = offline || presentation_cfs_startup() != CFS_NONE;
+    if (offline && presentation_cfs_startup() == CFS_NONE &&
+        strcmp(S("filament_activity.action"), "rfid_refresh")) {
         center_message("CFS connection lost",
                        "Check the CFS cable and power before changing filament.", "Back to print",
                        "route:home");
@@ -1223,8 +1230,6 @@ static void filament_view(void) {
             icon(tile, "nozzle", (tile_width - 24) / 2, content_y + 134, 24, colour("f0f3f7"));
     }
 
-    if (initializing)
-        return;
     if (fitted()) {
         char temp[40], humidity[40];
         cJSON *unit, *reading = NULL;
@@ -1267,6 +1272,8 @@ static void filament_view(void) {
         int environment_width = boxes == 1 ? 674 : 524;
         lv_obj_set_pos(environment, (environment_width - lv_obj_get_width(environment)) / 2, 334);
     }
+    if (initializing)
+        return;
     cJSON *selected = slot_record(app.selected_slot);
     bool external = !strcmp(app.selected_slot, "E");
     const char *active = S("status.k2_cfs.active_slot");

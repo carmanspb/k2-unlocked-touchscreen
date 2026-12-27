@@ -1722,6 +1722,62 @@ while True:
   self.assertNotEqual(before.crop((120,50,540,150)).tobytes(),after.crop((120,50,540,150)).tobytes())
   self.assertEqual(before.crop((120,180,540,360)).tobytes(),after.crop((120,180,540,360)).tobytes())
 
+ def test_cfs_startup_keeps_browsing_but_rechecks_start_on_the_mapping_page(self):
+  self.service.status['box']={'cfs_ready':False,'startup_phase':'initializing'}
+  pending=self.service.snapshot()
+  pending['first_run']['required']=False
+  items,commands=self.render('home',['open_files'],pending)
+  self.assertTrue(any(item['action'].startswith('file_open:') and item['enabled'] for item in items))
+  self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
+  items,commands=self.render('move',data=pending)
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='jog:X:1'))
+  self.assertFalse(commands)
+  items,commands=self.render('file',['review_mapping',{'snapshot':pending},'start_print'])
+  self.assertFalse(next(item['enabled'] for item in items if item['action']=='start_print'))
+  self.assertFalse(commands)
+  items,commands=self.render('file',['review_mapping',{'snapshot':self.data},'start_print'],pending)
+  self.assertEqual([item['action'] for item in commands],['start'])
+
+ def test_discovery_shows_partial_spools_and_sidebar_without_blocking_navigation(self):
+  from PIL import Image
+  def snapshot(**changes):
+   self.service.merge_status({'box':changes})
+   self.service.prepare_artwork()
+   data=self.service.snapshot()
+   data['first_run']['required']=False
+   return copy.deepcopy(data)
+  def render_home(data,previous=None):
+   actions=[{'snapshot':data}] if previous else []
+   items,commands=self.render('home',actions,previous or data)
+   self.assertTrue(next(item['enabled'] for item in items if item['action']=='open_files'))
+   self.assertFalse(commands)
+   with Image.open(self.path/'screen.ppm') as screen:return screen.copy()
+  discovery=snapshot(cfs_ready=False,startup_phase='discovering',boxes=[],slots=[],data_ready=False)
+  self.assertFalse(discovery['status']['k2_cfs']['fitted'])
+  first={'address':1,'online':True,'slots':[0,1,2,3]}
+  second={'address':2,'online':True,'slots':[4,5,6,7]}
+  empty=snapshot(startup_phase='initializing',boxes=[first])
+  gray=render_home(empty,discovery)
+  partial=snapshot(boxes=[first,second],slots=[{'index':0,'present':True,'color':'FF0000','material':'PLA'}])
+  coloured=render_home(partial,empty)
+  artwork=(120,50,540,150)
+  sidebar=(0,390,84,468)
+  self.assertNotEqual(gray.crop(artwork).tobytes(),coloured.crop(artwork).tobytes())
+  items,commands=self.render('filament',['unit:2'],partial)
+  self.assertEqual([i['action'] for i in items if i['action'].startswith('slot:2')],
+                   ['slot:2A','slot:2B','slot:2C','slot:2D'])
+  self.assertEqual(commands,[])
+  failed=snapshot(startup_phase='error',startup_error='CFS 2 failed')
+  items,_=self.render('home',[{'snapshot':failed}],partial)
+  self.assertIn('route:filament',[item['action'] for item in items])
+  fault=render_home(failed,partial)
+  self.assertEqual(fault.crop(artwork).tobytes(),coloured.crop(artwork).tobytes())
+  self.assertNotEqual(fault.crop(sidebar).tobytes(),coloured.crop(sidebar).tobytes())
+  ready=snapshot(cfs_ready=True,data_ready=True,startup_phase='ready',startup_error=None)
+  finished=render_home(ready,partial)
+  self.assertNotEqual(coloured.crop(sidebar).tobytes(),finished.crop(sidebar).tobytes())
+  self.assertEqual(coloured.crop(artwork).tobytes(),finished.crop(artwork).tobytes())
+
  def test_expected_hardware_restart_keeps_home_quiet_and_controls_disabled(self):
   restarting=copy.deepcopy(self.data)
   restarting.update(connected=False,klipper_restarting=True)
