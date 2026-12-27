@@ -2994,16 +2994,15 @@ while True:
    _,commands=self.render('filament',actions,data)
    self.assertFalse(commands)
    with Image.open(self.path/'screen.ppm') as screen:
-    return [screen.getpixel((x,y)) for x in range(386,412) for y in range(276,301)]
-  detected=indicator([])
-  self.assertTrue(any(b>200 and r<120 for r,g,b in detected))
+    return tuple(screen.crop((386,y,412,y+24)).convert('L').getextrema()[1]>200
+                 for y in (276,306))
+  self.assertEqual(indicator([]),(True,False))
   primed=copy.deepcopy(data)
   primed['status']['box']['external_primed']=True
-  loaded=indicator([{'snapshot':primed}])
-  self.assertTrue(any(min(pixel)>200 for pixel in loaded))
+  self.assertEqual(indicator([{'snapshot':primed}]),(True,True))
   removed=copy.deepcopy(primed)
   removed['status']['filament_switch_sensor filament_sensor']['filament_detected']=False
-  self.assertEqual(len(set(indicator([{'snapshot':primed},{'snapshot':removed}]))),1)
+  self.assertEqual(indicator([{'snapshot':primed},{'snapshot':removed}]),(False,False))
 
  def test_multifilament_file_requires_fitted_cfs(self):
   data=copy.deepcopy(self.data)
@@ -3029,11 +3028,9 @@ while True:
   data['slots']=[slot for slot in data['slots'] if slot['slot']=='E']
   sensor=data['status']['filament_switch_sensor filament_sensor']
   sensor['filament_detected']=False
-  items,commands=self.render('filament',['load'],data)
+  items,commands=self.render('filament',data=data)
   self.assertEqual(commands,[])
-  self.assertIn('confirmed',[item['action'] for item in items])
-  _,commands=self.render('filament',['load','confirmed'],data)
-  self.assertEqual(commands,[{'action':'load','slot':'E','inserted':True,'confirm':True}])
+  self.assertFalse(any(item['action'] in ('load','unload','confirmed') for item in items))
   sensor['filament_detected']=True
   _,commands=self.render('filament',['load'],data)
   self.assertEqual(commands,[{'action':'load','slot':'E'}])
@@ -3044,6 +3041,7 @@ while True:
   from PIL import Image
   data=copy.deepcopy(self.data);data['status']['k2_cfs'].update(fitted=False,active_slot=None)
   data['cfs_units']=0
+  data['status']['filament_switch_sensor filament_sensor']['filament_detected']=True
   items,_=self.render('filament',data=data)
   self.assert_rect(items,'edit_slot',[103,110,673,247])
   self.assertEqual(sum(item['action']=='edit_slot' for item in items),1)
