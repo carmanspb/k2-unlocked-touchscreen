@@ -1097,8 +1097,11 @@ static void filament_view(void) {
              colour("a4aebb"));
         if (filament_slot_busy("E")) {
             centered(text(tile, filament_activity_label(), 0, 218, 673, &font_ui_16, false));
-        } else if (feeding_slot("E"))
-            icon(tile, "nozzle", start + (62 - 24) / 2, 92 + 62 + 12, 24, colour("f0f3f7"));
+        } else if (feeding_slot("E")) {
+            const bool primed = B("status.box.external_primed");
+            icon(tile, primed ? "nozzle" : "scan-line", start + (62 - 24) / 2, 92 + 62 + 12, 24,
+                 colour(primed ? "f0f3f7" : "48a4ff"));
+        }
         filament_actions(scanning);
         return;
     }
@@ -1854,6 +1857,11 @@ static void browser_preview(const char *thumbnail, bool reading) {
         preview_placeholder(app.content, 12, 31, 328, 337, reading);
 }
 
+static bool file_requires_cfs(void) {
+    return !fitted() && presentation_cfs_startup() == CFS_NONE &&
+           cJSON_GetArraySize(J("metadata.filaments")) > 1;
+}
+
 static void file_view(void) {
     if (ui_unavailable("Starting a print", "starting another print"))
         return;
@@ -1901,6 +1909,10 @@ static void file_view(void) {
         text(toggle, "Calibrate before printing", 52, 20, 224, &font_ui_17, false);
     }
     button_fixed(app.content, "Back", 0, 402, 352, 64, "back", false);
+    if (!reading && file_requires_cfs()) {
+        centered(text(app.content, "This file requires a CFS", 368, 421, 306, &font_ui_20, false));
+        return;
+    }
     lv_obj_t *start =
         button_fixed(app.content, "Start printing", 368, 402, 306, 64, "review_mapping", true);
     if (reading || (has("file_read") && !cJSON_GetArraySize(J("metadata")))) {
@@ -3461,6 +3473,10 @@ void views_render(void) {
         files_view(!strcmp(p, "recordings"));
     else if (!strcmp(p, "file"))
         file_view();
+    else if ((!strcmp(p, "mapping") || !strcmp(p, "mapping_pick")) && file_requires_cfs())
+        center_message("This file requires a CFS",
+                       "Slice the file with one filament to use the spool holder.", "Back to file",
+                       "route:file");
     else if (!strcmp(p, "mapping"))
         mapping_view();
     else if (!strcmp(p, "mapping_pick"))
@@ -4293,6 +4309,8 @@ void views_action(const char *a) {
         calibrate_before = !calibrate_before;
         app.dirty = true;
     } else if (!strcmp(a, "review_mapping")) {
+        if (file_requires_cfs())
+            return;
         if (strcmp(app.mapping_file, S("file"))) {
             cJSON_Delete(app.mapping);
             app.mapping = cJSON_Duplicate(J("metadata.suggested_mapping"), true);

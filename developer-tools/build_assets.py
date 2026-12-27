@@ -119,6 +119,7 @@ icons = {
     "mesh-center": (28,),
     "save": (28,),
     "sliders-horizontal": (28,),
+    "scan-line": (24,),
     "nozzle": (16, 24, 28),
     "bed": (28,),
     "chamber": (28,),

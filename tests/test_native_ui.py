@@ -2982,6 +2982,46 @@ while True:
   _,commands=self.render('file',['review_mapping','mapping_pick:0','mapping_set:A','back','review_mapping','start_print'])
   self.assertEqual(commands,[{'action':'start','path':'part.gcode','mapping':{'0':'A'},'calibrate':False}])
 
+ def test_external_sensor_and_primed_icons_follow_live_status(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['k2_cfs'].update(fitted=False,active_slot=None)
+  data['cfs_units']=0
+  data['status']['box']={'external_primed':False}
+  data['status']['filament_switch_sensor filament_sensor']['filament_detected']=True
+  data['slots']=[dict(slot='E',type='PLA',color='5035CE')]
+  def indicator(actions):
+   _,commands=self.render('filament',actions,data)
+   self.assertFalse(commands)
+   with Image.open(self.path/'screen.ppm') as screen:
+    return [screen.getpixel((x,y)) for x in range(386,412) for y in range(276,301)]
+  detected=indicator([])
+  self.assertTrue(any(b>200 and r<120 for r,g,b in detected))
+  primed=copy.deepcopy(data)
+  primed['status']['box']['external_primed']=True
+  loaded=indicator([{'snapshot':primed}])
+  self.assertTrue(any(min(pixel)>200 for pixel in loaded))
+  removed=copy.deepcopy(primed)
+  removed['status']['filament_switch_sensor filament_sensor']['filament_detected']=False
+  self.assertEqual(len(set(indicator([{'snapshot':primed},{'snapshot':removed}]))),1)
+
+ def test_multifilament_file_requires_fitted_cfs(self):
+  data=copy.deepcopy(self.data)
+  data['metadata']['filaments'].append({'tool':1,'type':'PLA'})
+  items,_=self.render('file',['review_mapping'],data)
+  self.assertIn('mapping_pick:1',[item['action'] for item in items])
+  data['status']['k2_cfs'].update(fitted=False,active_slot=None)
+  data['cfs_units']=0
+  items,commands=self.render('file',data=data)
+  self.assertNotIn('review_mapping',[item['action'] for item in items])
+  self.assertFalse(commands)
+  items,commands=self.render('file',['review_mapping','start_print'],data)
+  self.assertFalse(any(item['action'].startswith('mapping_pick:') for item in items))
+  self.assertFalse(commands)
+  data['metadata']['filaments'].pop()
+  items,_=self.render('file',data=data)
+  self.assertIn('review_mapping',[item['action'] for item in items])
+
  def test_external_only_filament_requests(self):
   data=copy.deepcopy(self.data)
   data['status']['k2_cfs'].update(fitted=False,active_slot=None)
