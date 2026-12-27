@@ -900,6 +900,38 @@ while True:
     self.render(data=idle)
     with Image.open(self.path/'screen.ppm') as screen: self.assertEqual(screen.tobytes(),returned)
 
+ def test_home_follows_job_state_independently_of_unread_faults(self):
+  printing=copy.deepcopy(self.data)
+  printing['status']['print_stats'].update(state='printing',print_duration=1800)
+  printing['status']['virtual_sdcard']={'progress':0.57}
+  for state in ('printing','paused','error','cancelled','complete','standby'):
+   for fault in (False,True):
+    with self.subTest(state=state,fault=fault):
+     data=copy.deepcopy(printing)
+     data['status']['print_stats']['state']=state
+     if fault:
+      data['notices']=[{'id':41,'title':'Printer error','detail':'Test fault','fault':True}]
+     items,_=self.render(data=printing,actions=[{'snapshot':data}])
+     actions={item['action'] for item in items}
+     self.assertEqual('route:errors' in actions,fault)
+     if state in ('printing','paused'):
+      self.assertIn('cancel_print',actions)
+      self.assertIn('{"action":"resume"}' if state=='paused' else '{"action":"pause"}',actions)
+     else:
+      self.assertIn('open_files',actions)
+      self.assertNotIn('cancel_print',actions)
+      self.assert_rect(items,'route:history',[517,19,56,56])
+
+ def test_new_start_after_failure_matches_a_fresh_start(self):
+  data=copy.deepcopy(self.data)
+  data['platform']['starting_file']='next.gcode'
+  self.render(data=data)
+  expected=(self.path/'screen.ppm').read_bytes()
+  data['status']['print_stats']['state']='error'
+  data['status']['virtual_sdcard']={'progress':0.57}
+  self.render(data=data)
+  self.assertTrue((self.path/'screen.ppm').read_bytes()==expected)
+
  def test_home_projects_remaining_time_from_file_progress(self):
   from PIL import Image
   data=copy.deepcopy(self.data)
