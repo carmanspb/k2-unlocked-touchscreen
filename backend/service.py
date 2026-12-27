@@ -2429,6 +2429,7 @@ class Service:
             # A renewed subscription can report the same message again.
             previous_message = "" if remote_reboot or reset_clock else (
                 model.printer_activity(self.status))
+            was_soaking = bool(previous_message) and model.bed_soaking(self.status)
             changed_objects = set()
             if new_epoch or reset_clock:
                 self.messages.reset_connection()
@@ -2517,7 +2518,9 @@ class Service:
                 self.cfs_slot_notices()
             if changed_objects.intersection(("display_status", "webhooks")):
                 message = model.printer_activity(self.status)
-                if message and message != previous_message:
+                # Log the start of a bed soak, not each step of its countdown.
+                counting_down = was_soaking and model.bed_soaking(self.status)
+                if message and message != previous_message and not counting_down:
                     self.event(message, history_only=True)
             filename = self.status.get("print_stats", {}).get("filename", "")
             if filename != previous_file and filename != self.platform.get(

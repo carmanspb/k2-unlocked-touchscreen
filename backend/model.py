@@ -229,6 +229,11 @@ def printer_activity(status):
     return message.strip() if isinstance(message, str) else ""
 
 
+def bed_soaking(status):
+    activity = status.get("display_status", {}).get("activity")
+    return isinstance(activity, dict) and activity.get("phase") == "soaking_bed"
+
+
 def filament_activity(status, operations=()):
     """One presentation state for all filament controls; no guessed progress."""
     cfs = status.get("k2_cfs") or {}
