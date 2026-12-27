@@ -434,7 +434,7 @@ while True:
  def test_all_pages_build_without_issuing_commands(self):
   pages=['home','move','heat','fans','filament','tune','calibration','files','file','mapping','mapping_pick',
          'mesh','cartographer','settings','display','timers','refill','refill_sequence','network','ethernet','wifi','networks',
-         'recordings','storage','usb','system','machine','software','creality_bridge','timezone','restart','save',
+         'recordings','storage','usb','system','machine','software','creality_bridge','timezone','restart',
          'history','errors','help','language','objects','edit','materials','colors']
   lowercase=copy.deepcopy(self.data)
   lowercase['settings']={name.lower():{key.lower():value for key,value in options.items()}
@@ -3025,13 +3025,15 @@ while True:
   self.assertFalse(any(item['action'].startswith('files:') for item in items))
 
  def test_save_configuration_confirms_without_restart(self):
-  for page,actions in [('save',[]),('calibration',['save_config'])]:
-   with self.subTest(page=page):
-    items,commands=self.render(page,actions)
-    self.assertIn('confirmed' if page=='calibration' else 'save_config',{i['action'] for i in items})
-    self.assertFalse(commands)
-    _,commands=self.render(page,actions+(['save_config'] if page=='save' else [])+['confirmed'])
-    self.assertEqual(commands,[{'action':'save_config','confirm':True}])
+  actions=['calibrate:save']
+  items,commands=self.render('calibration',actions)
+  self.assertIn('confirmed',{i['action'] for i in items})
+  self.assertFalse(commands)
+  items,commands=self.render('calibration',actions+['close'])
+  self.assertIn('calibrate:save',{i['action'] for i in items})
+  self.assertFalse(commands)
+  _,commands=self.render('calibration',actions+['confirmed'])
+  self.assertEqual(commands,[{'action':'save_config','confirm':True}])
 
  def test_calibration_rerun_opens_existing_wizard_after_backend_success(self):
   data=copy.deepcopy(self.data)
