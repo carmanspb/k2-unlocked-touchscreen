@@ -3389,8 +3389,6 @@ void views_render(void) {
         title = "Time zone";
     else if (!strcmp(p, "restart"))
         title = "Restart";
-    else if (!strcmp(p, "save"))
-        title = "Save configuration";
     else if (!strcmp(p, "history"))
         title = "Status history";
     else if (!strcmp(p, "errors"))
@@ -3516,11 +3514,6 @@ void views_render(void) {
         setting_submenu(90, "Error log", "route:errors", NULL, NULL);
         setting_submenu(90 + SETTINGS_ROW_PITCH, "Status log", "route:history", NULL, NULL);
         setting_action(90 + 2 * SETTINGS_ROW_PITCH, "Export logs to USB", "export_logs");
-    } else if (!strcmp(p, "save")) {
-        if (!ui_unavailable("Saving configuration", "saving configuration"))
-            center_message("Save configuration?",
-                           "Saves pending calibration changes without restarting Klipper.",
-                           "Save configuration", "save_config");
     }
 }
 static double temp_value, temp_min, temp_max;
@@ -3800,7 +3793,6 @@ bool views_control_key(const char *action, char *key, size_t size) {
                               {"start_print", "start"},
                               {"delete_file", "delete_file"},
                               {"cancel_print", "cancel"},
-                              {"save_config", "save_config"},
                               {"system_reboot", "system_reboot"},
                               {"exclude", "exclude"},
                               {"scan_wifi", "wifi_scan"},
@@ -4235,17 +4227,15 @@ void views_action(const char *a) {
         }
     } else if (!strncmp(a, "calibrate:", 10)) {
         if (!strcmp(a + 10, "save")) {
-            ui_route("save", false);
+            confirmed("Save pending calibration changes without restarting Klipper?",
+                      request("save_config"));
             return;
         }
         cJSON *r = request("calibrate");
         cJSON_AddStringToObject(r, "kind", a + 10);
         confirmed("Make sure the bed is clean and the build plate is installed. Start calibration?",
                   r);
-    } else if (!strcmp(a, "save_config"))
-        confirmed("Save pending calibration changes without restarting Klipper?",
-                  request("save_config"));
-    else if (!strcmp(a, "system_reboot")) {
+    } else if (!strcmp(a, "system_reboot")) {
         const char *firmware = boot_firmware_name();
         char message[160];
         if (firmware)
