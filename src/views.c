@@ -1024,6 +1024,27 @@ static void filament_material_label(lv_obj_t *parent, const char *material, int 
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 }
 
+static void filament_actions(bool scanning) {
+    cJSON *selected = slot_record(app.selected_slot);
+    bool external = !strcmp(app.selected_slot, "E");
+    const char *active = S("status.k2_cfs.active_slot");
+    bool can_load = external || jbool(selected, "loaded", false);
+    bool can_unload = !*active || slot_record(active);
+    bool identified = !external && jbool(selected, "rfid_identified", false);
+    bool read_only = identified || slot_locked_for_print(app.selected_slot);
+    bool scanning_selected = scanning && filament_slot_busy(app.selected_slot);
+    button_fixed(app.content, read_only ? "Details" : "Edit", 44, 398, 110, 68,
+                 (selected || external) && read_only            ? "rfid_details"
+                 : (selected || external) && !scanning_selected ? "edit_slot"
+                                                                : NULL,
+                 false);
+    button_fixed(app.content, "Load", 166, 398, 190, 68, can_load ? "load" : NULL, false);
+    button_fixed(app.content, "Unload", 368, 398, 190, 68, can_unload ? "unload" : NULL, false);
+    if (fitted())
+        button_fixed(app.content, "icon:sliders-horizontal", 570, 398, 64, 68, "route:refill",
+                     false);
+}
+
 static void filament_view(void) {
     ui_tabs(false, "filament");
     if ((!app.connected || strcmp(S("status.webhooks.state"), "ready")) &&
@@ -1048,6 +1069,7 @@ static void filament_view(void) {
                        "route:home");
         return;
     }
+    bool scanning = !strcmp(S("filament_activity.action"), "rfid_refresh");
     if (!fitted()) {
         snprintf(app.selected_slot, sizeof(app.selected_slot), "E");
         cJSON *record = slot_record("E");
@@ -1072,6 +1094,7 @@ static void filament_view(void) {
             centered(text(tile, filament_activity_label(), 0, 218, 673, &font_ui_16, false));
         } else if (feeding_slot("E"))
             icon(tile, "nozzle", (673 - 24) / 2, 200, 24, colour("f0f3f7"));
+        filament_actions(scanning);
         return;
     }
     int boxes = 0;
@@ -1095,7 +1118,6 @@ static void filament_view(void) {
             snprintf(groups[boxes++], 16, "%s", group);
     }
     const int top = boxes > 1 ? 162 : 88;
-    bool scanning = !strcmp(S("filament_activity.action"), "rfid_refresh");
     if (app.select_feeding_cfs) {
         const char *busy = S("filament_activity.slot");
         if (*filament_activity_label() && *busy && strcmp(busy, "E")) {
@@ -1276,24 +1298,7 @@ static void filament_view(void) {
     }
     if (initializing)
         return;
-    cJSON *selected = slot_record(app.selected_slot);
-    bool external = !strcmp(app.selected_slot, "E");
-    const char *active = S("status.k2_cfs.active_slot");
-    bool can_load = external || jbool(selected, "loaded", false);
-    bool can_unload = !*active || slot_record(active);
-    bool identified = !external && jbool(selected, "rfid_identified", false);
-    bool read_only = identified || slot_locked_for_print(app.selected_slot);
-    bool scanning_selected = scanning && filament_slot_busy(app.selected_slot);
-    button_fixed(app.content, read_only ? "Details" : "Edit", 44, 398, 110, 68,
-                 (selected || external) && read_only            ? "rfid_details"
-                 : (selected || external) && !scanning_selected ? "edit_slot"
-                                                                : NULL,
-                 false);
-    button_fixed(app.content, "Load", 166, 398, 190, 68, can_load ? "load" : NULL, false);
-    button_fixed(app.content, "Unload", 368, 398, 190, 68, can_unload ? "unload" : NULL, false);
-    if (fitted())
-        button_fixed(app.content, "icon:sliders-horizontal", 570, 398, 64, 68, "route:refill",
-                     false);
+    filament_actions(scanning);
 }
 static void edit_view(void) {
     cJSON *slot = slot_record(app.selected_slot);
@@ -4181,8 +4186,8 @@ void views_action(const char *a) {
             cJSON *r = request("load");
             cJSON_AddStringToObject(r, "slot", "E");
             cJSON_AddBoolToObject(r, "inserted", true);
-            confirmed("Connect the spool-holder tube and insert external filament toward the "
-                      "extruder before continuing.",
+            confirmed("Insert the filament through the PTFE tube or directly into the extruder "
+                      "until it reaches the filament sensor.",
                       r);
         } else {
             cJSON *r = request("load");
