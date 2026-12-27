@@ -401,6 +401,25 @@ class Profiles(unittest.TestCase):
         restored = client.status({"box": {"boxes": present["boxes"]}}, state)
         self.assertEqual(restored["hark_cfs_slots"]["map_targets"], ["1A", "2A", "E"])
 
+    def test_partial_discovery_preserves_known_slots_and_never_invents_targets(self):
+        client = Unlocked()
+        box = {"cfs_ready": False, "startup_phase": "initializing", "data_ready": False,
+               "boxes": [{"slots": [0, 1, 2, 3], "online": True}], "slots": []}
+        initial = client.status({"box": box}, {})
+        self.assertTrue(initial["k2_cfs"]["fitted"])
+        self.assertEqual(list(initial["hark_cfs_slots"]["slots"]), ["1A", "1B", "1C", "1D"])
+        self.assertEqual(initial["hark_cfs_slots"]["map_targets"], [])
+        filled = client.status({"box": {"slots": [{"index": 0, "material": "PLA",
+                                                    "color": "FF0000", "present": True}]}}, initial)
+        second = client.status({"box": {"boxes": [*box["boxes"], {"slots": [4, 5, 6, 7], "online": True}]}},
+                               {"box": dict(box, **filled["box"])})
+        records = second["hark_cfs_slots"]["slots"]
+        self.assertEqual(records["1A"]["color"], "FF0000")
+        self.assertFalse(records["2B"]["loaded"])
+        self.assertEqual(second["hark_cfs_slots"]["map_targets"], ["1A"])
+        self.assertFalse(second["k2_cfs"]["online"])
+        self.assertEqual(len(records), 8)
+
     def test_action_profile_routes_commands_and_rejects_multiline_parameters(self):
         profile = Unlocked().profile
         self.assertEqual(profile.command("motion.home", axes=" X Y"), "G28 X Y")

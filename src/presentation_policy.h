@@ -27,6 +27,8 @@ typedef struct {
 ConnectionMode presentation_connection_state(void);
 const PresentationPolicy *presentation_policy(void);
 bool presentation_printer_ready(void);
+typedef enum { CFS_NONE, CFS_WAITING, CFS_ERROR } CfsStartup;
+CfsStartup presentation_cfs_startup(void);
 bool presentation_motors_pending(void);
 const char *presentation_print_alert_route(void);
 bool presentation_failed_print_active(void);

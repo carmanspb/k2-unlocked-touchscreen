@@ -70,6 +70,28 @@ class PrinterActivityLogTests(unittest.TestCase):
         self.assertEqual(sum(event["title"] == "Homing"
                              for event in self.s.snapshot()["events"]), 1)
 
+    def test_soak_countdown_updates_the_screen_but_is_logged_once(self):
+        def show(phase, message, time):
+            self.s.merge_display_status({"display_status": {
+                "activity": {"phase": phase}, "message": message}}, time)
+            self.assertEqual(self.s.snapshot()["print_stage"], message)
+
+        def soak(time):
+            show("soaking_bed", "Heat soaking the bed for 5 minutes", time)
+            for step in range(1, 30):
+                show("soaking_bed", "Heat soaking the bed — %d seconds remaining"
+                     % (300 - 10 * step), time + step)
+
+        self.s.merge_display_status({"print_stats": {"state": "printing"}}, 9)
+        soak(10)
+        # The bed cooled down, so the soak starts again.
+        show("heating_bed", "Heating bed to 80 °C", 50)
+        soak(60)
+        show("measuring_bed", "Measuring bed mesh", 100)
+        self.assertCountEqual([event["title"] for event in self.s.events], [
+            "Heat soaking the bed for 5 minutes", "Heating bed to 80 °C",
+            "Heat soaking the bed for 5 minutes", "Measuring bed mesh"])
+
 
 class ActivityTests(unittest.TestCase):
     def test_explicit_load_slot_takes_priority_over_old_active_slot(self):

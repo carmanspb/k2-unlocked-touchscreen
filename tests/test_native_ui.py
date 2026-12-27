@@ -434,7 +434,7 @@ while True:
  def test_all_pages_build_without_issuing_commands(self):
   pages=['home','move','heat','fans','filament','tune','calibration','files','file','mapping','mapping_pick',
          'mesh','cartographer','settings','display','timers','refill','refill_sequence','network','ethernet','wifi','networks',
-         'recordings','storage','usb','system','machine','software','creality_bridge','timezone','restart','save',
+         'recordings','storage','usb','system','machine','software','creality_bridge','timezone','restart',
          'history','errors','help','language','objects','edit','materials','colors']
   lowercase=copy.deepcopy(self.data)
   lowercase['settings']={name.lower():{key.lower():value for key,value in options.items()}
@@ -899,6 +899,38 @@ while True:
     idle['print_stage']=''
     self.render(data=idle)
     with Image.open(self.path/'screen.ppm') as screen: self.assertEqual(screen.tobytes(),returned)
+
+ def test_home_follows_job_state_independently_of_unread_faults(self):
+  printing=copy.deepcopy(self.data)
+  printing['status']['print_stats'].update(state='printing',print_duration=1800)
+  printing['status']['virtual_sdcard']={'progress':0.57}
+  for state in ('printing','paused','error','cancelled','complete','standby'):
+   for fault in (False,True):
+    with self.subTest(state=state,fault=fault):
+     data=copy.deepcopy(printing)
+     data['status']['print_stats']['state']=state
+     if fault:
+      data['notices']=[{'id':41,'title':'Printer error','detail':'Test fault','fault':True}]
+     items,_=self.render(data=printing,actions=[{'snapshot':data}])
+     actions={item['action'] for item in items}
+     self.assertEqual('route:errors' in actions,fault)
+     if state in ('printing','paused'):
+      self.assertIn('cancel_print',actions)
+      self.assertIn('{"action":"resume"}' if state=='paused' else '{"action":"pause"}',actions)
+     else:
+      self.assertIn('open_files',actions)
+      self.assertNotIn('cancel_print',actions)
+      self.assert_rect(items,'route:history',[517,19,56,56])
+
+ def test_new_start_after_failure_matches_a_fresh_start(self):
+  data=copy.deepcopy(self.data)
+  data['platform']['starting_file']='next.gcode'
+  self.render(data=data)
+  expected=(self.path/'screen.ppm').read_bytes()
+  data['status']['print_stats']['state']='error'
+  data['status']['virtual_sdcard']={'progress':0.57}
+  self.render(data=data)
+  self.assertTrue((self.path/'screen.ppm').read_bytes()==expected)
 
  def test_home_projects_remaining_time_from_file_progress(self):
   from PIL import Image
@@ -1721,6 +1753,127 @@ while True:
   after=Image.open(self.path/'screen.ppm')
   self.assertNotEqual(before.crop((120,50,540,150)).tobytes(),after.crop((120,50,540,150)).tobytes())
   self.assertEqual(before.crop((120,180,540,360)).tobytes(),after.crop((120,180,540,360)).tobytes())
+
+ def test_cfs_startup_keeps_browsing_but_rechecks_start_on_the_mapping_page(self):
+  self.service.status['box']={'cfs_ready':False,'startup_phase':'initializing'}
+  pending=self.service.snapshot()
+  pending['first_run']['required']=False
+  items,commands=self.render('home',['open_files'],pending)
+  self.assertTrue(any(item['action'].startswith('file_open:') and item['enabled'] for item in items))
+  self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
+  items,commands=self.render('move',data=pending)
+  self.assertTrue(next(item['enabled'] for item in items if item['action']=='jog:X:1'))
+  self.assertFalse(commands)
+  items,commands=self.render('file',['review_mapping',{'snapshot':pending},'start_print'])
+  self.assertFalse(next(item['enabled'] for item in items if item['action']=='start_print'))
+  self.assertFalse(commands)
+  items,commands=self.render('file',['review_mapping',{'snapshot':self.data},'start_print'],pending)
+  self.assertEqual([item['action'] for item in commands],['start'])
+
+ def test_discovery_shows_partial_spools_and_sidebar_without_blocking_navigation(self):
+  from PIL import Image
+  def snapshot(**changes):
+   self.service.merge_status({'box':changes})
+   self.service.prepare_artwork()
+   data=self.service.snapshot()
+   data['first_run']['required']=False
+   return copy.deepcopy(data)
+  def render_home(data,previous=None):
+   actions=[{'snapshot':data}] if previous else []
+   items,commands=self.render('home',actions,previous or data)
+   self.assertTrue(next(item['enabled'] for item in items if item['action']=='open_files'))
+   self.assertFalse(commands)
+   with Image.open(self.path/'screen.ppm') as screen:return screen.copy()
+  discovery=snapshot(cfs_ready=False,startup_phase='discovering',boxes=[],slots=[],data_ready=False)
+  self.assertFalse(discovery['status']['k2_cfs']['fitted'])
+  first={'address':1,'online':True,'slots':[0,1,2,3]}
+  second={'address':2,'online':True,'slots':[4,5,6,7]}
+  empty=snapshot(startup_phase='initializing',boxes=[first])
+  gray=render_home(empty,discovery)
+  partial=snapshot(boxes=[first,second],slots=[{'index':0,'present':True,'color':'FF0000','material':'PLA'}])
+  coloured=render_home(partial,empty)
+  artwork=(120,50,540,150)
+  sidebar=(0,390,84,468)
+  self.assertNotEqual(gray.crop(artwork).tobytes(),coloured.crop(artwork).tobytes())
+  items,commands=self.render('filament',['unit:2'],partial)
+  self.assertFalse(any(i['action'].startswith(('slot:','unit:')) for i in items))
+  self.assertEqual(commands,[])
+  failed=snapshot(startup_phase='error',startup_error='CFS 2 failed')
+  items,_=self.render('home',[{'snapshot':failed}],partial)
+  self.assertIn('route:filament',[item['action'] for item in items])
+  fault=render_home(failed,partial)
+  self.assertEqual(fault.crop(artwork).tobytes(),coloured.crop(artwork).tobytes())
+  self.assertNotEqual(fault.crop(sidebar).tobytes(),coloured.crop(sidebar).tobytes())
+  ready=snapshot(cfs_ready=True,data_ready=True,startup_phase='ready',startup_error=None)
+  finished=render_home(ready,partial)
+  self.assertNotEqual(coloured.crop(sidebar).tobytes(),finished.crop(sidebar).tobytes())
+  self.assertEqual(coloured.crop(artwork).tobytes(),finished.crop(artwork).tobytes())
+
+ def cfs_startup_snapshots(self):
+  def snapshot(**changes):
+   self.service.merge_status({'box':changes})
+   self.service.prepare_artwork()
+   data=self.service.snapshot()
+   data['first_run']['required']=False
+   return copy.deepcopy(data)
+  discovery=snapshot(cfs_ready=False,startup_phase='discovering',boxes=[],slots=[],data_ready=False)
+  first={'address':1,'online':True,'slots':[0,1,2,3],'temp_c':24,'humidity_pct':25}
+  second={'address':2,'online':True,'slots':[4,5,6,7],'temp_c':25,'humidity_pct':28}
+  records=[{'index':i,'present':i not in (3,6),'color':color,'material':'PLA'}
+           for i,color in enumerate(['FF6633','5035CE','B5D93B','FFFFFF','56ABD8','111111','FFFFFF','C480C4'])]
+  partial=snapshot(startup_phase='initializing',boxes=[first,second],slots=records[:4])
+  failure=snapshot(startup_phase='error',startup_error='CFS 2 failed to initialize')
+  ready=snapshot(cfs_ready=True,data_ready=True,startup_phase='ready',startup_error=None,slots=records)
+  no_cfs=snapshot(cfs_ready=True,data_ready=True,startup_phase='ready',startup_error=None,boxes=[],slots=[])
+  return discovery,partial,failure,ready,no_cfs
+
+ def test_filament_waits_for_all_units_and_recovers_on_the_same_tab(self):
+  from PIL import Image
+  discovery,partial,failure,ready,no_cfs=self.cfs_startup_snapshots()
+  def locked(actions,data):
+   items,commands=self.render('filament',actions,data)
+   self.assertFalse(any(i['action'].startswith(('slot:','unit:','rfid_refresh:')) or
+                        i['action'] in ('edit_slot','rfid_details','load','unload','route:refill','save_slot')
+                        for i in items))
+   self.assertEqual(commands,[])
+   with Image.open(self.path/'screen.ppm') as screen:return screen.copy()
+  initial=locked([],discovery)
+  pending=locked([{'snapshot':partial}],discovery)
+  # Layout and text are identical regardless of discovered spool records.
+  self.assertEqual(initial.crop((100,285,780,455)).tobytes(),pending.crop((100,285,780,455)).tobytes())
+  errored=locked([{'snapshot':failure}],partial)
+  self.assertNotEqual(initial.crop((100,185,780,380)).tobytes(),errored.crop((100,185,780,380)).tobytes())
+  items,commands=self.render('filament',[{'snapshot':partial},{'snapshot':failure},{'snapshot':ready},'unit:2'],discovery)
+  self.assertTrue({'unit:1','unit:2','slot:2A','slot:2B','slot:2C','slot:2D','load','unload'} <=
+                  {i['action'] for i in items})
+  self.assertFalse(commands)
+  items,commands=self.render('filament',[{'snapshot':no_cfs}],discovery)
+  self.assertTrue(any(i['action']=='edit_slot' for i in items))
+  self.assertFalse(any(i['action'].startswith('unit:') for i in items))
+  self.assertFalse(commands)
+
+ def test_cfs_startup_closes_a_stale_filament_editor(self):
+  discovery,partial,_,ready,_=self.cfs_startup_snapshots()
+  items,commands=self.render('filament',['unit:1','slot:1A','edit_slot'],ready)
+  self.assertTrue(any(i['action']=='save_slot' for i in items))
+  items,commands=self.render('filament',['unit:1','slot:1A','edit_slot',{'snapshot':partial},
+                                        'save_slot','reset_spool','route:edit','load','unload'],ready)
+  self.assertFalse(any(i['action'] in ('save_slot','reset_spool','edit_slot','load','unload') for i in items))
+  self.assertFalse(commands)
+  items,commands=self.render('filament',['route:edit'],discovery)
+  self.assertFalse(any(i['action']=='save_slot' for i in items))
+  self.assertFalse(commands)
+
+ def test_cfs_startup_defers_filament_metadata_notice_until_ready(self):
+  _,partial,_,ready,_=self.cfs_startup_snapshots()
+  for data in (partial,ready):
+   data['notices']=[{'id':1,'title':'New filament in slot 1A','filament_slot':'1A'}]
+  items,commands=self.render('filament',data=partial)
+  self.assertFalse(any(i['action'].startswith('filament_notice:') for i in items))
+  self.assertFalse(commands)
+  items,commands=self.render('filament',[{'snapshot':partial},{'snapshot':ready}],ready)
+  self.assertTrue(any(i['action'].startswith('filament_notice:') for i in items))
+  self.assertFalse(commands)
 
  def test_expected_hardware_restart_keeps_home_quiet_and_controls_disabled(self):
   restarting=copy.deepcopy(self.data)
@@ -2904,13 +3057,15 @@ while True:
   self.assertFalse(any(item['action'].startswith('files:') for item in items))
 
  def test_save_configuration_confirms_without_restart(self):
-  for page,actions in [('save',[]),('calibration',['save_config'])]:
-   with self.subTest(page=page):
-    items,commands=self.render(page,actions)
-    self.assertIn('confirmed' if page=='calibration' else 'save_config',{i['action'] for i in items})
-    self.assertFalse(commands)
-    _,commands=self.render(page,actions+(['save_config'] if page=='save' else [])+['confirmed'])
-    self.assertEqual(commands,[{'action':'save_config','confirm':True}])
+  actions=['calibrate:save']
+  items,commands=self.render('calibration',actions)
+  self.assertIn('confirmed',{i['action'] for i in items})
+  self.assertFalse(commands)
+  items,commands=self.render('calibration',actions+['close'])
+  self.assertIn('calibrate:save',{i['action'] for i in items})
+  self.assertFalse(commands)
+  _,commands=self.render('calibration',actions+['confirmed'])
+  self.assertEqual(commands,[{'action':'save_config','confirm':True}])
 
  def test_calibration_rerun_opens_existing_wizard_after_backend_success(self):
   data=copy.deepcopy(self.data)

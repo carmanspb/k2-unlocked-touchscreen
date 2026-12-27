@@ -38,7 +38,6 @@ PAGE_SCOPE("materials", PRINTER)
 PAGE_SCOPE("colors", PRINTER)
 PAGE_SCOPE("refill", PRINTER)
 PAGE_SCOPE("refill_sequence", PRINTER)
-PAGE_SCOPE("save", PRINTER)
 PAGE_SCOPE("cartographer", PRINTER)
 #endif
 

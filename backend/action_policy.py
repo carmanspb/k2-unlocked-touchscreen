@@ -193,6 +193,13 @@ def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
     state = status.get("print_stats", {}).get("state")
     watch = status.get("print_watch") or {}
     action = request.get("action")
+    # This same check runs on submission and on the fresh status before execution.
+    # Older Klipper versions do not publish CFS startup readiness.
+    box = status.get("box") or {}
+    if (box.get("cfs_ready") is False
+            and action in ("start", "resume", "plr", "load", "unload", "extrude",
+                           "rfid_refresh", *SLOT_WRITES)):
+        return box.get("startup_error") or ("CFS initialization failed" if box.get("startup_phase") == "error" else "Waiting for CFS")
     if state == "paused" and (watch.get("no_extrusion_prompt_active") is True
                               or watch.get("no_extrusion_parking") is True):
         if action == "temperature" and request.get("heater") != "extruder":
@@ -466,6 +473,7 @@ def display_telemetry(page, status, connected):
 def availability_inputs(status, connected, operations):
     """Only fields read by controls/reason; telemetry alone cannot change policy."""
     cfs = status.get("k2_cfs", {})
+    box = status.get("box") or {}
     watch = status.get("print_watch") or {}
     return (
         connected,
@@ -482,6 +490,7 @@ def availability_inputs(status, connected, operations):
         status.get("print_stats", {}).get("filename", ""),
         tuple(key in status.get("gcode_move", {}) for key in ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin")),
         status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected"),
+        box.get("cfs_ready"), box.get("startup_phase"), box.get("startup_error"),
         cfs.get("active_slot"), cfs.get("change_pending"), automatic_rfid_reading(status),
         (cfs.get("filament_activity") or {}).get("action"),
         (cfs.get("filament_activity") or {}).get("slot"),

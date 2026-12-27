@@ -596,7 +596,10 @@ Record the model and package revision alongside the test result.
 | Preferences | `touchscreen-preferences.cfg` beside the display configuration |
 
 The backend writes preferences in an editable `[preferences]` section, for example
-`brightness = 75` and `first_run_complete = true`.
+`brightness = 75`. On K2 Unlocked, the backend records setup completion in
+`/mnt/UDISK/.k2-unlocked/system/platform/touchscreen/setup.json`. On first use
+it imports a saved `first_run_complete = true` preference. Restart setup clears
+completion. A fresh installation without either record opens the wizard.
 
 
 ### Slow responses and connection recovery
@@ -608,7 +611,8 @@ scheduling, lock or socket waits; high CPU time suggests expensive computation.
 Stream reconnects and background refresh failures are logged separately.
 
 Touchscreen history stays in backend RAM: up to 200 Status entries and 50 Error
-entries, with independent limits and bounded pending notices. Confirmed Klipper
+entries, with independent limits and bounded pending notices. A bed soak adds one
+Status entry when it starts, not one for each step of its countdown. Confirmed Klipper
 restart completion clears Error entries and unread error notices while preserving
 Status history. A non-ready-to-ready transition, a requested restart with an
 observed disconnect/ready cycle, or a remote clock reset followed by ready

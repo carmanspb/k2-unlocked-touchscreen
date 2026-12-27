@@ -92,6 +92,22 @@ class Unlocked:
             return 'load', operation.get('target')
         return None, None
 
+    @staticmethod
+    def startup_slots(box, records):
+        # Slot records can arrive after unit discovery. Keep placeholders out
+        # of map_targets and retain every real record in its physical position.
+        if box.get('cfs_ready') is not False:
+            return records
+        result = {}
+        for unit in box.get('boxes') or []:
+            if unit.get('online') is False:
+                continue
+            for index in unit.get('slots', []):
+                key = '%d%s' % (index // 4 + 1, 'ABCD'[index % 4])
+                result[key] = {'loaded': False}
+        result.update(records)
+        return result
+
     def status(self, delta, previous):
         """Adapt native status to UI presentation fields; never change native data."""
         # Print Watch now owns the block. Keep the UI's bed_inspection
@@ -164,7 +180,8 @@ class Unlocked:
                'filament_activity': rfid_activity or motion,
                'change_pending': (bool(request_id) and rfid_activity is None)
                                  or (box.get('operation') or {}).get('state') == 'running'}
-        return dict(delta, k2_cfs=cfs, hark_cfs_slots={'slots': records, 'map_targets': targets})
+        return dict(delta, k2_cfs=cfs, hark_cfs_slots={'slots': self.startup_slots(box, records),
+                                                      'map_targets': targets})
 
     def observe(self, status):
         """Wake operation waiters only from authoritative merged printer status."""

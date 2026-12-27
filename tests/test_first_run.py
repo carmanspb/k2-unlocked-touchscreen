@@ -1,6 +1,7 @@
 """First-install gating and service-owned calibration sequence."""
 
 import copy
+import os
 import sys
 import tempfile
 import unittest
@@ -284,6 +285,28 @@ class FirstRunTests(unittest.TestCase):
                                     "changes": {"dxc2": True}, "cartographer_offsets": {},
                                     "software_changes": {"ssh": True}})
         self.assertFalse(system.mock_calls)
+
+    def test_platform_completion_survives_preferences_reset_and_explicit_restart(self):
+        state = self.config.parent / "setup.json"
+        with mock.patch.dict(os.environ, K2_SETUP_STATE=str(state)):
+            service = Service(self.config, self.mr)
+            self.assertTrue(service.first_run_required)
+            service.execute({"action": "first_run_finish"})
+            service.prefs_path.unlink()
+            restored = Service(self.config, self.mr)
+            self.assertFalse(restored.first_run_required)
+            restored.execute({"action": "first_run_restart"})
+            self.assertTrue(Service(self.config, self.mr).first_run_required)
+
+    def test_migrate_only_explicit_legacy_completion(self):
+        state = self.config.parent / "setup.json"
+        self.service.execute({"action": "first_run_finish"})
+        with mock.patch.dict(os.environ, K2_SETUP_STATE=str(state)):
+            self.assertFalse(Service(self.config, self.mr).first_run_required)
+            self.assertEqual(state.stat().st_mode & 0o777, 0o600)
+            for bad in ("{}", "invalid", '{"setup_version":1,"completed":"false"}'):
+                state.write_text(bad)
+                self.assertTrue(Service(self.config, self.mr).first_run_required)
 
     def test_missing_completion_flag_starts_wizard_and_completion_persists(self):
         self.assertTrue(self.service.screen_snapshot()["first_run"]["required"])

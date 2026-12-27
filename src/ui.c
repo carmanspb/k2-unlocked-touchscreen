@@ -1196,8 +1196,14 @@ void ui_refresh_browser(bool recording, bool show_immediately) {
     browser_pull_submitting = false;
 }
 
+static bool filament_editor_route(const char *route) {
+    return !strcmp(route, "edit") || !strcmp(route, "materials") || !strcmp(route, "colors");
+}
+
 /* Alert pages describe live conditions, never historical notifications. */
 static bool route_available(const char *route) {
+    if (presentation_cfs_startup() != CFS_NONE && filament_editor_route(route))
+        return false;
     if (!strcmp(route, "bed_debris"))
         return B("status.bed_inspection.blocked");
     if (!strcmp(route, "failed_print") || !strcmp(route, "no_extrusion"))
@@ -1528,6 +1534,7 @@ void ui_data(cJSON *data) {
     snprintf(previous_file, sizeof(previous_file), "%s", S("status.print_stats.filename"));
     int old_heaters = cJSON_GetArraySize(J("heaters"));
     bool old_fitted = B("status.k2_cfs.fitted");
+    CfsStartup old_cfs = presentation_cfs_startup();
     bool had_update = ui_update_available();
     if (!json_equal(J("software.stage"), json_update_value(app.data, data, "software.stage")))
         app.dirty = true;
@@ -1543,6 +1550,33 @@ void ui_data(cJSON *data) {
     }
     app.data = json_update(app.data, data);
     data = app.data;
+    CfsStartup cfs = presentation_cfs_startup();
+    if (old_cfs != cfs) {
+        app.nav_dirty = app.dirty = true;
+        if (cfs != CFS_NONE) {
+            app.notice_slot[0] = 0;
+            /* Defer an open filament notice without acknowledging it. */
+            if (app.notice_id && app.notice_id == app.last_filament_notice) {
+                app.last_filament_notice--;
+                close_modal();
+            }
+            if (!strcmp(app.route, "filament")) {
+                platform_cancel_touch();
+                if (!app.notice_id && !app.gcode_prompt_open)
+                    close_modal();
+            }
+        }
+    }
+    if (cfs != CFS_NONE && filament_editor_route(app.route)) {
+        /* The editor's slot inventory belongs to the previous ready session.
+         * Return to the waiting view rather than saving stale spool details. */
+        platform_cancel_touch();
+        cJSON_Delete(app.draft);
+        app.draft = NULL;
+        app.edit_dirty = false;
+        app.notice_slot[0] = 0;
+        ui_route("filament", true);
+    }
     if (had_update != ui_update_available() || activity_changed || refresh_changed ||
         wifi_busy != B("wifi.busy") || boot_pending != B("boot_firmware.pending") ||
         webui_pending != B("software_controls.webui.pending") ||
@@ -1941,32 +1975,38 @@ static void navigation(void) {
     bool bed_blocked = !warning && app.connected && B("status.bed_inspection.blocked");
     bool failed_print =
         !warning && !bed_blocked && app.connected && presentation_failed_print_active();
-    bool progress = policy->surface == PROGRESS;
+    CfsStartup cfs = policy->surface == NORMAL ? presentation_cfs_startup() : CFS_NONE;
+    bool waiting_for_cfs = cfs == CFS_WAITING && !activity;
+    bool progress = policy->surface == PROGRESS || waiting_for_cfs;
     bool error_warning = !warning && !bed_blocked && !failed_print && unread_printer_error();
-    if (!warning && !bed_blocked && !failed_print && !error_warning && !progress && !activity)
+    if (!warning && !bed_blocked && !failed_print && !error_warning && cfs != CFS_ERROR &&
+        !progress && !activity)
         return;
-    const char *caption = warning         ? policy->caption
-                          : bed_blocked   ? "Bed\nblocked"
-                          : failed_print  ? "Print\nissue"
-                          : error_warning ? "Printer\nerror"
-                          : progress      ? policy->caption
-                                          : activity->caption;
+    const char *caption = warning            ? policy->caption
+                          : bed_blocked      ? "Bed\nblocked"
+                          : failed_print     ? "Print\nissue"
+                          : error_warning    ? "Printer\nerror"
+                          : cfs == CFS_ERROR ? "CFS\nerror"
+                          : waiting_for_cfs  ? "Waiting\nfor CFS"
+                          : progress         ? policy->caption
+                                             : activity->caption;
     lv_obj_t *control =
         button_fixed(app.nav, "", 4, 391, 76, 70,
-                     warning         ? "route:printer_status"
-                     : bed_blocked   ? "route:bed_debris"
-                     : failed_print  ? (!strcmp(presentation_print_alert_route(), "no_extrusion")
-                                            ? "route:no_extrusion"
-                                            : "route:failed_print")
-                     : error_warning ? "route:errors"
-                     : progress      ? NULL
-                                     : "route:history",
+                     warning            ? "route:printer_status"
+                     : bed_blocked      ? "route:bed_debris"
+                     : failed_print     ? (!strcmp(presentation_print_alert_route(), "no_extrusion")
+                                               ? "route:no_extrusion"
+                                               : "route:failed_print")
+                     : error_warning    ? "route:errors"
+                     : cfs == CFS_ERROR ? "route:filament"
+                     : progress         ? NULL
+                                        : "route:history",
                      false);
     lv_obj_set_style_bg_opa(control, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(control, 0, 0);
     if (progress)
         lv_obj_set_style_opa(control, LV_OPA_COVER, 0);
-    if (warning || bed_blocked || failed_print || error_warning) {
+    if (warning || bed_blocked || failed_print || error_warning || cfs == CFS_ERROR) {
         icon(control, warning ? "printer-unavailable" : "warning", 22, 0, 32,
              lv_color_hex(bed_blocked || failed_print ? 0xe6a75e : 0xe44747));
     } else {

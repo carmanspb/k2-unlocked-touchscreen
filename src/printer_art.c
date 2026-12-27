@@ -1,6 +1,7 @@
 /* The illustration is static. Only four compact cached masks are tinted from
  * existing slot status; no image generation or printer queries happen here. */
 #include "screen.h"
+#include "presentation_policy.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
@@ -27,7 +28,8 @@ static cJSON *unit_slot(const char *unit, int index) {
     return NULL;
 }
 lv_color_t printer_spool_colour(cJSON *slot) {
-    if (!B("status.k2_cfs.online") || !jbool(slot, "loaded", false))
+    if ((!B("status.k2_cfs.online") && presentation_cfs_startup() == CFS_NONE) ||
+        !jbool(slot, "loaded", false))
         return lv_color_hex(0x27313e);
     const char *hex = jstr(slot, "color", "");
     if (*hex == '#')
