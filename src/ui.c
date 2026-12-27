@@ -963,12 +963,13 @@ static void fixture_action(const char *command) {
             cJSON_AddBoolToObject(prefs, key, jbool(request, "value", false));
         }
         app.dirty = true;
-    } else if (!strcmp(action, "timelapse") &&
-               cJSON_IsBool(cJSON_GetObjectItemCaseSensitive(request, "enabled"))) {
+    } else if (!strcmp(action, "timelapse")) {
+        const char *key = cJSON_HasObjectItem(request, "add_opening") ? "add_opening" : "enabled";
         cJSON *settings = J("platform.timelapse");
-        if (cJSON_IsObject(settings))
-            cJSON_ReplaceItemInObjectCaseSensitive(
-                settings, "enabled", cJSON_CreateBool(jbool(request, "enabled", false)));
+        if (cJSON_IsObject(settings) &&
+            cJSON_IsBool(cJSON_GetObjectItemCaseSensitive(request, key)))
+            cJSON_ReplaceItemInObjectCaseSensitive(settings, key,
+                                                   cJSON_CreateBool(jbool(request, key, false)));
         app.dirty = true;
     }
     cJSON_Delete(request);
