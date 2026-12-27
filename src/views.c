@@ -19,6 +19,7 @@ static uint64_t shown_gcode_prompt_id;
 static bool shown_gcode_prompt_busy;
 static char shown_gcode_prompt_error[256];
 static void browser_window_refresh(void);
+static void page_progress(const char *title, const char *detail);
 static int prompt_button_index(const cJSON *prompt, const char *script) {
     cJSON *button;
     int index = 0;
@@ -1032,15 +1033,20 @@ static void filament_view(void) {
     if ((!app.connected || strcmp(S("status.webhooks.state"), "ready")) &&
         ui_unavailable("Filament controls", "loading, retracting or editing filament"))
         return;
-    if (presentation_cfs_startup() == CFS_ERROR) {
+    CfsStartup startup = presentation_cfs_startup();
+    if (startup == CFS_WAITING) {
+        page_progress("Initializing CFS", "Waiting for all connected units…");
+        return;
+    }
+    if (startup == CFS_ERROR) {
         const char *reason = S("status.box.startup_error");
-        text(app.content, *reason ? reason : "CFS initialization failed", 8, 386, 655, &font_ui_16,
-             false);
+        center_message("CFS initialization failed",
+                       *reason ? reason : "Check the CFS cable and power.", NULL, NULL);
+        return;
     }
     bool offline = fitted() && !B("status.k2_cfs.online");
-    bool initializing = offline || presentation_cfs_startup() != CFS_NONE;
-    if (offline && presentation_cfs_startup() == CFS_NONE &&
-        strcmp(S("filament_activity.action"), "rfid_refresh")) {
+    bool initializing = offline;
+    if (offline && strcmp(S("filament_activity.action"), "rfid_refresh")) {
         center_message("CFS connection lost",
                        "Check the CFS cable and power before changing filament.", "Back to print",
                        "route:home");
@@ -1398,8 +1404,6 @@ static void colors_view(void) {
     button_fixed(app.content, *hex ? hex : "Enter hex", 127, 402, 226, 64, "color_hex", false);
     footer(NULL, NULL, "Done", "route:edit");
 }
-static void page_progress(const char *title, const char *detail);
-
 static void tune_view(void) {
     ui_tabs(false, "tune");
     if (!app.printing && !app.paused) {
@@ -4451,7 +4455,7 @@ void views_action(const char *a) {
         cJSON_AddItemToObject(r, "names", cJSON_Duplicate(app.object_selection, true));
         confirmed("Skip the selected objects for the rest of this print?", r);
     } else if (!strncmp(a, "filament_notice:", 16)) {
-        if (B("first_run.required"))
+        if (B("first_run.required") || presentation_cfs_startup() != CFS_NONE)
             return;
         cJSON *payload = cJSON_Parse(a + 16);
         const char *slot = jstr(payload, "slot", "");
@@ -4552,7 +4556,7 @@ void views_overlay(void) {
         if (jbool(notice, "fault", false) && id <= app.recovery_fault_id)
             continue;
         const char *slot = jstr(notice, "filament_slot", "");
-        if (*slot && B("first_run.required"))
+        if (*slot && (B("first_run.required") || presentation_cfs_startup() != CFS_NONE))
             continue;
         uint64_t *last_notice = *slot ? &app.last_filament_notice : &app.last_notice;
         if (id > *last_notice) {

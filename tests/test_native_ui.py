@@ -1764,8 +1764,7 @@ while True:
   sidebar=(0,390,84,468)
   self.assertNotEqual(gray.crop(artwork).tobytes(),coloured.crop(artwork).tobytes())
   items,commands=self.render('filament',['unit:2'],partial)
-  self.assertEqual([i['action'] for i in items if i['action'].startswith('slot:2')],
-                   ['slot:2A','slot:2B','slot:2C','slot:2D'])
+  self.assertFalse(any(i['action'].startswith(('slot:','unit:')) for i in items))
   self.assertEqual(commands,[])
   failed=snapshot(startup_phase='error',startup_error='CFS 2 failed')
   items,_=self.render('home',[{'snapshot':failed}],partial)
@@ -1777,6 +1776,72 @@ while True:
   finished=render_home(ready,partial)
   self.assertNotEqual(coloured.crop(sidebar).tobytes(),finished.crop(sidebar).tobytes())
   self.assertEqual(coloured.crop(artwork).tobytes(),finished.crop(artwork).tobytes())
+
+ def cfs_startup_snapshots(self):
+  def snapshot(**changes):
+   self.service.merge_status({'box':changes})
+   self.service.prepare_artwork()
+   data=self.service.snapshot()
+   data['first_run']['required']=False
+   return copy.deepcopy(data)
+  discovery=snapshot(cfs_ready=False,startup_phase='discovering',boxes=[],slots=[],data_ready=False)
+  first={'address':1,'online':True,'slots':[0,1,2,3],'temp_c':24,'humidity_pct':25}
+  second={'address':2,'online':True,'slots':[4,5,6,7],'temp_c':25,'humidity_pct':28}
+  records=[{'index':i,'present':i not in (3,6),'color':color,'material':'PLA'}
+           for i,color in enumerate(['FF6633','5035CE','B5D93B','FFFFFF','56ABD8','111111','FFFFFF','C480C4'])]
+  partial=snapshot(startup_phase='initializing',boxes=[first,second],slots=records[:4])
+  failure=snapshot(startup_phase='error',startup_error='CFS 2 failed to initialize')
+  ready=snapshot(cfs_ready=True,data_ready=True,startup_phase='ready',startup_error=None,slots=records)
+  no_cfs=snapshot(cfs_ready=True,data_ready=True,startup_phase='ready',startup_error=None,boxes=[],slots=[])
+  return discovery,partial,failure,ready,no_cfs
+
+ def test_filament_waits_for_all_units_and_recovers_on_the_same_tab(self):
+  from PIL import Image
+  discovery,partial,failure,ready,no_cfs=self.cfs_startup_snapshots()
+  def locked(actions,data):
+   items,commands=self.render('filament',actions,data)
+   self.assertFalse(any(i['action'].startswith(('slot:','unit:','rfid_refresh:')) or
+                        i['action'] in ('edit_slot','rfid_details','load','unload','route:refill','save_slot')
+                        for i in items))
+   self.assertEqual(commands,[])
+   with Image.open(self.path/'screen.ppm') as screen:return screen.copy()
+  initial=locked([],discovery)
+  pending=locked([{'snapshot':partial}],discovery)
+  # Layout and text are identical regardless of discovered spool records.
+  self.assertEqual(initial.crop((100,285,780,455)).tobytes(),pending.crop((100,285,780,455)).tobytes())
+  errored=locked([{'snapshot':failure}],partial)
+  self.assertNotEqual(initial.crop((100,185,780,380)).tobytes(),errored.crop((100,185,780,380)).tobytes())
+  items,commands=self.render('filament',[{'snapshot':partial},{'snapshot':failure},{'snapshot':ready},'unit:2'],discovery)
+  self.assertTrue({'unit:1','unit:2','slot:2A','slot:2B','slot:2C','slot:2D','load','unload'} <=
+                  {i['action'] for i in items})
+  self.assertFalse(commands)
+  items,commands=self.render('filament',[{'snapshot':no_cfs}],discovery)
+  self.assertTrue(any(i['action']=='edit_slot' for i in items))
+  self.assertFalse(any(i['action'].startswith('unit:') for i in items))
+  self.assertFalse(commands)
+
+ def test_cfs_startup_closes_a_stale_filament_editor(self):
+  discovery,partial,_,ready,_=self.cfs_startup_snapshots()
+  items,commands=self.render('filament',['unit:1','slot:1A','edit_slot'],ready)
+  self.assertTrue(any(i['action']=='save_slot' for i in items))
+  items,commands=self.render('filament',['unit:1','slot:1A','edit_slot',{'snapshot':partial},
+                                        'save_slot','reset_spool','route:edit','load','unload'],ready)
+  self.assertFalse(any(i['action'] in ('save_slot','reset_spool','edit_slot','load','unload') for i in items))
+  self.assertFalse(commands)
+  items,commands=self.render('filament',['route:edit'],discovery)
+  self.assertFalse(any(i['action']=='save_slot' for i in items))
+  self.assertFalse(commands)
+
+ def test_cfs_startup_defers_filament_metadata_notice_until_ready(self):
+  _,partial,_,ready,_=self.cfs_startup_snapshots()
+  for data in (partial,ready):
+   data['notices']=[{'id':1,'title':'New filament in slot 1A','filament_slot':'1A'}]
+  items,commands=self.render('filament',data=partial)
+  self.assertFalse(any(i['action'].startswith('filament_notice:') for i in items))
+  self.assertFalse(commands)
+  items,commands=self.render('filament',[{'snapshot':partial},{'snapshot':ready}],ready)
+  self.assertTrue(any(i['action'].startswith('filament_notice:') for i in items))
+  self.assertFalse(commands)
 
  def test_expected_hardware_restart_keeps_home_quiet_and_controls_disabled(self):
   restarting=copy.deepcopy(self.data)
