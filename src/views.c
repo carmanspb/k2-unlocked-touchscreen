@@ -1030,17 +1030,22 @@ static void filament_actions(bool scanning) {
     const char *active = S("status.k2_cfs.active_slot");
     bool can_load = external || jbool(selected, "loaded", false);
     bool can_unload = !*active || slot_record(active);
-    bool identified = !external && jbool(selected, "rfid_identified", false);
-    bool read_only = identified || slot_locked_for_print(app.selected_slot);
-    bool scanning_selected = scanning && filament_slot_busy(app.selected_slot);
-    button_fixed(app.content, read_only ? "Details" : "Edit", 44, 398, 110, 68,
-                 (selected || external) && read_only            ? "rfid_details"
-                 : (selected || external) && !scanning_selected ? "edit_slot"
-                                                                : NULL,
-                 false);
-    button_fixed(app.content, "Load", 166, 398, 190, 68, can_load ? "load" : NULL, false);
-    button_fixed(app.content, "Unload", 368, 398, 190, 68, can_unload ? "unload" : NULL, false);
-    if (fitted())
+    bool has_cfs = fitted();
+    if (has_cfs) {
+        bool identified = !external && jbool(selected, "rfid_identified", false);
+        bool read_only = identified || slot_locked_for_print(app.selected_slot);
+        bool scanning_selected = scanning && filament_slot_busy(app.selected_slot);
+        button_fixed(app.content, read_only ? "Details" : "Edit", 44, 398, 110, 68,
+                     (selected || external) && read_only            ? "rfid_details"
+                     : (selected || external) && !scanning_selected ? "edit_slot"
+                                                                    : NULL,
+                     false);
+    }
+    const int load_x = has_cfs ? 166 : (673 - 2 * 190 - 12) / 2;
+    button_fixed(app.content, "Load", load_x, 398, 190, 68, can_load ? "load" : NULL, false);
+    button_fixed(app.content, "Unload", load_x + 190 + 12, 398, 190, 68,
+                 can_unload ? "unload" : NULL, false);
+    if (has_cfs)
         button_fixed(app.content, "icon:sliders-horizontal", 570, 398, 64, 68, "route:refill",
                      false);
 }
@@ -1093,7 +1098,7 @@ static void filament_view(void) {
         if (filament_slot_busy("E")) {
             centered(text(tile, filament_activity_label(), 0, 218, 673, &font_ui_16, false));
         } else if (feeding_slot("E"))
-            icon(tile, "nozzle", (673 - 24) / 2, 200, 24, colour("f0f3f7"));
+            icon(tile, "nozzle", start + (62 - 24) / 2, 92 + 62 + 12, 24, colour("f0f3f7"));
         filament_actions(scanning);
         return;
     }

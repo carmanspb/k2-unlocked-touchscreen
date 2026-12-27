@@ -3006,9 +3006,9 @@ while True:
   data['cfs_units']=0
   items,_=self.render('filament',data=data)
   self.assert_rect(items,'edit_slot',[103,110,673,247])
-  self.assert_rect([item for item in items if item['rect'][1]>357],'edit_slot',[147,398,110,68])
-  self.assert_rect(items,'load',[269,398,190,68])
-  self.assert_rect(items,'unload',[471,398,190,68])
+  self.assertEqual(sum(item['action']=='edit_slot' for item in items),1)
+  self.assert_rect(items,'load',[243,398,190,68])
+  self.assert_rect(items,'unload',[445,398,190,68])
   edited,commands=self.render('filament',['edit_slot'],data)
   self.assertTrue(any(item['action']=='draft_temperature' for item in edited))
   self.assertEqual(commands,[])
