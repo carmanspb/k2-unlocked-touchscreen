@@ -148,6 +148,13 @@ visible but are muted and cannot be selected; repeated warning labels are omitte
 Start print remains disabled. The service revalidates against fresh slot data
 before sending any G-code. There is no override dialog or silent material fallback.
 
+Settings → Features → Time-lapse sends one boolean at a time to K2 System
+through `timelapse.set` and confirms the result with `timelapse.get`.
+The recording switch changes `enabled` during a print. Turning it off hides
+the opening row and keeps the saved preference. Show the opening row only
+when K2 System reports a boolean `add_opening`. The recorder reads it when
+assembly starts, so an edit cannot change a render already in progress.
+
 Files has separate Print Files and Timelapses tabs. Timelapses lists finalized
 MP4/MKV files from Moonraker’s published timelapse root. The recorder writes
 scratch data outside that root and publishes recordings when rendering finishes.

@@ -2172,13 +2172,17 @@ class Service:
         elif action in ("export", "export_recording"):
             self.export_to_usb(r)
         elif action == "timelapse":
-            value = bool(r["enabled"])
-            self.request_timelapse(value)
+            fields = {"enabled", "add_opening"}.intersection(r)
+            if len(fields) != 1 or type(r[next(iter(fields))]) is not bool:
+                raise ValueError("Expected one boolean time-lapse preference")
+            key = fields.pop()
+            value = r[key]
+            self.request_timelapse(**{key: value})
             actual = self.system.timelapse()
-            if actual.get("enabled") is not value:
-                raise RuntimeError("Time-lapse setting was not confirmed")
             self.platform["timelapse"] = actual
-            self.setting_saved("Time-lapse", value)
+            if actual.get(key) is not value:
+                raise RuntimeError("Time-lapse setting was not confirmed")
+            self.setting_saved("Time-lapse" if key == "enabled" else "K2 Unlocked opening", value)
         else:
             raise ValueError("Unknown touchscreen action")
         with self.lock:
@@ -3671,9 +3675,12 @@ class Service:
                 self.setting_saved("Boot firmware", {"unlocked": "K2 Unlocked", "creality": "Creality"}[confirmed])
             self.notify_state()
 
-    def request_timelapse(self, enabled):
+    def request_timelapse(self, enabled=None, *, add_opening=None):
         try:
-            self.system.timelapse(enabled)
+            if add_opening is None:
+                self.system.timelapse(enabled)
+            else:
+                self.system.timelapse(add_opening=add_opening)
         except (RuntimeError, OSError):
             # The local request may have applied before its response was lost.
             pass
