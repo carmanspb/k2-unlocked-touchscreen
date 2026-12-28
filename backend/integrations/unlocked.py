@@ -147,10 +147,14 @@ class Unlocked:
         materials = box.get('materials') or {}
         locked_indices = box.get('print_locked_slots')
         locked_slots = [] if box.get('data_ready') and isinstance(locked_indices, list) else None
+        paused_editable = box.get('paused_profile_editable_slots') or []
+        paused_editable_slots = []
         for slot in slots:
             key = 'E' if slot.get('external') else '%d%s' % (slot['index'] // 4 + 1, 'ABCD'[slot['index'] % 4])
             if locked_slots is not None and slot['index'] in locked_indices:
                 locked_slots.append(key)
+                if key != 'E' and slot['index'] in paused_editable:
+                    paused_editable_slots.append(key)
             if not slot.get('external') and slot.get('index') == box.get('loaded_slot'):
                 active = key
             if not slot.get('external') and not self.slot_online(box, slot['index']):
@@ -175,6 +179,7 @@ class Unlocked:
         cfs = {'fitted': bool(units), 'online': bool(online),
                'active_slot': active,
                'print_locked_slots': locked_slots,
+               'paused_profile_editable_slots': paused_editable_slots,
                'rfid_supported': api.get('backend_ready') is True
                                  and 'rfid_refresh' in (api.get('capabilities') or {}).get('operations', []),
                'filament_activity': rfid_activity or motion,

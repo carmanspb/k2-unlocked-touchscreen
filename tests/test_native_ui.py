@@ -2823,6 +2823,27 @@ while True:
    items,_=self.render('move',data=data)
    self.assertNotIn('jog:X:1',[i['action'] for i in items])
 
+ def test_ordinary_pause_move_page_allows_same_controls_for_both_source_modes(self):
+  import action_policy
+  for fitted in (False,True):
+   for ready in (False,True):
+    with self.subTest(fitted=fitted,ready=ready):
+     data=copy.deepcopy(self.data)
+     status=data['status']
+     status['print_stats']['state']='paused'
+     status['k2_cfs']['fitted']=fitted
+     status['toolhead']['homed_axes']='xyz'
+     status['extruder'].update(can_extrude=True,temperature=210)
+     status['print_watch']={'paused_service_ready':ready}
+     data['availability']=action_policy.availability(status,True,())
+     items,commands=self.render('move',data=data)
+     controls={i['action']:i['enabled'] for i in items}
+     for key in ('jog:X:1','jog:Y:1','position:X','position:Y','extrude:1'):
+      self.assertEqual(controls.get(key),ready,key)
+     for key in ('jog:Z:1','position:Z','motor_toggle'):
+      self.assertFalse(controls.get(key),key)
+     self.assertEqual(commands,[])
+
  def test_no_extrusion_prompt_opens_its_screen_and_uses_klipper_buttons(self):
   data=copy.deepcopy(self.data)
   data['status']['print_stats']={'state':'paused','filename':'part.gcode'}

@@ -176,6 +176,28 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(self.mr.run_gcode.call_args.args[0].startswith(
             "PRINT_WATCH_SERVICE_MOVE AXIS=Y "))
 
+    def test_ordinary_pause_services_have_the_same_admission_for_cfs_and_external(self):
+        self.state["print_stats"] = {"state": "paused"}
+        self.state["toolhead"]["homed_axes"] = "xyz"
+        self.state["extruder"] = {"can_extrude": True, "temperature": 210.}
+        for fitted in (False, True):
+            self.state["k2_cfs"]["fitted"] = fitted
+            for ready in (False, True):
+                with self.subTest(fitted=fitted, ready=ready):
+                    self.state["print_watch"] = {"paused_service_ready": ready}
+                    controls = action_policy.availability(self.state, True, ())
+                    for key in ("jog:X", "position:Y", "move_step", "extrude"):
+                        self.assertEqual(controls[key]["enabled"], ready, key)
+                    for key in ("jog:Z", "position:Z", "home", "motors", "temperature:heater_bed"):
+                        self.assertFalse(controls[key]["enabled"], key)
+                    self.assertTrue(controls["temperature:extruder"]["enabled"])
+            self.s.execute({"action": "jog", "axis": "X", "value": 1})
+            self.assertTrue(self.mr.run_gcode.call_args.args[0].startswith(
+                "PRINT_WATCH_SERVICE_MOVE AXIS=X "))
+            self.s.execute({"action": "extrude", "value": 1})
+            self.assertTrue(self.mr.run_gcode.call_args.args[0].startswith(
+                "PRINT_WATCH_SERVICE_EXTRUDE LENGTH=1"))
+
     def test_no_extrusion_pause_allows_only_clearance_checked_service_controls(self):
         self.state["print_stats"] = {"state": "paused"}
         self.state["toolhead"]["homed_axes"] = "xyz"
@@ -267,6 +289,22 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(available["slot_save:B"]["enabled"])
         del self.s.status["k2_cfs"]["print_locked_slots"]
         self.assertFalse(self.s.snapshot()["availability"]["slot_save:A"]["enabled"])
+
+    def test_assigned_physical_slot_save_only_on_authorized_paused_state(self):
+        self.s.status["print_stats"] = self.state["print_stats"] = {"state": "paused"}
+        for status in (self.s.status, self.state):
+            status["k2_cfs"]["print_locked_slots"] = ["B", "E"]
+            status["k2_cfs"]["paused_profile_editable_slots"] = ["B"]
+        available = self.s.snapshot()["availability"]
+        self.assertTrue(available["slot_save:B"]["enabled"])
+        self.assertFalse(available["slot_clear:B"]["enabled"])
+        self.assertFalse(available["slot_save:E"]["enabled"])
+        self.state["k2_cfs"]["paused_profile_editable_slots"] = []
+        with self.assertRaisesRegex(action_policy.ActionBusy, "assigned"):
+            self.s.execute({"action": "slot_save", "slot": "B"})
+        self.mr.run_gcode.assert_not_called()
+        self.s.status["print_stats"]["state"] = "printing"
+        self.assertFalse(self.s.snapshot()["availability"]["slot_save:B"]["enabled"])
 
     def test_slot_writes_recheck_assignments_after_admission(self):
         self.s.status["print_stats"] = self.state["print_stats"] = {"state": "paused"}

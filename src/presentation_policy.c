@@ -126,6 +126,11 @@ bool presentation_external_pause(void) {
             (J("gcode_prompt.filament") && !B("gcode_prompt.filament.start")));
 }
 
+bool presentation_paused_service(void) {
+    return app.paused && cJSON_IsBool(J("status.print_watch.paused_service_ready")) &&
+           !presentation_failed_print_active();
+}
+
 bool presentation_no_extrusion_pause(void) {
     return app.paused && (B("status.print_watch.no_extrusion_parking") ||
                           !strcmp(presentation_print_alert_route(), "no_extrusion"));

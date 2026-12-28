@@ -185,6 +185,9 @@ def slot_edit_interlock(request, status):
     if locked is None or slot not in status.get("hark_cfs_slots", {}).get("slots", {}):
         return "Filament editing requires confirmed slot assignments during a print"
     if slot in locked:
+        if (request.get("action") == "slot_save" and slot != "E"
+                and slot in (status["k2_cfs"].get("paused_profile_editable_slots") or [])):
+            return ""
         return "This slot is assigned to the current print"
     return ""
 
@@ -212,11 +215,22 @@ def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
                     and status.get("toolhead", {}).get("homed_axes") == "xyz"):
                 return ""
             return "Wait until the printer has parked with enough bed clearance"
-    if (state == "paused" and watch.get("external_pause_ready") is True
-            and status.get("toolhead", {}).get("homed_axes") == "xyz"
-            and (action == "move_step" or (action in ("jog", "position")
-                 and str(request.get("axis", "")).lower() in ("x", "y")))):
-        return ""
+    if state == "paused":
+        ready = watch.get("paused_service_ready")
+        if ready is not None:
+            if action == "temperature" and request.get("heater") != "extruder":
+                return "Only nozzle temperature can be adjusted during this pause"
+            if action in ("extrude", "move_step") or (
+                    action in ("jog", "position")
+                    and str(request.get("axis", "")).lower() in ("x", "y")):
+                if ready is True and status.get("toolhead", {}).get("homed_axes") == "xyz":
+                    return ""
+                return "Wait until the printer has parked with enough bed clearance"
+        elif (watch.get("external_pause_ready") is True
+                and status.get("toolhead", {}).get("homed_axes") == "xyz"
+                and (action == "move_step" or (action in ("jog", "position")
+                     and str(request.get("axis", "")).lower() in ("x", "y")))):
+            return ""
     if spec.idle_only and (
         state == "printing" or (state == "paused" and not bed_inspection_retry)
     ):
@@ -488,6 +502,7 @@ def availability_inputs(status, connected, operations):
         status.get("print_stats", {}).get("state"),
         watch.get("no_extrusion_prompt_active"), watch.get("no_extrusion_service_ready"),
         watch.get("no_extrusion_parking"), watch.get("external_pause_ready"),
+        watch.get("paused_service_ready"),
         status.get("idle_timeout", {}).get("state"),
         status.get("configfile", {}).get("save_config_pending"),
         status.get("motor_control", {}).get("motor_ready"),
@@ -499,7 +514,7 @@ def availability_inputs(status, connected, operations):
         cfs.get("active_slot"), cfs.get("change_pending"), automatic_rfid_reading(status),
         (cfs.get("filament_activity") or {}).get("action"),
         (cfs.get("filament_activity") or {}).get("slot"),
-        cfs.get("print_locked_slots"),
+        cfs.get("print_locked_slots"), cfs.get("paused_profile_editable_slots"),
         tuple(status.get("hark_cfs_slots", {}).get("slots", {})),
         [{key: op.get(key) for key in ("action", "resources", "interrupt", "heater", "fan", "kind", "label", "slot")}
          for op in operations],
