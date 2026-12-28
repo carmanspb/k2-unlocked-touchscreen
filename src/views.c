@@ -34,6 +34,11 @@ static bool bed_debris_prompt(const cJSON *prompt) {
     return prompt_button_index(prompt, "RETRY_BED_INSPECTION") >= 0;
 }
 static int failed_print_button(const cJSON *prompt, const char *script) {
+    if (jget(prompt, "filament")) {
+        if (jbool(jget(prompt, "filament"), "start", false))
+            script = !strcmp(script, "RESUME") ? "M24" : "SDCARD_RESET_FILE";
+        return prompt_button_index(prompt, script);
+    }
     const char *title = jstr(prompt, "title", "");
     if (strcmp(title, "Print needs attention") && strcmp(title, "Filament may not be extruding"))
         return -1;
@@ -128,10 +133,15 @@ static void bed_debris_view(void) {
     };
     status_screen_render(&screen);
 }
+static void filament_prompt_view(cJSON *prompt, cJSON *state);
 static void failed_print_view(bool no_extrusion) {
     cJSON *prompt = J("gcode_prompt");
     bool busy = jbool(prompt, "busy", false);
     const char *error = jstr(prompt, "error", "");
+    if (jget(prompt, "filament")) {
+        filament_prompt_view(prompt, jget(prompt, "filament"));
+        return;
+    }
     char detail[1200];
     const char *fallback = no_extrusion
                                ? "Oh-oh… It looks like filament isn't extruding as expected. "
@@ -258,7 +268,12 @@ static bool slot_has_profile(cJSON *rec) {
             return false;
     return true;
 }
+static bool manual_slot(cJSON *record) {
+    return has("status.box.filament_prompt") && !strcmp(jstr(record, "slot", ""), "E");
+}
 static bool known_slot(cJSON *rec) {
+    if (manual_slot(rec))
+        return true;
     if (!jbool(rec, "loaded", false) || !slot_has_profile(rec))
         return false;
     const char *slot = jstr(rec, "slot", "");
@@ -1867,11 +1882,9 @@ static void browser_preview(const char *thumbnail, bool reading) {
         preview_placeholder(app.content, 12, 31, 328, 337, reading);
 }
 
-static bool file_requires_cfs(void) {
-    return !fitted() && presentation_cfs_startup() == CFS_NONE &&
-           cJSON_GetArraySize(J("metadata.filaments")) > 1;
+static bool direct_spool_print(void) {
+    return !fitted() && presentation_cfs_startup() == CFS_NONE && has("status.box.filament_prompt");
 }
-
 static void file_view(void) {
     if (ui_unavailable("Starting a print", "starting another print"))
         return;
@@ -1919,12 +1932,8 @@ static void file_view(void) {
         text(toggle, "Calibrate before printing", 52, 20, 224, &font_ui_17, false);
     }
     button_fixed(app.content, "Back", 0, 402, 352, 64, "back", false);
-    if (!reading && file_requires_cfs()) {
-        centered(text(app.content, "This file requires a CFS", 368, 421, 306, &font_ui_20, false));
-        return;
-    }
-    lv_obj_t *start =
-        button_fixed(app.content, "Start printing", 368, 402, 306, 64, "review_mapping", true);
+    lv_obj_t *start = button_fixed(app.content, "Start printing", 368, 402, 306, 64,
+                                   direct_spool_print() ? "start_print" : "review_mapping", true);
     if (reading || (has("file_read") && !cJSON_GetArraySize(J("metadata")))) {
         lv_obj_add_state(start, LV_STATE_DISABLED);
         lv_obj_set_style_opa(start, 100, 0);
@@ -1936,6 +1945,35 @@ static void colour_swatch(lv_obj_t *parent, int x, int y, const char *hex, int s
     lv_obj_set_style_radius(swatch, size / 2, 0);
     lv_obj_set_style_bg_color(swatch, colour(hex && *hex ? hex : "343e4b"), 0);
     lv_obj_set_style_border_color(swatch, colour("a4aebb"), 0);
+}
+static void filament_prompt_view(cJSON *prompt, cJSON *state) {
+    bool insert = !strcmp(jstr(state, "kind", ""), "insert");
+    bool pull = !strcmp(jstr(state, "kind", ""), "pull");
+    bool ready = jbool(state, "ready", false);
+    bool busy = jbool(prompt, "busy", false);
+    const char *error = jstr(prompt, "error", "");
+    StatusScreen screen = {
+        .title = !insert && ready ? (pull ? "Filament removed" : "Filament detected")
+                                  : jstr(prompt, "title", ""),
+        .detail = *error   ? error
+                  : insert ? "Insert filament from the spool holder and press Continue print."
+                  : ready  ? "Press Continue print to resume printing."
+                           : jstr(prompt, "detail", ""),
+        .primary_label = busy ? "Working…" : "Continue print",
+        .primary_action = (insert || ready) && !busy ? "failed_print_continue" : NULL,
+        .secondary_label = "Cancel print",
+        .secondary_action = busy ? NULL : "failed_print_cancel",
+    };
+    status_screen_render(&screen);
+    const char *hex = pull ? "828b98" : jstr(state, "color", "828b98");
+    if (*hex == '#')
+        hex++;
+    filament_reel(app.content, 102, 214, 62, hex, NULL, "E");
+    const char *material = jstr(state, "material", "");
+    if (!pull && *material && !*error) {
+        colour_swatch(app.content, 435, 303, hex, 26);
+        text(app.content, material, 473, 302, 198, &font_ui_20, false);
+    }
 }
 static void source_label(char *buffer, size_t size, const char *slot) {
     if (!slot || !*slot)
@@ -1964,6 +2002,8 @@ static bool material_matches(const char *required, const char *actual) {
     }
 }
 static bool compatible_material(cJSON *filament, cJSON *record) {
+    if (manual_slot(record))
+        return true;
     const char *required = jstr(filament, "type", "");
     const char *p = required;
     while (*p && strchr(" \t\r\n\f\v", *p))
@@ -1988,7 +2028,8 @@ static bool mapping_ready(void) {
         const char *target = jstr(app.mapping, key, "");
         if (!known_slot(slot_record(target)) ||
             !compatible_material(filament, slot_record(target)) ||
-            (!strcmp(target, "E") && cJSON_GetArraySize(J("metadata.filaments")) > 1))
+            (!has("status.box.filament_prompt") && !strcmp(target, "E") &&
+             cJSON_GetArraySize(J("metadata.filaments")) > 1))
             return false;
     }
     return cJSON_GetArraySize(J("metadata.filaments")) > 0 ||
@@ -2070,7 +2111,8 @@ static void mapping_pick(void) {
         if (!known_slot(record))
             continue;
         const char *slot = jstr(record, "slot", "");
-        if (!strcmp(slot, "E") && cJSON_GetArraySize(J("metadata.filaments")) > 1)
+        if (!has("status.box.filament_prompt") && !strcmp(slot, "E") &&
+            cJSON_GetArraySize(J("metadata.filaments")) > 1)
             continue;
         char action[64], source[80];
         snprintf(action, sizeof(action), "mapping_set:%s", slot);
@@ -3504,10 +3546,6 @@ void views_render(void) {
         files_view(!strcmp(p, "recordings"));
     else if (!strcmp(p, "file"))
         file_view();
-    else if ((!strcmp(p, "mapping") || !strcmp(p, "mapping_pick")) && file_requires_cfs())
-        center_message("This file requires a CFS",
-                       "Slice the file with one filament to use the spool holder.", "Back to file",
-                       "route:file");
     else if (!strcmp(p, "mapping"))
         mapping_view();
     else if (!strcmp(p, "mapping_pick"))
@@ -4351,8 +4389,6 @@ void views_action(const char *a) {
         calibrate_before = !calibrate_before;
         app.dirty = true;
     } else if (!strcmp(a, "review_mapping")) {
-        if (file_requires_cfs())
-            return;
         if (strcmp(app.mapping_file, S("file"))) {
             cJSON_Delete(app.mapping);
             app.mapping = cJSON_Duplicate(J("metadata.suggested_mapping"), true);
@@ -4380,11 +4416,13 @@ void views_action(const char *a) {
         else
             ui_send(r);
     } else if (!strcmp(a, "start_print")) {
-        if (!mapping_ready())
+        bool direct = direct_spool_print();
+        if (!direct && !mapping_ready())
             return;
         cJSON *r = request("start");
         cJSON_AddStringToObject(r, "path", app.file);
-        cJSON_AddItemToObject(r, "mapping", cJSON_Duplicate(app.mapping, true));
+        if (!direct)
+            cJSON_AddItemToObject(r, "mapping", cJSON_Duplicate(app.mapping, true));
         cJSON_AddBoolToObject(r, "calibrate", B("calibrate_before_print") && calibrate_before);
         ui_send(r);
     } else if (!strcmp(a, "scan_wifi")) {

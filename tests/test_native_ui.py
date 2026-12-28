@@ -2785,6 +2785,44 @@ while True:
     self.assertTrue(any(i['action'].startswith(prefix) for i in items))
     self.assertEqual(commands,[])
 
+ def test_manual_external_pause_shows_xy_after_parking(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  status=data['status']
+  status['print_stats']['state']='paused'
+  status['k2_cfs'].update(fitted=False,active_slot=None)
+  status['toolhead']['homed_axes']='xyz'
+  status['print_watch']={'external_pause_ready':False}
+  data['availability']=action_policy.availability(status,True,())
+  parked=copy.deepcopy(data)
+  parked['status']['print_watch']['external_pause_ready']=True
+  parked['availability']=action_policy.availability(parked['status'],True,())
+  for ready in (False,True):
+   steps=['route:move']+([{'snapshot':parked}] if ready else [])
+   items,_=self.render('home',steps,data)
+   controls={i['action']:i['enabled'] for i in items}
+   for key in ('jog:X:1','jog:Y:1','position:X','position:Y'):
+    self.assertEqual(controls[key],ready,key)
+   for key in ('jog:Z:1','position:Z','motor_toggle','extrude:1'):
+    self.assertFalse(controls.get(key),key)
+  items,commands=self.render('move',['jog:X:1'],parked)
+  self.assertEqual(commands[0]['action'],'jog')
+  change=copy.deepcopy(parked)
+  self.service.gcode_prompts.restore_filament(dict(kind='change',title='Change filament',
+    detail='Change filament.',start=False,ready=False))
+  change['gcode_prompt']=self.service.gcode_prompts.current
+  items,commands=self.render('failed_print',['route:move','jog:Y:1'],change)
+  self.assertEqual(commands,[{'action':'jog','axis':'Y','value':10}])
+  controls={i['action']:i['enabled'] for i in items}
+  self.assertTrue(controls['route:failed_print'])
+  for key in ('jog:Z:1','motor_toggle','extrude:1'):
+   self.assertFalse(controls.get(key),key)
+  for state,fitted in (('printing',False),('paused',True)):
+   status['print_stats']['state']=state
+   status['k2_cfs']['fitted']=fitted
+   items,_=self.render('move',data=data)
+   self.assertNotIn('jog:X:1',[i['action'] for i in items])
+
  def test_no_extrusion_prompt_opens_its_screen_and_uses_klipper_buttons(self):
   data=copy.deepcopy(self.data)
   data['status']['print_stats']={'state':'paused','filename':'part.gcode'}
@@ -3018,22 +3056,34 @@ while True:
   removed['status']['filament_switch_sensor filament_sensor']['filament_detected']=False
   self.assertEqual(indicator([{'snapshot':primed},{'snapshot':removed}]),(False,False))
 
- def test_multifilament_file_requires_fitted_cfs(self):
+ def test_mapping_only_with_fitted_cfs(self):
   data=copy.deepcopy(self.data)
   data['metadata']['filaments'].append({'tool':1,'type':'PLA'})
   items,_=self.render('file',['review_mapping'],data)
   self.assertIn('mapping_pick:1',[item['action'] for item in items])
   data['status']['k2_cfs'].update(fitted=False,active_slot=None)
   data['cfs_units']=0
-  items,commands=self.render('file',data=data)
-  self.assertNotIn('review_mapping',[item['action'] for item in items])
-  self.assertFalse(commands)
-  items,commands=self.render('file',['review_mapping','start_print'],data)
-  self.assertFalse(any(item['action'].startswith('mapping_pick:') for item in items))
-  self.assertFalse(commands)
-  data['metadata']['filaments'].pop()
-  items,_=self.render('file',data=data)
-  self.assertIn('review_mapping',[item['action'] for item in items])
+  data['status']['box']={'filament_prompt':{}}
+  for count in (2,1):
+   data['metadata']['filaments']=data['metadata']['filaments'][:count]
+   items,commands=self.render('file',['start_print'],data)
+   self.assertFalse(any(item['action'].startswith('mapping_pick:') for item in items))
+   self.assertEqual([cmd['action'] for cmd in commands],['start'])
+
+ def test_insert_prompt_survives_start_and_allows_immediate_continue(self):
+  for ready in (False,True):
+   state=dict(kind='insert',title='Insert filament',detail='Insert filament.',ready=ready,start=True)
+   self.service.gcode_prompts.restore_filament(state)
+   self.data['gcode_prompt']=self.service.gcode_prompts.current
+   items,_=self.render('home',[{'snapshot':self.data}],{**self.data,'gcode_prompt':None})
+   actions=[item['action'] for item in items if item['enabled']]
+   self.assertIn('failed_print_cancel',actions)
+   self.assertIn('failed_print_continue',actions)
+   completed=copy.deepcopy(self.data)
+   completed['results']=[{'id':40,'action':'start','success':True}]
+   for steps in ([{'snapshot':completed}], [{'snapshot':self.data},{'snapshot':completed}]):
+    items,commands=self.render('file',steps+['failed_print_continue'],{**self.data,'gcode_prompt':None})
+    self.assertEqual(commands,[{'action':'gcode_prompt_button','id':self.data['gcode_prompt']['id'],'index':0}])
 
  def test_external_only_filament_requests(self):
   data=copy.deepcopy(self.data)

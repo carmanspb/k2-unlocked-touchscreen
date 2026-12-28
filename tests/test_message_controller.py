@@ -10,6 +10,15 @@ import test_service
 
 
 class MessageControllerTests(unittest.TestCase):
+    def test_filament_dialog_waits_for_matching_status(self):
+        messages = MessageController()
+        status = {"box": {"filament_prompt": {"title": "Pull out filament",
+                                               "ready": True, "start": False}}}
+        for line in ("begin Insert filament", "button Continue print|RESUME|primary",
+                     "button Cancel print|CANCEL_PRINT|error", "show"):
+            messages.response_line("// action:prompt_" + line, status)
+        self.assertIsNone(messages.prompts.current)
+
     def test_information_error_and_acknowledgement(self):
         messages = MessageController()
         messages.event("Connected")

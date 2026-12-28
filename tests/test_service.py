@@ -1138,7 +1138,45 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.s.platform["estimated_time"], 1200)
 
 
-    def test_multifilament_external_and_unloaded_mapping_refused(self):
+    def test_external_tools_use_manual_path_even_with_empty_sensor(self):
+        self.s.metadata["part.gcode"] = {"filaments": [{"tool": 0}, {"tool": 1}]}
+        self.state["box"] = {"filament_prompt": {}}
+        self.state["filament_switch_sensor filament_sensor"]["filament_detected"] = False
+        with mock.patch.object(self.s.integration, "start_print") as start:
+            self.s.start_print({"path": "part.gcode", "mapping": {"0": "A", "1": "E"}},
+                               self.state, self.config)
+            self.assertEqual(start.call_args.args[2], {0: "A", 1: "E"})
+            self.state["k2_cfs"]["fitted"] = False
+            self.s.start_print({"path": "part.gcode"}, self.state, self.config)
+            self.assertEqual(start.call_args.args[2], {0: "E", 1: "E"})
+
+    def test_restore_filament_wait_before_start(self):
+        prompt = dict(kind="insert", title="Insert filament", detail="Insert filament.",
+                      ready=False, start=True)
+        self.s.platform["starting_file"] = "part.gcode"
+        self.s.merge_status({"box": {"filament_prompt": prompt}})
+        self.assertNotIn("starting_file", self.s.platform)
+        current = self.s.snapshot()["gcode_prompt"]
+        self.assertEqual(current["buttons"][0]["script"], "M24")
+        self.state["box"] = {"filament_prompt": prompt}
+        sensor = self.state["filament_switch_sensor filament_sensor"]
+        def press():
+            with mock.patch("threading.Thread") as thread:
+                self.s.submit({"action": "gcode_prompt_button", "id": current["id"], "index": 0})
+            self.s.run_gcode_prompt_button(*thread.call_args.kwargs["args"])
+        sensor["filament_detected"] = False
+        press()
+        self.mr.run_gcode.assert_not_called()
+        self.assertIn("Filament not detected", current["error"])
+        sensor["filament_detected"] = True
+        press()
+        self.mr.run_gcode.assert_called_once_with("M24")
+        self.s.merge_status({"box": {"filament_prompt": dict(prompt, ready=True)}})
+        self.assertTrue(self.s.snapshot()["gcode_prompt"]["filament"]["ready"])
+        self.s.merge_status({"box": {"filament_prompt": {}}})
+        self.assertIsNone(self.s.snapshot()["gcode_prompt"])
+
+    def test_legacy_multifilament_external_and_unloaded_mapping_refused(self):
         self.s.metadata["part.gcode"] = {"filaments": [{"tool": 0}, {"tool": 1}]}
         with self.assertRaises(ValueError):
             self.run_action("start", path="part.gcode", mapping={"0": "E", "1": "E"})

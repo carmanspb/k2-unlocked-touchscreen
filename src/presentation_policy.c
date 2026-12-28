@@ -109,7 +109,7 @@ const char *presentation_print_alert_route(void) {
     if (B("status.print_watch.no_extrusion_prompt_active") ||
         !strcmp(S("gcode_prompt.title"), "Filament may not be extruding"))
         return "no_extrusion";
-    if (B("status.print_watch.failed_prompt_active") ||
+    if (J("gcode_prompt.filament") || B("status.print_watch.failed_prompt_active") ||
         !strcmp(S("gcode_prompt.title"), "Print needs attention"))
         return "failed_print";
     return "";
@@ -117,6 +117,13 @@ const char *presentation_print_alert_route(void) {
 
 bool presentation_failed_print_active(void) {
     return *presentation_print_alert_route() != 0;
+}
+
+bool presentation_external_pause(void) {
+    return app.paused && cJSON_IsFalse(J("status.k2_cfs.fitted")) &&
+           cJSON_IsBool(J("status.print_watch.external_pause_ready")) &&
+           (!presentation_failed_print_active() ||
+            (J("gcode_prompt.filament") && !B("gcode_prompt.filament.start")));
 }
 
 bool presentation_no_extrusion_pause(void) {
@@ -178,7 +185,8 @@ bool presentation_blocks_page(const char *route) {
             return B("status.bed_inspection.blocked") ||
                    ((presentation_failed_print_active() || presentation_no_extrusion_pause()) &&
                     strcmp(route, "objects") &&
-                    !(presentation_no_extrusion_pause() && !strcmp(route, "move"))) ||
+                    !((presentation_no_extrusion_pause() || presentation_external_pause()) &&
+                      !strcmp(route, "move"))) ||
                    !presentation_printer_ready() ||
                    (pages[i].scope == MOTORS && presentation_motors_pending());
     }
@@ -241,6 +249,9 @@ bool presentation_allows_command(const char *name, const char *argument) {
     const bool nozzle_adjust = !strcmp(name, "temperature") && !strcmp(argument, "extruder");
     const bool xy = (!strcmp(name, "jog") || !strcmp(name, "position")) &&
                     (!strcmp(argument, "X") || !strcmp(argument, "Y"));
+    const bool external_xy = presentation_external_pause() &&
+                             B("status.print_watch.external_pause_ready") &&
+                             (xy || !strcmp(name, "move_step"));
     const bool test_filament =
         presentation_no_extrusion_pause() &&
         (nozzle_adjust || (!B("status.print_watch.no_extrusion_parking") &&
@@ -248,7 +259,7 @@ bool presentation_allows_command(const char *name, const char *argument) {
                            (xy || !strcmp(name, "extrude") || !strcmp(name, "move_step"))));
     if ((presentation_failed_print_active() || presentation_no_extrusion_pause()) &&
         strcmp(name, "exclude") && strcmp(name, "cancel") && strcmp(name, "light") &&
-        !test_filament)
+        !test_filament && !external_xy)
         return false;
     return presentation_printer_ready() &&
            (!presentation_motors_pending() || !listed(name, motor, sizeof(motor) / sizeof(*motor)));

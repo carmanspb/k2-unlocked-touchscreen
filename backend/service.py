@@ -90,7 +90,7 @@ LIVE_FIELDS = {
     "print_watch": ("blocked", "reason", "startup_retry_pending",
                     "print_active", "pause_requested",
                     "failed_prompt_active", "no_extrusion_prompt_active",
-                    "no_extrusion_service_ready", "no_extrusion_parking"),
+                    "no_extrusion_service_ready", "no_extrusion_parking", "external_pause_ready"),
     "toolhead": ("homed_axes", "position"),
     "gcode_move": ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin"),
     "extruder": ("temperature", "target", "can_extrude"),
@@ -1056,6 +1056,10 @@ class Service:
                 script = prompt["buttons"][index]["script"]
                 if not self.connected or self.status.get("webhooks", {}).get("state") != "ready":
                     raise ValueError("Printer is unavailable")
+                if (prompt.get("filament") and script in ("RESUME", "M24")
+                        and prompt["filament"]["kind"] != "insert"
+                        and not prompt["filament"]["ready"]):
+                    raise ValueError(prompt["detail"])
                 retry_homing = script == "RETRY_BED_INSPECTION"
                 token = None
                 if retry_homing:
@@ -1631,6 +1635,29 @@ class Service:
     def run_gcode_prompt_button(self, prompt_id, script, token=None):
         success, failure = False, ""
         try:
+            with self.lock:
+                current = self.gcode_prompts.current or {}
+                if script in ("RESUME", "M24") and current.get("id") != prompt_id:
+                    return
+                filament = current.get("filament") or {}
+            if filament.get("kind") == "insert" and script in ("RESUME", "M24"):
+                # The box snapshot can lag behind the actual switch.
+                sensor = "filament_switch_sensor filament_sensor"
+                live = self.mr.status_snapshot(objects={
+                    sensor: ["filament_detected"], "box": ["filament_prompt"]
+                })["status"]
+                waiting = (live.get("box") or {}).get("filament_prompt") or {}
+                with self.lock:
+                    if ((self.gcode_prompts.current or {}).get("id") != prompt_id
+                            or waiting.get("kind") != "insert"
+                            or waiting.get("start") != filament["start"]):
+                        return
+                detected = (live.get(sensor) or {}).get("filament_detected")
+                if detected is not True:
+                    if detected is False:
+                        raise ValueError("Filament not detected. Push it farther into the "
+                                         "extruder and press Continue print again.")
+                    raise ValueError("Filament sensor unavailable. Try again.")
             self.mr.run_gcode(script)
             success = True
         except Exception as error:
@@ -1817,7 +1844,8 @@ class Service:
                     float(settings.get("printer", {}).get("max_z_velocity", 5)) * 60,
                 )
             if (status.get("print_stats", {}).get("state") == "paused"
-                    and (status.get("print_watch") or {}).get("no_extrusion_prompt_active") is True):
+                    and ((status.get("print_watch") or {}).get("no_extrusion_prompt_active") is True
+                         or (status.get("print_watch") or {}).get("external_pause_ready") is True)):
                 self.gcode(self.action_command("motion.no_extrusion_position",
                                                axis=axis.upper(), value=value, speed=speed / 60))
                 return
@@ -2231,7 +2259,12 @@ class Service:
         sensor = status.get("filament_switch_sensor filament_sensor", {}).get(
             "filament_detected"
         )
-        if not sensor or cfs.get("active_slot"):
+        manual = "filament_prompt" in (status.get("box") or {})
+        if manual and not model.fitted(status):
+            mapping = {f["tool"]: "E" for f in filaments}
+        if manual:
+            choices["E"] = model.records(status).get("E", {})
+        elif not sensor or cfs.get("active_slot"):
             choices.pop("E", None)
         if not model.fitted(status):
             choices = {k: v for k, v in choices.items() if k == "E"}
@@ -2240,6 +2273,7 @@ class Service:
         if (
             sensor
             and not cfs.get("active_slot")
+            and not (manual and "E" in mapping.values())
             and any(slot != "E" for slot in mapping.values())
         ):
             raise RuntimeError(
@@ -2248,6 +2282,8 @@ class Service:
         if any(mapping.get(f["tool"]) not in choices for f in filaments):
             raise ValueError("Map every file filament to a loaded known slot")
         for filament in filaments:
+            if manual and mapping[filament["tool"]] == "E":
+                continue
             record = choices[mapping[filament["tool"]]]
             if not model.material_matches(filament.get("type"), record.get("type")):
                 raise ValueError(
@@ -2258,7 +2294,7 @@ class Service:
                         record.get("type", "Unknown"),
                     )
                 )
-        if "E" in mapping.values() and len(filaments) > 1:
+        if not manual and "E" in mapping.values() and len(filaments) > 1:
             raise ValueError(
                 "External spool cannot switch file filaments automatically"
             )
@@ -2484,6 +2520,11 @@ class Service:
             if "bed_inspection" in delta:
                 state_changed |= self.messages.restore_bed_inspection(
                     self.status["bed_inspection"])
+            if "box" in delta:
+                filament = (self.status.get("box") or {}).get("filament_prompt")
+                state_changed |= self.gcode_prompts.restore_filament(filament)
+                if filament and filament.get("start"):
+                    self.platform.pop("starting_file", None)
             if "print_watch" in delta:
                 state_changed |= self.messages.restore_failed_print(
                     self.status["print_watch"])
