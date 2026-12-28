@@ -3,6 +3,7 @@
 #include "../features/first_run/screens.h"
 #include "presentation_policy.h"
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 uint32_t printer_startup_timeout_ms(void) {
@@ -119,16 +120,19 @@ bool presentation_failed_print_active(void) {
     return *presentation_print_alert_route() != 0;
 }
 
-bool presentation_external_pause(void) {
-    return app.paused && cJSON_IsFalse(J("status.k2_cfs.fitted")) &&
-           cJSON_IsBool(J("status.print_watch.external_pause_ready")) &&
-           (!presentation_failed_print_active() ||
-            (J("gcode_prompt.filament") && !B("gcode_prompt.filament.start")));
+static bool external_attendance(void) {
+    return app.paused && cJSON_IsFalse(J("status.k2_cfs.fitted")) && J("gcode_prompt.filament") &&
+           !B("gcode_prompt.filament.start");
+}
+
+bool presentation_service_recovery(void) {
+    return presentation_no_extrusion_pause() || external_attendance();
 }
 
 bool presentation_paused_service(void) {
-    return app.paused && cJSON_IsBool(J("status.print_watch.paused_service_ready")) &&
-           !presentation_failed_print_active();
+    /* Page visibility is not motion authorization. The backend's availability
+     * contract and fresh Klipper guard decide which controls actually work. */
+    return app.paused && (!presentation_failed_print_active() || presentation_service_recovery());
 }
 
 bool presentation_no_extrusion_pause(void) {
@@ -190,8 +194,7 @@ bool presentation_blocks_page(const char *route) {
             return B("status.bed_inspection.blocked") ||
                    ((presentation_failed_print_active() || presentation_no_extrusion_pause()) &&
                     strcmp(route, "objects") &&
-                    !((presentation_no_extrusion_pause() || presentation_external_pause()) &&
-                      !strcmp(route, "move"))) ||
+                    !(presentation_paused_service() && !strcmp(route, "move"))) ||
                    !presentation_printer_ready() ||
                    (pages[i].scope == MOTORS && presentation_motors_pending());
     }
@@ -251,21 +254,27 @@ bool presentation_allows_command(const char *name, const char *argument) {
         return true;
     if (B("status.bed_inspection.blocked") && strcmp(name, "cancel"))
         return false;
-    const bool nozzle_adjust = !strcmp(name, "temperature") && !strcmp(argument, "extruder");
-    const bool xy = (!strcmp(name, "jog") || !strcmp(name, "position")) &&
-                    (!strcmp(argument, "X") || !strcmp(argument, "Y"));
-    const bool external_xy = presentation_external_pause() &&
-                             B("status.print_watch.external_pause_ready") &&
-                             (xy || !strcmp(name, "move_step"));
-    const bool test_filament =
-        presentation_no_extrusion_pause() &&
-        (nozzle_adjust || (!B("status.print_watch.no_extrusion_parking") &&
-                           B("status.print_watch.no_extrusion_service_ready") &&
-                           (xy || !strcmp(name, "extrude") || !strcmp(name, "move_step"))));
     if ((presentation_failed_print_active() || presentation_no_extrusion_pause()) &&
-        strcmp(name, "exclude") && strcmp(name, "cancel") && strcmp(name, "light") &&
-        !test_filament && !external_xy)
-        return false;
+        strcmp(name, "exclude") && strcmp(name, "cancel") && strcmp(name, "light")) {
+        /* Exceptional routes expose only service controls; the central backend
+         * availability, not another pause-readiness decision, gates each. */
+        const bool nozzle_adjust = !strcmp(name, "temperature") && !strcmp(argument, "extruder");
+        const bool xy = (!strcmp(name, "jog") || !strcmp(name, "position")) &&
+                        (!strcmp(argument, "X") || !strcmp(argument, "Y"));
+        const bool service = xy || !strcmp(name, "move_step") || !strcmp(name, "extrude");
+        const bool allowed_surface =
+            presentation_paused_service() &&
+            (service || (nozzle_adjust && presentation_no_extrusion_pause()));
+        if (!allowed_surface)
+            return false;
+        char key[96];
+        if (xy || nozzle_adjust)
+            snprintf(key, sizeof(key), "availability.%s:%s.enabled", name, argument);
+        else
+            snprintf(key, sizeof(key), "availability.%s.enabled", name);
+        if (!B(key))
+            return false;
+    }
     return presentation_printer_ready() &&
            (!presentation_motors_pending() || !listed(name, motor, sizeof(motor) / sizeof(*motor)));
 }

@@ -34,7 +34,7 @@ const char *presentation_print_alert_route(void);
 bool presentation_failed_print_active(void);
 bool presentation_blocks_page(const char *route);
 bool presentation_no_extrusion_pause(void);
-bool presentation_external_pause(void);
+bool presentation_service_recovery(void);
 bool presentation_paused_service(void);
 bool presentation_allows_command(const char *name, const char *argument);
 bool presentation_firmware_recovery(void);
