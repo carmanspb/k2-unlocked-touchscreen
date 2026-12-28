@@ -1145,8 +1145,19 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn("starting_file", self.s.platform)
         current = self.s.snapshot()["gcode_prompt"]
         self.assertEqual(current["buttons"][0]["script"], "M24")
-        with self.assertRaisesRegex(ValueError, "Insert filament"):
-            self.s.submit({"action": "gcode_prompt_button", "id": current["id"], "index": 0})
+        self.state["box"] = {"filament_prompt": prompt}
+        sensor = self.state["filament_switch_sensor filament_sensor"]
+        def press():
+            with mock.patch("threading.Thread") as thread:
+                self.s.submit({"action": "gcode_prompt_button", "id": current["id"], "index": 0})
+            self.s.run_gcode_prompt_button(*thread.call_args.kwargs["args"])
+        sensor["filament_detected"] = False
+        press()
+        self.mr.run_gcode.assert_not_called()
+        self.assertIn("Filament not detected", current["error"])
+        sensor["filament_detected"] = True
+        press()
+        self.mr.run_gcode.assert_called_once_with("M24")
         self.s.merge_status({"box": {"filament_prompt": dict(prompt, ready=True)}})
         self.assertTrue(self.s.snapshot()["gcode_prompt"]["filament"]["ready"])
         self.s.merge_status({"box": {"filament_prompt": {}}})

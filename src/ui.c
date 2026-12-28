@@ -1788,7 +1788,7 @@ void ui_data(cJSON *data) {
             } else if (!strcmp(action, "delete_file")) {
                 if (!strcmp(app.route, "file") || !strncmp(app.route, "mapping", 7))
                     ui_route("files", true);
-            } else if (!strcmp(action, "start"))
+            } else if (!strcmp(action, "start") && !J("gcode_prompt.filament"))
                 ui_route("home", true);
         }
     }

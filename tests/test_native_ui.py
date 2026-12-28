@@ -3018,7 +3018,7 @@ while True:
    self.assertFalse(any(item['action'].startswith('mapping_pick:') for item in items))
    self.assertEqual([cmd['action'] for cmd in commands],['start'])
 
- def test_filament_wait_enables_continue_only_when_ready(self):
+ def test_insert_prompt_survives_start_and_allows_immediate_continue(self):
   for ready in (False,True):
    state=dict(kind='insert',title='Insert filament',detail='Insert filament.',ready=ready,start=True)
    self.service.gcode_prompts.restore_filament(state)
@@ -3026,7 +3026,12 @@ while True:
    items,_=self.render('home',[{'snapshot':self.data}],{**self.data,'gcode_prompt':None})
    actions=[item['action'] for item in items if item['enabled']]
    self.assertIn('failed_print_cancel',actions)
-   self.assertEqual('failed_print_continue' in actions,ready)
+   self.assertIn('failed_print_continue',actions)
+   completed=copy.deepcopy(self.data)
+   completed['results']=[{'id':40,'action':'start','success':True}]
+   for steps in ([{'snapshot':completed}], [{'snapshot':self.data},{'snapshot':completed}]):
+    items,commands=self.render('file',steps+['failed_print_continue'],{**self.data,'gcode_prompt':None})
+    self.assertEqual(commands,[{'action':'gcode_prompt_button','id':self.data['gcode_prompt']['id'],'index':0}])
 
  def test_external_only_filament_requests(self):
   data=copy.deepcopy(self.data)

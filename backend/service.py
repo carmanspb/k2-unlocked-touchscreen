@@ -1057,6 +1057,7 @@ class Service:
                 if not self.connected or self.status.get("webhooks", {}).get("state") != "ready":
                     raise ValueError("Printer is unavailable")
                 if (prompt.get("filament") and script in ("RESUME", "M24")
+                        and prompt["filament"]["kind"] != "insert"
                         and not prompt["filament"]["ready"]):
                     raise ValueError(prompt["detail"])
                 retry_homing = script == "RETRY_BED_INSPECTION"
@@ -1634,6 +1635,29 @@ class Service:
     def run_gcode_prompt_button(self, prompt_id, script, token=None):
         success, failure = False, ""
         try:
+            with self.lock:
+                current = self.gcode_prompts.current or {}
+                if script in ("RESUME", "M24") and current.get("id") != prompt_id:
+                    return
+                filament = current.get("filament") or {}
+            if filament.get("kind") == "insert" and script in ("RESUME", "M24"):
+                # The box snapshot can lag behind the actual switch.
+                sensor = "filament_switch_sensor filament_sensor"
+                live = self.mr.status_snapshot(objects={
+                    sensor: ["filament_detected"], "box": ["filament_prompt"]
+                })["status"]
+                waiting = (live.get("box") or {}).get("filament_prompt") or {}
+                with self.lock:
+                    if ((self.gcode_prompts.current or {}).get("id") != prompt_id
+                            or waiting.get("kind") != "insert"
+                            or waiting.get("start") != filament["start"]):
+                        return
+                detected = (live.get(sensor) or {}).get("filament_detected")
+                if detected is not True:
+                    if detected is False:
+                        raise ValueError("Filament not detected. Push it farther into the "
+                                         "extruder and press Continue print again.")
+                    raise ValueError("Filament sensor unavailable. Try again.")
             self.mr.run_gcode(script)
             success = True
         except Exception as error:

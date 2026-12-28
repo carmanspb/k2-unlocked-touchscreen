@@ -1947,18 +1947,20 @@ static void colour_swatch(lv_obj_t *parent, int x, int y, const char *hex, int s
     lv_obj_set_style_border_color(swatch, colour("a4aebb"), 0);
 }
 static void filament_prompt_view(cJSON *prompt, cJSON *state) {
+    bool insert = !strcmp(jstr(state, "kind", ""), "insert");
     bool pull = !strcmp(jstr(state, "kind", ""), "pull");
     bool ready = jbool(state, "ready", false);
     bool busy = jbool(prompt, "busy", false);
     const char *error = jstr(prompt, "error", "");
     StatusScreen screen = {
-        .title =
-            ready ? (pull ? "Filament removed" : "Filament detected") : jstr(prompt, "title", ""),
-        .detail = *error  ? error
-                  : ready ? "Press Continue print to resume printing."
-                          : jstr(prompt, "detail", ""),
+        .title = !insert && ready ? (pull ? "Filament removed" : "Filament detected")
+                                  : jstr(prompt, "title", ""),
+        .detail = *error   ? error
+                  : insert ? "Insert filament from the spool holder and press Continue print."
+                  : ready  ? "Press Continue print to resume printing."
+                           : jstr(prompt, "detail", ""),
         .primary_label = busy ? "Working…" : "Continue print",
-        .primary_action = ready && !busy ? "failed_print_continue" : NULL,
+        .primary_action = (insert || ready) && !busy ? "failed_print_continue" : NULL,
         .secondary_label = "Cancel print",
         .secondary_action = busy ? NULL : "failed_print_cancel",
     };
