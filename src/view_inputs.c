@@ -6,7 +6,7 @@
 
 typedef struct {
     const char *routes;
-    const char *inputs[15];
+    const char *inputs[16];
 } ViewSpec;
 static const ViewSpec views[] = {
     {"home",

@@ -213,6 +213,12 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(commands, [])
         changed = copy.deepcopy(data)
         changed["status"]["k2_cfs"]["paused_profile_editable_slots"] = []
+        # Klipper may revoke eligibility without any other status change.
+        items, commands = self.render("filament", [
+            "slot:A", "edit_slot", {"snapshot": changed},
+        ], data=data)
+        self.assertFalse(any(item["action"] == "save_slot" and item["enabled"] for item in items))
+        self.assertEqual(commands, [])
         changed["availability"] = action_policy.availability(changed["status"], True, [])
         items, commands = self.render("filament", [
             "slot:A", "edit_slot", {"snapshot": changed}, "save_slot",
