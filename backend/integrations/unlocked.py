@@ -59,8 +59,8 @@ class Unlocked:
             # Match the chamber target ceiling enforced by the shipped Klipper
             # macros. Keep any stricter policy already supplied by the printer.
             result.setdefault("hark_chamber", {"max_target": 60})
-        if "temperature_fan_manual_floor chamber_exhaust_fans" in settings:
-            result["fan_generic exhaust_fan"] = settings["temperature_fan_manual_floor chamber_exhaust_fans"]
+        if "temperature_fan_manual_floor chamber_fan" in settings:
+            result["fan_generic exhaust_fan"] = settings["temperature_fan_manual_floor chamber_fan"]
         return result
 
     def subscription(self, objects):
@@ -73,7 +73,7 @@ class Unlocked:
             objects['heater_generic chamber_heater'] = ['temperature', 'target']
         if exhaust:
             objects.pop('fan_generic exhaust_fan')
-            objects['temperature_fan chamber_exhaust_fans'] = ['manual_speed']
+            objects['temperature_fan chamber_fan'] = ['manual_speed']
         if native_cfs:
             objects.update(box=None,box_api=None)
         return objects
@@ -125,8 +125,8 @@ class Unlocked:
                          hark_chamber={'requested': chamber.get('target', 0)},
                          **{'temperature_sensor chamber_temperature': {
                              'temperature': chamber.get('temperature', 0)}})
-        if 'temperature_fan chamber_exhaust_fans' in delta:
-            fan = delta['temperature_fan chamber_exhaust_fans'] or {}
+        if 'temperature_fan chamber_fan' in delta:
+            fan = delta['temperature_fan chamber_fan'] or {}
             if 'manual_speed' in fan:
                 delta = dict(delta, **{'fan_generic exhaust_fan': {'speed': fan['manual_speed']}})
         if 'box' not in delta and 'box_api' not in delta:

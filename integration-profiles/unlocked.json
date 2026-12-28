@@ -50,7 +50,7 @@
       "gcode": "SET_FAN_SPEED FAN=auxiliary_fan SPEED={value:g}"
     },
     "fan.exhaust": {
-      "gcode": "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED={value:g}"
+      "gcode": "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_fan SPEED={value:g}"
     },
     "print.pause": {
       "gcode": "PAUSE"
