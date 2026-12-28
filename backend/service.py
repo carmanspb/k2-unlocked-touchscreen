@@ -2200,13 +2200,17 @@ class Service:
         elif action in ("export", "export_recording"):
             self.export_to_usb(r)
         elif action == "timelapse":
-            value = bool(r["enabled"])
-            self.request_timelapse(value)
+            fields = {"enabled", "add_opening"}.intersection(r)
+            if len(fields) != 1 or type(r[next(iter(fields))]) is not bool:
+                raise ValueError("Expected one boolean time-lapse preference")
+            key = fields.pop()
+            value = r[key]
+            self.request_timelapse(**{key: value})
             actual = self.system.timelapse()
-            if actual.get("enabled") is not value:
-                raise RuntimeError("Time-lapse setting was not confirmed")
             self.platform["timelapse"] = actual
-            self.setting_saved("Time-lapse", value)
+            if actual.get(key) is not value:
+                raise RuntimeError("Time-lapse setting was not confirmed")
+            self.setting_saved("Time-lapse" if key == "enabled" else "K2 Unlocked opening", value)
         else:
             raise ValueError("Unknown touchscreen action")
         with self.lock:
@@ -2784,6 +2788,21 @@ class Service:
         if self.subscription_wake is not None:
             self.subscription_wake.signal()
 
+    def wait_for_klippy(self, ws):
+        ws.send({"jsonrpc": "2.0", "id": 3, "method": "server.info"})
+        while True:
+            message = ws.receive()
+            if message.get("id") == 3:
+                if "error" in message:
+                    raise RuntimeError("Moonraker server.info failed")
+                info = message["result"]
+                if info.get("klippy_connected") and info.get("klippy_state") == "ready":
+                    return
+            else:
+                # Lifecycle notifications already invalidate the old generation
+                # and reopen the stream, which rechecks the current state.
+                self.stream_message(message)
+
     def stream(self):
         last_warning = 0.0
         while True:
@@ -2791,6 +2810,7 @@ class Service:
             wake = None
             try:
                 ws = WebSocket(self.mr.base, self.timeouts)
+                self.wait_for_klippy(ws)
                 wake = WakeChannel()
                 with self.lock:
                     self.subscription_wake = wake
@@ -3696,9 +3716,12 @@ class Service:
                 self.setting_saved("Boot firmware", {"unlocked": "K2 Unlocked", "creality": "Creality"}[confirmed])
             self.notify_state()
 
-    def request_timelapse(self, enabled):
+    def request_timelapse(self, enabled=None, *, add_opening=None):
         try:
-            self.system.timelapse(enabled)
+            if add_opening is None:
+                self.system.timelapse(enabled)
+            else:
+                self.system.timelapse(add_opening=add_opening)
         except (RuntimeError, OSError):
             # The local request may have applied before its response was lost.
             pass

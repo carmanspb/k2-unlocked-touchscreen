@@ -2173,9 +2173,6 @@ static void settings_view(void) {
     ui_tabs(true, "settings");
     setting_submenu(100, "Display & appearance", "route:display", NULL, NULL);
     setting_submenu(100 + SETTINGS_ROW_PITCH, "Light & idle timers", "route:timers", NULL, NULL);
-    if (has("platform.timelapse"))
-        setting_toggle(100 + 2 * SETTINGS_ROW_PITCH, "Time-lapse", B("platform.timelapse.enabled"),
-                       "toggle_timelapse");
 }
 static void choices(int y, const char *title, const char *key, const int *values,
                     const char **labels, int count, int current) {
@@ -2494,6 +2491,19 @@ static bool software_idle(void) {
            !cJSON_GetArraySize(J("operations"));
 }
 
+static void timelapse_view(void) {
+    bool recording = B("platform.timelapse.enabled");
+    setting_toggle(100, "Time-lapse", recording, "toggle_timelapse");
+    if (!recording || !cJSON_IsBool(J("platform.timelapse.add_opening")))
+        return;
+    SettingsItem opening = {.kind = SETTINGS_ITEM_TOGGLE,
+                            .label = "K2 Unlocked opening",
+                            .enabled = B("platform.timelapse.add_opening"),
+                            .action = "toggle_opening",
+                            .help_action = "opening_help"};
+    settings_item(app.content, 100 + SETTINGS_ROW_PITCH, &opening);
+}
+
 static void print_watch_view(void) {
     lv_obj_t *list = scroll_area(90, 470);
     int y = 0;
@@ -2555,10 +2565,19 @@ static void software_view(void) {
                           .choice_actions = {webui_ready ? "webui_select:fluidd" : NULL,
                                              webui_ready ? "webui_select:mainsail" : NULL}};
     settings_item(list, webui_y, &webui);
+    int y = webui_y + SETTINGS_ROW_PITCH;
+    if (has("platform.timelapse")) {
+        SettingsItem timelapse = {.kind = SETTINGS_ITEM_SUBMENU,
+                                  .label = "Time-lapse",
+                                  .value = B("platform.timelapse.enabled") ? "On" : "Off",
+                                  .action = "route:timelapse"};
+        settings_item(list, y, &timelapse);
+        y += SETTINGS_ROW_PITCH;
+    }
     SettingsItem print_watch = {
         .kind = SETTINGS_ITEM_SUBMENU, .label = "Print Watch", .action = "route:print_watch"};
-    settings_item(list, webui_y + SETTINGS_ROW_PITCH, &print_watch);
-    int ssh_y = webui_y + 2 * SETTINGS_ROW_PITCH;
+    settings_item(list, y, &print_watch);
+    int ssh_y = y + SETTINGS_ROW_PITCH;
     bool ssh_ready = B("software_controls.ssh.available") && !B("software_controls.ssh.pending");
     bool ssh_running = B("software_controls.ssh.running");
     SettingsItem ssh = {.kind = SETTINGS_ITEM_TOGGLE,
@@ -3450,6 +3469,8 @@ void views_render(void) {
         title = "Machine information";
     else if (!strcmp(p, "software"))
         title = software_title;
+    else if (!strcmp(p, "timelapse"))
+        title = "Time-lapse";
     else if (!strcmp(p, "print_watch"))
         title = "Print Watch";
     else if (!strcmp(p, "creality_bridge"))
@@ -3573,6 +3594,8 @@ void views_render(void) {
         setting_action(90 + 2 * SETTINGS_ROW_PITCH, "Reboot system", "system_reboot");
     } else if (!strcmp(p, "software")) {
         software_view();
+    } else if (!strcmp(p, "timelapse")) {
+        timelapse_view();
     } else if (!strcmp(p, "print_watch")) {
         print_watch_view();
     } else if (!strcmp(p, "creality_bridge")) {
@@ -3873,6 +3896,7 @@ bool views_control_key(const char *action, char *key, size_t size) {
                               {"timezone_apply", "timezone"},
                               {"timelapse_on", "timelapse"},
                               {"timelapse_off", "timelapse"},
+                              {"toggle_opening", "timelapse"},
                               {"toggle_timelapse", "timelapse"}};
     for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         if (!strcmp(a, names[i][0])) {
@@ -4019,6 +4043,14 @@ void views_action(const char *a) {
                          "or both.\n\nUse Creality Print to monitor and control your printer from "
                          "a local computer, or use the Creality Cloud mobile app or website to "
                          "do it remotely.");
+        return;
+    }
+    if (!strcmp(a, "opening_help")) {
+        software_message("K2 Unlocked opening",
+                         "Each video starts with a one-second K2 Unlocked intro. Turn this off if "
+                         "you prefer your time-lapses without it.\n\n"
+                         "If you share a clip on social media, I'd love it if you kept the intro. "
+                         "It helps others discover K2 Unlocked.");
         return;
     }
     if (!strcmp(a, "timelapse_help")) {
@@ -4471,6 +4503,12 @@ void views_action(const char *a) {
             cJSON_AddStringToObject(app.draft, "color", hex);
             app.edit_dirty = true;
             ui_route("edit", false);
+        }
+    } else if (!strcmp(a, "toggle_opening")) {
+        if (B("platform.timelapse.enabled") && cJSON_IsBool(J("platform.timelapse.add_opening"))) {
+            cJSON *r = request("timelapse");
+            cJSON_AddBoolToObject(r, "add_opening", !B("platform.timelapse.add_opening"));
+            ui_send(r);
         }
     } else if (!strcmp(a, "toggle_timelapse") || !strcmp(a, "timelapse_on") ||
                !strcmp(a, "timelapse_off")) {

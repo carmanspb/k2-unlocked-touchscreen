@@ -1146,7 +1146,21 @@ while True:
   self.assertEqual(commands,[{'action':'files','source':'gcodes'}])
   software,_=self.render('software')
   general,_=self.render('settings')
-  self.assertTrue(any(item['action']=='toggle_timelapse' for item in general))
+  self.assertFalse(any(item['action']=='toggle_timelapse' for item in general))
+  self.assertTrue(any(item['action']=='route:timelapse' for item in software))
+  data=copy.deepcopy(self.data)
+  data['platform']['timelapse']={'enabled':True,'add_opening':True}
+  hidden,_=self.render('software',['route:timelapse','toggle_timelapse'],data=data)
+  self.assertFalse({'toggle_opening','opening_help'} & {item['action'] for item in hidden})
+  self.assertTrue(any(item['action']=='toggle_timelapse' for item in hidden))
+  menu,commands=self.render('software',['route:timelapse'],data=data)
+  self.assertTrue({'toggle_timelapse','toggle_opening','opening_help'} <= {item['action'] for item in menu})
+  self.assertEqual(commands,[])
+  _,commands=self.render('timelapse',['toggle_opening','toggle_opening'],data=data)
+  self.assertEqual(commands,[{'action':'timelapse','add_opening':False},{'action':'timelapse','add_opening':True}])
+  del data['platform']['timelapse']['add_opening']
+  legacy,_=self.render('timelapse',data=data)
+  self.assertFalse(any(item['action']=='toggle_opening' for item in legacy))
   self.assertFalse(any(item['action']=='toggle_timelapse' for item in software))
   self.assertTrue(any(item['action']=='ssh_help' for item in software))
   self.assertFalse(any(item['action']=='route:update' for item in software))
@@ -1186,14 +1200,14 @@ while True:
    self.assertEqual([o['value'] for o in options if o.get('action')=='preference'
                      and o.get('key')==key],values)
 
- def test_general_timelapse_switch_refreshes_after_external_change(self):
+ def test_features_timelapse_status_refreshes_after_external_change(self):
   data=copy.deepcopy(self.data)
   data['platform']['timelapse']={'enabled':False}
-  self.render('settings',data=data)
+  self.render('software',data=data)
   before=(self.path/'screen.ppm').read_bytes()
   changed=copy.deepcopy(data)
   changed['platform']['timelapse']['enabled']=True
-  _,commands=self.render('settings',actions=[{'snapshot':changed}],data=data)
+  _,commands=self.render('software',actions=[{'snapshot':changed}],data=data)
   self.assertEqual(commands,[])
   self.assertNotEqual((self.path/'screen.ppm').read_bytes(),before)
 

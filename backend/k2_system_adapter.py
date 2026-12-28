@@ -181,7 +181,11 @@ class K2SystemAdapter:
     def format_usb(self, drive_id):
         self._call("usb.format", {"id": drive_id, "confirm": True}, timeout=50)
 
-    def timelapse(self, enabled=None):
+    def timelapse(self, enabled=None, *, add_opening=None):
+        if add_opening is not None:
+            if enabled is not None or type(add_opening) is not bool:
+                raise ValueError("Expected one time-lapse preference")
+            return self._call("timelapse.set", {"add_opening": add_opening})
         if enabled is None:
             return self._call("timelapse.get")
         return self._call("timelapse.set", {"enabled": enabled})

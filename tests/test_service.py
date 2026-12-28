@@ -283,6 +283,19 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(self.s.platform["timelapse"]["enabled"], value)
         self.mr.request.assert_not_called()
 
+    def test_opening_can_change_during_print_without_changing_capture(self):
+        self.state["print_stats"]["state"] = "printing"
+        for value in (False, True):
+            actual = {"enabled": True, "add_opening": value}
+            self.s.system.api.call = mock.Mock(side_effect=[{}, actual])
+            self.run_action("timelapse", add_opening=value)
+            self.assertEqual(self.s.system.api.call.call_args_list, [
+                mock.call("timelapse.set", {"add_opening": value}),
+                mock.call("timelapse.get"),
+            ])
+            self.assertEqual(self.s.platform["timelapse"], actual)
+        self.mr.request.assert_not_called()
+
     def test_lost_timelapse_response_uses_actual_setting(self):
         self.s.platform["timelapse"] = {"enabled": False}
         self.s.system.api.call = mock.Mock(side_effect=[TimeoutError("response lost"), {"enabled": True}])

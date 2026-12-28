@@ -124,7 +124,7 @@ def snapshot(printing=False):
             "free": "12 GB free",
             "usb": {"mounted": True, "model": "Demo USB drive"},
             "usb_free": "8 GB free",
-            "timelapse": {"enabled": True},
+            "timelapse": {"enabled": True, "add_opening": True},
             "recordings": [
                 {"path": name, "modified": 1795387354 - index * 3600}
                 for index, name in enumerate(
