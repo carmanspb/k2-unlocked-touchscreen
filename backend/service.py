@@ -90,7 +90,8 @@ LIVE_FIELDS = {
     "print_watch": ("blocked", "reason", "startup_retry_pending",
                     "print_active", "pause_requested",
                     "failed_prompt_active", "no_extrusion_prompt_active",
-                    "no_extrusion_service_ready", "no_extrusion_parking", "external_pause_ready"),
+                    "no_extrusion_service_ready", "no_extrusion_parking", "external_pause_ready",
+                    "paused_service_ready"),
     "toolhead": ("homed_axes", "position"),
     "gcode_move": ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin"),
     "extruder": ("temperature", "target", "can_extrude"),
@@ -1845,7 +1846,8 @@ class Service:
                 )
             if (status.get("print_stats", {}).get("state") == "paused"
                     and ((status.get("print_watch") or {}).get("no_extrusion_prompt_active") is True
-                         or (status.get("print_watch") or {}).get("external_pause_ready") is True)):
+                         or (status.get("print_watch") or {}).get("external_pause_ready") is True
+                         or (status.get("print_watch") or {}).get("paused_service_ready") is True)):
                 self.gcode(self.action_command("motion.no_extrusion_position",
                                                axis=axis.upper(), value=value, speed=speed / 60))
                 return
@@ -1883,7 +1885,8 @@ class Service:
             if not math.isfinite(speed) or speed <= 0:
                 raise ValueError("Extrusion speed is unavailable")
             if (status.get("print_stats", {}).get("state") == "paused"
-                    and (status.get("print_watch") or {}).get("no_extrusion_prompt_active") is True):
+                    and ((status.get("print_watch") or {}).get("no_extrusion_prompt_active") is True
+                         or (status.get("print_watch") or {}).get("paused_service_ready") is True)):
                 self.gcode(self.action_command("motion.no_extrusion_extrude",
                                                value=value, speed=speed))
                 return

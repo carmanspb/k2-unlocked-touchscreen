@@ -726,7 +726,8 @@ bool ui_unavailable(const char *title, const char *verb) {
     /* Leave the page open while parking. The backend gates each XY move. */
     if (policy->stage != PRESENTATION_PRINTING ||
         (!strcmp(app.route, "move") &&
-         (presentation_no_extrusion_pause() || presentation_external_pause())))
+         (presentation_no_extrusion_pause() || presentation_external_pause() ||
+          presentation_paused_service())))
         return false;
     char heading[200], detail[350];
     snprintf(heading, sizeof(heading), "%s %s", title, policy->title);

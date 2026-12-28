@@ -884,6 +884,20 @@ static bool slot_locked_for_print(const char *slot) {
     return false;
 }
 
+static bool slot_locked_for_profile_save(const char *slot) {
+    if (!slot_locked_for_print(slot))
+        return false;
+    if (!app.paused || !strcmp(slot, "E"))
+        return true;
+    cJSON *editable = J("status.k2_cfs.paused_profile_editable_slots");
+    cJSON *entry;
+    cJSON_ArrayForEach(entry, editable) {
+        if (cJSON_IsString(entry) && !strcmp(entry->valuestring, slot))
+            return false;
+    }
+    return true;
+}
+
 typedef struct {
     lv_color_t filament;
     double fill;
@@ -1051,7 +1065,7 @@ static void filament_actions(bool scanning) {
         can_load = can_unload = false;
     if (has_cfs) {
         bool identified = !external && jbool(selected, "rfid_identified", false);
-        bool read_only = identified || slot_locked_for_print(app.selected_slot);
+        bool read_only = identified || slot_locked_for_profile_save(app.selected_slot);
         bool scanning_selected = scanning && filament_slot_busy(app.selected_slot);
         button_fixed(app.content, read_only ? "Details" : "Edit", 44, 398, 110, 68,
                      (selected || external) && read_only            ? "rfid_details"
@@ -1337,7 +1351,7 @@ static void edit_view(void) {
     cJSON *slot = slot_record(app.selected_slot);
     bool identified = strcmp(app.selected_slot, "E") && jbool(slot, "rfid_identified", false);
     bool print_locked = slot_locked_for_print(app.selected_slot);
-    bool read_only = identified || print_locked;
+    bool read_only = identified || slot_locked_for_profile_save(app.selected_slot);
     if (strcmp(app.selected_slot, "E") && !slot_record(app.selected_slot)) {
         center_message("CFS slot unavailable", "Reconnect the CFS before editing this slot.",
                        "Back to filament", "route:filament");
@@ -1378,7 +1392,8 @@ static void edit_view(void) {
         return;
     }
     button_fixed(app.content, "Cancel", 0, 402, 210, 64, "cancel_edit", false);
-    button_fixed(app.content, "Reset", 232, 402, 210, 64, "reset_spool", false);
+    if (!print_locked)
+        button_fixed(app.content, "Reset", 232, 402, 210, 64, "reset_spool", false);
     button_fixed(app.content, "Save", 464, 402, 210, 64, "save_slot", true);
 }
 static void materials_view(void) {

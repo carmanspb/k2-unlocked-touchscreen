@@ -200,6 +200,26 @@ class FlowTests(unittest.TestCase):
         self.assertFalse(any(item["action"] == "save_slot" for item in items))
         self.assertEqual(commands, [])
 
+    def test_paused_assigned_slot_can_save_but_not_clear(self):
+        data = copy.deepcopy(self.data)
+        data["status"]["print_stats"]["state"] = "paused"
+        data["status"]["k2_cfs"]["print_locked_slots"] = ["A"]
+        data["status"]["k2_cfs"]["paused_profile_editable_slots"] = ["A"]
+        data["availability"] = action_policy.availability(data["status"], True, [])
+        items, commands = self.render("filament", ["slot:A", "edit_slot"], data=data)
+        actions = {item["action"]: item for item in items}
+        self.assertTrue(actions["save_slot"]["enabled"])
+        self.assertNotIn("reset_spool", actions)
+        self.assertEqual(commands, [])
+        changed = copy.deepcopy(data)
+        changed["status"]["k2_cfs"]["paused_profile_editable_slots"] = []
+        changed["availability"] = action_policy.availability(changed["status"], True, [])
+        items, commands = self.render("filament", [
+            "slot:A", "edit_slot", {"snapshot": changed}, "save_slot",
+        ], data=data)
+        self.assertFalse(any(item["action"] == "save_slot" and item["enabled"] for item in items))
+        self.assertEqual(commands, [])
+
     def test_cfs_preferences_can_change_during_printing(self):
         data = copy.deepcopy(self.data)
         data["status"]["print_stats"]["state"] = "printing"
