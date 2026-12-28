@@ -723,8 +723,11 @@ static void presentation_dialog(const char *title, const char *detail, const cha
 }
 bool ui_unavailable(const char *title, const char *verb) {
     const PresentationPolicy *policy = presentation_policy();
+    /* Leave the page open while parking. The backend gates each XY move. */
+    bool external_pause = app.paused && cJSON_IsFalse(J("status.k2_cfs.fitted")) &&
+                          cJSON_IsBool(J("status.print_watch.external_pause_ready"));
     if (policy->stage != PRESENTATION_PRINTING ||
-        (!strcmp(app.route, "move") && presentation_no_extrusion_pause()))
+        (!strcmp(app.route, "move") && (presentation_no_extrusion_pause() || external_pause)))
         return false;
     char heading[200], detail[350];
     snprintf(heading, sizeof(heading), "%s %s", title, policy->title);

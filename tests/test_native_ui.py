@@ -2771,6 +2771,34 @@ while True:
     self.assertTrue(any(i['action'].startswith(prefix) for i in items))
     self.assertEqual(commands,[])
 
+ def test_manual_external_pause_shows_xy_after_parking(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  status=data['status']
+  status['print_stats']['state']='paused'
+  status['k2_cfs'].update(fitted=False,active_slot=None)
+  status['toolhead']['homed_axes']='xyz'
+  status['print_watch']={'external_pause_ready':False}
+  data['availability']=action_policy.availability(status,True,())
+  parked=copy.deepcopy(data)
+  parked['status']['print_watch']['external_pause_ready']=True
+  parked['availability']=action_policy.availability(parked['status'],True,())
+  for ready in (False,True):
+   steps=['route:move']+([{'snapshot':parked}] if ready else [])
+   items,_=self.render('home',steps,data)
+   controls={i['action']:i['enabled'] for i in items}
+   for key in ('jog:X:1','jog:Y:1','position:X','position:Y'):
+    self.assertEqual(controls[key],ready,key)
+   for key in ('jog:Z:1','position:Z','motor_toggle','extrude:1'):
+    self.assertFalse(controls.get(key),key)
+  items,commands=self.render('move',['jog:X:1'],parked)
+  self.assertEqual(commands[0]['action'],'jog')
+  for state,fitted in (('printing',False),('paused',True)):
+   status['print_stats']['state']=state
+   status['k2_cfs']['fitted']=fitted
+   items,_=self.render('move',data=data)
+   self.assertNotIn('jog:X:1',[i['action'] for i in items])
+
  def test_no_extrusion_prompt_opens_its_screen_and_uses_klipper_buttons(self):
   data=copy.deepcopy(self.data)
   data['status']['print_stats']={'state':'paused','filename':'part.gcode'}
