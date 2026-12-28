@@ -2807,6 +2807,16 @@ while True:
     self.assertFalse(controls.get(key),key)
   items,commands=self.render('move',['jog:X:1'],parked)
   self.assertEqual(commands[0]['action'],'jog')
+  change=copy.deepcopy(parked)
+  self.service.gcode_prompts.restore_filament(dict(kind='change',title='Change filament',
+    detail='Change filament.',start=False,ready=False))
+  change['gcode_prompt']=self.service.gcode_prompts.current
+  items,commands=self.render('failed_print',['route:move','jog:Y:1'],change)
+  self.assertEqual(commands,[{'action':'jog','axis':'Y','value':10}])
+  controls={i['action']:i['enabled'] for i in items}
+  self.assertTrue(controls['route:failed_print'])
+  for key in ('jog:Z:1','motor_toggle','extrude:1'):
+   self.assertFalse(controls.get(key),key)
   for state,fitted in (('printing',False),('paused',True)):
    status['print_stats']['state']=state
    status['k2_cfs']['fitted']=fitted

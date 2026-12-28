@@ -724,10 +724,9 @@ static void presentation_dialog(const char *title, const char *detail, const cha
 bool ui_unavailable(const char *title, const char *verb) {
     const PresentationPolicy *policy = presentation_policy();
     /* Leave the page open while parking. The backend gates each XY move. */
-    bool external_pause = app.paused && cJSON_IsFalse(J("status.k2_cfs.fitted")) &&
-                          cJSON_IsBool(J("status.print_watch.external_pause_ready"));
     if (policy->stage != PRESENTATION_PRINTING ||
-        (!strcmp(app.route, "move") && (presentation_no_extrusion_pause() || external_pause)))
+        (!strcmp(app.route, "move") &&
+         (presentation_no_extrusion_pause() || presentation_external_pause())))
         return false;
     char heading[200], detail[350];
     snprintf(heading, sizeof(heading), "%s %s", title, policy->title);
@@ -1938,9 +1937,11 @@ static void navigation(void) {
     lv_obj_set_style_border_side(app.nav, LV_BORDER_SIDE_RIGHT, 0);
     lv_obj_set_style_border_color(app.nav, edge, 0);
     const char *names[] = {"house", "printer-3d", "folder-open", "settings"};
-    const char *printer_route = B("status.bed_inspection.blocked")  ? "bed_debris"
-                                : presentation_no_extrusion_pause() ? "move"
-                                                                    : app.control_tab;
+    const char *printer_route = B("status.bed_inspection.blocked") ? "bed_debris"
+                                : (presentation_no_extrusion_pause() ||
+                                   (presentation_external_pause() && J("gcode_prompt.filament")))
+                                    ? "move"
+                                    : app.control_tab;
     const char *routes[] = {"home", printer_route, "files", app.settings_tab};
     int current = (!strcmp(app.route, "home") || !strcmp(app.route, "objects")) ? 0
                   : (!strcmp(app.route, "files") || !strcmp(app.route, "file") ||
