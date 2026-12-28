@@ -166,7 +166,7 @@ class PolicyTests(unittest.TestCase):
         self.state["toolhead"]["homed_axes"] = "xyz"
         watch = self.state["print_watch"] = {}
         for ready in (False, True):
-            watch["external_pause_ready"] = ready
+            watch["paused_service"] = "xy" if ready else "unavailable"
             controls = action_policy.availability(self.state, True, ())
             for key in ("jog:X", "position:Y", "move_step"):
                 self.assertEqual(controls[key]["enabled"], ready, key)
@@ -184,7 +184,7 @@ class PolicyTests(unittest.TestCase):
             self.state["k2_cfs"]["fitted"] = fitted
             for ready in (False, True):
                 with self.subTest(fitted=fitted, ready=ready):
-                    self.state["print_watch"] = {"paused_service_ready": ready}
+                    self.state["print_watch"] = {"paused_service": "motion" if ready else "unavailable"}
                     controls = action_policy.availability(self.state, True, ())
                     for key in ("jog:X", "position:Y", "move_step", "extrude"):
                         self.assertEqual(controls[key]["enabled"], ready, key)
@@ -204,7 +204,7 @@ class PolicyTests(unittest.TestCase):
         watch = self.state["print_watch"] = {"no_extrusion_prompt_active": True}
         commands = ("jog:X", "jog:Y", "position:X", "position:Y", "extrude", "move_step")
         for ready in (False, True):
-            watch["no_extrusion_service_ready"] = ready
+            watch["paused_service"] = "motion" if ready else "unavailable"
             available = action_policy.availability(self.state, True, ())
             for key in commands:
                 self.assertEqual(available[key]["enabled"], ready, key)
@@ -212,9 +212,11 @@ class PolicyTests(unittest.TestCase):
                 self.assertFalse(available[key]["enabled"], key)
             self.assertTrue(available["temperature:extruder"]["enabled"])
         watch["no_extrusion_prompt_active"] = False
+        watch["paused_service"] = "unavailable"
         with self.assertRaises(action_policy.ActionBusy):
             self.s.execute({"action": "jog", "axis": "X", "value": 1})
         watch["no_extrusion_prompt_active"] = True
+        watch["paused_service"] = "motion"
         with self.assertRaises(action_policy.ActionBusy):
             self.s.execute({"action": "jog", "axis": "Z", "value": 1})
         self.mr.run_gcode.assert_not_called()

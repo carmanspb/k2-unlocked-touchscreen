@@ -2792,10 +2792,10 @@ while True:
   status['print_stats']['state']='paused'
   status['k2_cfs'].update(fitted=False,active_slot=None)
   status['toolhead']['homed_axes']='xyz'
-  status['print_watch']={'external_pause_ready':False}
+  status['print_watch']={'paused_service':'unavailable'}
   data['availability']=action_policy.availability(status,True,())
   parked=copy.deepcopy(data)
-  parked['status']['print_watch']['external_pause_ready']=True
+  parked['status']['print_watch']['paused_service']='xy'
   parked['availability']=action_policy.availability(parked['status'],True,())
   for ready in (False,True):
    steps=['route:move']+([{'snapshot':parked}] if ready else [])
@@ -2817,7 +2817,7 @@ while True:
   self.assertTrue(controls['route:failed_print'])
   for key in ('jog:Z:1','motor_toggle','extrude:1'):
    self.assertFalse(controls.get(key),key)
-  for state,fitted in (('printing',False),('paused',True)):
+  for state,fitted in (('printing',False),):
    status['print_stats']['state']=state
    status['k2_cfs']['fitted']=fitted
    items,_=self.render('move',data=data)
@@ -2834,7 +2834,7 @@ while True:
      status['k2_cfs']['fitted']=fitted
      status['toolhead']['homed_axes']='xyz'
      status['extruder'].update(can_extrude=True,temperature=210)
-     status['print_watch']={'paused_service_ready':ready}
+     status['print_watch']={'paused_service':'motion' if ready else 'unavailable'}
      data['availability']=action_policy.availability(status,True,())
      items,commands=self.render('move',data=data)
      controls={i['action']:i['enabled'] for i in items}
@@ -2845,6 +2845,7 @@ while True:
      self.assertEqual(commands,[])
 
  def test_no_extrusion_prompt_opens_its_screen_and_uses_klipper_buttons(self):
+  import action_policy
   data=copy.deepcopy(self.data)
   data['status']['print_stats']={'state':'paused','filename':'part.gcode'}
   data['status']['print_watch']={'print_active':True,'no_extrusion_prompt_active':True}
@@ -2863,13 +2864,15 @@ while True:
   data['status']['extruder'].update(can_extrude=True,temperature=210)
   parking=copy.deepcopy(data)
   parking['gcode_prompt']=None
-  parking['status']['print_watch']={'no_extrusion_parking':True}
+  parking['status']['print_watch']={'no_extrusion_parking':True,'paused_service':'unavailable'}
+  parking['availability']=action_policy.availability(parking['status'],True,())
   items,_=self.render('home',actions=['route:move'],data=parking)
   controls={item['action']:item['enabled'] for item in items}
   self.assertTrue(controls['temperature:extruder'])
   self.assertFalse(controls['jog:X:1'])
   for parked in (False,True):
-   data['status']['print_watch']['no_extrusion_service_ready']=parked
+   data['status']['print_watch']['paused_service']='motion' if parked else 'unavailable'
+   data['availability']=action_policy.availability(data['status'],True,())
    items,_=self.render('no_extrusion',actions=['route:move'],data=data)
    controls={item['action']:item['enabled'] for item in items}
    self.assertTrue(controls['temperature:extruder'])

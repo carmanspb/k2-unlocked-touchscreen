@@ -203,34 +203,15 @@ def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
             and action in ("start", "resume", "plr", "load", "unload", "extrude",
                            "rfid_refresh", *SLOT_WRITES)):
         return box.get("startup_error") or ("CFS initialization failed" if box.get("startup_phase") == "error" else "Waiting for CFS")
-    if state == "paused" and (watch.get("no_extrusion_prompt_active") is True
-                              or watch.get("no_extrusion_parking") is True):
+    if state == "paused":
         if action == "temperature" and request.get("heater") != "extruder":
             return "Only nozzle temperature can be adjusted during this pause"
-        if (action in ("extrude", "move_step")
-                or (action in ("jog", "position")
-                    and str(request.get("axis", "")).lower() in ("x", "y"))):
-            if (watch.get("no_extrusion_prompt_active") is True
-                    and watch.get("no_extrusion_service_ready") is True
-                    and status.get("toolhead", {}).get("homed_axes") == "xyz"):
+        if action == "extrude" or action == "move_step" or (
+                action in JOG_ACTIONS and str(request.get("axis", "")).lower() in ("x", "y")):
+            capability = watch.get("paused_service")
+            if (capability == "motion" or (capability == "xy" and action != "extrude")):
                 return ""
             return "Wait until the printer has parked with enough bed clearance"
-    if state == "paused":
-        ready = watch.get("paused_service_ready")
-        if ready is not None:
-            if action == "temperature" and request.get("heater") != "extruder":
-                return "Only nozzle temperature can be adjusted during this pause"
-            if action in ("extrude", "move_step") or (
-                    action in ("jog", "position")
-                    and str(request.get("axis", "")).lower() in ("x", "y")):
-                if ready is True and status.get("toolhead", {}).get("homed_axes") == "xyz":
-                    return ""
-                return "Wait until the printer has parked with enough bed clearance"
-        elif (watch.get("external_pause_ready") is True
-                and status.get("toolhead", {}).get("homed_axes") == "xyz"
-                and (action == "move_step" or (action in ("jog", "position")
-                     and str(request.get("axis", "")).lower() in ("x", "y")))):
-            return ""
     if spec.idle_only and (
         state == "printing" or (state == "paused" and not bed_inspection_retry)
     ):
@@ -500,9 +481,8 @@ def availability_inputs(status, connected, operations):
         (status.get("toolhead", {}).get("homed_axes") or ""),
         bool(status.get("extruder", {}).get("can_extrude", False)),
         status.get("print_stats", {}).get("state"),
-        watch.get("no_extrusion_prompt_active"), watch.get("no_extrusion_service_ready"),
-        watch.get("no_extrusion_parking"), watch.get("external_pause_ready"),
-        watch.get("paused_service_ready"),
+        watch.get("no_extrusion_prompt_active"), watch.get("no_extrusion_parking"),
+        watch.get("paused_service"),
         status.get("idle_timeout", {}).get("state"),
         status.get("configfile", {}).get("save_config_pending"),
         status.get("motor_control", {}).get("motor_ready"),

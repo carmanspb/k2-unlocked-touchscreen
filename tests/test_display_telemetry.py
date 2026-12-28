@@ -43,7 +43,7 @@ class DisplayTelemetry(unittest.TestCase):
             'print_stats': {'state': 'paused'},
             'toolhead': {'homed_axes': 'xyz'},
             'print_watch': {'no_extrusion_prompt_active': True,
-                            'no_extrusion_service_ready': True},
+                            'paused_service': 'motion'},
         })
         self.s.submit({'action': 'view', 'page': 'move'})
         self.assertNotIn('gcode_move', self.s.status)

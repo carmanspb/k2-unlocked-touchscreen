@@ -725,9 +725,7 @@ bool ui_unavailable(const char *title, const char *verb) {
     const PresentationPolicy *policy = presentation_policy();
     /* Leave the page open while parking. The backend gates each XY move. */
     if (policy->stage != PRESENTATION_PRINTING ||
-        (!strcmp(app.route, "move") &&
-         (presentation_no_extrusion_pause() || presentation_external_pause() ||
-          presentation_paused_service())))
+        (!strcmp(app.route, "move") && presentation_paused_service()))
         return false;
     char heading[200], detail[350];
     snprintf(heading, sizeof(heading), "%s %s", title, policy->title);
@@ -1533,7 +1531,7 @@ void ui_data(cJSON *data) {
     bool boot_pending = B("boot_firmware.pending");
     bool webui_pending = B("software_controls.webui.pending");
     bool old_print = app.printing, old_pause = app.paused;
-    bool old_service_pause = presentation_no_extrusion_pause();
+    bool old_service_pause = presentation_service_recovery();
     char previous_file[1024];
     snprintf(previous_file, sizeof(previous_file), "%s", S("status.print_stats.filename"));
     int old_heaters = cJSON_GetArraySize(J("heaters"));
@@ -1703,7 +1701,7 @@ void ui_data(cJSON *data) {
         app.dirty = true;
     app.printing = !strcmp(S("status.print_stats.state"), "printing");
     app.paused = !strcmp(S("status.print_stats.state"), "paused");
-    if (old_service_pause != presentation_no_extrusion_pause())
+    if (old_service_pause != presentation_service_recovery())
         app.nav_dirty = true;
     const char *accent = jstr(data, "prefs.accent", "#3d8bfd");
     lv_color_t previous = app.accent;
@@ -1939,10 +1937,8 @@ static void navigation(void) {
     lv_obj_set_style_border_color(app.nav, edge, 0);
     const char *names[] = {"house", "printer-3d", "folder-open", "settings"};
     const char *printer_route = B("status.bed_inspection.blocked") ? "bed_debris"
-                                : (presentation_no_extrusion_pause() ||
-                                   (presentation_external_pause() && J("gcode_prompt.filament")))
-                                    ? "move"
-                                    : app.control_tab;
+                                : presentation_service_recovery()  ? "move"
+                                                                   : app.control_tab;
     const char *routes[] = {"home", printer_route, "files", app.settings_tab};
     int current = (!strcmp(app.route, "home") || !strcmp(app.route, "objects")) ? 0
                   : (!strcmp(app.route, "files") || !strcmp(app.route, "file") ||
