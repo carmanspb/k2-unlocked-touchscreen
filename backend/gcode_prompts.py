@@ -35,6 +35,28 @@ class GcodePrompts:
             self.pending = None
         return True
 
+    def restore_filament(self, state):
+        current = self.current or {}
+        if not state:
+            if current.get("filament"):
+                self.current = None
+                return True
+            return False
+        if current and current["title"] != state["title"] and not current.get("filament"):
+            return False
+        if current.get("filament") == state:
+            return False
+        if current.get("title") != state["title"]:
+            self.generation += 1
+            self.current = {"id": self.generation, "title": state["title"],
+                            "detail": state["detail"], "buttons": [
+                {"label": "Continue print", "style": "primary",
+                 "script": "M24" if state["start"] else "RESUME"},
+                {"label": "Cancel print", "style": "error",
+                 "script": "SDCARD_RESET_FILE" if state["start"] else "CANCEL_PRINT"}]}
+        self.current["filament"] = state
+        return True
+
     def restore_bed_inspection(self, status):
         if status.get("blocked"):
             if self.current is None:

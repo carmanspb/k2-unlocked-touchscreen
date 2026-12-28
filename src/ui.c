@@ -1982,14 +1982,15 @@ static void navigation(void) {
     if (!warning && !bed_blocked && !failed_print && !error_warning && cfs != CFS_ERROR &&
         !progress && !activity)
         return;
-    const char *caption = warning            ? policy->caption
-                          : bed_blocked      ? "Bed\nblocked"
-                          : failed_print     ? "Print\nissue"
-                          : error_warning    ? "Printer\nerror"
-                          : cfs == CFS_ERROR ? "CFS\nerror"
-                          : waiting_for_cfs  ? "Waiting\nfor CFS"
-                          : progress         ? policy->caption
-                                             : activity->caption;
+    const char *caption = warning                                      ? policy->caption
+                          : bed_blocked                                ? "Bed\nblocked"
+                          : failed_print && J("gcode_prompt.filament") ? "Filament"
+                          : failed_print                               ? "Print\nissue"
+                          : error_warning                              ? "Printer\nerror"
+                          : cfs == CFS_ERROR                           ? "CFS\nerror"
+                          : waiting_for_cfs                            ? "Waiting\nfor CFS"
+                          : progress                                   ? policy->caption
+                                                                       : activity->caption;
     lv_obj_t *control =
         button_fixed(app.nav, "", 4, 391, 76, 70,
                      warning            ? "route:printer_status"

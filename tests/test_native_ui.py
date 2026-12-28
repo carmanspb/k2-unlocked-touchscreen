@@ -3004,22 +3004,29 @@ while True:
   removed['status']['filament_switch_sensor filament_sensor']['filament_detected']=False
   self.assertEqual(indicator([{'snapshot':primed},{'snapshot':removed}]),(False,False))
 
- def test_multifilament_file_requires_fitted_cfs(self):
+ def test_mapping_only_with_fitted_cfs(self):
   data=copy.deepcopy(self.data)
   data['metadata']['filaments'].append({'tool':1,'type':'PLA'})
   items,_=self.render('file',['review_mapping'],data)
   self.assertIn('mapping_pick:1',[item['action'] for item in items])
   data['status']['k2_cfs'].update(fitted=False,active_slot=None)
   data['cfs_units']=0
-  items,commands=self.render('file',data=data)
-  self.assertNotIn('review_mapping',[item['action'] for item in items])
-  self.assertFalse(commands)
-  items,commands=self.render('file',['review_mapping','start_print'],data)
-  self.assertFalse(any(item['action'].startswith('mapping_pick:') for item in items))
-  self.assertFalse(commands)
-  data['metadata']['filaments'].pop()
-  items,_=self.render('file',data=data)
-  self.assertIn('review_mapping',[item['action'] for item in items])
+  data['status']['box']={'filament_prompt':{}}
+  for count in (2,1):
+   data['metadata']['filaments']=data['metadata']['filaments'][:count]
+   items,commands=self.render('file',['start_print'],data)
+   self.assertFalse(any(item['action'].startswith('mapping_pick:') for item in items))
+   self.assertEqual([cmd['action'] for cmd in commands],['start'])
+
+ def test_filament_wait_enables_continue_only_when_ready(self):
+  for ready in (False,True):
+   state=dict(kind='insert',title='Insert filament',detail='Insert filament.',ready=ready,start=True)
+   self.service.gcode_prompts.restore_filament(state)
+   self.data['gcode_prompt']=self.service.gcode_prompts.current
+   items,_=self.render('home',[{'snapshot':self.data}],{**self.data,'gcode_prompt':None})
+   actions=[item['action'] for item in items if item['enabled']]
+   self.assertIn('failed_print_cancel',actions)
+   self.assertEqual('failed_print_continue' in actions,ready)
 
  def test_external_only_filament_requests(self):
   data=copy.deepcopy(self.data)

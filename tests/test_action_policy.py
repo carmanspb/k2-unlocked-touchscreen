@@ -161,6 +161,21 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaises(action_policy.ActionBusy):
                 self.s.submit({"action": "timezone", "name": "Europe/Athens"})
 
+    def test_external_pause_allows_only_guarded_xy_motion(self):
+        self.state["print_stats"] = {"state": "paused"}
+        self.state["toolhead"]["homed_axes"] = "xyz"
+        watch = self.state["print_watch"] = {}
+        for ready in (False, True):
+            watch["external_pause_ready"] = ready
+            controls = action_policy.availability(self.state, True, ())
+            for key in ("jog:X", "position:Y", "move_step"):
+                self.assertEqual(controls[key]["enabled"], ready, key)
+            for key in ("jog:Z", "home", "motors", "extrude"):
+                self.assertFalse(controls[key]["enabled"], key)
+        self.s.execute({"action": "jog", "axis": "Y", "value": 1})
+        self.assertTrue(self.mr.run_gcode.call_args.args[0].startswith(
+            "PRINT_WATCH_SERVICE_MOVE AXIS=Y "))
+
     def test_no_extrusion_pause_allows_only_clearance_checked_service_controls(self):
         self.state["print_stats"] = {"state": "paused"}
         self.state["toolhead"]["homed_axes"] = "xyz"

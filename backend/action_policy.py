@@ -212,6 +212,11 @@ def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
                     and status.get("toolhead", {}).get("homed_axes") == "xyz"):
                 return ""
             return "Wait until the printer has parked with enough bed clearance"
+    if (state == "paused" and watch.get("external_pause_ready") is True
+            and status.get("toolhead", {}).get("homed_axes") == "xyz"
+            and (action == "move_step" or (action in ("jog", "position")
+                 and str(request.get("axis", "")).lower() in ("x", "y")))):
+        return ""
     if spec.idle_only and (
         state == "printing" or (state == "paused" and not bed_inspection_retry)
     ):
@@ -482,7 +487,7 @@ def availability_inputs(status, connected, operations):
         bool(status.get("extruder", {}).get("can_extrude", False)),
         status.get("print_stats", {}).get("state"),
         watch.get("no_extrusion_prompt_active"), watch.get("no_extrusion_service_ready"),
-        watch.get("no_extrusion_parking"),
+        watch.get("no_extrusion_parking"), watch.get("external_pause_ready"),
         status.get("idle_timeout", {}).get("state"),
         status.get("configfile", {}).get("save_config_pending"),
         status.get("motor_control", {}).get("motor_ready"),

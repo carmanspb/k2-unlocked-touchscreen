@@ -71,6 +71,17 @@ class MessageController:
     def response_line(self, line, status):
         previous = self.prompts.current
         handled = self.prompts.response(line)
+        box = status.get("box") or {}
+        if line in ("// action:prompt_end", "// action:prompt_show"):
+            # Status carries the sensor interlock. Never offer an unguarded
+            # generic Continue while the matching status update is in flight.
+            prompt = self.prompts.current
+            if (prompt and "filament_prompt" in box and not box["filament_prompt"]
+                    and prompt["title"] in ("Insert filament", "Pull out filament", "Change filament")
+                    and [b["script"] for b in prompt["buttons"]] in (
+                        ["RESUME", "CANCEL_PRINT"], ["M24", "SDCARD_RESET_FILE"])):
+                self.prompts.current = None
+            self.prompts.restore_filament(box.get("filament_prompt"))
         if line == "// action:prompt_end":
             # Web dismissal and Klipper resolution send the same event.
             # Keep Print Watch controls available until status clears the alert.

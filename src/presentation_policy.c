@@ -109,7 +109,7 @@ const char *presentation_print_alert_route(void) {
     if (B("status.print_watch.no_extrusion_prompt_active") ||
         !strcmp(S("gcode_prompt.title"), "Filament may not be extruding"))
         return "no_extrusion";
-    if (B("status.print_watch.failed_prompt_active") ||
+    if (J("gcode_prompt.filament") || B("status.print_watch.failed_prompt_active") ||
         !strcmp(S("gcode_prompt.title"), "Print needs attention"))
         return "failed_print";
     return "";
