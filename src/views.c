@@ -206,24 +206,8 @@ const char *slot_label(const char *slot) {
 static bool fitted(void) {
     return jbool(app.data, "status.k2_cfs.fitted", false);
 }
-static void spool_widget(lv_obj_t *parent, int x, int y, int size, const char *hex) {
-    lv_color_t ring = colour(hex);
-    if (ring.ch.red < 25 && ring.ch.green < 25 && ring.ch.blue < 25)
-        ring = colour("2d3238");
-    lv_obj_t *outer = box(parent, x, y, size, size, false);
-    lv_obj_set_style_bg_opa(outer, 0, 0);
-    lv_obj_clear_flag(outer, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(outer, size / 2, 0);
-    lv_obj_set_style_border_width(outer, 5, 0);
-    lv_obj_set_style_border_color(outer, ring, 0);
-    int inner_size = size / 2, inset = (size - inner_size) / 2 - 5;
-    lv_obj_t *inner = box(outer, inset, inset, inner_size, inner_size, false);
-    lv_obj_set_style_bg_opa(inner, 0, 0);
-    lv_obj_clear_flag(inner, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_radius(inner, inner_size / 2, 0);
-    lv_obj_set_style_border_width(inner, 2, 0);
-    lv_obj_set_style_border_color(inner, ring, 0);
-}
+static lv_obj_t *filament_reel(lv_obj_t *parent, int x, int y, int size, const char *hex,
+                               cJSON *record, const char *slot);
 /* All CFS representations consume the same backend-owned transition state. */
 static const char *filament_activity_label(void) {
     const char *action = S("filament_activity.action");
@@ -374,6 +358,26 @@ static void home_cfs(int top, int height) {
     if (!total)
         text(tile, "No slots", 62, (height - 20) / 2, 116, &font_ui_18, true);
 }
+static void filament_material_label(lv_obj_t *parent, const char *material, int x, int y, int width,
+                                    bool identified, const lv_font_t *font) {
+    const int badge = identified ? 20 : 0;
+    int room = width - badge - 12;
+    if (room <= 0)
+        return;
+    int label_width = lv_txt_get_width(material, strlen(material), font, 0, LV_TEXT_FLAG_NONE);
+    if (label_width > room) {
+        font = &font_ui_14;
+        label_width = lv_txt_get_width(material, strlen(material), font, 0, LV_TEXT_FLAG_NONE);
+    }
+    label_width = LV_MIN(label_width, room);
+    int label_x = x + (width - label_width - badge) / 2;
+    if (identified)
+        icon(parent, "rfid-identified", label_x, y + (font->line_height - 16) / 2 + 1, 16,
+             colour("f0f3f7"));
+    lv_obj_t *label = text(parent, material, label_x + badge, y, label_width, font, false);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+}
+
 static void home_spool(int top, int height) {
     cJSON *record = slot_record("E");
     bool identified = jbool(record, "rfid_identified", false);
@@ -381,18 +385,27 @@ static void home_spool(int top, int height) {
     bool ready = !*ui_control_reason("route:filament");
     lv_obj_t *tile =
         button(app.content, "", HOME_SIDE_X, top, HOME_SIDE_W, height, "route:filament", false);
-    spool_widget(tile, 13, (height - 36) / 2, 36,
-                 known && ready ? jstr(record, "color", "828b98") : "596371");
-    text(tile, "Spool holder", 62, height / 2 - 23, 118, &font_ui_16, false);
-    if (ready && filament_slot_busy("E"))
-        filament_spinner(tile, 9, (height - 44) / 2, 44);
-    if (identified)
-        icon(tile, "rfid-identified", 62, height / 2 + 5, 16, colour("f0f3f7"));
-    lv_obj_t *details =
-        text(tile, known ? jstr(record, "type", "") : "Set details", identified ? 83 : 62,
-             height / 2 + 3, identified ? 97 : 118, &font_ui_16, true);
-    lv_label_set_long_mode(details, LV_LABEL_LONG_DOT);
-    lv_obj_set_height(details, 23);
+    bool feeding = ready && B("status.box.external_primed") && feeding_slot("E");
+    const int size = 32, nozzle = 16, center = 27;
+    int y = (height - size) / 2;
+    filament_reel(tile, center - size / 2, y, size,
+                  known && ready ? jstr(record, "color", "828b98") : "596371", record, "E");
+    if (feeding)
+        icon(tile, "nozzle", center - nozzle / 2, y + size + 2, nozzle, colour("f0f3f7"));
+    if (!known) {
+        centered(text(tile, "Spool holder", 46, (height - font_ui_20.line_height) / 2, 132,
+                      &font_ui_20, true));
+        return;
+    }
+    const char *kind = jstr(record, "type", "");
+    const lv_font_t *font = &font_ui_22;
+    int room = identified ? 100 : 120;
+    if (lv_txt_get_width(kind, strlen(kind), font, 0, LV_TEXT_FLAG_NONE) > room)
+        font = &font_ui_18;
+    if (lv_txt_get_width(kind, strlen(kind), font, 0, LV_TEXT_FLAG_NONE) > room)
+        font = &font_ui_14;
+    filament_material_label(tile, kind, 46, (height - font->line_height) / 2, 132, identified,
+                            font);
 }
 static void file_title(char *out, size_t size, const char *path) {
     const char *base = strrchr(path, '/');
@@ -1001,7 +1014,7 @@ static lv_obj_t *filament_reel(lv_obj_t *parent, int x, int y, int size, const c
     const char *activity = S("filament_activity.action");
     bool reading = jbool(record, "rfid_reading", false);
     bool rotating = filament_slot_busy(slot) && jbool(J("filament_activity"), "rotating", true);
-    if (face->occupied && (reading || rotating)) {
+    if (face->occupied && fitted() && (reading || rotating)) {
         face->reverse = !reading && !strcmp(activity, "unload");
         face->rotation = lv_timer_create(redraw_reel, LV_DISP_DEF_REFR_PERIOD, reel);
     }
@@ -1031,26 +1044,6 @@ static void reel_slot_label(lv_obj_t *reel, const char *slot, int size) {
                            advance + 2, font, false);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_style_text_letter_space(label, 0, 0);
-}
-
-static void filament_material_label(lv_obj_t *parent, const char *material, int x, int y, int width,
-                                    bool identified, const lv_font_t *font) {
-    const int badge = identified ? 20 : 0;
-    int room = width - badge - 12;
-    if (room <= 0)
-        return;
-    int label_width = lv_txt_get_width(material, strlen(material), font, 0, LV_TEXT_FLAG_NONE);
-    if (label_width > room) {
-        font = &font_ui_14;
-        label_width = lv_txt_get_width(material, strlen(material), font, 0, LV_TEXT_FLAG_NONE);
-    }
-    label_width = LV_MIN(label_width, room);
-    int label_x = x + (width - label_width - badge) / 2;
-    if (identified)
-        icon(parent, "rfid-identified", label_x, y + (font->line_height - 16) / 2 + 1, 16,
-             colour("f0f3f7"));
-    lv_obj_t *label = text(parent, material, label_x + badge, y, label_width, font, false);
-    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
 }
 
 static void filament_actions(bool scanning) {
