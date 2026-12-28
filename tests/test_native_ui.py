@@ -3077,6 +3077,43 @@ while True:
   removed['status']['filament_switch_sensor filament_sensor']['filament_detected']=False
   self.assertEqual(indicator([{'snapshot':primed},{'snapshot':removed}]),(False,False))
 
+  def home_tile(actions):
+   _,commands=self.render('home',actions,data)
+   self.assertFalse(commands)
+   with Image.open(self.path/'screen.ppm') as screen:
+    return screen.crop((591,289,781,369))
+  empty=copy.deepcopy(data)
+  empty['slots']=[dict(slot='E',type='',color='')]
+  empty['status']['filament_switch_sensor filament_sensor']['filament_detected']=False
+  blank=home_tile([{'snapshot':empty}])
+  profile=home_tile([])
+  loaded=home_tile([{'snapshot':primed}])
+  cleared=home_tile([{'snapshot':primed},{'snapshot':removed}])
+  # The reel stays centered even when the material replaces the placeholder.
+  for tile in (blank,profile):
+   rim=tile.crop((0,0,46,80)).convert('L').point(lambda v:255 if v>100 else 0).getbbox()
+   self.assertIsNotNone(rim)
+   self.assertAlmostEqual((rim[1]+rim[3])/2,40,delta=1)
+  branded=copy.deepcopy(data)
+  branded['slots'][0]['name']='Creality Hyper PLA'
+  self.assertEqual(home_tile([{'snapshot':branded}]).tobytes(),profile.tobytes())
+  # Only the nozzle may change when loading completes.
+  nozzle=(20,58,36,74)
+  self.assertGreater(loaded.crop(nozzle).convert('L').getextrema()[1],175)
+  loaded.paste(profile.crop(nozzle),nozzle)
+  self.assertEqual(loaded.tobytes(),profile.tobytes())
+  self.assertEqual(cleared.tobytes(),profile.tobytes())
+
+  def reel_frame(page,rect,ms):
+   self.render(page,[{'advance_ms':ms}],data)
+   with Image.open(self.path/'screen.ppm') as screen:
+    return screen.crop(rect).tobytes()
+  for action in ('load','unload'):
+   data['filament_activity']={'action':action,'slot':'E','rotating':True}
+   for page,rect in [('home',(601,312,637,348)),('filament',(368,202,430,264))]:
+    with self.subTest(page=page,action=action):
+     self.assertEqual(reel_frame(page,rect,20),reel_frame(page,rect,220))
+
  def test_mapping_only_with_fitted_cfs(self):
   data=copy.deepcopy(self.data)
   data['metadata']['filaments'].append({'tool':1,'type':'PLA'})

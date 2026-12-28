@@ -6,11 +6,13 @@
 
 typedef struct {
     const char *routes;
-    const char *inputs[15];
+    const char *inputs[16];
 } ViewSpec;
 static const ViewSpec views[] = {
     {"home",
-     {"settings", "platform.print_preview_busy", "platform.starting_file", "filament_activity"}},
+     {"settings", "platform.print_preview_busy", "platform.starting_file", "filament_activity",
+      "status.box.external_primed",
+      "status.filament_switch_sensor filament_sensor.filament_detected"}},
     {"move",
      {"settings", "status.toolhead.homed_axes", "status.stepper_enable",
       "status.extruder.can_extrude", "status.k2_cfs.fitted",

@@ -201,7 +201,7 @@ build_printer_layers()
 # The reel face rotates this transparent overlay independently of the slot label.
 from PIL import Image, ImageDraw
 
-for size in (62, 70):
+for size in (32, 62, 70):
     scale = 4
     center = (size - 1) // 2 + 0.5
     rim = size // 2 - 1
