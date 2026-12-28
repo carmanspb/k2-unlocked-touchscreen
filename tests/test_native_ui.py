@@ -2996,13 +2996,71 @@ while True:
   _,commands=self.render('file',['review_mapping','mapping_pick:0','mapping_set:A','back','review_mapping','start_print'])
   self.assertEqual(commands,[{'action':'start','path':'part.gcode','mapping':{'0':'A'},'calibrate':False}])
 
+ def test_external_sensor_and_primed_icons_follow_live_status(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['status']['k2_cfs'].update(fitted=False,active_slot=None)
+  data['cfs_units']=0
+  data['status']['box']={'external_primed':False}
+  data['status']['filament_switch_sensor filament_sensor']['filament_detected']=True
+  data['slots']=[dict(slot='E',type='PLA',color='5035CE')]
+  def indicator(actions):
+   _,commands=self.render('filament',actions,data)
+   self.assertFalse(commands)
+   with Image.open(self.path/'screen.ppm') as screen:
+    return tuple(screen.crop((386,y,412,y+24)).convert('L').getextrema()[1]>200
+                 for y in (276,306))
+  self.assertEqual(indicator([]),(True,False))
+  primed=copy.deepcopy(data)
+  primed['status']['box']['external_primed']=True
+  self.assertEqual(indicator([{'snapshot':primed}]),(True,True))
+  removed=copy.deepcopy(primed)
+  removed['status']['filament_switch_sensor filament_sensor']['filament_detected']=False
+  self.assertEqual(indicator([{'snapshot':primed},{'snapshot':removed}]),(False,False))
+
+ def test_multifilament_file_requires_fitted_cfs(self):
+  data=copy.deepcopy(self.data)
+  data['metadata']['filaments'].append({'tool':1,'type':'PLA'})
+  items,_=self.render('file',['review_mapping'],data)
+  self.assertIn('mapping_pick:1',[item['action'] for item in items])
+  data['status']['k2_cfs'].update(fitted=False,active_slot=None)
+  data['cfs_units']=0
+  items,commands=self.render('file',data=data)
+  self.assertNotIn('review_mapping',[item['action'] for item in items])
+  self.assertFalse(commands)
+  items,commands=self.render('file',['review_mapping','start_print'],data)
+  self.assertFalse(any(item['action'].startswith('mapping_pick:') for item in items))
+  self.assertFalse(commands)
+  data['metadata']['filaments'].pop()
+  items,_=self.render('file',data=data)
+  self.assertIn('review_mapping',[item['action'] for item in items])
+
+ def test_external_only_filament_requests(self):
+  data=copy.deepcopy(self.data)
+  data['status']['k2_cfs'].update(fitted=False,active_slot=None)
+  data['cfs_units']=0
+  data['slots']=[slot for slot in data['slots'] if slot['slot']=='E']
+  sensor=data['status']['filament_switch_sensor filament_sensor']
+  sensor['filament_detected']=False
+  items,commands=self.render('filament',data=data)
+  self.assertEqual(commands,[])
+  self.assertFalse(any(item['action'] in ('load','unload','confirmed') for item in items))
+  sensor['filament_detected']=True
+  _,commands=self.render('filament',['load'],data)
+  self.assertEqual(commands,[{'action':'load','slot':'E'}])
+  _,commands=self.render('filament',['unload'],data)
+  self.assertEqual(commands,[{'action':'unload'}])
+
  def test_no_cfs_and_multiple_cfs_use_correct_layout_variants(self):
   from PIL import Image
   data=copy.deepcopy(self.data);data['status']['k2_cfs'].update(fitted=False,active_slot=None)
   data['cfs_units']=0
+  data['status']['filament_switch_sensor filament_sensor']['filament_detected']=True
   items,_=self.render('filament',data=data)
   self.assert_rect(items,'edit_slot',[103,110,673,247])
-  self.assertFalse(any(item['action'] in ('load','unload') for item in items))
+  self.assertEqual(sum(item['action']=='edit_slot' for item in items),1)
+  self.assert_rect(items,'load',[243,398,190,68])
+  self.assert_rect(items,'unload',[445,398,190,68])
   edited,commands=self.render('filament',['edit_slot'],data)
   self.assertTrue(any(item['action']=='draft_temperature' for item in edited))
   self.assertEqual(commands,[])

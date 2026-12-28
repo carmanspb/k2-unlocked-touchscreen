@@ -6,7 +6,7 @@
 
 typedef struct {
     const char *routes;
-    const char *inputs[14];
+    const char *inputs[15];
 } ViewSpec;
 static const ViewSpec views[] = {
     {"home",
@@ -22,11 +22,14 @@ static const ViewSpec views[] = {
       "status.fan_generic exhaust_fan"}},
     {"filament|edit|materials|colors|mapping|mapping_pick",
      {"slots", "materials", "metadata", "cfs_units", "status.k2_cfs.online", "status.k2_cfs.fitted",
-      "status.k2_cfs.active_slot", "status.box.boxes", "status.box.startup_error",
-      "status.filament_switch_sensor filament_sensor", "platform.file_thumbnail",
-      "filament_activity", "status.k2_cfs.rfid_supported", "status.k2_cfs.print_locked_slots"}},
+      "status.k2_cfs.active_slot", "status.box.external_primed", "status.box.boxes",
+      "status.box.startup_error", "status.filament_switch_sensor filament_sensor",
+      "platform.file_thumbnail", "filament_activity", "status.k2_cfs.rfid_supported",
+      "status.k2_cfs.print_locked_slots"}},
     {"files", {"files", "files_refresh", "settings"}},
-    {"file", {"metadata", "file", "file_read", "platform.file_thumbnail", "slots", "settings"}},
+    {"file",
+     {"status.k2_cfs.fitted", "metadata", "file", "file_read", "platform.file_thumbnail", "slots",
+      "settings"}},
     {"refill_sequence", {"refill", "slots"}},
     {"settings|display|timers|refill",
      {"prefs", "refill", "settings", "cfs_units", "status.k2_cfs.fitted"}},
