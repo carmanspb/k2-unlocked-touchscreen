@@ -76,11 +76,15 @@ class MessageController:
             # Status carries the sensor interlock. Never offer an unguarded
             # generic Continue while the matching status update is in flight.
             prompt = self.prompts.current
-            if (prompt and "filament_prompt" in box and not box["filament_prompt"]
+            if (prompt and "filament_prompt" in box
                     and prompt["title"] in ("Insert filament", "Pull out filament", "Change filament")
                     and [b["script"] for b in prompt["buttons"]] in (
                         ["RESUME", "CANCEL_PRINT"], ["M24", "SDCARD_RESET_FILE"])):
                 self.prompts.current = None
+                state = box["filament_prompt"] or {}
+                if (state.get("title") != prompt["title"]
+                        or state.get("start") != (prompt["buttons"][0]["script"] == "M24")):
+                    return handled
             self.prompts.restore_filament(box.get("filament_prompt"))
         if line == "// action:prompt_end":
             # Web dismissal and Klipper resolution send the same event.
