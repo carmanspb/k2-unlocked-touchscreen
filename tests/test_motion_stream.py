@@ -68,6 +68,23 @@ class MotionSubscriptionTests(unittest.TestCase):
         }, 'eventtime': 100}})
         self.assertEqual(self.s.snapshot()['motion']['current'], [250, 200, 10])
 
+    def test_stream_waits_for_ready_before_subscribing(self):
+        for state in ('startup', 'ready'):
+            with self.subTest(state=state), mock.patch('service.WebSocket') as websocket, \
+                    mock.patch('service.time.sleep', side_effect=RuntimeError('stop retry')):
+                ws = websocket.return_value
+                ws.receive.side_effect = [
+                    {'id': 3, 'result': {'klippy_connected': True, 'klippy_state': state}},
+                    OSError('connection lost'),
+                ]
+                with self.assertRaisesRegex(RuntimeError, 'stop retry'):
+                    self.s.stream()
+                methods = [call.args[0]['method'] for call in ws.send.call_args_list]
+                expected = ['server.info']
+                if state == 'ready':
+                    expected.append('printer.objects.subscribe')
+                self.assertEqual(methods, expected)
+
     def test_stream_failure_discards_cached_motion_sample(self):
         self.s.status['motion_report'] = {'live_position': [1, 2, 3]}
         self.s.stream_connected = True
