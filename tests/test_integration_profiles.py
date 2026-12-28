@@ -81,16 +81,16 @@ class Profiles(unittest.TestCase):
         native = Unlocked()
         settings = native.settings({
             "heater_generic chamber_heater": {"min_temp": -30, "max_temp": 80},
-            "temperature_fan_manual_floor chamber_exhaust_fans": {},
+            "temperature_fan_manual_floor chamber_fan": {},
         })
         objects = {"hark_chamber": None, "fan_generic exhaust_fan": None}
         self.assertEqual(native.subscription(objects), {
             "heater_generic chamber_heater": ["temperature", "target"],
-            "temperature_fan chamber_exhaust_fans": ["manual_speed"],
+            "temperature_fan chamber_fan": ["manual_speed"],
         })
         status = native.status({
             "heater_generic chamber_heater": {"temperature": 23, "target": 42},
-            "temperature_fan chamber_exhaust_fans": {"manual_speed": .25},
+            "temperature_fan chamber_fan": {"manual_speed": .25},
         }, {})
         self.assertEqual(status["hark_chamber"]["requested"], 42)
         self.assertEqual(status["fan_generic exhaust_fan"]["speed"], .25)
@@ -105,7 +105,7 @@ class Profiles(unittest.TestCase):
                 timeout=service.timeouts.quick_setting)
             service.execute({"action": "fan", "fan": "exhaust", "value": 25})
             mr.run_gcode.assert_called_with(
-                "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_exhaust_fans SPEED=0.25",
+                "SET_TEMPERATURE_FAN_MANUAL_SPEED TEMPERATURE_FAN=chamber_fan SPEED=0.25",
                 timeout=service.timeouts.quick_setting)
             mr.run_gcode.side_effect = TimeoutError("response lost")
             mr.status_snapshot.return_value = {
