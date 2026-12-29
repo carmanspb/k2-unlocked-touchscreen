@@ -1,6 +1,9 @@
 """Moonraker transport policies shared by every touchscreen request."""
 
 import http.client
+import http.server
+import threading
+import time
 import configparser
 import io
 import json
@@ -38,6 +41,8 @@ class MoonrakerClientTests(unittest.TestCase):
             self.assertEqual(open_url.call_args.kwargs["timeout"], DEFAULT_TIMEOUTS.restart)
             self.client.request("/printer/print/cancel", {})
             self.assertIsNone(open_url.call_args.kwargs["timeout"])
+            self.client.request("/printer/print/start", {"filename": "part.gcode"})
+            self.assertIsNone(open_url.call_args.kwargs["timeout"])
             self.client.run_gcode("PID_CALIBRATE HEATER=extruder TARGET=200")
             self.assertIsNone(open_url.call_args.kwargs["timeout"])
 
@@ -59,6 +64,32 @@ class MoonrakerClientTests(unittest.TestCase):
         with mock.patch("moonraker_client.urllib.request.urlopen", side_effect=rejected):
             with self.assertRaisesRegex(RuntimeError, "Klipper rejected restart"):
                 self.client.request("/printer/restart", {})
+
+    def test_delayed_start_response_outlives_quick_setting_timeout(self):
+        requests = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                requests.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                time.sleep(.08)  # Longer than the quick-setting deadline.
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"result":"ok"}')
+
+            def log_message(self, *args):
+                pass
+
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                client = Moonraker(f"http://127.0.0.1:{server.server_port}",
+                                   MoonrakerTimeouts(quick_setting=.02))
+                self.assertEqual(client.request("/printer/print/start", {"filename": "part.gcode"}), "ok")
+                self.assertEqual(requests, [("/printer/print/start", {"filename": "part.gcode"})])
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_file_reads_share_transport_and_media_timeout(self):
         self.response.status = 206
@@ -86,6 +117,8 @@ class MoonrakerClientTests(unittest.TestCase):
             client.run_gcode("SAVE_CONFIG")
             self.assertEqual(open_url.call_args.kwargs["timeout"], 125)
             client.run_gcode("G28")
+            self.assertEqual(open_url.call_args.kwargs["timeout"], 45)
+            client.request("/printer/print/start", {"filename": "part.gcode"})
             self.assertEqual(open_url.call_args.kwargs["timeout"], 45)
             client.read_bytes("/server/files/gcodes/a.png", limit=20, media=True)
             self.assertEqual(open_url.call_args.kwargs["timeout"], 7)

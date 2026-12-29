@@ -13,6 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 from service import Service, WebSocket
+from moonraker_client import MoonrakerTimeouts
 from snapshot_codec import SnapshotEncoder
 import platform_services
 import action_policy
@@ -1137,6 +1138,131 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(self.s.platform["thumbnail"], "selected.png")
         self.assertEqual(self.s.platform["estimated_time"], 1200)
 
+
+    def prepare_external_start(self, path="folder/part.gcode"):
+        self.s.metadata[path] = {"filaments": [{"tool": 0}]}
+        self.state["box"] = {"data_ready": True, "boxes": [], "filament_prompt": {},
+                             "slots": [{"index": 16, "external": True, "material": "PLA"}],
+                             "filament_detected": False}
+        self.state["filament_switch_sensor filament_sensor"]["filament_detected"] = False
+        self.s.timeouts = MoonrakerTimeouts(quick_setting=.03)
+        return {"action": "start", "path": path, "mapping": {"0": "E"}}
+
+    def test_lost_start_response_recovers_exact_prestart_prompt(self):
+        request = self.prepare_external_start()
+        def accepted(*args):
+            self.state["print_stats"].update(filename=request["path"], state="standby")
+            self.state["virtual_sdcard"] = {"file_path": "/gcodes/" + request["path"], "is_active": False}
+            self.state["box"]["filament_prompt"] = {
+                "start": True, "kind": "insert", "title": "Insert filament", "detail": "Insert filament.", "ready": False,
+            }
+            raise TimeoutError("response lost")
+        self.mr.request.side_effect = accepted
+        self.s.run_operation(request, 1)
+        self.assertTrue(self.s.result["success"])
+        self.assertNotIn("starting_file", self.s.platform)
+        self.assertEqual(self.s.gcode_prompts.current["filament"]["kind"], "insert")
+        self.assertFalse(any(event["fault"] for event in self.s.events))
+        self.mr.request.assert_called_once_with("/printer/print/start", {"filename": request["path"]})
+
+    def test_lost_start_response_does_not_hide_rejection_or_mismatch(self):
+        request = self.prepare_external_start()
+        self.mr.request.side_effect = RuntimeError("Native start rejected")
+        self.s.run_operation(request, 1)
+        self.assertFalse(self.s.result["success"])
+        self.assertEqual(self.s.result["error"], "Native start rejected")
+        self.assertTrue(any(event["fault"] for event in self.s.events))
+        self.assertNotIn("starting_file", self.s.platform)
+        self.mr.request.assert_called_once()
+        self.mr.request.reset_mock()
+        def mismatched(*args):
+            self.state["print_stats"].update(filename="other/part.gcode", state="printing")
+            self.state["virtual_sdcard"] = {"file_path": "/gcodes/other/part.gcode", "is_active": True}
+            raise TimeoutError("response lost")
+        self.mr.request.side_effect = mismatched
+        self.s.run_operation(request, 2)
+        self.assertFalse(self.s.result["success"])
+        self.assertIn("different file", self.s.result["error"])
+        self.assertNotIn("starting_file", self.s.platform)
+        self.mr.request.assert_called_once()
+
+    def test_lost_start_without_confirmation_is_not_a_fault_or_retry(self):
+        request = self.prepare_external_start()
+        def stale(*args):
+            self.state["print_stats"].update(filename=request["path"], state="standby")
+            self.state["virtual_sdcard"] = {"file_path": None, "is_active": False}
+            raise TimeoutError("response lost")
+        self.mr.request.side_effect = stale
+        self.s.run_operation(request, 1)
+        self.assertFalse(self.s.result["success"])
+        self.assertEqual(self.s.events[-1]["title"], "Print start not confirmed")
+        self.assertFalse(self.s.events[-1]["fault"])
+        self.assertNotIn("starting_file", self.s.platform)
+        self.mr.request.assert_called_once()
+
+    def test_lost_start_response_with_native_error_is_reported(self):
+        request = self.prepare_external_start()
+        def failed(*args):
+            self.state["print_stats"].update(filename=request["path"], state="error", message="Startup homing failed")
+            self.state["virtual_sdcard"] = {"file_path": None, "is_active": False}
+            raise TimeoutError("response lost")
+        self.mr.request.side_effect = failed
+        self.s.run_operation(request, 1)
+        self.assertFalse(self.s.result["success"])
+        self.assertEqual(self.s.result["error"], "Startup homing failed")
+        self.assertTrue(self.s.events[-1]["fault"])
+        self.mr.request.assert_called_once()
+
+    def test_lost_start_and_unavailable_status_stays_unconfirmed(self):
+        request = self.prepare_external_start()
+        def unavailable(*args):
+            self.mr.status_snapshot.side_effect = RuntimeError("Status server unavailable")
+            raise TimeoutError("response lost")
+        self.mr.request.side_effect = unavailable
+        self.s.run_operation(request, 1)
+        self.assertEqual(self.s.events[-1]["title"], "Print start not confirmed")
+        self.assertFalse(self.s.events[-1]["fault"])
+        self.assertNotIn("starting_file", self.s.platform)
+        self.mr.request.assert_called_once()
+
+    def test_lost_start_and_malformed_status_stays_unconfirmed(self):
+        request = self.prepare_external_start()
+        for failure in (json.JSONDecodeError("Truncated reply", "", 0), {"status": None}):
+            with self.subTest(failure=failure):
+                self.mr.status_snapshot.side_effect = lambda **kwargs: {"status": self.mr.query(), "eventtime": time.monotonic()}
+                self.mr.status_snapshot.return_value = None
+                def malformed(*args):
+                    if isinstance(failure, Exception):
+                        self.mr.status_snapshot.side_effect = failure
+                    else:
+                        self.mr.status_snapshot.side_effect = None
+                        self.mr.status_snapshot.return_value = failure
+                    raise TimeoutError("response lost")
+                self.mr.request.reset_mock()
+                self.mr.request.side_effect = malformed
+                self.s.run_operation(request, 1)
+                self.assertEqual(self.s.events[-1]["title"], "Print start not confirmed")
+                self.assertFalse(self.s.events[-1]["fault"])
+                self.assertNotIn("starting_file", self.s.platform)
+                self.mr.request.assert_called_once()
+
+    def test_selected_unconfirmed_start_remains_cancellable(self):
+        request = self.prepare_external_start()
+        def selected(*args):
+            self.state["print_stats"].update(filename=request["path"], state="standby")
+            self.state["virtual_sdcard"] = {"file_path": "/gcodes/" + request["path"], "is_active": False}
+            raise TimeoutError("response lost")
+        self.mr.request.side_effect = selected
+        self.s.run_operation(request, 1)
+        self.assertEqual(self.s.platform["starting_file"], request["path"])
+        self.assertEqual(self.s.events[-1]["title"], "Print start not confirmed")
+        self.assertFalse(self.s.events[-1]["fault"])
+        self.assertTrue(self.s.snapshot()["availability"]["cancel"]["enabled"])
+        self.mr.request.assert_called_once()
+        self.mr.request.reset_mock(side_effect=True)
+        self.s.execute({"action": "cancel", "confirm": True})
+        self.mr.request.assert_called_once_with("/printer/print/cancel", {})
+        self.assertNotIn("starting_file", self.s.platform)
 
     def test_external_tools_use_manual_path_even_with_empty_sensor(self):
         self.s.metadata["part.gcode"] = {"filaments": [{"tool": 0}, {"tool": 1}]}
