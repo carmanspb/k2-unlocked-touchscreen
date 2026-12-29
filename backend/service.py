@@ -1953,6 +1953,10 @@ class Service:
                 raise ValueError("Fan control unavailable or invalid")
             self.quick_gcode(self.integration.fan(r["fan"], value), obj, "speed", value / 100)
         elif action in ("pause", "resume", "cancel"):
+            if action == "resume":
+                with self.lock:
+                    if action_policy.service_pending(self.operations.values()):
+                        raise action_policy.ActionBusy("Wait for the filament service action to finish")
             state = status.get("print_stats", {}).get("state")
             if action == "cancel" and r.get("confirm") is not True:
                 raise ValueError("Stopping requires confirmation")

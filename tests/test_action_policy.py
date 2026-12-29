@@ -242,6 +242,32 @@ class PolicyTests(unittest.TestCase):
         self.state["box"] = cases[0]
         self.assertFalse(action_policy.availability(self.state, True, (owner,))["jog:X"]["enabled"])
 
+    def test_home_resume_and_service_requests_cannot_overtake_each_other(self):
+        self.state["print_stats"] = {"state": "paused"}
+        self.state["toolhead"]["homed_axes"] = "xyz"
+        self.state["extruder"] = {"can_extrude": True, "temperature": 210.}
+        self.state["print_watch"] = {"paused_service": "motion"}
+        self.s.merge_status(self.state)
+        for action, resource in (("jog", "motion"), ("extrude", "filament"),
+                                 ("temperature", "nozzle")):
+            op = {"id": 5, "action": action, "heater": "extruder",
+                  "resources": [resource], "label": "Service", "started": 0}
+            self.s.operations[5] = op
+            available = action_policy.availability(self.state, True, (op,))
+            self.assertFalse(available["resume"]["enabled"], action)
+            self.assertTrue(available["cancel"]["enabled"], action)
+            with self.assertRaisesRegex(action_policy.ActionBusy, "service action"):
+                self.s.submit({"action": "resume"})
+            with self.assertRaisesRegex(action_policy.ActionBusy, "service action"):
+                self.s.execute({"action": "resume"})
+        self.s.operations.clear()
+        self.mr.run_gcode.assert_not_called()
+        with mock.patch("service.threading.Thread"):
+            self.s.submit({"action": "resume"})
+        available = action_policy.availability(self.state, True, self.s.operations.values())
+        for key in ("jog:X", "position:Y", "extrude", "temperature:extruder"):
+            self.assertFalse(available[key]["enabled"], key)
+
     def test_live_z_tune_only_during_active_print(self):
         self.state["print_stats"] = {"state": "paused"}
         self.state["gcode_move"].update(speed_factor=1., extrude_factor=1., homing_origin=[0, 0, 0])

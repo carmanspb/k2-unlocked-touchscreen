@@ -3638,6 +3638,24 @@ while True:
 
 
 
+ def test_home_resume_waits_for_local_service_motion(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats']['state']='paused'
+  data['status']['print_watch']={'paused_service':'motion'}
+  data['availability']=action_policy.availability(data['status'],True,())
+  items,_=self.render('home',data=data)
+  resume=next(i['action'] for i in items if i['action']=='{"action":"resume"}')
+  self.assertTrue(next(i['enabled'] for i in items if i['action']==resume))
+  busy=copy.deepcopy(data)
+  busy['operations']=[{'action':'jog','resources':['motion'],'label':'Moving'}]
+  busy['availability']=action_policy.availability(busy['status'],True,busy['operations'])
+  items,commands=self.render('home',[{'snapshot':busy},resume],data)
+  self.assertFalse(next(i['enabled'] for i in items if i['action']==resume))
+  self.assertEqual(commands,[])
+  items,commands=self.render('home',[{'snapshot':busy},{'snapshot':data},resume],data)
+  self.assertEqual(commands,[{'action':'resume'}])
+
  def test_paused_tune_leaves_ratios_enabled_but_blocks_both_z_controls(self):
   import action_policy
   data=copy.deepcopy(self.data)

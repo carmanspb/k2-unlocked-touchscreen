@@ -288,6 +288,12 @@ def automatic_rfid_reading(status):
 def reason(request, status, connected, operations, *, bed_inspection_retry=False):
     spec = describe(request)
     operations = tuple(operations)
+    if request.get("action") == "resume" and service_pending(operations):
+        return "Wait for the filament service action to finish"
+    if service_context(status) and service_control(request) and any(
+        op.get("action") == "resume" for op in operations
+    ):
+        return "Resuming print"
     if request.get("action") == "system_reboot" and not connected:
         # Disconnected telemetry may describe a print that has already ended.
         # K2 System independently checks current activity before rebooting.
