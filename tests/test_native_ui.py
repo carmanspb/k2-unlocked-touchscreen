@@ -924,6 +924,29 @@ while True:
       self.assertNotIn('cancel_print',actions)
       self.assert_rect(items,'route:history',[517,19,56,56])
 
+ def test_pending_start_cancel_requires_exact_selected_file(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  path='folder/part.gcode'
+  data['platform']['starting_file']=path
+  data['status']['print_stats'].update(state='standby',filename=path)
+  data['status']['virtual_sdcard']={'file_path':None,'is_active':False}
+  data['availability']=action_policy.availability(data['status'],True,[],starting_file=path)
+  items,commands=self.render('home',['cancel_print','confirmed'],data)
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='cancel_print'))
+  self.assertEqual(commands,[])
+  wrong=copy.deepcopy(data)
+  wrong['status']['virtual_sdcard']['file_path']='/gcodes/other/part.gcode'
+  wrong['availability']=action_policy.availability(wrong['status'],True,[],starting_file=path)
+  items,commands=self.render('home',['cancel_print','confirmed'],wrong)
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='cancel_print'))
+  self.assertEqual(commands,[])
+  selected=copy.deepcopy(data)
+  selected['status']['virtual_sdcard']['file_path']='/gcodes/'+path
+  selected['availability']=action_policy.availability(selected['status'],True,[],starting_file=path)
+  items,commands=self.render('home',[{'snapshot':selected},'cancel_print','confirmed'],data)
+  self.assertEqual(commands,[{'action':'cancel','confirm':True}])
+
  def test_new_start_after_failure_matches_a_fresh_start(self):
   data=copy.deepcopy(self.data)
   data['platform']['starting_file']='next.gcode'

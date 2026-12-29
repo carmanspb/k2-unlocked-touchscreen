@@ -147,7 +147,8 @@ applies to Restart Klipper, firmware restart, and `SAVE_CONFIG`; its default is
 The optional screw adjustment uses `bed_adjustment`, `bed_mesh`, and `cleanup`.
 `stream_connect`, `stream_handshake`, and `stream_idle` cover the Moonraker status
 WebSocket. `long_command` defaults to 0, meaning no HTTP response limit for
-calibration and other long G-code. A dropped restart response does not by itself
+print start, print cancellation, calibration and other long G-code. A dropped
+restart response does not by itself
 mean the printer failed to restart; the status screen keeps watching readiness.
 
 Image headers are checked before decoding; sources above 4,194,304 pixels use

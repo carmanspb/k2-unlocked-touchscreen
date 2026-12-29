@@ -7,7 +7,7 @@ its action key. Accepted operations reserve resources before their thread starts
 
 import sys
 from dataclasses import dataclass, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "features/cartographer-toggle"))
 import cartographer_toggle
@@ -201,6 +201,17 @@ def slot_edit_interlock(request, status):
 SETTINGS_IDLE_REASON = "Available when the printer is idle."
 
 
+def starting_file_selected(status, path):
+    """Require both the job name and the SD card's actual selected file."""
+    if not path or status.get("print_stats", {}).get("filename") != path:
+        return False
+    selected = (status.get("virtual_sdcard") or {}).get("file_path")
+    if not isinstance(selected, str) or not selected:
+        return False
+    parts = PurePosixPath(path).parts
+    return bool(parts and PurePosixPath(selected).parts[-len(parts):] == parts)
+
+
 def print_owned(status):
     """A job owns the printer even before or after print_stats says printing."""
     watch = status.get("print_watch") or {}
@@ -366,6 +377,10 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
             or action in SLOT_WRITES or action in ("temperature", "tune"))
             and any(op.get("action") == "cancel" for op in operations)):
         return "Stopping print in progress"
+    if (action == "cancel" and starting_file
+            and status.get("print_stats", {}).get("state") not in ("printing", "paused")
+            and not starting_file_selected(status, starting_file)):
+        return "Waiting for the printer to select the file"
     if action == "resume" and (service_pending(operations) or any(
             op.get("action") in ("load", "unload", "rfid_refresh") for op in operations)):
         return "Wait for the filament service action to finish"
@@ -652,6 +667,7 @@ def availability_inputs(status, connected, operations):
             "print_active", "startup_retry_pending", "pause_requested",
             "failed_prompt_active", "no_extrusion_prompt_active", "no_extrusion_parking")),
         (status.get("virtual_sdcard") or {}).get("is_active"),
+        (status.get("virtual_sdcard") or {}).get("file_path"),
         (status.get("pause_resume") or {}).get("is_paused"),
         (box.get("filament_prompt") or {}).get("start"),
         (box.get("filament_prompt") or {}).get("kind"),

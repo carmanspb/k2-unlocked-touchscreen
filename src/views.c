@@ -467,8 +467,7 @@ void view_home(void) {
                true);
         button(app.content, "icon:skip-object", 356, 391, 52, 70, starting ? NULL : "route:objects",
                false);
-        button(app.content, "icon:square", 418, 391, 52, 70, starting ? NULL : "cancel_print",
-               false);
+        button(app.content, "icon:square", 418, 391, 52, 70, "cancel_print", false);
     } else {
         const char *art = S("platform.printer_image");
         char fallback[sizeof(app.assets) + 40];

@@ -164,6 +164,17 @@ HARDWARE_SETTING_LABELS = {
 }
 
 
+class PrintStartUnconfirmed(RuntimeError):
+    """A lost response has not established success or failure."""
+
+
+def ambiguous_start_response(error):
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    return isinstance(error, (TimeoutError, ConnectionResetError,
+                              http.client.RemoteDisconnected, http.client.IncompleteRead))
+
+
 class Service:
     # Legacy snapshot and test accessors; MessageController owns the state.
     @property
@@ -1360,7 +1371,9 @@ class Service:
             # Keep the failed result, but let the retry screen own this stop.
             if action == "home" and failure == "Bed debris detected; clear the bed and retry homing":
                 return
-            printer_fault = action in action_policy.PRINTER_ERROR_ACTIONS and action != "screw_wizard"
+            uncertain_start = isinstance(error, PrintStartUnconfirmed)
+            printer_fault = (not uncertain_start and action in action_policy.PRINTER_ERROR_ACTIONS
+                             and action != "screw_wizard")
             self.event(
                 "Wi-Fi connection failed"
                 if action == "wifi_join"
@@ -1368,6 +1381,8 @@ class Service:
                 if action == "system_reboot"
                 else "Calibration completion unconfirmed"
                 if isinstance(error, first_run.CalibrationCompletionUnknown)
+                else "Print start not confirmed"
+                if uncertain_start
                 else spec.label + " failed",
                 failure,
                 fault=printer_fault,
@@ -1957,12 +1972,18 @@ class Service:
             state = status.get("print_stats", {}).get("state")
             if action == "cancel" and r.get("confirm") is not True:
                 raise ValueError("Stopping requires confirmation")
-            if state not in ("printing", "paused") or (
+            selected_start = (action == "cancel" and action_policy.starting_file_selected(
+                status, self.platform.get("starting_file", "")))
+            if (state not in ("printing", "paused") and not selected_start) or (
                 action == "resume" and state != "paused"
             ):
                 raise ValueError("No matching print operation")
             if action == "cancel":
                 self.action_request("print.cancel")
+                with self.lock:
+                    if selected_start:
+                        self.platform.pop("starting_file", None)
+                        self.changed()
             else:
                 self.gcode(self.action_command("print." + action))
         elif action == "tune":
@@ -2327,11 +2348,66 @@ class Service:
             self.changed()
         try:
             return self.integration.start_print(self.mr, path, mapping, status, bool(r.get("calibrate")))
-        except Exception:
+        except Exception as error:
+            if ambiguous_start_response(error):
+                return self.reconcile_print_start(path, status, error)
             with self.lock:
                 self.platform.pop("starting_file", None)
                 self.changed()
             raise
+
+    def reconcile_print_start(self, path, previous, cause):
+        # A lost response is not a second start request. Read the printer's
+        # native state while the existing start reservation remains active.
+        deadline = time.monotonic() + min(self.timeouts.quick_setting, 10.)
+        selected = False
+        failure = ""
+        while time.monotonic() < deadline:
+            with self.lock:
+                epoch = self.status_epoch
+                baseline = max(self.status_times.values(), default=float("-inf"))
+            observed = None
+            try:
+                remaining = max(.001, deadline - time.monotonic())
+                snapshot = self.mr.status_snapshot(timeout=min(self.timeouts.read, remaining))
+                with self.lock:
+                    if self.merge_status(snapshot["status"], snapshot.get("eventtime"),
+                                         full=True, epoch=epoch, clock_baseline=baseline):
+                        observed = dict(self.status)
+            except (OSError, RuntimeError, http.client.IncompleteRead, KeyError, TypeError):
+                pass  # A failed status read cannot establish a failed start.
+            if observed is not None:
+                stats = observed.get("print_stats") or {}
+                state = stats.get("state")
+                selected = action_policy.starting_file_selected(observed, path)
+                prompt = (observed.get("box") or {}).get("filament_prompt") or {}
+                sd = observed.get("virtual_sdcard") or {}
+                if model.stopped(observed):
+                    failure = ((observed.get("webhooks") or {}).get("state_message")
+                               or "Printer stopped during print startup")
+                elif (stats.get("filename") == path and state in ("error", "cancelled")
+                      and (selected or stats.get("state") != (previous.get("print_stats") or {}).get("state"))):
+                    failure = stats.get("message") or "Print startup stopped"
+                elif selected and (prompt.get("start") is True or state in ("printing", "paused")
+                                    or sd.get("is_active") is True):
+                    return
+                elif (not selected and stats.get("filename") and action_policy.print_owned(observed)):
+                    failure = "The printer started or selected a different file"
+                if failure:
+                    break
+            time.sleep(min(.25, max(0., deadline - time.monotonic())))
+        # A selected file can still be in preflight; leave its existing start
+        # reservation available for explicit cancellation. Otherwise do not
+        # leave the UI busy without evidence of an owned file.
+        if failure or not selected:
+            with self.lock:
+                self.platform.pop("starting_file", None)
+                self.changed()
+        if failure:
+            raise RuntimeError(failure) from cause
+        raise PrintStartUnconfirmed(
+            "The printer has not confirmed startup. Check the printer before trying again."
+        ) from cause
 
     def preference(self, r, status, settings):
         key, value = r["key"], r["value"]
@@ -2517,6 +2593,8 @@ class Service:
                               if previous_webhooks.get("state") in ("error", "shutdown") else "")
             previous_file = self.status.get("print_stats", {}).get("filename", "")
             previous_state = self.status.get("print_stats", {}).get("state", "")
+            previous_start_selected = action_policy.starting_file_selected(
+                self.status, self.platform.get("starting_file", ""))
             for name, values in delta.items():
                 if eventtime is not None:
                     if eventtime < self.status_times.get(name, float("-inf")):
@@ -2597,6 +2675,10 @@ class Service:
                 state in ("printing", "paused")
                 or (state in ("error", "cancelled") and state != previous_state)
                 or self.status.get("webhooks", {}).get("state") != "ready"
+                or (previous_start_selected and "virtual_sdcard" in delta
+                    and "file_path" in (delta["virtual_sdcard"] or {})
+                    and not action_policy.starting_file_selected(
+                        self.status, self.platform.get("starting_file", "")))
             ):
                 self.platform.pop("starting_file", None)
             if state == "printing" and previous_state not in ("printing", "paused"):
@@ -2748,7 +2830,7 @@ class Service:
         else:
             objects.pop("gcode_move", None)
         objects["print_stats"] = ["state", "filename", "message", "info", "print_duration"]
-        objects["virtual_sdcard"] = ["progress", "calibrate", "is_active"]
+        objects["virtual_sdcard"] = ["progress", "calibrate", "is_active", "file_path"]
         if motion:
             objects["motion_report"] = ["live_position"]
         self.display_subscriptions[demand] = objects
