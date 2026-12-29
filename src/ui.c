@@ -1697,7 +1697,8 @@ void ui_data(cJSON *data) {
         app.nav_dirty = true;
     if (policy_changed && !strcmp(app.route, "home"))
         app.dirty = true;
-    if (policy_changed && !strcmp(app.route, "fans"))
+    if (policy_changed && (!strcmp(app.route, "fans") || !strcmp(app.route, "filament") ||
+                           !strcmp(app.route, "edit")))
         app.dirty = true;
     char current_home[1024];
     home_state(current_home, sizeof(current_home));

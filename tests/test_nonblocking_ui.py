@@ -214,12 +214,8 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(commands, [])
         changed = copy.deepcopy(data)
         changed["status"]["k2_cfs"]["paused_profile_editable_slots"] = []
-        # Klipper may revoke eligibility without any other status change.
-        items, commands = self.render("filament", [
-            "slot:A", "edit_slot", {"snapshot": changed},
-        ], data=data)
-        self.assertFalse(any(item["action"] == "save_slot" and item["enabled"] for item in items))
-        self.assertEqual(commands, [])
+        # Reproduce the backend's authoritative availability update when
+        # Klipper revokes eligibility without another status change.
         changed["availability"] = action_policy.availability(changed["status"], True, [])
         items, commands = self.render("filament", [
             "slot:A", "edit_slot", {"snapshot": changed}, "save_slot",
@@ -270,7 +266,7 @@ class FlowTests(unittest.TestCase):
                     self.assertEqual(by_action[action], service_available)
                 self.assertFalse(by_action["rfid_refresh:4B"])
                 self.assertEqual(commands, [])
-                if assigned:
+                if assigned or not service_available:
                     self.assertTrue(by_action["rfid_details"])
                     self.assertNotIn("edit_slot", by_action)
                 else:
@@ -407,7 +403,8 @@ class FlowTests(unittest.TestCase):
             "draft_temperature",
             "save_slot",
         ):
-            self.assertFalse(next(i for i in items if i["action"] == action)["enabled"])
+            self.assertFalse(any(i["action"] == action for i in items))
+        self.assertIn("cancel_edit", {i["action"] for i in items})
         self.assertEqual(commands, [])
 
     def test_refill_group_refreshes_material_and_colour_with_same_slots(self):
