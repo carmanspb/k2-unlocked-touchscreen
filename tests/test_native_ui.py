@@ -160,6 +160,21 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('update',detail+[{'snapshot':changed},'update_sections','update_install'])
   self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_install'))
 
+ def test_beta_promotion_only_appears_on_explicit_alpha_capability(self):
+  self.data['software']={'connected':True,'release_id':'fw','version':'5.7.0-alpha.2'}
+  items,_=self.render('update')
+  self.assertNotIn('update_check_beta',[i['action'] for i in items])
+  self.data['software']['can_promote_to_beta']=True
+  items,_=self.render('update')
+  self.assertIn('update_check_beta',[i['action'] for i in items if i['enabled']])
+  self.data['software'].update(release_id='beta',version='5.7.0-beta.1',promote_to_beta=True)
+  self.data['status']['filament_switch_sensor filament_sensor']={'filament_detected':False}
+  items,commands=self.render('update',['update_details','update_install'])
+  self.assertIn('update_confirm',[i['action'] for i in items if i['enabled']])
+  self.assertFalse(commands)
+  items,_=self.render('home')
+  self.assertNotIn('update_details',[i['action'] for i in items])
+
  def test_firmware_controls_survive_package_status_failure(self):
   self.data['software']={'connected':True,'packages_offline':True,'release_id':'fw','version':'2.0'}
   items,_=self.render('update')

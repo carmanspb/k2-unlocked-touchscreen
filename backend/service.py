@@ -931,7 +931,7 @@ class Service:
                     self.save_preferences()
                     self.notify_state()
             return
-        if action in {"update_automatic", "update_check", "update_details", "update_install", "update_packages"}:
+        if action in {"update_automatic", "update_check", "update_check_beta", "update_details", "update_install", "update_packages"}:
             request_id = request.get("request_id")
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
@@ -3973,7 +3973,7 @@ class Service:
     def publish_software(self, state, *, packages_offline=False):
         summary = {"connected": not packages_offline or self.firmware_connected,
                    "packages_offline": packages_offline, **firmware_updates.package_update(state)}
-        for field in ("automatic", "package_updating"):
+        for field in ("automatic", "package_updating", "can_promote_to_beta"):
             if type(state.get(field)) is bool:
                 summary[field] = state[field]
         release = state.get("release")
@@ -3982,6 +3982,8 @@ class Service:
             if (isinstance(release_id, str) and 0 < len(release_id) <= 128
                     and isinstance(version, str) and version):
                 summary["release_id"], summary["version"] = release_id[:128], version[:80]
+                if release.get("promote_to_beta") is True:
+                    summary["promote_to_beta"] = True
         for field in ("stage", "message", "package_result"):
             if isinstance(state.get(field), str):
                 summary[field] = state[field][:512]
@@ -4019,12 +4021,18 @@ class Service:
             self.package_state = state
             self.publish_update_state()
 
-    def check_firmware(self):
+    def check_firmware(self, *, promote=False, automatic=False):
         with self.firmware_io:
-            release = firmware_updates.firmware_command("check").get("release")
+            if automatic and (self.firmware_state.get("release") or {}).get("promote_to_beta"):
+                return self.firmware_state["release"]
+            result = firmware_updates.firmware_command("check_beta" if promote else "check")
+            release = result.get("release")
             if release is not None and (not isinstance(release, dict) or not release.get("id")):
                 raise ValueError("Invalid firmware release")
+            if release and (release.get("promote_to_beta") is True) != promote:
+                raise ValueError("Invalid firmware channel selection")
             with self.lock:
+                self.firmware_state["can_promote_to_beta"] = result.get("can_promote_to_beta") is True
                 self.firmware_state["release"] = release
                 self.firmware_connected = True
                 self.publish_update_state()
@@ -4063,7 +4071,7 @@ class Service:
                     self.publish_update_state()
             if time.monotonic() >= check_after and not self.firmware_state.get("stage"):
                 try:
-                    self.check_firmware()
+                    self.check_firmware(automatic=True)
                 except (OSError, ValueError):
                     check_after = time.monotonic() + timing["retry_interval_seconds"]
                 else:
@@ -4126,7 +4134,13 @@ class Service:
     def start_firmware(self, release_id):
         with self.firmware_io:
             try:
-                result = firmware_updates.command("install", release_id=release_id)
+                with self.lock:
+                    if self.software_summary.get("release_id") != release_id:
+                        raise ValueError("The available release changed. Review it again.")
+                    fields = {"release_id": release_id}
+                    if self.software_summary.get("promote_to_beta") is True:
+                        fields["promote_to_beta"] = True
+                result = firmware_updates.command("install", **fields)
             except OSError as error:
                 if isinstance(error.__cause__, (FileNotFoundError, ConnectionRefusedError, PermissionError)):
                     raise
@@ -4154,6 +4168,12 @@ class Service:
                     self.publish_packages(state)
                     if state.get("automatic") is enabled:
                         self.setting_saved("Automatic package updates", enabled)
+            elif action == "update_check_beta":
+                if self.software_summary.get("can_promote_to_beta") is not True:
+                    raise ValueError("Beta promotion is only available from alpha.")
+                release = self.check_firmware(promote=True)
+                if release:
+                    response.update(self.software_details(release["id"]))
             elif action == "update_check":
                 package_error = None
                 try:
@@ -4207,7 +4227,10 @@ class Service:
         version, notes = release.get("version"), release.get("notes")
         if not isinstance(version, str) or not isinstance(notes, str) or not version:
             raise ValueError("Release details are unavailable")
-        return {"release_id": release_id, "version": version[:80], **firmware_updates.release_notes(notes)}
+        details = {"release_id": release_id, "version": version[:80], **firmware_updates.release_notes(notes)}
+        if release.get("promote_to_beta") is True:
+            details["promote_to_beta"] = True
+        return details
 
     def serve(self, path):
         target = Path(path)

@@ -2728,7 +2728,9 @@ static void update_view(void) {
     }
     if (*S("software.release_id")) {
         SettingsItem firmware = {.kind = SETTINGS_ITEM_SUBMENU,
-                                 .label = "Firmware update available",
+                                 .label = B("software.promote_to_beta")
+                                              ? "Beta firmware update available"
+                                              : "Firmware update available",
                                  .subtitle = S("software.version"),
                                  .action = ready ? "update_details" : NULL};
         settings_item(list, y, &firmware);
@@ -2740,6 +2742,13 @@ static void update_view(void) {
                                  .subtitle = "Review changes",
                                  .action = ready ? "update_review" : NULL};
         settings_item(list, y, &packages);
+        y += SETTINGS_ROW_PITCH;
+    }
+    if (B("software.can_promote_to_beta")) {
+        SettingsItem beta = {.kind = SETTINGS_ITEM_SUBMENU,
+                             .label = "Check for beta firmware",
+                             .action = ready ? "update_check_beta" : NULL};
+        settings_item(list, y, &beta);
         y += SETTINGS_ROW_PITCH;
     }
     const char *message = S("software.message");
@@ -2902,7 +2911,8 @@ static void software_details(const char *id, const char *version, const char *no
     app.update_install_status = text(app.body, "", 24, 328, 664, &font_ui_16, true);
     button(app.body, "Cancel", 24, 358, 300, 60, "close", false);
     app.update_install =
-        button(app.body, "Update firmware", 388, 358, 300, 60, "update_install", true);
+        button(app.body, B("software.promote_to_beta") ? "Upgrade to beta" : "Update firmware", 388,
+               358, 300, 60, "update_install", true);
     lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
     software_overlay();
 }
@@ -2988,7 +2998,10 @@ static const char *firmware_filament_prompt(void) {
 
 static void firmware_confirmation(void) {
     const char *prompt = firmware_filament_prompt();
-    modal_frame(prompt ? "Check filament" : "Update firmware?", 120, 60, 560, 360, false);
+    modal_frame(prompt                          ? "Check filament"
+                : B("software.promote_to_beta") ? "Upgrade to beta?"
+                                                : "Update firmware?",
+                120, 60, 560, 360, false);
     button(app.body, "Cancel", 24, 282, 230, 60, "close", false);
     if (prompt) {
         app.update_filament = true;
@@ -3035,15 +3048,18 @@ static bool software_action(const char *action) {
             app.dirty = true;
         } else
             software_send(action, NULL);
-    } else if (!strcmp(action, "update_check") || !strcmp(action, "update_details")) {
+    } else if (!strcmp(action, "update_check") || !strcmp(action, "update_check_beta") ||
+               !strcmp(action, "update_details")) {
         const char *release = S("software.release_id");
         close_modal();
         if (!app.fixture)
-            software_send(action, *release ? release : NULL);
+            software_send(action, !strcmp(action, "update_details") && *release ? release : NULL);
         else if (*release || B("software.fixture_has_update"))
             software_details(*release ? release : "fixture-1.5.0",
                              *S("software.version") ? S("software.version") : "1.5.0",
                              S("software.fixture_notes"), J("software.sections"));
+        else if (!strcmp(action, "update_check_beta"))
+            software_message("Beta firmware", "No newer beta firmware is available.");
         else if (!cJSON_GetArraySize(J("software.packages")))
             software_message("Package updates", "Your K2 packages are up to date.");
     } else if (!strcmp(action, "update_install") && !reviewing_package && app.release_pages &&
@@ -3103,8 +3119,10 @@ static void software_overlay(void) {
             mark_firmware_seen(S("software_response.release_id"));
             software_details(S("software_response.release_id"), S("software_response.version"),
                              S("software_response.notes"), J("software_response.sections"));
-        } else if (!strcmp(S("software_response.action"), "update_check") &&
-                   !B("software_response.has_packages"))
+        } else if (!strcmp(S("software_response.action"), "update_check_beta"))
+            software_message("Beta firmware", "No newer beta firmware is available.");
+        else if (!strcmp(S("software_response.action"), "update_check") &&
+                 !B("software_response.has_packages"))
             software_message("Package updates", "Your K2 packages are up to date.");
     }
     firmware_notice();
@@ -3114,14 +3132,14 @@ static void firmware_notice(void) {
     const char *release = S("software.release_id");
     if (app.overlay || app.software_waiting || !updates_ready() || !software_idle() || !*release ||
         !strcmp(release, software_notified) || !strcmp(release, S("prefs.firmware_notice")) ||
-        B("platform.asleep") || strcmp(app.route, "home") || B("first_run.required") ||
-        presentation_policy()->surface != NORMAL)
+        B("software.promote_to_beta") || B("platform.asleep") || strcmp(app.route, "home") ||
+        B("first_run.required") || presentation_policy()->surface != NORMAL)
         return;
     mark_firmware_seen(release);
     modal_frame("Firmware update available", 120, 60, 560, 360, false);
     char notice[280];
     snprintf(notice, sizeof(notice),
-             "K2 Unlocked %s includes a new platform or kernel. Installing the full firmware will "
+             "K2 Unlocked %s is available. Installing the full firmware will "
              "restart your printer.",
              S("software.version"));
     modal_message(notice);
@@ -3807,7 +3825,8 @@ bool views_control_key(const char *action, char *key, size_t size) {
     }
     if (!strcmp(a, "route:update") || !strcmp(a, "update_automatic") ||
         !strcmp(a, "update_install") || !strcmp(a, "update_confirm") ||
-        !strcmp(a, "update_review") || !strcmp(a, "update_check") || !strcmp(a, "update_details")) {
+        !strcmp(a, "update_review") || !strcmp(a, "update_check") ||
+        !strcmp(a, "update_check_beta") || !strcmp(a, "update_details")) {
         snprintf(key, size, "software_updates");
         return true;
     }

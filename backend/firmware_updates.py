@@ -265,7 +265,7 @@ def firmware_command(action, **fields):
         fields["confirmed"] = True
     try:
         return SystemAPI().call("firmware." + action, fields or None,
-                                timeout=48 if action in {"check", "install"} else 6)
+                                timeout=48 if action in {"check", "check_beta", "install"} else 6)
     except SystemAPIError as error:
         raise ValueError(str(error)) from error
     except (OSError, RuntimeError, ValueError) as error:

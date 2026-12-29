@@ -24,6 +24,47 @@ class FirmwareUpdatesTests(unittest.TestCase):
             "release": {"id": "release-1", "version": "1.5.0", "notes": "Do not push notes"},
         })
 
+    def test_explicit_beta_promotion_stays_bound_to_reviewed_offer(self):
+        self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},
+                               "filament_switch_sensor filament_sensor": {"filament_detected": False}}
+        alpha = {"id": "alpha", "version": "5.7.0-alpha.2"}
+        beta = {"id": "beta", "version": "5.7.0-beta.1", "promote_to_beta": True}
+        with patch("firmware_updates.SystemAPI") as api:
+            call = api.return_value.call
+            call.return_value = {"release": alpha, "can_promote_to_beta": True}
+            self.service.check_firmware()
+            call.assert_called_once_with("firmware.check", None, timeout=48)
+            self.assertTrue(self.service.software_summary["can_promote_to_beta"])
+            call.reset_mock()
+            call.return_value = {"release": beta, "can_promote_to_beta": True}
+            self.service.run_software_action({"action": "update_check_beta", "request_id": 1})
+            call.assert_called_once_with("firmware.check_beta", None, timeout=48)
+            self.assertTrue(self.service.software_response["promote_to_beta"])
+            self.assertEqual(self.service.software_summary["release_id"], "beta")
+            call.reset_mock()
+            self.service.check_firmware(automatic=True)
+            call.assert_not_called()
+            self.service.run_software_action({"action": "update_install", "request_id": 2,
+                                              "confirmed": True, "release_id": "alpha"})
+            call.assert_not_called()
+            call.return_value = {"stage": "downloading"}
+            self.service.run_software_action({"action": "update_install", "request_id": 3,
+                                              "confirmed": True, "release_id": "beta"})
+            call.assert_called_once_with("firmware.install",
+                                         {"release_id": "beta", "promote_to_beta": True, "confirmed": True},
+                                         timeout=48)
+
+    def test_old_or_stable_updater_does_not_request_beta(self):
+        with patch("firmware_updates.SystemAPI") as api:
+            call = api.return_value.call
+            call.return_value = {"release": None}
+            self.service.check_firmware()
+            self.assertFalse(self.service.software_summary["can_promote_to_beta"])
+            call.reset_mock()
+            self.service.run_software_action({"action": "update_check_beta", "request_id": 1})
+            call.assert_not_called()
+            self.assertIn("only available from alpha", self.service.software_response["error"])
+
     def test_firmware_schedule_is_seeded_and_preserves_printer_settings(self):
         config = self.root / "updater.cfg"
         self.assertEqual(firmware_updates.load_check_timing(config), {
