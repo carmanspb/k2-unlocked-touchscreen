@@ -32,6 +32,34 @@ class MoveStateServiceTests(unittest.TestCase):
                     self.s.execute({"action": "jog", "axis": axis, "value": 1})
         self.mr.run_gcode.assert_not_called()
 
+    def test_bed_jog_respects_configured_travel_and_pause(self):
+        for maximum in (352.5, 302.5):  # K2 Plus and K2 Pro
+            with self.subTest(maximum=maximum):
+                self.config["stepper_z"].update(position_min=-3, position_max=maximum)
+                for key in ("position", "gcode_position"):
+                    self.state["gcode_move"][key][2] = 3
+                self.mr.run_gcode.reset_mock()
+                self.s.execute({"action": "jog", "axis": "Z", "value": 100})
+                self.assertIn("G1 Z103.0000", self.mr.run_gcode.call_args.args[0])
+                self.mr.run_gcode.reset_mock()
+                with self.assertRaisesRegex(ValueError, "outside configured travel"):
+                    self.s.execute({"action": "jog", "axis": "Z", "value": -100})
+                self.mr.run_gcode.assert_not_called()
+                for key in ("position", "gcode_position"):
+                    self.state["gcode_move"][key][2] = maximum - 3
+                self.s.execute({"action": "jog", "axis": "Z", "value": -100})
+                self.assertIn(f"G1 Z{maximum - 103:.4f}", self.mr.run_gcode.call_args.args[0])
+                self.mr.run_gcode.reset_mock()
+                with self.assertRaisesRegex(ValueError, "outside configured travel"):
+                    self.s.execute({"action": "jog", "axis": "Z", "value": 100})
+                self.mr.run_gcode.assert_not_called()
+        self.state["print_stats"]["state"] = "paused"
+        self.state["print_watch"] = {"paused_service": "motion"}
+        for delta in (-1, 1):
+            with self.assertRaises(action_policy.ActionBusy):
+                self.s.execute({"action": "jog", "axis": "Z", "value": delta})
+        self.mr.run_gcode.assert_not_called()
+
     def test_lock_does_not_home_and_unlock_requires_confirmation(self):
         self.config.update({"stepper_x": {}, "stepper_y": {}, "stepper_z": {}})
         self.state["toolhead"]["homed_axes"] = ""
@@ -93,6 +121,30 @@ class MoveStateUITests(unittest.TestCase):
             "move", [{"snapshot": self.state("")}], data=self.state("xyz")
         )
         self.assertFalse(any(i["action"] == "jog:X:1" and i["enabled"] for i in items))
+
+    def test_physical_bed_arrows_and_xy_directions(self):
+        items, _ = self.render("move")
+        rects = {i["action"]: i["rect"] for i in items if i["action"].startswith("jog:")}
+        self.assertLess(rects["jog:Z:-1"][1], rects["jog:Z:1"][1])
+        self.assertLess(rects["jog:Y:1"][1], rects["jog:Y:-1"][1])
+        self.assertLess(rects["jog:X:-1"][0], rects["jog:X:1"][0])
+        taps = [{"tap": [x + w // 2, y + h // 2]}
+                for x, y, w, h in (rects["jog:Z:-1"], rects["jog:Z:1"],
+                                   rects["jog:Y:1"], rects["jog:X:-1"])]
+        _, commands = self.render("move", ["step:100", *taps])
+        self.assertEqual(commands, [
+            {"action": "jog", "axis": "Z", "value": -100},
+            {"action": "jog", "axis": "Z", "value": 100},
+            {"action": "jog", "axis": "Y", "value": 100},
+            {"action": "jog", "axis": "X", "value": -100},
+        ])
+        paused = self.state("xyz")
+        paused["status"]["print_stats"]["state"] = "paused"
+        paused["status"]["print_watch"] = {"paused_service": "motion"}
+        paused["availability"] = action_policy.availability(paused["status"], True, [])
+        items, commands = self.render("move", taps[:2], data=paused)
+        self.assertFalse(any(i["enabled"] for i in items if i["action"].startswith("jog:Z:")))
+        self.assertEqual(commands, [])
 
     def test_open_position_editor_disables_set_if_homing_is_lost(self):
         items, commands = self.render(

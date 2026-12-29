@@ -706,7 +706,8 @@ static void move_view(void) {
     }
     for (int i = 0; i < 3; i++) {
         const char *names[] = {"arrow-up", "house", "arrow-down"};
-        const char *actions[] = {"jog:Z:1", "{\"action\":\"home\",\"axis\":\"Z\"}", "jog:Z:-1"};
+        // The bed rises as nozzle-to-bed Z decreases.
+        const char *actions[] = {"jog:Z:-1", "{\"action\":\"home\",\"axis\":\"Z\"}", "jog:Z:1"};
         bool enabled = i == 1 || axis_homed('z');
         lv_obj_t *control =
             button(app.content, "", 252, 108 + i * 84, 72, 76, enabled ? actions[i] : NULL, false);
