@@ -1064,8 +1064,14 @@ static void filament_view(void) {
     }
     if (startup == CFS_ERROR) {
         const char *reason = S("status.box.startup_error");
-        center_message("CFS initialization failed",
-                       *reason ? reason : "Check the CFS cable and power.", NULL, NULL);
+        bool partial_unload = B("status.box.partial_unload_available");
+        bool unloading = !strcmp(S("filament_activity.action"), "unload");
+        center_message(partial_unload || unloading ? "CFS error" : "CFS initialization failed",
+                       *reason ? reason : "Check the CFS cable and power.",
+                       unloading        ? "Unloading…"
+                       : partial_unload ? "Unload"
+                                        : NULL,
+                       partial_unload && !unloading ? "unload" : NULL);
         return;
     }
     bool offline = fitted() && !B("status.k2_cfs.online");

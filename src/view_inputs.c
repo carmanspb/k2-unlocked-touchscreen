@@ -6,7 +6,7 @@
 
 typedef struct {
     const char *routes;
-    const char *inputs[16];
+    const char *inputs[17];
 } ViewSpec;
 static const ViewSpec views[] = {
     {"home",
@@ -28,7 +28,8 @@ static const ViewSpec views[] = {
       "status.k2_cfs.active_slot", "status.box.external_primed", "status.box.boxes",
       "status.box.startup_error", "status.filament_switch_sensor filament_sensor",
       "platform.file_thumbnail", "filament_activity", "status.k2_cfs.rfid_supported",
-      "status.k2_cfs.print_locked_slots", "status.k2_cfs.paused_profile_editable_slots"}},
+      "status.k2_cfs.print_locked_slots", "status.k2_cfs.paused_profile_editable_slots",
+      "status.box.partial_unload_available"}},
     {"files", {"files", "files_refresh", "settings"}},
     {"file",
      {"status.k2_cfs.fitted", "metadata", "file", "file_read", "platform.file_thumbnail", "slots",

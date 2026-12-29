@@ -344,7 +344,14 @@ def activity_interlock(request, spec, status, *, bed_inspection_retry=False, map
     # This same check runs on submission and on the fresh status before execution.
     # Older Klipper versions do not publish CFS startup readiness.
     box = status.get("box") or {}
+    # Only Klipper can verify a partial physical path safe to retract
+    # during a CFS fault. Reuse normal Unload and all other interlocks.
+    partial_unload = (action == "unload"
+                      and box.get("partial_unload_available") is True
+                      and state in ("standby", "complete", "cancelled", "error")
+                      and not print_owned(status) and not starting_file)
     if (box.get("cfs_ready") is False and not (mapping_review and action == "start")
+            and not partial_unload
             and action in ("start", "resume", "plr", "load", "unload", "extrude",
                            "rfid_refresh", *SLOT_WRITES)):
         return box.get("startup_error") or ("CFS initialization failed" if box.get("startup_phase") == "error" else "Waiting for CFS")
@@ -713,6 +720,7 @@ def availability_inputs(status, connected, operations):
         tuple(key in status.get("gcode_move", {}) for key in ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin")),
         status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected"),
         box.get("cfs_ready"), box.get("startup_phase"), box.get("startup_error"),
+        box.get("partial_unload_available") is True,
         cfs.get("active_slot"), cfs.get("change_pending"), automatic_rfid_reading(status),
         (cfs.get("filament_activity") or {}).get("action"),
         (cfs.get("filament_activity") or {}).get("slot"),

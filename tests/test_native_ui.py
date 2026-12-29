@@ -1956,6 +1956,46 @@ while True:
   self.assertFalse(any(i['action'].startswith('unit:') for i in items))
   self.assertFalse(commands)
 
+ def test_cfs_fault_exposes_only_verified_normal_unload(self):
+  def snapshot(eligible):
+   self.service.merge_status({'box':{
+       'cfs_ready':False,'startup_phase':'error','startup_error':'CFS 1 buffer overtravel',
+       'partial_unload_available':eligible,'data_ready':True,'filament_detected':False,
+       'loaded_slot':0,'boxes':[{'address':1,'online':True,'slots':[0,1,2,3]}],
+       'slots':[{'index':0,'present':True,'material':'PLA','color':'FF0000'},
+                {'index':16,'external':True}]},
+       'filament_switch_sensor filament_sensor':{'filament_detected':False}})
+   self.service.prepare_artwork()
+   data=self.service.snapshot()
+   data['first_run']['required']=False
+   return copy.deepcopy(data)
+  blocked=snapshot(False)
+  valid=snapshot(True)
+  items,commands=self.render('filament',[{'snapshot':valid}],blocked)
+  unload=next(i for i in items if i['action']=='unload' and i['enabled'])
+  x,y,w,h=unload['rect']
+  tap={'tap':[x+w//2,y+h//2]}
+  self.assertFalse(any(i['action'].startswith(('slot:','unit:','rfid_refresh:')) or
+                       i['action'] in ('edit_slot','rfid_details','load','route:refill','save_slot')
+                       for i in items))
+  self.assertEqual(commands,[])
+  _,commands=self.render('filament',[tap],valid)
+  self.assertEqual(commands,[{'action':'unload'}])
+  # From Home the ordinary Filament navigation still leads to the recovery action.
+  items,commands=self.render('home',['home_filament_strip',tap],valid)
+  self.assertEqual(commands,[{'action':'unload'}])
+  # A generic CFS fault notice can be acknowledged before using the same view.
+  notice=copy.deepcopy(valid)
+  notice['notices']=[{'id':55,'title':'CFS 1 error','detail':'Buffer overtravel',
+                      'fault':True,'silent':False}]
+  items,commands=self.render('home',[{'snapshot':notice},'notice_ack:55',
+                                    'home_filament_strip',tap],valid)
+  self.assertEqual(commands,[{'action':'ack','id':55},{'action':'unload'}])
+  # A later revoked capability removes the control on the existing error page.
+  items,commands=self.render('filament',[{'snapshot':blocked},tap],valid)
+  self.assertFalse(any(i['action']=='unload' and i['enabled'] for i in items))
+  self.assertEqual(commands,[])
+
  def test_cfs_startup_closes_a_stale_filament_editor(self):
   discovery,partial,_,ready,_=self.cfs_startup_snapshots()
   items,commands=self.render('filament',['unit:1','slot:1A','edit_slot'],ready)
