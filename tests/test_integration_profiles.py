@@ -184,6 +184,20 @@ class Profiles(unittest.TestCase):
         native.clear_slot(mr, status, "1B")
         mr.run_gcode.assert_called_with("_BOX_SLOT_CLEAR SLOT=1 GUARD_PRINT=1")
 
+    def test_native_external_paused_profile_authorization_reaches_policy(self):
+        native = Unlocked()
+        status = native.status({"box": {
+            "data_ready": True, "print_locked_slots": [0, 4],
+            "paused_profile_editable_slots": [0, 4, 8],
+            "boxes": [{"online": True, "slots": [0]}],
+            "slots": [{"index": 0}, {"index": 4, "external": True},
+                      {"index": 8, "external": False}],
+        }, "print_stats": {"state": "paused"},
+            "print_watch": {"paused_service": "motion"}}, {})
+        self.assertEqual(status["k2_cfs"]["paused_profile_editable_slots"], ["1A", "E"])
+        self.assertFalse(action_policy.reason({"action": "slot_save", "slot": "E"}, status, True, ()))
+        self.assertTrue(action_policy.reason({"action": "slot_clear", "slot": "E"}, status, True, ()))
+
     def test_native_cfs_uses_backend_id_and_topology_and_submits_once(self):
         mr=mock.Mock();client=Unlocked()
         def reply(path,body=None):

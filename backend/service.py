@@ -1116,7 +1116,7 @@ class Service:
         with self.lock:
             prompt = self.gcode_prompts.current or {}
             if (prompt.get("filament") and prompt.get("busy")
-                    and action_policy.service_control(request)):
+                    and (action_policy.service_control(request) or action == "slot_save")):
                 raise action_policy.ActionBusy("Wait for the filament prompt action to finish")
             blocked = action_policy.reason(
                 request, self.status, self.connected, self.operations.values(),
@@ -1146,9 +1146,9 @@ class Service:
                         self.event("Reboot unavailable", blocked, modal=True)
                     self.changed()
                 raise action_policy.ActionBusy(blocked)
-            if action_policy.service_control(request):
+            if action_policy.service_control(request) or action == "slot_save":
                 # Preserve the admitted intent across fresh status. A yielded
-                # attendance must never turn into an unguarded ordinary move.
+                # attendance must never turn into an ordinary move or metadata edit.
                 request = dict(request, _service_context=action_policy.service_context(self.status))
             if action == "file":
                 request = self.begin_preview(request)

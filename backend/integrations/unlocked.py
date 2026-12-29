@@ -153,7 +153,7 @@ class Unlocked:
             key = 'E' if slot.get('external') else '%d%s' % (slot['index'] // 4 + 1, 'ABCD'[slot['index'] % 4])
             if locked_slots is not None and slot['index'] in locked_indices:
                 locked_slots.append(key)
-                if key != 'E' and slot['index'] in paused_editable:
+                if slot['index'] in paused_editable:
                     paused_editable_slots.append(key)
             if not slot.get('external') and slot.get('index') == box.get('loaded_slot'):
                 active = key

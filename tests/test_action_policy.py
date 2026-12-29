@@ -495,6 +495,117 @@ class PolicyTests(unittest.TestCase):
         self.s.status["print_stats"]["state"] = "printing"
         self.assertFalse(self.s.snapshot()["availability"]["slot_save:B"]["enabled"])
 
+    def test_initial_external_insert_admits_only_settled_holder_save(self):
+        from copy import deepcopy
+
+        state = test_service.status()
+        state.update(
+            box={"filament_prompt": {"kind": "insert", "start": True, "ready": False}},
+            print_watch={"paused_service": "motion"},
+            virtual_sdcard={"is_active": False},
+        )
+        state["k2_cfs"]["print_locked_slots"] = []
+        available = action_policy.availability(state, True, ())
+        self.assertTrue(available["slot_save:E"]["enabled"])
+        for key in ("slot_save:A", "slot_clear:E", "load", "unload", "rfid_refresh"):
+            self.assertFalse(available[key]["enabled"], key)
+        for fields in (
+            {"print_watch": {"paused_service": "xy"}},
+            {"print_watch": {"paused_service": "unavailable"}},
+            {"virtual_sdcard": {"is_active": True}},
+            {"pause_resume": {"is_paused": True}},
+            {"print_stats": {"state": "printing"}},
+            {"print_stats": {"state": "cancelled"}},
+            {"webhooks": {"state": "shutdown"}},
+            {"box_api": {"active_request_id": "manual-load"}},
+            {"box": {"filament_prompt": state["box"]["filament_prompt"],
+                     "operation": {"state": "running"}}},
+            {"box": {"operation": {"state": "running", "steps": [{"name": "insert", "state": "active"}]}}},
+            {"k2_cfs": {"print_locked_slots": ["E"]}},
+            {"k2_cfs": {"print_locked_slots": [], "change_pending": True}},
+        ):
+            with self.subTest(fields=fields):
+                other = deepcopy(state)
+                other.update(fields)
+                self.assertFalse(action_policy.availability(other, True, ())["slot_save:E"]["enabled"])
+        for name in ("start", "load", "unload", "resume", "cancel"):
+            spec = action_policy.ACTIONS[name]
+            op = {"action": name, "label": spec.label, "resources": spec.resources}
+            self.assertFalse(action_policy.availability(state, True, (op,))["slot_save:E"]["enabled"], name)
+
+    def test_paused_external_save_requires_explicit_firmware_permission(self):
+        state = test_service.status()
+        state.update(print_stats={"state": "paused"}, print_watch={"paused_service": "motion"})
+        state["k2_cfs"].update(print_locked_slots=["B", "E"], paused_profile_editable_slots=["B", "E"])
+        state["box"] = {"operation": {"state": "waiting"},
+                        "filament_prompt": {"kind": "change", "start": False}}
+        available = action_policy.availability(state, True, ())
+        for slot in ("B", "E"):
+            self.assertTrue(available["slot_save:" + slot]["enabled"], slot)
+            self.assertFalse(available["slot_clear:" + slot]["enabled"], slot)
+        for key in ("slot_save:A", "load", "unload", "rfid_refresh"):
+            self.assertFalse(available[key]["enabled"], key)
+        state["k2_cfs"]["paused_profile_editable_slots"] = ["B"]
+        self.assertFalse(action_policy.availability(state, True, ())["slot_save:E"]["enabled"])
+        state["k2_cfs"]["paused_profile_editable_slots"] = ["E"]
+        state["print_watch"]["paused_service"] = "xy"
+        self.assertFalse(action_policy.availability(state, True, ())["slot_save:E"]["enabled"])
+        state["print_watch"]["paused_service"] = "motion"
+        state["box"]["operation"]["state"] = "running"
+        self.assertFalse(action_policy.availability(state, True, ())["slot_save:E"]["enabled"])
+
+    def test_settled_native_holder_save_dispatches_only_guarded_metadata(self):
+        state = self.state
+        prompt = {"kind": "insert", "start": True, "ready": False,
+                  "title": "Insert filament", "detail": "Insert filament."}
+        box = {"data_ready": True, "print_locked_slots": [],
+               "slots": [{"index": 4, "external": True}], "filament_prompt": prompt}
+        state.update(box=box, print_watch={"paused_service": "motion"})
+        request = {"action": "slot_save", "slot": "E",
+                   "record": {"name": "PLA", "nozzle_temp": 220, "color": "123456"}}
+        with mock.patch.object(self.s, "refresh_catalogue"):
+            self.s.execute(request)
+            command = ('_BOX_SLOT_SET SLOT=4 MATERIAL="PLA" COLOR=123456 NAME="PLA"'
+                       ' TARGET_TEMP=220 BRAND="" GUARD_PRINT=1')
+            self.mr.run_gcode.assert_called_once_with(command)
+            self.mr.run_gcode.reset_mock()
+            state["print_stats"]["state"] = "paused"
+            box.update(print_locked_slots=[4], paused_profile_editable_slots=[4],
+                       filament_prompt=dict(prompt, kind="change", start=False))
+            self.s.execute(request)
+            self.mr.run_gcode.assert_called_once_with(command)
+            self.mr.run_gcode.reset_mock()
+            box["paused_profile_editable_slots"] = []
+            with self.assertRaises(action_policy.ActionBusy):
+                self.s.execute(request)
+            self.mr.run_gcode.assert_not_called()
+
+    def test_metadata_save_does_not_overtake_continue_or_outlive_attendance(self):
+        state = self.state
+        prompt = {"kind": "insert", "start": True, "ready": False,
+                  "title": "Insert filament", "detail": "Insert filament."}
+        box = {"data_ready": True, "print_locked_slots": [], "slots": [{"index": 0, "external": True}],
+               "filament_prompt": prompt}
+        state.update(box=box, print_watch={"paused_service": "motion"})
+        self.s.merge_status(state)
+        request = {"action": "slot_save", "slot": "E",
+                   "record": {"name": "PLA", "nozzle_temp": 220, "color": "123456"}}
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.submit(request)
+        queued = thread.call_args.kwargs["args"][0]
+        self.assertTrue(queued["_service_context"])
+        self.assertTrue(action_policy.service_pending(self.s.operations.values()))
+        state["box"] = dict(box, filament_prompt={})
+        with self.assertRaisesRegex(action_policy.ActionBusy, "service has ended"):
+            self.s.execute(queued)
+        self.mr.run_gcode.assert_not_called()
+        self.s.operations.clear()
+        state["box"] = box
+        self.s.merge_status(state)
+        self.s.gcode_prompts.current["busy"] = True
+        with self.assertRaisesRegex(action_policy.ActionBusy, "prompt action"):
+            self.s.submit(request)
+
     def test_slot_writes_recheck_assignments_after_admission(self):
         self.s.status["print_stats"] = self.state["print_stats"] = {"state": "paused"}
         self.s.status["k2_cfs"]["print_locked_slots"] = []
