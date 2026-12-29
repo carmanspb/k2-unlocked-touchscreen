@@ -36,6 +36,11 @@ class FirmwareUpdatesTests(unittest.TestCase):
             call.assert_called_once_with("firmware.check", None, timeout=48)
             self.assertTrue(self.service.software_summary["can_promote_to_beta"])
             call.reset_mock()
+            call.return_value = {"release": None, "can_promote_to_beta": True}
+            self.service.run_software_action({"action": "update_check_beta", "request_id": 1})
+            self.assertEqual(self.service.software_summary["release_id"], "alpha")
+            self.assertNotIn("release_id", self.service.software_response)
+            call.reset_mock()
             call.return_value = {"release": beta, "can_promote_to_beta": True}
             self.service.run_software_action({"action": "update_check_beta", "request_id": 1})
             call.assert_called_once_with("firmware.check_beta", None, timeout=48)

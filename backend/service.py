@@ -4033,7 +4033,11 @@ class Service:
                 raise ValueError("Invalid firmware channel selection")
             with self.lock:
                 self.firmware_state["can_promote_to_beta"] = result.get("can_promote_to_beta") is True
-                self.firmware_state["release"] = release
+                # A beta check without a newer target must not discard an
+                # already available same-channel release.
+                previous = self.firmware_state.get("release") or {}
+                if not promote or release or previous.get("promote_to_beta"):
+                    self.firmware_state["release"] = release
                 self.firmware_connected = True
                 self.publish_update_state()
             return release
