@@ -28,6 +28,11 @@ class PolicyTests(unittest.TestCase):
             {"print_watch": {"no_extrusion_prompt_active": True}},
             {"print_watch": {"print_active": True}},
             {"idle_timeout": {"state": "Printing"}},
+            {"box": {"filament_prompt": {"kind": "insert", "start": True, "ready": False}}},
+            {"box": {"filament_prompt": {"kind": "pull", "start": False}}},
+            {"box": {"operation": {"state": "running"}}},
+            {"box_api": {"active_request_id": "load-request"}},
+            {"k2_cfs": {"change_pending": True}},
         ):
             with self.subTest(fields=fields):
                 self.s.status = test_service.status()
@@ -35,8 +40,10 @@ class PolicyTests(unittest.TestCase):
                 available = self.s.snapshot()["availability"]
                 for key in (*mutations, *action_policy.SETTINGS_KEYS):
                     self.assertFalse(available[key]["enabled"], key)
-                for key in ("cancel", "temperature:extruder", "fan:part"):
-                    self.assertTrue(available[key]["enabled"], key)
+                self.assertTrue(available["cancel"]["enabled"])
+                if "k2_cfs" not in fields:
+                    for key in ("temperature:extruder", "fan:part"):
+                        self.assertTrue(available[key]["enabled"], key)
                 for action in action_policy.UPDATE_ACTIONS:
                     request = {"action": action, "request_id": 21, "confirmed": True}
                     self.s.submit(request)
@@ -44,7 +51,7 @@ class PolicyTests(unittest.TestCase):
                     self.assertTrue(self.s.software_response["error"])
                     self.assertFalse(self.s.software_pending)
         self.s.status = test_service.status()
-        for name in ("start", "cancel", "resume", "plr"):
+        for name in ("start", "cancel", "resume", "plr", "load", "unload", "rfid_refresh"):
             operation = {"action": name, "resources": [], "label": name}
             available = action_policy.availability(self.s.status, True, [operation])
             for key in action_policy.SETTINGS_KEYS:

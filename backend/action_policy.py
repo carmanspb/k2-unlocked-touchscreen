@@ -202,13 +202,24 @@ def settings_activity_reason(status, operations=(), *, connected=True):
         status = {}
     state = status.get("print_stats", {}).get("state")
     watch = status.get("print_watch") or {}
+    box = status.get("box") or {}
+    prompt = box.get("filament_prompt") or {}
+    cfs = status.get("k2_cfs") or {}
     if state == "paused" or (status.get("pause_resume") or {}).get("is_paused") is True:
         return "Finish or cancel the paused print before changing settings."
-    if (state == "printing" or (status.get("virtual_sdcard") or {}).get("is_active") is True
+    if (state == "printing" or prompt.get("start") is True
+            or (status.get("virtual_sdcard") or {}).get("is_active") is True
             or any(watch.get(key) is True for key in (
                 "print_active", "startup_retry_pending", "pause_requested",
                 "failed_prompt_active", "no_extrusion_prompt_active", "no_extrusion_parking"))):
         return "Wait for the print to finish before changing settings."
+    if ((box.get("operation") or {}).get("state") == "running"
+            or bool(prompt.get("kind"))
+            or bool((status.get("box_api") or {}).get("active_request_id"))
+            or cfs.get("change_pending")
+            or (cfs.get("filament_activity") or {}).get("action") in ("load", "unload", "rfid_refresh")
+            or any(op.get("action") in ("load", "unload", "rfid_refresh") for op in operations)):
+        return "Wait for the filament operation to finish before changing settings."
     if (status.get("idle_timeout", {}).get("state") == "Printing"
             or any(op.get("action") in ("start", "cancel", "pause", "resume", "plr")
                    for op in operations)):
@@ -517,6 +528,10 @@ def availability_inputs(status, connected, operations):
             "failed_prompt_active", "no_extrusion_prompt_active", "no_extrusion_parking")),
         (status.get("virtual_sdcard") or {}).get("is_active"),
         (status.get("pause_resume") or {}).get("is_paused"),
+        (box.get("filament_prompt") or {}).get("start"),
+        (box.get("filament_prompt") or {}).get("kind"),
+        (box.get("operation") or {}).get("state"),
+        bool((status.get("box_api") or {}).get("active_request_id")),
         status.get("idle_timeout", {}).get("state"),
         status.get("configfile", {}).get("save_config_pending"),
         status.get("motor_control", {}).get("motor_ready"),

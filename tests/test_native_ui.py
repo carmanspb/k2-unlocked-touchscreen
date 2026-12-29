@@ -1727,6 +1727,9 @@ while True:
       {"print_stats":{"state":"paused"}},
       {"print_watch":{"startup_retry_pending":True}},
       {"idle_timeout":{"state":"Printing"}},
+      {"box":{"filament_prompt":{"kind":"insert","start":True,"ready":False}}},
+      {"box":{"operation":{"state":"running"}}},
+      {"box_api":{"active_request_id":"load-request"}},
   ):
    with self.subTest(fields=fields):
     self.service.status=status()
