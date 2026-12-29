@@ -178,6 +178,34 @@ def print_pause_interlock(spec, status):
     return ""
 
 
+def settled_profile_save(request, status):
+    """Metadata only: a parked prompt or firmware-authorized paused slot."""
+    if request.get("action") != "slot_save":
+        return False
+    slot = request.get("slot")
+    if slot not in (status.get("hark_cfs_slots") or {}).get("slots", {}):
+        return False
+    box = status.get("box") or {}
+    watch = status.get("print_watch") or {}
+    cfs = status.get("k2_cfs") or {}
+    if (watch.get("paused_service") != "motion"
+            or (box.get("operation") or {}).get("state") == "running"
+            or (status.get("box_api") or {}).get("active_request_id")
+            or cfs.get("change_pending")):
+        return False
+    state = (status.get("print_stats") or {}).get("state")
+    locked = cfs.get("print_locked_slots")
+    if state == "paused":
+        return (isinstance(locked, list) and slot in locked
+                and slot in (cfs.get("paused_profile_editable_slots") or ()))
+    prompt = box.get("filament_prompt") or {}
+    return (state == "standby" and slot == "E"
+            and locked == [] and prompt.get("kind") == "insert"
+            and prompt.get("start") is True
+            and not (status.get("virtual_sdcard") or {}).get("is_active")
+            and not (status.get("pause_resume") or {}).get("is_paused"))
+
+
 def slot_edit_interlock(request, status):
     if request.get("action") not in SLOT_WRITES:
         return ""
@@ -191,8 +219,9 @@ def slot_edit_interlock(request, status):
     if locked is None or slot not in status.get("hark_cfs_slots", {}).get("slots", {}):
         return "Filament editing requires confirmed slot assignments during a print"
     if slot in locked:
-        if (request.get("action") == "slot_save" and slot != "E"
-                and slot in (status["k2_cfs"].get("paused_profile_editable_slots") or [])):
+        if (request.get("action") == "slot_save"
+                and (settled_profile_save(request, status)
+                     or slot != "E" and slot in (status["k2_cfs"].get("paused_profile_editable_slots") or []))):
             return ""
         return "This slot is assigned to the current print"
     return ""
@@ -292,9 +321,9 @@ def service_control(request):
 
 
 def service_pending(operations):
-    """Continue must not overtake an accepted service movement or heater change."""
+    """Continue must not overtake an accepted service action or metadata save."""
     return any(
-        op.get("action") in JOG_ACTIONS | {"extrude", "move_step"}
+        op.get("action") in JOG_ACTIONS | {"extrude", "move_step", "slot_save"}
         or op.get("action") == "temperature" and op.get("heater") == "extruder"
         for op in operations
     )
@@ -321,6 +350,8 @@ def activity_interlock(request, spec, status, *, bed_inspection_retry=False, map
         return box.get("startup_error") or ("CFS initialization failed" if box.get("startup_phase") == "error" else "Waiting for CFS")
     if action == "exclude" and (watch.get("no_extrusion_prompt_active") or watch.get("no_extrusion_parking")):
         return "Resolve the extrusion problem before skipping objects"
+    if settled_profile_save(request, status):
+        return ""
     if service_context(status):
         if action == "tune" and request.get("key") in ("z", "z_offset"):
             return "Z offset can only be adjusted during an active print"
@@ -386,7 +417,7 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
         return "Wait for the filament service action to finish"
     if action == "resume" and filament_attendance(status):
         return "Continue from the filament prompt"
-    if service_context(status) and service_control(request) and any(
+    if service_context(status) and (service_control(request) or action == "slot_save") and any(
         op.get("action") == "resume" for op in operations
     ):
         return "Resuming print"
