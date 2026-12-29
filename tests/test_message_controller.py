@@ -19,6 +19,26 @@ class MessageControllerTests(unittest.TestCase):
             messages.response_line("// action:prompt_" + line, status)
         self.assertIsNone(messages.prompts.current)
 
+    def test_reconnect_restores_authoritative_external_insert_detail(self):
+        messages = MessageController()
+        state = {"kind": "insert", "title": "Insert filament", "start": False,
+                 "ready": False, "detail": "Filament ran out. Insert filament from the spool holder "
+                                           "until the sensor detects it."}
+        status = {"box": {"filament_prompt": state}}
+        for line in ("begin Insert filament", "text Old generic detail",
+                     "button Continue print|RESUME|primary",
+                     "button Cancel print|CANCEL_PRINT|error", "show"):
+            messages.response_line("// action:prompt_" + line, status)
+        self.assertEqual(messages.model(status, True)["active"][0]["detail"], state["detail"])
+        messages.reset_connection()
+        self.assertTrue(messages.prompts.restore_filament(state))
+        prompt = messages.prompts.current
+        self.assertEqual(prompt["detail"], state["detail"])
+        self.assertEqual([button["script"] for button in prompt["buttons"]],
+                         ["RESUME", "CANCEL_PRINT"])
+        self.assertTrue(messages.prompts.restore_filament({}))
+        self.assertIsNone(messages.prompts.current)
+
     def test_information_error_and_acknowledgement(self):
         messages = MessageController()
         messages.event("Connected")

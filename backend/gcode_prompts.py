@@ -54,6 +54,7 @@ class GcodePrompts:
                  "script": "M24" if state["start"] else "RESUME"},
                 {"label": "Cancel print", "style": "error",
                  "script": "SDCARD_RESET_FILE" if state["start"] else "CANCEL_PRINT"}]}
+        self.current["detail"] = state["detail"]
         self.current["filament"] = state
         return True
 

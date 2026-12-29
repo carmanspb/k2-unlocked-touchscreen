@@ -1925,6 +1925,34 @@ static void colour_swatch(lv_obj_t *parent, int x, int y, const char *hex, int s
     lv_obj_set_style_bg_color(swatch, colour(hex && *hex ? hex : "343e4b"), 0);
     lv_obj_set_style_border_color(swatch, colour("a4aebb"), 0);
 }
+static const char *insert_prompt_detail(cJSON *prompt, cJSON *state, const char *fallback,
+                                        char *buffer, size_t size) {
+    if (!jbool(state, "ready", false)) {
+        const char *detail = jstr(state, "detail", jstr(prompt, "detail", ""));
+        return *detail ? detail : fallback;
+    }
+    bool start = jbool(state, "start", false);
+    const char *hint = start ? "Press Continue print to start printing."
+                             : "Press Continue print to resume printing.";
+    // The same Box recovery owns the external insert prompt and is cleared with it.
+    cJSON *live = J("status.box.filament_prompt");
+    cJSON *recovery = J("status.box.recovery");
+    cJSON *target = jget(recovery, "target");
+    const char *reason = jstr(recovery, "reason", "");
+    if (start || !app.paused || !live || !cJSON_Compare(live, state, true) ||
+        !jbool(recovery, "blocked", false) || !cJSON_IsNumber(target) || !*reason)
+        return hint;
+    cJSON *slot;
+    cJSON_ArrayForEach(slot, J("status.box.slots")) {
+        cJSON *index = jget(slot, "index");
+        if (jbool(slot, "external", false) && cJSON_IsNumber(index) &&
+            index->valuedouble == target->valuedouble) {
+            snprintf(buffer, size, "%s\n%s", reason, hint);
+            return buffer;
+        }
+    }
+    return hint;
+}
 static void filament_prompt_view(cJSON *prompt, cJSON *state) {
     bool insert = !strcmp(jstr(state, "kind", ""), "insert");
     bool pull = !strcmp(jstr(state, "kind", ""), "pull");
@@ -1949,6 +1977,10 @@ static void filament_prompt_view(cJSON *prompt, cJSON *state) {
         .secondary_label = "Cancel print",
         .secondary_action = busy ? NULL : "failed_print_cancel",
     };
+    char insert_detail[1200];
+    if (insert && !*error)
+        screen.detail = insert_prompt_detail(prompt, state, screen.detail, insert_detail,
+                                             sizeof(insert_detail));
     status_screen_render(&screen);
     const char *hex = pull ? "828b98" : jstr(state, "color", "828b98");
     if (*hex == '#')

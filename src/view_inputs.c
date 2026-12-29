@@ -72,7 +72,9 @@ static const ViewSpec views[] = {
      {"status.gcode_move.speed_factor", "status.gcode_move.extrude_factor",
       "status.gcode_move.homing_origin"}},
     {"objects", {"status.exclude_object", "metadata"}},
-    {"failed_print", {"gcode_prompt", "status.exclude_object"}}};
+    {"failed_print",
+     {"gcode_prompt", "status.exclude_object", "status.box.filament_prompt", "status.box.recovery",
+      "status.box.slots"}}};
 static bool contains(const char *list, const char *route) {
     size_t length = strlen(route);
     for (const char *p = list; *p;) {
