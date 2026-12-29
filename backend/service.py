@@ -929,8 +929,9 @@ class Service:
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
             with self.lock:
-                blocked = (action_policy.settings_activity_reason(self.status, self.operations.values())
-                           if action in action_policy.UPDATE_ACTIONS else "")
+                blocked = (action_policy.settings_activity_reason(
+                    self.status, self.operations.values(), connected=self.connected)
+                    if action in action_policy.UPDATE_ACTIONS else "")
                 if blocked or self.boot_firmware["pending"]:
                     self.software_response = {
                         "request_id": request_id,
@@ -4044,7 +4045,8 @@ class Service:
         try:
             if action in action_policy.UPDATE_ACTIONS:
                 with self.lock:
-                    blocked = action_policy.settings_activity_reason(self.status, self.operations.values())
+                    blocked = action_policy.settings_activity_reason(
+                        self.status, self.operations.values(), connected=self.connected)
                 if blocked:
                     raise ValueError(blocked)
             if action != "update_check" and not self.software_summary["connected"]:

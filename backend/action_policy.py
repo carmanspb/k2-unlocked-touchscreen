@@ -194,8 +194,12 @@ def slot_edit_interlock(request, status):
     return ""
 
 
-def settings_activity_reason(status, operations=()):
+def settings_activity_reason(status, operations=(), *, connected=True):
     """Block hardware/update choices during a job, including admission and cleanup."""
+    # Offline status is a cached sample, not evidence of a running printer.
+    # K2 System independently queries native activity before allowing repair.
+    if not connected:
+        status = {}
     state = status.get("print_stats", {}).get("state")
     watch = status.get("print_watch") or {}
     if state == "paused" or (status.get("pause_resume") or {}).get("is_paused") is True:
@@ -278,7 +282,7 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
         # Preserve the feature's existing readiness and movement messages.
         reason = cartographer_toggle.blocked(
             status, connected, operations, saves_pending=request["action"] == "hardware_apply"
-        ) or settings_activity_reason(status, operations)
+        ) or settings_activity_reason(status, operations, connected=connected)
         if reason:
             return reason
     if request.get("action") in ("restart", "firmware_restart"):
@@ -464,7 +468,7 @@ def availability(status, connected, operations):
         result[key] = {"enabled": not bool(blocked), "reason": blocked}
     # Read-only navigation/drafts use existing live activity; submission applies
     # the additional hardware readiness and updater-specific repair rules.
-    blocked = settings_activity_reason(status, operations)
+    blocked = settings_activity_reason(status, operations, connected=connected)
     for key in SETTINGS_KEYS:
         result[key] = {"enabled": not bool(blocked), "reason": blocked}
     # Both entry points open the same CFS preferences page.

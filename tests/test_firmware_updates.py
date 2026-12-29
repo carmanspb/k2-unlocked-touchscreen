@@ -270,6 +270,31 @@ class FirmwareUpdatesTests(unittest.TestCase):
                     command.assert_called_once_with("update_packages", package_id="set")
                 self.assertNotIn("error", self.service.software_response)
 
+    def test_disconnected_cached_active_state_does_not_block_package_repair(self):
+        self.service.status = {"print_stats": {"state": "printing"},
+                               "virtual_sdcard": {"is_active": True},
+                               "print_watch": {"print_active": True}}
+        self.service.connected = False
+        self.service.publish_packages({"package_id": "set", "packages": [
+            {"name": "k2-system", "version": "2", "installed": "1"}]})
+        request = {"action": "update_packages", "confirmed": True,
+                   "release_id": "set", "request_id": 9}
+        self.assertTrue(self.service.snapshot()["availability"]["software_updates"]["enabled"])
+        with patch("service.threading.Thread") as worker:
+            self.service.submit(request)
+            worker.assert_called_once()
+        with patch("firmware_updates.command", return_value={}) as command:
+            self.service.run_software_action(request)
+            command.assert_called_once_with("update_packages", package_id="set")
+        self.assertNotIn("error", self.service.software_response)
+        # A known pending local print action still blocks even offline.
+        self.service.operations[1] = {"id": 1, "action": "start", "resources": ["file"], "label": "Starting print"}
+        self.assertFalse(self.service.snapshot()["availability"]["software_updates"]["enabled"])
+        with patch("firmware_updates.command") as command:
+            self.service.run_software_action(request)
+            command.assert_not_called()
+        self.assertIn("current operation", self.service.software_response["error"])
+
     def test_idle_null_filament_activity_allows_installation(self):
         self.service.status = {
             "webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},
