@@ -1225,6 +1225,27 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn("starting_file", self.s.platform)
         self.mr.request.assert_called_once()
 
+    def test_lost_start_and_malformed_status_stays_unconfirmed(self):
+        request = self.prepare_external_start()
+        for failure in (json.JSONDecodeError("Truncated reply", "", 0), {"status": None}):
+            with self.subTest(failure=failure):
+                self.mr.status_snapshot.side_effect = lambda **kwargs: {"status": self.mr.query(), "eventtime": time.monotonic()}
+                self.mr.status_snapshot.return_value = None
+                def malformed(*args):
+                    if isinstance(failure, Exception):
+                        self.mr.status_snapshot.side_effect = failure
+                    else:
+                        self.mr.status_snapshot.side_effect = None
+                        self.mr.status_snapshot.return_value = failure
+                    raise TimeoutError("response lost")
+                self.mr.request.reset_mock()
+                self.mr.request.side_effect = malformed
+                self.s.run_operation(request, 1)
+                self.assertEqual(self.s.events[-1]["title"], "Print start not confirmed")
+                self.assertFalse(self.s.events[-1]["fault"])
+                self.assertNotIn("starting_file", self.s.platform)
+                self.mr.request.assert_called_once()
+
     def test_selected_unconfirmed_start_remains_cancellable(self):
         request = self.prepare_external_start()
         def selected(*args):

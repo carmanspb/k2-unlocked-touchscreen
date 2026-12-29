@@ -2370,11 +2370,13 @@ class Service:
             try:
                 remaining = max(.001, deadline - time.monotonic())
                 snapshot = self.mr.status_snapshot(timeout=min(self.timeouts.read, remaining))
+                if not isinstance(snapshot, dict) or not isinstance(snapshot.get("status"), dict):
+                    raise ValueError("Malformed printer status")
                 with self.lock:
                     if self.merge_status(snapshot["status"], snapshot.get("eventtime"),
                                          full=True, epoch=epoch, clock_baseline=baseline):
                         observed = dict(self.status)
-            except (OSError, RuntimeError, http.client.IncompleteRead, KeyError, TypeError):
+            except (OSError, RuntimeError, http.client.IncompleteRead, KeyError, TypeError, ValueError):
                 pass  # A failed status read cannot establish a failed start.
             if observed is not None:
                 stats = observed.get("print_stats") or {}
