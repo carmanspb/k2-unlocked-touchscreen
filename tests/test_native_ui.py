@@ -1078,21 +1078,48 @@ while True:
   self.assertFalse({'route:materials','route:colors','save_slot','reset_spool'} & actions)
   self.assertEqual(commands,[])
 
- def test_external_rfid_editability_follows_print_assignment(self):
+ def test_spool_editability_follows_authoritative_availability(self):
+  import action_policy
+  for fitted in (False,True):
+   for state, locked, editable, expected in (
+     ('standby',[],[],True), ('printing',['D'],[],False),
+     ('printing',['E'],[],False), ('paused',['D'],[],True),
+     ('paused',['E'],[],False), ('preparing',[],[],False)):
+    with self.subTest(fitted=fitted,state=state,locked=locked):
+     data=copy.deepcopy(self.data)
+     data['status']['k2_cfs'].update(fitted=fitted,print_locked_slots=locked,paused_profile_editable_slots=editable)
+     data['cfs_units']=1 if fitted else 0
+     spool=next(slot for slot in data['slots'] if slot['slot']=='E')
+     spool.update(loaded=False,type='PLA',name='Hyper PLA',color='#9E007E',nozzle_temp=215,rfid_identified=True)
+     data['status']['print_stats']['state']='standby' if state=='preparing' else state
+     data['status']['virtual_sdcard']={'is_active':state=='preparing'}
+     data['availability']=action_policy.availability(data['status'],True,[])
+     selection=['slot:E'] if fitted else []
+     items,_=self.render('filament',selection,data)
+     target='edit_slot' if expected else 'rfid_details'
+     x,y,w,h=next(item['rect'] for item in items if item['action']==target)
+     items,commands=self.render('filament',selection+[{'tap':[x+w//2,y+h//2]}],data)
+     actions={item['action'] for item in items}
+     self.assertIn('cancel_edit',actions)
+     self.assertEqual('save_slot' in actions,expected)
+     self.assertEqual('route:colors' in actions,expected)
+     self.assertEqual(commands,[])
   data=copy.deepcopy(self.data)
-  spool=next(slot for slot in data['slots'] if slot['slot']=='E')
-  spool.update(loaded=False, type='PLA', name='Hyper PLA', color='#9E007E',
-               nozzle_temp=215, rfid_identified=True)
-  data['status']['filament_switch_sensor filament_sensor']['filament_detected']=False
-  data['status']['print_stats']['state']='printing'
-  for assigned,target,editable in ((['D'],'edit_slot',True), (['E'],'rfid_details',False)):
-   with self.subTest(assigned=assigned):
-    data['status']['k2_cfs']['print_locked_slots']=assigned
-    items,_=self.render('filament',['slot:E',target],data)
-    actions={item['action'] for item in items}
-    self.assertIn('cancel_edit',actions)
-    self.assertEqual('save_slot' in actions,editable)
-    self.assertEqual('route:colors' in actions,editable)
+  data['status']['print_stats']['state']='paused'
+  data['status']['k2_cfs'].update(print_locked_slots=['D'],paused_profile_editable_slots=['D'])
+  data['availability']=action_policy.availability(data['status'],True,[])
+  items,_=self.render('filament',['slot:D','edit_slot'],data)
+  actions={item['action'] for item in items}
+  self.assertIn('save_slot',actions)
+  self.assertNotIn('reset_spool',actions)
+  printing=copy.deepcopy(data)
+  printing['status']['print_stats']['state']='printing'
+  printing['availability']=action_policy.availability(printing['status'],True,[])
+  items,commands=self.render('filament',['slot:D','edit_slot',{'snapshot':printing},'save_slot','route:colors'],data)
+  actions={item['action'] for item in items}
+  self.assertIn('cancel_edit',actions)
+  self.assertFalse({'save_slot','route:colors','route:materials','draft_temperature'} & actions)
+  self.assertEqual(commands,[])
 
  def test_actual_tab_touch_does_not_issue_commands_or_create_stray_controls(self):
   items,commands=self.render('move',[{'tap':[490,48]}])
@@ -2032,7 +2059,8 @@ while True:
   busy=demo_snapshot.preview_case('multi-cfs-loading')
   items,commands=self.render('filament',['unit:3'],busy)
   self.assertTrue(any(i['action']=='slot:3A' and i['enabled'] for i in items))
-  for action in ('edit_slot','load','unload'):
+  self.assertTrue(any(i['action']=='rfid_details' and i['enabled'] for i in items))
+  for action in ('load','unload'):
    self.assertFalse(next(i['enabled'] for i in items if i['action']==action))
   self.assertEqual(commands,[])
   ready=demo_snapshot.preview_scenario('multi-cfs')

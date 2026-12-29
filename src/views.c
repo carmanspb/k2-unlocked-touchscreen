@@ -883,34 +883,6 @@ static void fans_view(void) {
         lv_obj_add_event_cb(slider, slider_event, LV_EVENT_ALL, control);
     }
 }
-static bool slot_locked_for_print(const char *slot) {
-    if (!app.printing && !app.paused)
-        return false;
-    cJSON *locked = J("status.k2_cfs.print_locked_slots");
-    if (!cJSON_IsArray(locked))
-        return true;
-    cJSON *entry;
-    cJSON_ArrayForEach(entry, locked) {
-        if (cJSON_IsString(entry) && !strcmp(entry->valuestring, slot))
-            return true;
-    }
-    return false;
-}
-
-static bool slot_locked_for_profile_save(const char *slot) {
-    if (!slot_locked_for_print(slot))
-        return false;
-    if (!app.paused || !strcmp(slot, "E"))
-        return true;
-    cJSON *editable = J("status.k2_cfs.paused_profile_editable_slots");
-    cJSON *entry;
-    cJSON_ArrayForEach(entry, editable) {
-        if (cJSON_IsString(entry) && !strcmp(entry->valuestring, slot))
-            return false;
-    }
-    return true;
-}
-
 typedef struct {
     lv_color_t filament;
     double fill;
@@ -1058,7 +1030,7 @@ static void filament_actions(bool scanning) {
         can_load = can_unload = false;
     if (has_cfs) {
         bool identified = !external && jbool(selected, "rfid_identified", false);
-        bool read_only = identified || slot_locked_for_profile_save(app.selected_slot);
+        bool read_only = identified || *ui_control_reason("save_slot");
         bool scanning_selected = scanning && filament_slot_busy(app.selected_slot);
         button_fixed(app.content, read_only ? "Details" : "Edit", 44, 398, 110, 68,
                      (selected || external) && read_only            ? "rfid_details"
@@ -1108,7 +1080,7 @@ static void filament_view(void) {
     if (!fitted()) {
         snprintf(app.selected_slot, sizeof(app.selected_slot), "E");
         cJSON *record = slot_record("E");
-        bool read_only = slot_locked_for_print("E");
+        bool read_only = *ui_control_reason("save_slot");
         lv_obj_t *tile = button(app.content, "", 0, 110, 673, 247,
                                 read_only ? "rfid_details" : "edit_slot", false);
         centered(text(tile, "Spool holder", 0, 23, 673, &font_ui_24, false));
@@ -1343,8 +1315,7 @@ static void filament_view(void) {
 static void edit_view(void) {
     cJSON *slot = slot_record(app.selected_slot);
     bool identified = strcmp(app.selected_slot, "E") && jbool(slot, "rfid_identified", false);
-    bool print_locked = slot_locked_for_print(app.selected_slot);
-    bool read_only = identified || slot_locked_for_profile_save(app.selected_slot);
+    bool read_only = identified || *ui_control_reason("save_slot");
     if (strcmp(app.selected_slot, "E") && !slot_record(app.selected_slot)) {
         center_message("CFS slot unavailable", "Reconnect the CFS before editing this slot.",
                        "Back to filament", "route:filament");
@@ -1379,13 +1350,13 @@ static void edit_view(void) {
             icon(field, i == 2 ? "pencil" : "chevron-right", 560, 30, 16, colour("a4aebb"));
     }
     if (read_only) {
-        if (print_locked && !identified)
+        if (!identified)
             text(app.content, ui_control_reason("save_slot"), 37, 361, 600, &font_ui_17, true);
         button_fixed(app.content, "Back", 0, 402, 210, 64, "cancel_edit", false);
         return;
     }
     button_fixed(app.content, "Cancel", 0, 402, 210, 64, "cancel_edit", false);
-    if (!print_locked)
+    if (!*ui_control_reason("reset_spool"))
         button_fixed(app.content, "Reset", 232, 402, 210, 64, "reset_spool", false);
     button_fixed(app.content, "Save", 464, 402, 210, 64, "save_slot", true);
 }
