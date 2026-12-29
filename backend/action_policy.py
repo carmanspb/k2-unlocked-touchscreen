@@ -192,6 +192,48 @@ def slot_edit_interlock(request, status):
     return ""
 
 
+def filament_attendance(status):
+    """An existing insertion/pull workflow, not a fabricated paused print."""
+    if status.get("print_stats", {}).get("state") == "printing":
+        return False
+    box = status.get("box") or {}
+    if box.get("filament_prompt"):
+        return True
+    operation = box.get("operation") or {}
+    return operation.get("state") == "running" and any(
+        step.get("state") == "active" and step.get("name") in ("insert", "pull")
+        for step in operation.get("steps") or ()
+    )
+
+
+def service_context(status):
+    return status.get("print_stats", {}).get("state") == "paused" or filament_attendance(status)
+
+
+def service_control(request):
+    action = request.get("action")
+    return (action in ("extrude", "move_step")
+            or action in JOG_ACTIONS and str(request.get("axis", "")).lower() in ("x", "y")
+            or action == "temperature" and request.get("heater") == "extruder")
+
+
+def service_pending(operations):
+    """Continue must not overtake an accepted service movement or heater change."""
+    return any(
+        op.get("action") in JOG_ACTIONS | {"extrude", "move_step"}
+        or op.get("action") == "temperature" and op.get("heater") == "extruder"
+        for op in operations
+    )
+
+
+def attendance_service(request, status):
+    """Only the firmware can attest that a waiting operation has yielded."""
+    if not filament_attendance(status) or not service_control(request):
+        return False
+    capability = (status.get("print_watch") or {}).get("paused_service")
+    return capability == "motion" or (capability == "xy" and request.get("action") not in ("extrude", "temperature"))
+
+
 def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
     state = status.get("print_stats", {}).get("state")
     watch = status.get("print_watch") or {}
@@ -203,15 +245,25 @@ def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
             and action in ("start", "resume", "plr", "load", "unload", "extrude",
                            "rfid_refresh", *SLOT_WRITES)):
         return box.get("startup_error") or ("CFS initialization failed" if box.get("startup_phase") == "error" else "Waiting for CFS")
-    if state == "paused":
+    if service_context(status):
+        if action == "tune" and request.get("key") in ("z", "z_offset"):
+            return "Z offset can only be adjusted during an active print"
         if action == "temperature" and request.get("heater") != "extruder":
-            return "Only nozzle temperature can be adjusted during this pause"
-        if action == "extrude" or action == "move_step" or (
-                action in JOG_ACTIONS and str(request.get("axis", "")).lower() in ("x", "y")):
+            return "Only nozzle temperature can be adjusted during filament service" if filament_attendance(status) else "Only nozzle temperature can be adjusted during this pause"
+        if service_control(request):
             capability = watch.get("paused_service")
-            if (capability == "motion" or (capability == "xy" and action != "extrude")):
+            # Ordinary pauses have always allowed nozzle target changes. A
+            # manual attendance must explicitly yield before using any control.
+            if (action == "temperature" and not filament_attendance(status)
+                    or capability == "motion"
+                    or capability == "xy" and action not in ("extrude", "temperature")):
                 return ""
             return "Wait until the printer has parked with enough bed clearance"
+        if filament_attendance(status) and not spec.interrupt and (
+            spec.idle_only or spec.resources & (MACHINE | {"bed", "chamber"})
+            or "*" in spec.resources or action in SLOT_WRITES
+        ):
+            return "Finish the filament attendance first"
     if spec.idle_only and (
         state == "printing" or (state == "paused" and not bed_inspection_retry)
     ):
@@ -348,7 +400,8 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
         return "Waiting for tuning update"
     action = request.get("action")
     slot_write = action in SLOT_WRITES
-    idle_jog = status.get("print_stats", {}).get("state") not in ("printing", "paused")
+    yielded_service = attendance_service(request, status)
+    idle_jog = not service_context(status) and status.get("print_stats", {}).get("state") != "printing"
     cfs = status.get("k2_cfs", {})
     scan = cfs.get("filament_activity") or {}
     if action == "rfid_refresh" and status.get(
@@ -371,10 +424,15 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
         )
         and (slot_write or spec.resources & MACHINE or action == "first_run_calibrate")
         and not spec.interrupt
+        and not yielded_service
     ):
         return "Wait for the filament change to finish"
     for operation in operations:
         running = operation.get("action")
+        if yielded_service and running in ("load", "unload", "start"):
+            # The owner is still recorded until its request returns, but
+            # Klipper has explicitly yielded the attendance service controls.
+            continue
         if (idle_jog and ((action in JOG_ACTIONS and running == "rfid_refresh")
                           or (action == "rfid_refresh" and running in JOG_ACTIONS))
                 or slot_write and running == "home"
@@ -424,6 +482,8 @@ def controls(status=None):
     for action in ("jog", "position"):
         for axis in "XYZ":
             result[action + ":" + axis] = {"action": action, "axis": axis}
+    for key in ("z", "z_offset"):
+        result["tune:" + key] = {"action": "tune", "key": key}
     for key in (
         "brightness",
         "accent",
@@ -482,7 +542,7 @@ def availability_inputs(status, connected, operations):
         bool(status.get("extruder", {}).get("can_extrude", False)),
         status.get("print_stats", {}).get("state"),
         watch.get("no_extrusion_prompt_active"), watch.get("no_extrusion_parking"),
-        watch.get("paused_service"),
+        watch.get("paused_service"), filament_attendance(status),
         status.get("idle_timeout", {}).get("state"),
         status.get("configfile", {}).get("save_config_pending"),
         status.get("motor_control", {}).get("motor_ready"),

@@ -61,6 +61,22 @@ class PromptParserTests(unittest.TestCase):
 class PromptServiceTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
+    def test_filament_continue_does_not_overtake_pending_service_move(self):
+        import action_policy
+        from unittest import mock
+        prompt_state = {"kind": "insert", "start": True, "title": "Insert filament",
+                        "detail": "Insert filament.", "ready": True}
+        self.s.gcode_prompts.restore_filament(prompt_state)
+        prompt = self.s.gcode_prompts.current
+        self.s.operations[1] = {"id": 1, "action": "jog", "resources": ["motion"],
+                                 "label": "Moving", "started": 0}
+        self.assertTrue(self.s.snapshot()["gcode_prompt"]["service_busy"])
+        with self.assertRaises(action_policy.ActionBusy):
+            self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": 0})
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.submit({"action": "gcode_prompt_button", "id": prompt["id"], "index": 1})
+            self.assertEqual(thread.call_args.kwargs["args"][1], "SDCARD_RESET_FILE")
+
     def test_cancel_homing_uses_shared_command_without_starting_motion(self):
         self.s.merge_status({"bed_inspection": {"blocked": True}}, 10)
         prompt = self.s.snapshot()["gcode_prompt"]

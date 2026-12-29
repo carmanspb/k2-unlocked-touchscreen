@@ -1060,6 +1060,9 @@ class Service:
                         and prompt["filament"]["kind"] != "insert"
                         and not prompt["filament"]["ready"]):
                     raise ValueError(prompt["detail"])
+                if (prompt.get("filament") and script in ("RESUME", "M24")
+                        and action_policy.service_pending(self.operations.values())):
+                    raise action_policy.ActionBusy("Wait for the filament service action to finish")
                 retry_homing = script == "RETRY_BED_INSPECTION"
                 token = None
                 if retry_homing:
@@ -1110,6 +1113,10 @@ class Service:
             if unavailable:
                 self.refresh_hardware(action)
         with self.lock:
+            prompt = self.gcode_prompts.current or {}
+            if (prompt.get("filament") and prompt.get("busy")
+                    and action_policy.service_control(request)):
+                raise action_policy.ActionBusy("Wait for the filament prompt action to finish")
             blocked = action_policy.reason(
                 request, self.status, self.connected, self.operations.values()
             )
@@ -1137,6 +1144,10 @@ class Service:
                         self.event("Reboot unavailable", blocked, modal=True)
                     self.changed()
                 raise action_policy.ActionBusy(blocked)
+            if action_policy.service_control(request):
+                # Preserve the admitted intent across fresh status. A yielded
+                # attendance must never turn into an unguarded ordinary move.
+                request = dict(request, _service_context=action_policy.service_context(self.status))
             if action == "file":
                 request = self.begin_preview(request)
             if action in ("temperature", "fan"):
@@ -1565,7 +1576,12 @@ class Service:
                               self.config.get("screen", "sleep_after", fallback="600")), self.current_preferences),
                 "events": self.events,
                 "notices": self.notices,
-                "gcode_prompt": self.gcode_prompts.current,
+                "gcode_prompt": (
+                    dict(self.gcode_prompts.current, service_busy=True)
+                    if (self.gcode_prompts.current or {}).get("filament")
+                    and action_policy.service_pending(self.operations.values())
+                    else self.gcode_prompts.current
+                ),
                 "messages": self.messages.model(status, self.connected, restarting=restarting),
                 "operation": dict(self.operation) if self.operation else None,
                 "operations": [dict(op) for op in self.operations.values()],
@@ -1789,6 +1805,8 @@ class Service:
             status, settings = self.fresh(
                 spec.idle_only and action not in ("jog", "position", "extrude", "move_step")
             )
+        if r.get("_service_context") and not action_policy.service_context(status):
+            raise action_policy.ActionBusy("The filament service has ended")
         activity_reason = action_policy.activity_interlock(r, spec, status)
         if activity_reason:
             raise action_policy.ActionBusy(activity_reason)
@@ -1843,7 +1861,7 @@ class Service:
                     speed,
                     float(settings.get("printer", {}).get("max_z_velocity", 5)) * 60,
                 )
-            if status.get("print_stats", {}).get("state") == "paused":
+            if action_policy.service_context(status):
                 self.gcode(self.action_command("motion.paused_service_position",
                                                axis=axis.upper(), value=value, speed=speed / 60))
                 return
@@ -1875,12 +1893,13 @@ class Service:
                 raise ValueError(
                     "Heat the nozzle to at least %g°C before moving filament" % minimum
                 )
-            if status.get("k2_cfs", {}).get("change_pending"):
+            if (status.get("k2_cfs", {}).get("change_pending")
+                    and not action_policy.attendance_service(r, status)):
                 raise RuntimeError("Wait for the filament change to finish")
             speed = min(float(config.get("max_extrude_only_velocity", 5)), 5)
             if not math.isfinite(speed) or speed <= 0:
                 raise ValueError("Extrusion speed is unavailable")
-            if status.get("print_stats", {}).get("state") == "paused":
+            if action_policy.service_context(status):
                 self.gcode(self.action_command("motion.paused_service_extrude",
                                                value=value, speed=speed))
                 return

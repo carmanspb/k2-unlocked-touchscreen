@@ -120,19 +120,32 @@ bool presentation_failed_print_active(void) {
     return *presentation_print_alert_route() != 0;
 }
 
-static bool external_attendance(void) {
-    return app.paused && cJSON_IsFalse(J("status.k2_cfs.fitted")) && J("gcode_prompt.filament") &&
-           !B("gcode_prompt.filament.start");
+static bool filament_attendance(void) {
+    if (app.printing && !app.paused)
+        return false;
+    if (J("gcode_prompt.filament"))
+        return true;
+    cJSON *operation = J("status.box.operation");
+    if (strcmp(jstr(operation, "state", ""), "running"))
+        return false;
+    cJSON *step;
+    cJSON_ArrayForEach(step, J("status.box.operation.steps")) {
+        const char *name = jstr(step, "name", "");
+        if (!strcmp(jstr(step, "state", ""), "active") &&
+            (!strcmp(name, "insert") || !strcmp(name, "pull")))
+            return true;
+    }
+    return false;
 }
 
 bool presentation_service_recovery(void) {
-    return presentation_no_extrusion_pause() || external_attendance();
+    return presentation_no_extrusion_pause() || filament_attendance();
 }
 
 bool presentation_paused_service(void) {
     /* Page visibility is not motion authorization. The backend's availability
      * contract and fresh Klipper guard decide which controls actually work. */
-    return app.paused && (!presentation_failed_print_active() || presentation_service_recovery());
+    return presentation_service_recovery() || (app.paused && !presentation_failed_print_active());
 }
 
 bool presentation_no_extrusion_pause(void) {
@@ -264,7 +277,7 @@ bool presentation_allows_command(const char *name, const char *argument) {
         const bool service = xy || !strcmp(name, "move_step") || !strcmp(name, "extrude");
         const bool allowed_surface =
             presentation_paused_service() &&
-            (service || (nozzle_adjust && presentation_no_extrusion_pause()));
+            (service || (nozzle_adjust && presentation_service_recovery()));
         if (!allowed_surface)
             return false;
         char key[96];
