@@ -198,6 +198,109 @@ class PolicyTests(unittest.TestCase):
             self.assertTrue(self.mr.run_gcode.call_args.args[0].startswith(
                 "PRINT_WATCH_SERVICE_EXTRUDE LENGTH=1"))
 
+    def test_manual_attendance_uses_only_authoritative_yielded_service(self):
+        self.state["print_stats"] = {"state": "standby"}
+        self.state["toolhead"]["homed_axes"] = "xyz"
+        self.state["extruder"] = {"can_extrude": True, "temperature": 210.}
+        self.state["k2_cfs"]["change_pending"] = True
+        owner = {"action": "load", "resources": ["motion", "filament", "nozzle"],
+                 "label": "Loading filament"}
+        cases = (
+            {"filament_prompt": {"kind": "insert", "start": True, "title": "Insert filament", "detail": "Insert filament.", "ready": True}},
+            {"operation": {"state": "running", "steps": [{"name": "insert", "state": "active"}]}},
+            {"operation": {"state": "running", "steps": [{"name": "pull", "state": "active"}]}},
+        )
+        for box in cases:
+            self.state["box"] = box
+            for capability in ("unavailable", "xy", "motion"):
+                with self.subTest(box=box, capability=capability):
+                    self.state["print_watch"] = {"paused_service": capability}
+                    available = action_policy.availability(self.state, True, (owner,))
+                    for key in ("jog:X", "position:Y", "move_step"):
+                        self.assertEqual(available[key]["enabled"], capability != "unavailable", key)
+                    for key in ("extrude", "temperature:extruder"):
+                        self.assertEqual(available[key]["enabled"], capability == "motion", key)
+                    for key in ("jog:Z", "position:Z", "home", "motors",
+                                "temperature:heater_bed", "temperature:chamber",
+                                "start", "unload", "calibrate", "tune:z", "tune:z_offset"):
+                        self.assertFalse(available[key]["enabled"], key)
+        self.state["box"] = cases[0]
+        self.state["print_watch"] = {"paused_service": "motion"}
+        self.s.execute({"action": "jog", "axis": "X", "value": 1})
+        self.assertTrue(self.mr.run_gcode.call_args.args[0].startswith("PRINT_WATCH_SERVICE_MOVE "))
+        self.s.execute({"action": "extrude", "value": 1})
+        self.assertTrue(self.mr.run_gcode.call_args.args[0].startswith("PRINT_WATCH_SERVICE_EXTRUDE "))
+        self.state["print_watch"]["paused_service"] = "unavailable"
+        with self.assertRaises(action_policy.ActionBusy):
+            self.s.execute({"action": "jog", "axis": "X", "value": 1})
+        self.state["print_watch"]["paused_service"] = "motion"
+        other = {"action": "jog", "resources": ["motion"], "label": "Moving"}
+        self.assertFalse(action_policy.availability(self.state, True, (owner, other))["jog:X"]["enabled"])
+        self.state["box"] = {"operation": {"state": "running", "steps": [{"name": "load", "state": "active"}]}}
+        self.assertFalse(action_policy.availability(self.state, True, (owner,))["jog:X"]["enabled"])
+        self.state["print_stats"]["state"] = "printing"
+        self.state["box"] = cases[0]
+        self.assertFalse(action_policy.availability(self.state, True, (owner,))["jog:X"]["enabled"])
+
+    def test_home_resume_and_service_requests_cannot_overtake_each_other(self):
+        self.state["print_stats"] = {"state": "paused"}
+        self.state["toolhead"]["homed_axes"] = "xyz"
+        self.state["extruder"] = {"can_extrude": True, "temperature": 210.}
+        self.state["print_watch"] = {"paused_service": "motion"}
+        self.s.merge_status(self.state)
+        for action, resource in (("jog", "motion"), ("extrude", "filament"),
+                                 ("temperature", "nozzle")):
+            op = {"id": 5, "action": action, "heater": "extruder",
+                  "resources": [resource], "label": "Service", "started": 0}
+            self.s.operations[5] = op
+            available = action_policy.availability(self.state, True, (op,))
+            self.assertFalse(available["resume"]["enabled"], action)
+            self.assertTrue(available["cancel"]["enabled"], action)
+            with self.assertRaisesRegex(action_policy.ActionBusy, "service action"):
+                self.s.submit({"action": "resume"})
+            with self.assertRaisesRegex(action_policy.ActionBusy, "service action"):
+                self.s.execute({"action": "resume"})
+        self.s.operations.clear()
+        self.mr.run_gcode.assert_not_called()
+        with mock.patch("service.threading.Thread"):
+            self.s.submit({"action": "resume"})
+        available = action_policy.availability(self.state, True, self.s.operations.values())
+        for key in ("jog:X", "position:Y", "extrude", "temperature:extruder"):
+            self.assertFalse(available[key]["enabled"], key)
+
+    def test_live_z_tune_only_during_active_print(self):
+        self.state["print_stats"] = {"state": "paused"}
+        self.state["gcode_move"].update(speed_factor=1., extrude_factor=1., homing_origin=[0, 0, 0])
+        for key in ("z", "z_offset"):
+            request = {"action": "tune", "key": key, "value": .01}
+            self.assertFalse(action_policy.availability(self.state, True, ())["tune:" + key]["enabled"])
+            with self.assertRaisesRegex(action_policy.ActionBusy, "Z offset"):
+                self.s.execute(request)
+        self.assertTrue(action_policy.availability(self.state, True, ())["tune"]["enabled"])
+        self.mr.run_gcode.assert_not_called()
+        self.state["print_stats"]["state"] = "printing"
+        available = action_policy.availability(self.state, True, ())
+        for key in ("z", "z_offset"):
+            self.assertTrue(available["tune:" + key]["enabled"])
+            self.s.execute({"action": "tune", "key": key, "value": .01})
+            self.assertIn("SET_GCODE_OFFSET", self.mr.run_gcode.call_args.args[0])
+
+    def test_submitted_attendance_move_cannot_become_an_ordinary_jog(self):
+        self.state["print_stats"] = {"state": "standby"}
+        self.state["toolhead"]["homed_axes"] = "xyz"
+        self.state["box"] = {"operation": {"state": "running",
+            "steps": [{"name": "pull", "state": "active"}]}}
+        self.state["print_watch"] = {"paused_service": "motion"}
+        self.s.merge_status(self.state)
+        with mock.patch("service.threading.Thread") as thread:
+            self.s.submit({"action": "jog", "axis": "X", "value": 1})
+        queued = thread.call_args.kwargs["args"][0]
+        self.assertTrue(queued["_service_context"])
+        self.state["box"] = {"operation": None}
+        with self.assertRaisesRegex(action_policy.ActionBusy, "service has ended"):
+            self.s.execute(queued)
+        self.mr.run_gcode.assert_not_called()
+
     def test_no_extrusion_pause_allows_only_clearance_checked_service_controls(self):
         self.state["print_stats"] = {"state": "paused"}
         self.state["toolhead"]["homed_axes"] = "xyz"
