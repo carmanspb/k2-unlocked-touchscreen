@@ -3171,6 +3171,59 @@ while True:
    self.assertFalse(any(item['action'].startswith('mapping_pick:') for item in items))
    self.assertEqual([cmd['action'] for cmd in commands],['start'])
 
+ def test_external_runout_prompt_keeps_authoritative_detail_and_ready_reason(self):
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats']['state']='paused'
+  state=dict(kind='insert',title='Insert filament',start=False,ready=False,
+             detail='Filament ran out. Insert filament from the spool holder until the sensor detects it.')
+  box=dict(filament_prompt=state,slots=[{'index':0,'external':True}],
+           recovery={'blocked':True,'target':0,'reason':'External spool ran out'})
+  data['status']['box']=box
+  self.service.gcode_prompts.restore_filament(state)
+  data['gcode_prompt']=copy.deepcopy(self.service.gcode_prompts.current)
+  # A response stream can have an old outer detail while the durable state is current.
+  data['gcode_prompt']['detail']='Old generic insert message'
+  def rendered(snapshot,steps=None):
+   items,commands=self.render('failed_print',steps,snapshot)
+   self.assertFalse(commands)
+   return items,(self.path/'screen.ppm').read_bytes()
+  items,waiting=rendered(data)
+  alternate_outer=copy.deepcopy(data)
+  alternate_outer['gcode_prompt']['detail']='Different stale message'
+  self.assertEqual(rendered(alternate_outer)[1],waiting)
+  ordinary=copy.deepcopy(data)
+  ordinary['gcode_prompt']['filament']['detail']='Insert filament from the spool holder until the sensor detects it.'
+  ordinary['status']['box']['filament_prompt']['detail']=ordinary['gcode_prompt']['filament']['detail']
+  self.assertNotEqual(rendered(ordinary)[1],waiting)
+  # Real native tap remains actionable before detection.
+  button=next(i for i in items if i['action']=='failed_print_continue' and i['enabled'])
+  x,y,w,h=button['rect']
+  tap={'tap':[x+w//2,y+h//2]}
+  _,commands=self.render('failed_print',[tap],data)
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':data['gcode_prompt']['id'],'index':0}])
+  ready=copy.deepcopy(data)
+  ready['gcode_prompt']['filament']['ready']=True
+  ready['status']['box']['filament_prompt']['ready']=True
+  _,detected=rendered(ready,[{'snapshot':ready}])
+  no_recovery=copy.deepcopy(ready)
+  no_recovery['status']['box']['recovery']={'blocked':False}
+  _,generic=rendered(no_recovery)
+  self.assertNotEqual(detected,generic)
+  # Recovery state can clear independently of the cached prompt in a snapshot.
+  self.assertEqual(rendered(ready,[{'snapshot':no_recovery}])[1],generic)
+  unrelated=copy.deepcopy(ready)
+  unrelated['status']['box']['recovery']['target']=4
+  self.assertEqual(rendered(unrelated)[1],generic)
+  stale=copy.deepcopy(ready)
+  stale['status']['box']['filament_prompt']={}
+  self.assertEqual(rendered(stale)[1],generic)
+  for flag in ('busy','service_busy'):
+   blocked=copy.deepcopy(ready)
+   blocked['gcode_prompt'][flag]=True
+   items,commands=self.render('failed_print',[tap],blocked)
+   self.assertFalse(any(i['action']=='failed_print_continue' and i['enabled'] for i in items))
+   self.assertEqual(commands,[])
+
  def test_prestart_attendance_move_and_return_to_prompt(self):
   import action_policy
   data=copy.deepcopy(self.data)
