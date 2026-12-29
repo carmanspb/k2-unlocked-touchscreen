@@ -1176,6 +1176,84 @@ class ServiceTests(unittest.TestCase):
         self.s.merge_status({"box": {"filament_prompt": {}}})
         self.assertIsNone(self.s.snapshot()["gcode_prompt"])
 
+    def test_external_attendance_continue_uses_firmware_not_cached_ready(self):
+        self.state["print_stats"]["state"] = "paused"
+        for kind, title in (("change", "Change filament"), ("pull", "Pull out filament")):
+            with self.subTest(kind=kind):
+                self.mr.run_gcode.reset_mock()
+                prompt = dict(kind=kind, title=title, detail="Attend to filament.",
+                              ready=False, start=False)
+                self.s.merge_status({"box": {"filament_prompt": prompt}})
+                current = self.s.gcode_prompts.current
+                request = {"action": "gcode_prompt_button", "id": current["id"], "index": 0}
+
+                with mock.patch("threading.Thread") as thread:
+                    self.s.submit(request)
+                    # A second click while the request is in flight does not execute again.
+                    self.s.submit(request)
+                    thread.assert_called_once()
+                self.assertTrue(current["busy"])
+                self.mr.run_gcode.side_effect = ValueError("Firmware says filament not ready")
+                self.s.run_gcode_prompt_button(*thread.call_args.kwargs["args"])
+                self.mr.run_gcode.assert_called_once_with("RESUME")
+                self.assertIs(self.s.gcode_prompts.current, current)
+                self.assertFalse(current["busy"])
+                self.assertIn("Firmware says filament not ready", current["error"])
+
+                # The next explicit confirmation is allowed even before a cached sensor update.
+                self.mr.run_gcode.reset_mock(side_effect=True)
+                with mock.patch("threading.Thread") as thread:
+                    self.s.submit(request)
+                self.s.run_gcode_prompt_button(*thread.call_args.kwargs["args"])
+                self.mr.run_gcode.assert_called_once_with("RESUME")
+
+    def test_external_attendance_firmware_reprompt_keeps_new_owner(self):
+        self.state["print_stats"]["state"] = "paused"
+        prompt = dict(kind="change", title="Change filament", detail="Change filament.",
+                      ready=False, start=False)
+        self.s.merge_status({"box": {"filament_prompt": prompt}})
+        current = self.s.gcode_prompts.current
+        request = {"action": "gcode_prompt_button", "id": current["id"], "index": 0}
+
+        def reprompt(script):
+            self.assertEqual(script, "RESUME")
+            self.s.merge_status({"box": {"filament_prompt": {}}})
+            self.s.merge_status({"box": {"filament_prompt": dict(
+                kind="insert", title="Insert filament", detail="Insert filament.",
+                ready=False, start=False)}})
+            raise ValueError("Filament removed during preparation")
+
+        self.mr.run_gcode.side_effect = reprompt
+        with mock.patch("threading.Thread") as thread:
+            self.s.submit(request)
+        self.s.run_gcode_prompt_button(*thread.call_args.kwargs["args"])
+        self.mr.run_gcode.assert_called_once_with("RESUME")
+        new = self.s.gcode_prompts.current
+        self.assertNotEqual(new["id"], current["id"])
+        self.assertEqual(new["filament"]["kind"], "insert")
+        self.assertNotIn("error", new)
+        self.assertFalse(new.get("busy", False))
+
+    def test_external_attendance_continue_preserves_busy_and_owner_guards(self):
+        prompt = dict(kind="pull", title="Pull out filament", detail="Pull filament.",
+                      ready=False, start=False)
+        self.s.merge_status({"box": {"filament_prompt": prompt}})
+        current = self.s.gcode_prompts.current
+        request = {"action": "gcode_prompt_button", "id": current["id"], "index": 0}
+        self.s.operations[1] = {"action": "jog"}
+        with mock.patch("threading.Thread") as thread:
+            with self.assertRaises(action_policy.ActionBusy):
+                self.s.submit(request)
+            thread.assert_not_called()
+        self.s.operations.clear()
+        self.s.connected = False
+        with self.assertRaisesRegex(ValueError, "Printer is unavailable"):
+            self.s.submit(request)
+        self.s.connected = True
+        with self.assertRaisesRegex(ValueError, "no longer available"):
+            self.s.submit(dict(request, id=current["id"] + 1))
+        self.mr.run_gcode.assert_not_called()
+
     def test_legacy_multifilament_external_and_unloaded_mapping_refused(self):
         self.s.metadata["part.gcode"] = {"filaments": [{"tool": 0}, {"tool": 1}]}
         with self.assertRaises(ValueError):

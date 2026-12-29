@@ -73,8 +73,8 @@ class MessageController:
         handled = self.prompts.response(line)
         box = status.get("box") or {}
         if line in ("// action:prompt_end", "// action:prompt_show"):
-            # Status carries the sensor interlock. Never offer an unguarded
-            # generic Continue while the matching status update is in flight.
+            # Status identifies the current external attendance prompt.
+            # Never offer a generic Continue while its status update is in flight.
             prompt = self.prompts.current
             if (prompt and "filament_prompt" in box
                     and prompt["title"] in ("Insert filament", "Pull out filament", "Change filament")

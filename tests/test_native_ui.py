@@ -3221,6 +3221,34 @@ while True:
     items,commands=self.render('file',steps+['failed_print_continue'],{**self.data,'gcode_prompt':None})
     self.assertEqual(commands,[{'action':'gcode_prompt_button','id':self.data['gcode_prompt']['id'],'index':0}])
 
+ def test_manual_external_continue_ignores_cached_ready_but_not_busy(self):
+  for kind,title,start in (('insert','Insert filament',True),
+                           ('insert','Insert filament',False),
+                           ('change','Change filament',False),
+                           ('pull','Pull out filament',False)):
+   for ready in (False,True):
+    with self.subTest(kind=kind,start=start,ready=ready):
+     data=copy.deepcopy(self.data)
+     data['status']['print_stats']['state']='standby' if start else 'paused'
+     state=dict(kind=kind,title=title,detail='Attend to filament.',ready=ready,start=start)
+     self.service.gcode_prompts.current=None
+     self.service.gcode_prompts.restore_filament(state)
+     data['gcode_prompt']=self.service.gcode_prompts.current
+     items,_=self.render('failed_print',data=data)
+     button=next(i for i in items if i['action']=='failed_print_continue' and i['enabled'])
+     x,y,w,h=button['rect']
+     tap={'tap':[x+w//2,y+h//2]}
+     items,commands=self.render('failed_print',[tap],data)
+     self.assertEqual(commands,[{'action':'gcode_prompt_button','id':data['gcode_prompt']['id'],'index':0}])
+     for flag in ('busy','service_busy'):
+      blocked=copy.deepcopy(data)
+      blocked['gcode_prompt'][flag]=True
+      items,commands=self.render('failed_print',[tap],blocked)
+      self.assertFalse(any(i['action']=='failed_print_continue' and i['enabled'] for i in items))
+      self.assertEqual(commands,[])
+      self.assertEqual(any(i['action']=='failed_print_cancel' and i['enabled'] for i in items),
+                       flag=='service_busy')
+
  def test_external_only_filament_requests(self):
   data=copy.deepcopy(self.data)
   data['status']['k2_cfs'].update(fitted=False,active_slot=None)
