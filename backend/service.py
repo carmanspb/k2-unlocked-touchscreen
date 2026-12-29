@@ -86,6 +86,7 @@ hardware_overrides = action_policy.hardware_overrides
 # objects retain discovery of fields introduced by their initialization.
 LIVE_FIELDS = {
     "webhooks": ("state", "state_message"),
+    "pause_resume": ("is_paused",),
     "bed_inspection": ("blocked", "reason"),
     "print_watch": ("blocked", "reason", "startup_retry_pending",
                     "print_active", "pause_requested",
@@ -2728,7 +2729,7 @@ class Service:
         else:
             objects.pop("gcode_move", None)
         objects["print_stats"] = ["state", "filename", "message", "info", "print_duration"]
-        objects["virtual_sdcard"] = ["progress", "calibrate"]
+        objects["virtual_sdcard"] = ["progress", "calibrate", "is_active"]
         if motion:
             objects["motion_report"] = ["live_position"]
         self.display_subscriptions[demand] = objects

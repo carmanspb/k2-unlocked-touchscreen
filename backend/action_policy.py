@@ -39,6 +39,7 @@ def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report
 
 
 HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss", "hardware_apply")
+SETTINGS_KEYS = ("hardware_settings", "software_updates")
 SLOT_WRITES = ("slot_save", "slot_clear")
 JOG_ACTIONS = frozenset({"jog", "position"})
 
@@ -190,6 +191,56 @@ def slot_edit_interlock(request, status):
             return ""
         return "This slot is assigned to the current print"
     return ""
+
+
+SETTINGS_IDLE_REASON = "Available when the printer is idle."
+
+
+def settings_activity_reason(status, operations=(), *, connected=True):
+    """UI availability only; do not use this to change API admission."""
+    # Offline telemetry is stale. Existing package-repair controls have their
+    # own validation, while pending local operations still indicate activity.
+    if not connected:
+        status = {}
+    state = status.get("print_stats", {}).get("state")
+    watch = status.get("print_watch") or {}
+    box = status.get("box") or {}
+    prompt = box.get("filament_prompt") or {}
+    cfs = status.get("k2_cfs") or {}
+    if (
+        state in ("printing", "paused")
+        or (status.get("pause_resume") or {}).get("is_paused") is True
+        or (status.get("virtual_sdcard") or {}).get("is_active") is True
+        or any(watch.get(key) is True for key in (
+            "print_active", "startup_retry_pending", "pause_requested",
+            "failed_prompt_active", "no_extrusion_prompt_active", "no_extrusion_parking"))
+        or prompt.get("start") is True
+        or bool(prompt.get("kind"))
+        or (box.get("operation") or {}).get("state") == "running"
+        or bool((status.get("box_api") or {}).get("active_request_id"))
+        or cfs.get("change_pending")
+        or (cfs.get("filament_activity") or {}).get("action") in ("load", "unload", "rfid_refresh")
+        or status.get("idle_timeout", {}).get("state") == "Printing"
+        or any(op.get("action") in ("start", "cancel", "pause", "resume", "plr")
+               or bool(set(op.get("resources", ())) & (MACHINE | {"*"}))
+               for op in operations)
+    ):
+        return SETTINGS_IDLE_REASON
+    return ""
+
+
+def settings_availability(status, connected, operations):
+    activity = settings_activity_reason(status, operations, connected=connected)
+    ready = connected and status.get("webhooks", {}).get("state") == "ready"
+    idle = (ready and status.get("print_stats", {}).get("state") in ("standby", "complete", "cancelled")
+            and status.get("idle_timeout", {}).get("state") in ("Idle", "Ready"))
+    # A package repair is an intentional exception when Klipper is offline
+    # or has faulted. Existing updater validation remains authoritative.
+    repair = not connected or status.get("webhooks", {}).get("state") in ("shutdown", "error")
+    return {
+        "hardware_settings": activity or ("" if idle else SETTINGS_IDLE_REASON),
+        "software_updates": activity or ("" if idle or repair else SETTINGS_IDLE_REASON),
+    }
 
 
 def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
@@ -442,6 +493,10 @@ def availability(status, connected, operations):
     for key, request in controls(status).items():
         blocked = reason(request, status, connected, operations)
         result[key] = {"enabled": not bool(blocked), "reason": blocked}
+    # These navigation keys restrict the touchscreen only. Direct API action
+    # eligibility and existing hardware/updater validation are unchanged.
+    for key, blocked in settings_availability(status, connected, operations).items():
+        result[key] = {"enabled": not bool(blocked), "reason": blocked}
     # Both entry points open the same CFS preferences page.
     activity = (status.get("k2_cfs") or {}).get("filament_activity") or {}
     reading = (automatic_rfid_reading(status)
@@ -483,6 +538,15 @@ def availability_inputs(status, connected, operations):
         status.get("print_stats", {}).get("state"),
         watch.get("no_extrusion_prompt_active"), watch.get("no_extrusion_parking"),
         watch.get("paused_service"),
+        tuple(watch.get(key) for key in (
+            "print_active", "startup_retry_pending", "pause_requested",
+            "failed_prompt_active", "no_extrusion_prompt_active", "no_extrusion_parking")),
+        (status.get("virtual_sdcard") or {}).get("is_active"),
+        (status.get("pause_resume") or {}).get("is_paused"),
+        (box.get("filament_prompt") or {}).get("start"),
+        (box.get("filament_prompt") or {}).get("kind"),
+        (box.get("operation") or {}).get("state"),
+        bool((status.get("box_api") or {}).get("active_request_id")),
         status.get("idle_timeout", {}).get("state"),
         status.get("configfile", {}).get("save_config_pending"),
         status.get("motor_control", {}).get("motor_ready"),

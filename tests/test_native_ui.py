@@ -1704,17 +1704,55 @@ while True:
   tap(745,42)
   self.assertNotEqual(await_action('update_check')['request_id'],third['request_id'])
 
- def test_package_install_uses_popup_validation_instead_of_printer_readiness(self):
+ def test_package_install_preserves_repair_but_disables_during_print(self):
   self.data['software']={'connected':True,'package_id':'set','packages':[
       {'name':'K2 System','version':'2','installed':'1'}]}
   for change in [
       {'motor_control':{'motor_ready':False}},
-      {'webhooks':{'state':'shutdown'}},
-      {'print_stats':{'state':'printing'}}]:
+      {'webhooks':{'state':'shutdown'}}]:
    data=copy.deepcopy(self.data)
    data['status'].update(change)
    items,_=self.render('update',['update_review'],data)
    self.assertTrue(next(i['enabled'] for i in items if i['action']=='update_install'))
+
+ def test_settings_menu_and_open_update_dialog_follow_live_activity(self):
+  self.service.software_summary.update(connected=True, package_id="set",
+      packages=[{"name":"K2 System","version":"2","installed":"1"}])
+  self.service.cartographer_state.update(available=True, enabled=False)
+  idle=self.service.snapshot()
+  idle['first_run']['required']=False
+  for fields in (
+      {"virtual_sdcard":{"is_active":True}},
+      {"print_stats":{"state":"printing"}},
+      {"print_stats":{"state":"paused"}},
+      {"print_watch":{"startup_retry_pending":True}},
+      {"idle_timeout":{"state":"Printing"}},
+      {"box":{"filament_prompt":{"kind":"insert","start":True,"ready":False}}},
+      {"box":{"operation":{"state":"running"}}},
+      {"box_api":{"active_request_id":"load-request"}},
+  ):
+   with self.subTest(fields=fields):
+    self.service.status=status()
+    self.service.status.update(fields)
+    active=self.service.snapshot()
+    active['first_run']['required']=False
+    items,_=self.render('system',data=active)
+    for action in ('route:hardware','route:update'):
+     self.assertFalse(next(i['enabled'] for i in items if i['action']==action))
+    items,commands=self.render('update',['update_review',{'snapshot':active},'update_install'],idle)
+    buttons=[i for i in items if i['action']=='update_install']
+    self.assertTrue(buttons)
+    self.assertFalse(buttons[0]['enabled'])
+    self.assertEqual(commands,[])
+    items,_=self.render('system',[{'snapshot':idle}],active)
+    self.assertTrue(next(i['enabled'] for i in items if i['action']=='route:update'))
+    active_draft=copy.deepcopy(active)
+    active_draft['hardware_draft']={'dxc2':True}
+    items,commands=self.render('hardware',['hardware_preview:dxc2',{'snapshot':active_draft},'hardware_preview:apply'],idle)
+    self.assertFalse(next(i['enabled'] for i in items if i['action']=='hardware_preview:apply'))
+    self.assertFalse(next(i['enabled'] for i in items if i['action']=='hardware_preview:micro_swiss'))
+    self.assertEqual(commands,[])
+  self.service.status=status()
 
  def test_software_install_and_automatic_prompt_wait_for_motor_initialization(self):
   data=copy.deepcopy(self.data)

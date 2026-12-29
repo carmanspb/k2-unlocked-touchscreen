@@ -107,6 +107,7 @@ OBJECTS = (
     "webhooks",
     "bed_inspection",
     "print_watch",
+    "pause_resume",
     "print_stats",
     "virtual_sdcard",
     "display_status",
