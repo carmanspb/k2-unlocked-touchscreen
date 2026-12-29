@@ -299,13 +299,14 @@ class FirmwareUpdatesTests(unittest.TestCase):
         self.assertEqual(self.service.software_response["error"], message)
         self.assertFalse(self.service.package_updating)
 
-    def test_automatic_toggle_is_available_during_printing(self):
+    def test_automatic_toggle_is_blocked_during_printing(self):
         self.service.status = {"print_stats": {"state": "printing"}}
         with patch("firmware_updates.command", return_value={"automatic": False}) as command:
             self.service.run_software_action({
                 "action": "update_automatic", "request_id": 1, "enabled": False,
             })
-        command.assert_called_once_with("set_automatic", enabled=False)
+        command.assert_not_called()
+        self.assertIn("print to finish", self.service.software_response["error"])
 
     def test_installed_components_use_manifest_version_across_apk_revisions(self):
         database = self.root / "installed"

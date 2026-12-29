@@ -39,6 +39,8 @@ def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report
 
 
 HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss", "hardware_apply")
+UPDATE_ACTIONS = ("update_automatic", "update_install", "update_packages")
+SETTINGS_KEYS = ("hardware_settings", "software_updates")
 SLOT_WRITES = ("slot_save", "slot_clear")
 JOG_ACTIONS = frozenset({"jog", "position"})
 
@@ -192,6 +194,24 @@ def slot_edit_interlock(request, status):
     return ""
 
 
+def settings_activity_reason(status, operations=()):
+    """Block hardware/update choices during a job, including admission and cleanup."""
+    state = status.get("print_stats", {}).get("state")
+    watch = status.get("print_watch") or {}
+    if state == "paused" or (status.get("pause_resume") or {}).get("is_paused") is True:
+        return "Finish or cancel the paused print before changing settings."
+    if (state == "printing" or (status.get("virtual_sdcard") or {}).get("is_active") is True
+            or any(watch.get(key) is True for key in (
+                "print_active", "startup_retry_pending", "pause_requested",
+                "failed_prompt_active", "no_extrusion_prompt_active", "no_extrusion_parking"))):
+        return "Wait for the print to finish before changing settings."
+    if (status.get("idle_timeout", {}).get("state") == "Printing"
+            or any(op.get("action") in ("start", "cancel", "pause", "resume", "plr")
+                   for op in operations)):
+        return "Wait for the current operation to finish before changing settings."
+    return ""
+
+
 def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
     state = status.get("print_stats", {}).get("state")
     watch = status.get("print_watch") or {}
@@ -255,10 +275,10 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
     if any(op.get("action") in HARDWARE_ACTIONS for op in operations):
         return "Hardware change in progress"
     if request.get("action") in HARDWARE_ACTIONS:
-        # Feature-specific checks share the same backend contract as its UI.
+        # Preserve the feature's existing readiness and movement messages.
         reason = cartographer_toggle.blocked(
             status, connected, operations, saves_pending=request["action"] == "hardware_apply"
-        )
+        ) or settings_activity_reason(status, operations)
         if reason:
             return reason
     if request.get("action") in ("restart", "firmware_restart"):
@@ -442,6 +462,11 @@ def availability(status, connected, operations):
     for key, request in controls(status).items():
         blocked = reason(request, status, connected, operations)
         result[key] = {"enabled": not bool(blocked), "reason": blocked}
+    # Read-only navigation/drafts use existing live activity; submission applies
+    # the additional hardware readiness and updater-specific repair rules.
+    blocked = settings_activity_reason(status, operations)
+    for key in SETTINGS_KEYS:
+        result[key] = {"enabled": not bool(blocked), "reason": blocked}
     # Both entry points open the same CFS preferences page.
     activity = (status.get("k2_cfs") or {}).get("filament_activity") or {}
     reading = (automatic_rfid_reading(status)
@@ -483,6 +508,11 @@ def availability_inputs(status, connected, operations):
         status.get("print_stats", {}).get("state"),
         watch.get("no_extrusion_prompt_active"), watch.get("no_extrusion_parking"),
         watch.get("paused_service"),
+        tuple(watch.get(key) for key in (
+            "print_active", "startup_retry_pending", "pause_requested",
+            "failed_prompt_active", "no_extrusion_prompt_active", "no_extrusion_parking")),
+        (status.get("virtual_sdcard") or {}).get("is_active"),
+        (status.get("pause_resume") or {}).get("is_paused"),
         status.get("idle_timeout", {}).get("state"),
         status.get("configfile", {}).get("save_config_pending"),
         status.get("motor_control", {}).get("motor_ready"),

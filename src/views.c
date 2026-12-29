@@ -2491,7 +2491,8 @@ static bool reviewing_package;
 
 static bool software_idle(void) {
     const char *state = S("status.print_stats.state");
-    return presentation_printer_ready() && !presentation_motors_pending() &&
+    return !*ui_control_reason("update_install") && presentation_printer_ready() &&
+           !presentation_motors_pending() &&
            (!strcmp(state, "standby") || !strcmp(state, "complete") ||
             !strcmp(state, "cancelled")) &&
            !app.printing && !app.paused && strcmp(S("status.idle_timeout.state"), "Printing") &&
@@ -3017,7 +3018,7 @@ static bool software_action(const char *action) {
             "You choose when to install it.");
         return true;
     }
-    if (!updates_ready() || app.software_waiting)
+    if (!updates_ready() || app.software_waiting || *ui_control_reason(action))
         return true;
     if (!strcmp(action, "update_review")) {
         review_packages();
@@ -3073,13 +3074,14 @@ static void software_overlay(void) {
             label_update(app.update_install_status, prompt);
     }
     if (app.update_install) {
-        const char *reason = !B("software.connected")     ? "Updater unavailable"
-                             : B("boot_firmware.pending") ? "Saving boot firmware…"
-                             : !current_offer()           ? "This update is no longer available"
-                             : !reviewing_package && !software_idle()
-                                 ? "Installation requires an idle printer"
-                             : B("software_pending") || *S("software.stage") ? "Update in progress"
-                                                                             : "";
+        const char *reason =
+            !B("software.connected")                 ? "Updater unavailable"
+            : B("boot_firmware.pending")             ? "Saving boot firmware…"
+            : !current_offer()                       ? "This update is no longer available"
+            : *ui_control_reason("update_install")   ? ui_control_reason("update_install")
+            : !reviewing_package && !software_idle() ? "Installation requires an idle printer"
+            : B("software_pending") || *S("software.stage") ? "Update in progress"
+                                                            : "";
         if (*reason)
             lv_obj_add_state(app.update_install, LV_STATE_DISABLED);
         else
@@ -3770,6 +3772,19 @@ void ui_keyboard(const char *title, const char *kind, const char *value) {
 }
 bool views_control_key(const char *action, char *key, size_t size) {
     const char *a = !strcmp(action, "confirmed") ? app.confirm : action;
+    if (!strcmp(a, "route:hardware") || !strcmp(a, "route:cartographer") ||
+        (!strncmp(a, "hardware_preview:", 17) && strcmp(a, "hardware_preview:cancel")) ||
+        !strncmp(a, "hardware_offset:", 16) ||
+        (!strcmp(a, "number:Set") && !strcmp(app.number_kind, "hardware_offset"))) {
+        snprintf(key, size, "hardware_settings");
+        return true;
+    }
+    if (!strcmp(a, "route:update") || !strcmp(a, "update_automatic") ||
+        !strcmp(a, "update_install") || !strcmp(a, "update_confirm") ||
+        !strcmp(a, "update_review")) {
+        snprintf(key, size, "software_updates");
+        return true;
+    }
     if (!strcmp(a, "route:refill")) {
         snprintf(key, size, "cfs_settings");
         return true;

@@ -86,6 +86,7 @@ hardware_overrides = action_policy.hardware_overrides
 # objects retain discovery of fields introduced by their initialization.
 LIVE_FIELDS = {
     "webhooks": ("state", "state_message"),
+    "pause_resume": ("is_paused",),
     "bed_inspection": ("blocked", "reason"),
     "print_watch": ("blocked", "reason", "startup_retry_pending",
                     "print_active", "pause_requested",
@@ -501,6 +502,9 @@ class Service:
         if changes.get("cartographer") is True:
             cartographer_toggle.require_device()
         status, settings = self.fresh(idle=True)
+        blocked = action_policy.settings_activity_reason(status)
+        if blocked:
+            raise action_policy.ActionBusy(blocked)
         self.check_hotend_change_filament(status, changes)
         edits = [("micro-swiss-flowtech" if key == "micro_swiss" else key,
                   "enabled", value) for key, value in changes.items()]
@@ -660,7 +664,8 @@ class Service:
             status, settings = self.fresh(idle=True)
             with self.lock:
                 other = [op for op in self.operations.values() if op.get("action") != name]
-                reason = cartographer_toggle.blocked(status, self.connected, other)
+                reason = (cartographer_toggle.blocked(status, self.connected, other)
+                          or action_policy.settings_activity_reason(status, other))
             if reason:
                 raise action_policy.ActionBusy(reason)
             tune_hotend = name == "micro_swiss" and state.get("enabled") is not desired
@@ -924,11 +929,13 @@ class Service:
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
             with self.lock:
-                if self.boot_firmware["pending"]:
+                blocked = (action_policy.settings_activity_reason(self.status, self.operations.values())
+                           if action in action_policy.UPDATE_ACTIONS else "")
+                if blocked or self.boot_firmware["pending"]:
                     self.software_response = {
                         "request_id": request_id,
                         "action": action,
-                        "error": "Wait for boot firmware settings to finish saving.",
+                        "error": blocked or "Wait for boot firmware settings to finish saving.",
                     }
                     self.notify_state()
                     return
@@ -2728,7 +2735,7 @@ class Service:
         else:
             objects.pop("gcode_move", None)
         objects["print_stats"] = ["state", "filename", "message", "info", "print_duration"]
-        objects["virtual_sdcard"] = ["progress", "calibrate"]
+        objects["virtual_sdcard"] = ["progress", "calibrate", "is_active"]
         if motion:
             objects["motion_report"] = ["live_position"]
         self.display_subscriptions[demand] = objects
@@ -4035,6 +4042,11 @@ class Service:
         action = request["action"]
         response = {"request_id": request["request_id"], "action": action}
         try:
+            if action in action_policy.UPDATE_ACTIONS:
+                with self.lock:
+                    blocked = action_policy.settings_activity_reason(self.status, self.operations.values())
+                if blocked:
+                    raise ValueError(blocked)
             if action != "update_check" and not self.software_summary["connected"]:
                 raise ValueError("Firmware updater is unavailable")
             if action in {"update_packages", "update_automatic"} and self.software_summary.get("packages_offline"):

@@ -17,6 +17,41 @@ import test_service
 class PolicyTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
+    def test_settings_activity_tracks_native_print_lifecycle(self):
+        mutations = ("cartographer", "micro_swiss", "dxc2", "hardware_apply")
+        for fields in (
+            {"virtual_sdcard": {"is_active": True}},
+            {"print_stats": {"state": "printing"}},
+            {"print_stats": {"state": "paused"}},
+            {"pause_resume": {"is_paused": True}},
+            {"print_watch": {"startup_retry_pending": True}},
+            {"print_watch": {"no_extrusion_prompt_active": True}},
+            {"print_watch": {"print_active": True}},
+            {"idle_timeout": {"state": "Printing"}},
+        ):
+            with self.subTest(fields=fields):
+                self.s.status = test_service.status()
+                self.s.status.update(fields)
+                available = self.s.snapshot()["availability"]
+                for key in (*mutations, *action_policy.SETTINGS_KEYS):
+                    self.assertFalse(available[key]["enabled"], key)
+                for key in ("cancel", "temperature:extruder", "fan:part"):
+                    self.assertTrue(available[key]["enabled"], key)
+                for action in action_policy.UPDATE_ACTIONS:
+                    request = {"action": action, "request_id": 21, "confirmed": True}
+                    self.s.submit(request)
+                    self.assertEqual(self.s.software_response["request_id"], 21)
+                    self.assertTrue(self.s.software_response["error"])
+                    self.assertFalse(self.s.software_pending)
+        self.s.status = test_service.status()
+        for name in ("start", "cancel", "resume", "plr"):
+            operation = {"action": name, "resources": [], "label": name}
+            available = action_policy.availability(self.s.status, True, [operation])
+            for key in action_policy.SETTINGS_KEYS:
+                self.assertFalse(available[key]["enabled"])
+        for key in action_policy.SETTINGS_KEYS:
+            self.assertTrue(self.s.snapshot()["availability"][key]["enabled"])
+
     def test_cfs_startup_blocks_only_dependent_actions_and_rechecks_on_execution(self):
         self.s.wake_screen = mock.Mock()
         self.assertTrue(self.s.screen_snapshot()["availability"]["start"]["enabled"])
