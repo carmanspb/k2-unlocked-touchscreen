@@ -3364,6 +3364,38 @@ while True:
   self.assertTrue(any(i['action']=='open_files' for i in items))
   self.assertEqual(commands,[])
 
+ def test_print_file_preview_remains_available_during_print_with_start_disabled(self):
+  import action_policy
+  for state in ('standby','printing','paused'):
+   with self.subTest(state=state):
+    data=copy.deepcopy(self.data)
+    data['status']['print_stats'].update(state=state,filename='active.gcode')
+    data['files'].append({'path':'active.gcode','modified':1700000000,'size':100})
+    data['calibrate_before_print']=True
+    data['availability']=action_policy.availability(data['status'],True,())
+    items,_=self.render('files',data=data)
+    open_action=next(i['action'] for i in items if i['action'].startswith('file_open:') and 'part.gcode' in i['action'])
+    self.assertTrue(next(i['enabled'] for i in items if i['action']==open_action))
+    for file in ('part.gcode','active.gcode'):
+     delete=next(i for i in items if i['action'].startswith('file_delete:') and file in i['action'])
+     self.assertEqual(delete['enabled'],state=='standby' or file!='active.gcode')
+    items,commands=self.render('files',[open_action,{'snapshot':data}],data=data)
+    self.assertEqual(commands,[{'action':'file','path':'part.gcode'}])
+    self.assertTrue(any(i['action']=='back' for i in items))
+    items,_=self.render('file',data=data)
+    self.assertEqual(next(i['enabled'] for i in items if i['action']=='review_mapping'),state=='standby')
+    self.assertEqual(next(i['enabled'] for i in items if i['action']=='calibrate_before'),state=='standby')
+    if state!='standby':
+     _,commands=self.render('file',['review_mapping','start_print','calibrate_before'],data)
+     self.assertEqual(commands,[])
+  # A preview already open must disable Start immediately on a state transition.
+  active=copy.deepcopy(self.data)
+  active['status']['print_stats'].update(state='printing',filename='active.gcode')
+  active['availability']=action_policy.availability(active['status'],True,())
+  items,commands=self.render('file',[{'snapshot':active},'review_mapping','start_print'],self.data)
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='review_mapping'))
+  self.assertEqual(commands,[])
+
  def test_long_file_list_does_not_wrap_coordinates(self):
   data=copy.deepcopy(self.data);data['files']=[{'path':str(i)+'.gcode','modified':1} for i in range(150)]
   items,_=self.render('files',data=data)

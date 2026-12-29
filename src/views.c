@@ -1894,8 +1894,6 @@ static bool direct_spool_print(void) {
     return !fitted() && presentation_cfs_startup() == CFS_NONE && has("status.box.filament_prompt");
 }
 static void file_view(void) {
-    if (ui_unavailable("Starting a print", "starting another print"))
-        return;
     const char *path = app.preview_waiting ? app.file : S("file");
     if (!*path) {
         center_message("Select a file", "Choose a sliced G-code file.", "Files", "open_files");
@@ -3896,6 +3894,8 @@ bool views_control_key(const char *action, char *key, size_t size) {
                               {"draft_temperature", "slot_save"},
                               {"motor_toggle", "motors"},
                               {"start_print", "start"},
+                              {"review_mapping", "start"},
+                              {"calibrate_before", "start"},
                               {"delete_file", "delete_file"},
                               {"cancel_print", "cancel"},
                               {"system_reboot", "system_reboot"},
