@@ -98,6 +98,7 @@ class Profiles(unittest.TestCase):
             mr = mock.Mock()
             service = Service(Path(directory) / "screen.cfg", mr)
             service.integration = native
+            service.connected = True
             service.fresh = mock.Mock(return_value=(status, settings))
             service.execute({"action": "temperature", "heater": "chamber", "value": 42})
             mr.run_gcode.assert_called_with(
@@ -133,17 +134,20 @@ class Profiles(unittest.TestCase):
         status = {"toolhead": {"homed_axes": "xy"},
                   "motor_control": {"motor_ready": True},
                   "gcode_move": {"position": [175, 175, 30],
-                                 "gcode_position": [175, 175, 30]},
+                                 "gcode_position": [175, 175, 30],
+                                 "speed_factor": 1., "extrude_factor": 1., "homing_origin": [0, 0, 0]},
                   "print_stats": {"state": "standby"}}
         with tempfile.TemporaryDirectory() as directory:
             mr = mock.Mock()
             service = Service(Path(directory) / "screen.cfg", mr)
             service.integration = Unlocked()
+            service.connected = True
             service.fresh = mock.Mock(return_value=(status, settings))
             service.execute({"action": "jog", "axis": "x", "value": 2})
             self.assertIn("G1 X177.0000 F3000.0", mr.run_gcode.call_args.args[0])
             status["toolhead"]["homed_axes"] = ""
-            with self.assertRaisesRegex(ValueError, "Home this axis"):
+            from action_policy import ActionBusy
+            with self.assertRaisesRegex(ActionBusy, "Home XY first"):
                 service.execute({"action": "jog", "axis": "x", "value": 2})
             with self.assertRaisesRegex(ValueError, "No print in progress"):
                 service.execute({"action": "tune", "key": "speed", "value": 95})

@@ -69,6 +69,8 @@ class NativeUI(unittest.TestCase):
   self.assertNotIn('update_details',[item['action'] for item in items])
   self.data['software']['release_id']='next'
   self.data['status']['print_stats']['state']='printing'
+  import action_policy
+  self.data['availability']=action_policy.availability(self.data['status'],True,())
   items,_=self.render('home')
   self.assertNotIn('update_details',[item['action'] for item in items])
 
@@ -1704,17 +1706,55 @@ while True:
   tap(745,42)
   self.assertNotEqual(await_action('update_check')['request_id'],third['request_id'])
 
- def test_package_install_uses_popup_validation_instead_of_printer_readiness(self):
+ def test_package_install_preserves_repair_but_disables_during_print(self):
   self.data['software']={'connected':True,'package_id':'set','packages':[
       {'name':'K2 System','version':'2','installed':'1'}]}
   for change in [
       {'motor_control':{'motor_ready':False}},
-      {'webhooks':{'state':'shutdown'}},
-      {'print_stats':{'state':'printing'}}]:
+      {'webhooks':{'state':'shutdown'}}]:
    data=copy.deepcopy(self.data)
    data['status'].update(change)
    items,_=self.render('update',['update_review'],data)
    self.assertTrue(next(i['enabled'] for i in items if i['action']=='update_install'))
+
+ def test_settings_menu_and_open_update_dialog_follow_live_activity(self):
+  self.service.software_summary.update(connected=True, package_id="set",
+      packages=[{"name":"K2 System","version":"2","installed":"1"}])
+  self.service.cartographer_state.update(available=True, enabled=False)
+  idle=self.service.snapshot()
+  idle['first_run']['required']=False
+  for fields in (
+      {"virtual_sdcard":{"is_active":True}},
+      {"print_stats":{"state":"printing"}},
+      {"print_stats":{"state":"paused"}},
+      {"print_watch":{"startup_retry_pending":True}},
+      {"idle_timeout":{"state":"Printing"}},
+      {"box":{"filament_prompt":{"kind":"insert","start":True,"ready":False}}},
+      {"box":{"operation":{"state":"running"}}},
+      {"box_api":{"active_request_id":"load-request"}},
+  ):
+   with self.subTest(fields=fields):
+    self.service.status=status()
+    self.service.status.update(fields)
+    active=self.service.snapshot()
+    active['first_run']['required']=False
+    items,_=self.render('system',data=active)
+    for action in ('route:hardware','route:update'):
+     self.assertFalse(next(i['enabled'] for i in items if i['action']==action))
+    items,commands=self.render('update',['update_review',{'snapshot':active},'update_install'],idle)
+    buttons=[i for i in items if i['action']=='update_install']
+    self.assertTrue(buttons)
+    self.assertFalse(buttons[0]['enabled'])
+    self.assertEqual(commands,[])
+    items,_=self.render('system',[{'snapshot':idle}],active)
+    self.assertTrue(next(i['enabled'] for i in items if i['action']=='route:update'))
+    active_draft=copy.deepcopy(active)
+    active_draft['hardware_draft']={'dxc2':True}
+    items,commands=self.render('hardware',['hardware_preview:dxc2',{'snapshot':active_draft},'hardware_preview:apply'],idle)
+    self.assertFalse(next(i['enabled'] for i in items if i['action']=='hardware_preview:apply'))
+    self.assertFalse(next(i['enabled'] for i in items if i['action']=='hardware_preview:micro_swiss'))
+    self.assertEqual(commands,[])
+  self.service.status=status()
 
  def test_software_install_and_automatic_prompt_wait_for_motor_initialization(self):
   data=copy.deepcopy(self.data)
@@ -3398,6 +3438,101 @@ while True:
   items,commands=self.render('files',[{'snapshot':data},{'tap':[43,117]}],data=self.data)
   self.assertTrue(any(i['action']=='open_files' for i in items))
   self.assertEqual(commands,[])
+
+ def test_print_file_preview_remains_available_during_print_with_start_disabled(self):
+  import action_policy
+  for state in ('standby','printing','paused'):
+   with self.subTest(state=state):
+    data=copy.deepcopy(self.data)
+    data['status']['print_stats'].update(state=state,filename='active.gcode')
+    data['files'].append({'path':'active.gcode','modified':1700000000,'size':100})
+    data['calibrate_before_print']=True
+    data['availability']=action_policy.availability(data['status'],True,())
+    items,_=self.render('files',data=data)
+    open_action=next(i['action'] for i in items if i['action'].startswith('file_open:') and 'part.gcode' in i['action'])
+    self.assertTrue(next(i['enabled'] for i in items if i['action']==open_action))
+    for file in ('part.gcode','active.gcode'):
+     delete=next(i for i in items if i['action'].startswith('file_delete:') and file in i['action'])
+     self.assertEqual(delete['enabled'],state=='standby' or file!='active.gcode')
+    items,commands=self.render('files',[open_action,{'snapshot':data}],data=data)
+    self.assertEqual(commands,[{'action':'file','path':'part.gcode'}])
+    self.assertTrue(any(i['action']=='back' for i in items))
+    items,_=self.render('file',data=data)
+    self.assertEqual(next(i['enabled'] for i in items if i['action']=='review_mapping'),state=='standby')
+    self.assertEqual(next(i['enabled'] for i in items if i['action']=='calibrate_before'),state=='standby')
+    if state!='standby':
+     _,commands=self.render('file',['review_mapping','start_print','calibrate_before'],data)
+     self.assertEqual(commands,[])
+  # A preview already open must disable Start immediately on a state transition.
+  active=copy.deepcopy(self.data)
+  active['status']['print_stats'].update(state='printing',filename='active.gcode')
+  active['availability']=action_policy.availability(active['status'],True,())
+  items,commands=self.render('file',[{'snapshot':active},'review_mapping','start_print'],self.data)
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='review_mapping'))
+  self.assertEqual(commands,[])
+
+ def test_unified_view_controls_follow_prestart_parking_cancel_and_idle(self):
+  import action_policy
+  base=copy.deepcopy(self.data)
+  base['status']['extruder'].update(can_extrude=True,temperature=210)
+  base['status']['print_stats']['filename']='active.gcode'
+  base['files'].append({'path':'active.gcode','modified':1700000000,'size':100})
+  base['software']={'connected':True,'package_id':'set','packages':[{'name':'K2 System','version':'2','installed':'1'}]}
+  for mode in ('standby','printing','paused','parking','prestart','cancelling','busy','unavailable'):
+   with self.subTest(mode=mode):
+    data=copy.deepcopy(base); status=data['status']; ops=[]
+    if mode=='printing': status['print_stats']['state']='printing'
+    if mode in ('paused','parking'):
+     status['print_stats']['state']='paused'
+     status['print_watch']={'paused_service':'motion' if mode=='paused' else 'unavailable'}
+    if mode=='prestart': status['virtual_sdcard']={'is_active':True}
+    if mode=='cancelling':
+     status['print_stats']['state']='cancelled'
+     ops=[{'id':101,'action':'cancel','label':'Stopping print','resources':['interrupt'],'interrupt':True}]
+    if mode=='busy':
+     ops=[{'id':102,'action':'calibrate','kind':'mesh','label':'Calibrating','resources':list(action_policy.ACTIONS['calibrate'].resources),'interrupt':False}]
+    if mode=='unavailable': data['connected']=False
+    data['operations']=ops
+    data['availability']=action_policy.availability(status,data['connected'],ops)
+    def controls(page):
+     items,commands=self.render(page,data=data)
+     self.assertEqual(commands,[],(mode,page))
+     return {item['action']:item['enabled'] for item in items}
+    settings=controls('system')
+    self.assertEqual(settings['route:hardware'],mode=='standby')
+    self.assertEqual(settings['route:update'],mode in ('standby','unavailable'))
+    # Restart and networking retain their existing independent behavior.
+    wifi=controls('wifi'); self.assertTrue(wifi.get('scan_wifi'))
+    restart=controls('restart')
+    for action in ('restart:klipper','restart:firmware'):
+     self.assertTrue(restart.get(action),action)
+    if mode=='unavailable':
+     self.assertFalse(any(key.startswith('file_open:') for key in controls('files')))
+     continue
+    preview=controls('file')
+    self.assertEqual(preview.get('review_mapping'),mode=='standby')
+    file_list=controls('files')
+    def delete(file):
+     return next(enabled for key,enabled in file_list.items() if key.startswith('file_delete:') and file in key)
+    self.assertEqual(delete('active.gcode'),mode not in ('printing','paused','parking','prestart','cancelling'))
+    self.assertTrue(delete('part.gcode'))
+    moving=controls('move')
+    for action in ('jog:X:1','jog:Y:1','extrude:1'):
+     self.assertEqual(bool(moving.get(action)),mode in ('standby','paused'),action)
+    for action in ('jog:Z:1','position:Z','motor_toggle'):
+     self.assertEqual(bool(moving.get(action)),mode=='standby',action)
+    heat=controls('heat')
+    self.assertEqual(bool(heat.get('temperature:extruder')),mode not in ('cancelling','busy'))
+    self.assertEqual(bool(heat.get('temperature:heater_bed')),mode not in ('paused','parking','cancelling','busy'))
+    self.assertEqual(bool(heat.get('temperature:chamber')),mode not in ('paused','parking','cancelling','busy'))
+    filament=controls('filament')
+    for action in ('load','unload'):
+     self.assertEqual(bool(filament.get(action)),mode in ('standby','paused'),action)
+    tune=controls('tune')
+    self.assertEqual(bool(tune.get('tune_input:speed')),mode in ('printing','paused','parking'))
+    self.assertEqual(bool(tune.get('tune:z:0.01')),mode=='printing')
+    calibrate=controls('calibration')
+    self.assertEqual(bool(calibrate.get('calibrate:home')),mode=='standby')
 
  def test_long_file_list_does_not_wrap_coordinates(self):
   data=copy.deepcopy(self.data);data['files']=[{'path':str(i)+'.gcode','modified':1} for i in range(150)]

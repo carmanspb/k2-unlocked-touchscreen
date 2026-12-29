@@ -17,6 +17,79 @@ import test_service
 class PolicyTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
+    def test_settings_menu_availability_tracks_native_print_lifecycle(self):
+        for fields in (
+            {"virtual_sdcard": {"is_active": True}},
+            {"print_stats": {"state": "printing"}},
+            {"print_stats": {"state": "paused"}},
+            {"pause_resume": {"is_paused": True}},
+            {"print_watch": {"startup_retry_pending": True}},
+            {"print_watch": {"no_extrusion_prompt_active": True}},
+            {"print_watch": {"print_active": True}},
+            {"idle_timeout": {"state": "Printing"}},
+            {"box": {"filament_prompt": {"kind": "insert", "start": True, "ready": False}}},
+            {"box": {"filament_prompt": {"kind": "pull", "start": False}}},
+            {"box": {"operation": {"state": "running"}}},
+            {"box_api": {"active_request_id": "load-request"}},
+            {"k2_cfs": {"change_pending": True}},
+        ):
+            with self.subTest(fields=fields):
+                self.s.status = test_service.status()
+                self.s.status.update(fields)
+                available = self.s.snapshot()["availability"]
+                for key in action_policy.SETTINGS_KEYS:
+                    self.assertFalse(available[key]["enabled"], key)
+                    self.assertEqual(available[key]["reason"], action_policy.SETTINGS_IDLE_REASON)
+                self.assertTrue(available["cancel"]["enabled"])
+        self.s.status = test_service.status()
+        for name in ("start", "cancel", "resume", "plr", "load", "unload", "rfid_refresh",
+                     "home", "calibrate", "hardware_apply"):
+            operation = {"action": name, "resources": list(action_policy.ACTIONS[name].resources), "label": name}
+            available = action_policy.availability(self.s.status, True, [operation])
+            for key in action_policy.SETTINGS_KEYS:
+                self.assertFalse(available[key]["enabled"])
+        for state in ("standby", "complete", "cancelled"):
+            self.s.status["print_stats"]["state"] = state
+            for key in action_policy.SETTINGS_KEYS:
+                self.assertTrue(self.s.snapshot()["availability"][key]["enabled"])
+        self.s.status["print_stats"]["state"] = "printing"
+        self.s.connected = False
+        available = self.s.snapshot()["availability"]
+        self.assertFalse(available["hardware_settings"]["enabled"])
+        self.assertTrue(available["software_updates"]["enabled"])
+
+    def test_native_job_ownership_blocks_machine_and_preserves_other_files(self):
+        self.state["print_stats"]["filename"] = "active.gcode"
+        self.state["virtual_sdcard"] = {"is_active": True}
+        available = action_policy.availability(self.state, True, ())
+        for key in ("start", "review_mapping", "jog:X", "position:Z", "home", "load", "unload",
+                    "rfid_refresh", "delete_file_current", "hardware_settings", "software_updates"):
+            self.assertFalse(available[key]["enabled"], key)
+        for key in ("file", "delete_file", "temperature:extruder", "light", "wifi_scan", "restart"):
+            self.assertTrue(available[key]["enabled"], key)
+        self.state["virtual_sdcard"] = {"is_active": False}
+        self.state["print_stats"]["state"] = "cancelled"
+        cancel = {"action": "cancel", "resources": ["interrupt"], "label": "Stopping print"}
+        available = action_policy.availability(self.state, True, (cancel,))
+        for key in ("start", "jog:X", "temperature:extruder", "delete_file_current"):
+            self.assertFalse(available[key]["enabled"], key)
+        self.assertTrue(available["delete_file"]["enabled"])
+        start = {"action": "start", "resources": ["file:next.gcode"], "label": "Starting print"}
+        available = action_policy.availability(self.state, True, (start,))
+        self.assertFalse(available["delete_file_starting"]["enabled"])
+        self.assertTrue(available["delete_file"]["enabled"])
+        available = action_policy.availability(self.state, True, (), starting_file="next.gcode")
+        for key in ("delete_file_starting", "start", "review_mapping", "jog:X", "hardware_settings", "software_updates"):
+            self.assertFalse(available[key]["enabled"], key)
+        self.assertTrue(available["delete_file"]["enabled"])
+        # Deferred action was admitted before the job started; fresh status
+        # rejects it using the exact same policy, without dispatching motion.
+        self.s.status["print_stats"]["state"] = "standby"
+        self.state["virtual_sdcard"] = {"is_active": True}
+        with self.assertRaisesRegex(action_policy.ActionBusy, "Unavailable during printing"):
+            self.s.execute({"action":"jog","axis":"X","value":1})
+        self.mr.run_gcode.assert_not_called()
+
     def test_cfs_startup_blocks_only_dependent_actions_and_rechecks_on_execution(self):
         self.s.wake_screen = mock.Mock()
         self.assertTrue(self.s.screen_snapshot()["availability"]["start"]["enabled"])
@@ -353,10 +426,15 @@ class PolicyTests(unittest.TestCase):
         for state, enabled in (("standby", True), ("printing", False), ("paused", True)):
             with self.subTest(state=state):
                 self.s.status["print_stats"] = {"state": state}
+                self.s.status["print_watch"] = {"paused_service": "motion" if state == "paused" else "unavailable"}
                 available = self.s.snapshot()["availability"]
                 for action in actions:
                     self.assertEqual(available[action]["enabled"], enabled, action)
-                self.assertEqual(available["extrude"]["enabled"], state == "standby")
+                self.assertEqual(available["extrude"]["enabled"], state != "printing")
+        self.s.status["print_watch"]["paused_service"] = "unavailable"
+        for action in actions:
+            self.assertFalse(self.s.snapshot()["availability"][action]["enabled"], action)
+        self.s.status["print_watch"]["paused_service"] = "motion"
         self.s.status["k2_cfs"]["change_pending"] = True
         available = self.s.snapshot()["availability"]
         for action in actions:
@@ -367,9 +445,15 @@ class PolicyTests(unittest.TestCase):
             with self.subTest(action=action), mock.patch.object(self.s.integration, "filament") as run:
                 request = {"action": action, "slot": "1B"}
                 self.state["print_stats"] = {"state": "paused"}
+                self.state["print_watch"] = {"paused_service": "motion"}
+                self.state["filament_switch_sensor filament_sensor"]["filament_detected"] = False
                 self.s.execute(request)
                 run.assert_called_once_with(self.mr, action, request, status=self.s.status)
                 run.reset_mock()
+                self.state["print_watch"]["paused_service"] = "unavailable"
+                with self.assertRaisesRegex(action_policy.ActionBusy, "parked"):
+                    self.s.execute(request)
+                run.assert_not_called()
                 self.state["print_stats"] = {"state": "printing"}
                 with self.assertRaisesRegex(action_policy.ActionBusy, "Pause the print"):
                     self.s.execute(request)
@@ -450,6 +534,7 @@ class PolicyTests(unittest.TestCase):
                 self.assertTrue(action_policy.reason(
                     scan, self.state, True, [running(action)]))
         self.state["print_stats"] = {"state": "paused"}
+        self.state["print_watch"] = {"paused_service": "motion"}
         self.assertIn("Moving", action_policy.reason(
             scan, self.state, True, [running("jog")]))
 

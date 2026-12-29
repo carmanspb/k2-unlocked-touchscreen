@@ -381,7 +381,7 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_action("position", axis="X", value=-10)
         self.state["toolhead"]["homed_axes"] = "xy"
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(action_policy.ActionBusy, "Home Z first"):
             self.run_action("jog", axis="Z", value=1)
 
     def test_xy_homing_does_not_request_z(self):

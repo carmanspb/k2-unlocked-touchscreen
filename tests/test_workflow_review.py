@@ -186,6 +186,7 @@ class BackendReview(unittest.TestCase):
 
     def test_tune_speed_and_absolute_z_entry_keep_bounds(self):
         self.state["print_stats"]["state"] = "printing"
+        self.state["gcode_move"].update(speed_factor=1., extrude_factor=1., homing_origin=[0, 0, 0])
         self.run_action("tune", key="speed", value=200)
         self.mr.run_gcode.assert_called_with("M220 S200", timeout=10)
         with self.assertRaises(ValueError):
