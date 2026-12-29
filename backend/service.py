@@ -1068,8 +1068,10 @@ class Service:
                 script = prompt["buttons"][index]["script"]
                 if not self.connected or self.status.get("webhooks", {}).get("state") != "ready":
                     raise ValueError("Printer is unavailable")
+                # External attendance is a user confirmation. Klipper checks
+                # the current sensor when continuing, not the cached box status.
                 if (prompt.get("filament") and script in ("RESUME", "M24")
-                        and prompt["filament"]["kind"] != "insert"
+                        and prompt["filament"]["kind"] not in ("insert", "change", "pull")
                         and not prompt["filament"]["ready"]):
                     raise ValueError(prompt["detail"])
                 if (prompt.get("filament") and script in ("RESUME", "M24")

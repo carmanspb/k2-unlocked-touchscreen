@@ -1922,20 +1922,24 @@ static void colour_swatch(lv_obj_t *parent, int x, int y, const char *hex, int s
 static void filament_prompt_view(cJSON *prompt, cJSON *state) {
     bool insert = !strcmp(jstr(state, "kind", ""), "insert");
     bool pull = !strcmp(jstr(state, "kind", ""), "pull");
+    bool change = !strcmp(jstr(state, "kind", ""), "change");
     bool ready = jbool(state, "ready", false);
     bool busy = jbool(prompt, "busy", false);
     bool service_busy = jbool(prompt, "service_busy", false);
     const char *error = jstr(prompt, "error", "");
     StatusScreen screen = {
-        .title = !insert && ready ? (pull ? "Filament removed" : "Filament detected")
-                                  : jstr(prompt, "title", ""),
-        .detail = *error   ? error
+        .title =
+            ready ? (pull ? "Filament removed" : "Filament detected") : jstr(prompt, "title", ""),
+        .detail = *error ? error
+                  : ready
+                      ? (jbool(state, "start", false) ? "Press Continue print to start printing."
+                                                      : "Press Continue print to resume printing.")
                   : insert ? "Insert filament from the spool holder and press Continue print."
-                  : ready  ? "Press Continue print to resume printing."
                            : jstr(prompt, "detail", ""),
         .primary_label = busy || service_busy ? "Working…" : "Continue print",
-        .primary_action =
-            (insert || ready) && !busy && !service_busy ? "failed_print_continue" : NULL,
+        .primary_action = (insert || change || pull || ready) && !busy && !service_busy
+                              ? "failed_print_continue"
+                              : NULL,
         .secondary_label = "Cancel print",
         .secondary_action = busy ? NULL : "failed_print_cancel",
     };
