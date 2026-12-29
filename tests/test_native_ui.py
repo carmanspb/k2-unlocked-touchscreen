@@ -3169,6 +3169,41 @@ while True:
    self.assertFalse(any(item['action'].startswith('mapping_pick:') for item in items))
    self.assertEqual([cmd['action'] for cmd in commands],['start'])
 
+ def test_prestart_attendance_move_and_return_to_prompt(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  status=data['status']
+  status['print_stats']['state']='standby'
+  status['toolhead']['homed_axes']='xyz'
+  status['extruder'].update(can_extrude=True,temperature=210)
+  status['k2_cfs'].update(fitted=False,active_slot=None,change_pending=True)
+  prompt=dict(kind='insert',title='Insert filament',detail='Insert filament.',ready=True,start=True)
+  status['box']={'filament_prompt':prompt}
+  self.service.gcode_prompts.restore_filament(prompt)
+  data['gcode_prompt']=self.service.gcode_prompts.current
+  status['print_watch']={'paused_service':'motion'}
+  data['availability']=action_policy.availability(status,True,())
+  items,commands=self.render('home',['route:move'],data)
+  controls={i['action']:i['enabled'] for i in items}
+  for key in ('jog:X:1','jog:Y:1','position:X','position:Y','extrude:1','temperature:extruder'):
+   self.assertTrue(controls.get(key),key)
+  for key in ('jog:Z:1','position:Z'):
+   self.assertFalse(controls.get(key),key)
+  items,commands=self.render('home',['route:move','route:failed_print','failed_print_continue'],data)
+  self.assertEqual(commands,[{'action':'gcode_prompt_button','id':data['gcode_prompt']['id'],'index':0}])
+  pending=copy.deepcopy(data)
+  pending['gcode_prompt']['service_busy']=True
+  items,_=self.render('failed_print',data=pending)
+  enabled={i['action'] for i in items if i['enabled']}
+  self.assertNotIn('failed_print_continue',enabled)
+  self.assertIn('failed_print_cancel',enabled)
+  status['print_watch']['paused_service']='unavailable'
+  data['availability']=action_policy.availability(status,True,())
+  items,_=self.render('home',['route:move'],data)
+  controls={i['action']:i['enabled'] for i in items}
+  for key in ('jog:X:1','jog:Y:1','position:X','extrude:1','temperature:extruder'):
+   self.assertFalse(controls.get(key),key)
+
  def test_insert_prompt_survives_start_and_allows_immediate_continue(self):
   for ready in (False,True):
    state=dict(kind='insert',title='Insert filament',detail='Insert filament.',ready=ready,start=True)
@@ -3672,6 +3707,44 @@ while True:
   self.assertFalse(any(i['action']=='exclude' for i in items))
 
 
+
+ def test_home_resume_waits_for_local_service_motion(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats']['state']='paused'
+  data['status']['print_watch']={'paused_service':'motion'}
+  data['availability']=action_policy.availability(data['status'],True,())
+  items,_=self.render('home',data=data)
+  resume=next(i['action'] for i in items if i['action']=='{"action":"resume"}')
+  self.assertTrue(next(i['enabled'] for i in items if i['action']==resume))
+  busy=copy.deepcopy(data)
+  busy['operations']=[{'action':'jog','resources':['motion'],'label':'Moving'}]
+  busy['availability']=action_policy.availability(busy['status'],True,busy['operations'])
+  items,commands=self.render('home',[{'snapshot':busy},resume],data)
+  self.assertFalse(next(i['enabled'] for i in items if i['action']==resume))
+  self.assertEqual(commands,[])
+  items,commands=self.render('home',[{'snapshot':busy},{'snapshot':data},resume],data)
+  self.assertEqual(commands,[{'action':'resume'}])
+
+ def test_paused_tune_leaves_ratios_enabled_but_blocks_both_z_controls(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats']['state']='printing'
+  data['availability']=action_policy.availability(data['status'],True,())
+  items,_=self.render('tune',data=data)
+  controls={i['action']:i['enabled'] for i in items}
+  self.assertTrue(controls['tune:z:0.01'])
+  self.assertTrue(controls['tune_input:z_offset'])
+  paused=copy.deepcopy(data)
+  paused['status']['print_stats']['state']='paused'
+  paused['availability']=action_policy.availability(paused['status'],True,())
+  items,commands=self.render('tune',[{'snapshot':paused},'tune:z:0.01','tune_input:z_offset'],data)
+  controls={i['action']:i['enabled'] for i in items}
+  for key in ('tune:z:0.01','tune:z:-0.01','tune_input:z_offset'):
+   self.assertFalse(controls.get(key),key)
+  self.assertTrue(controls['tune_input:speed'])
+  self.assertTrue(controls['tune_input:flow'])
+  self.assertEqual(commands,[])
 
  def test_tune_loading_grace_skips_indicator_for_fast_reply(self):
   waiting=copy.deepcopy(self.data);waiting['status']['print_stats']['state']='printing'

@@ -1957,6 +1957,7 @@ static void filament_prompt_view(cJSON *prompt, cJSON *state) {
     bool pull = !strcmp(jstr(state, "kind", ""), "pull");
     bool ready = jbool(state, "ready", false);
     bool busy = jbool(prompt, "busy", false);
+    bool service_busy = jbool(prompt, "service_busy", false);
     const char *error = jstr(prompt, "error", "");
     StatusScreen screen = {
         .title = !insert && ready ? (pull ? "Filament removed" : "Filament detected")
@@ -1965,8 +1966,9 @@ static void filament_prompt_view(cJSON *prompt, cJSON *state) {
                   : insert ? "Insert filament from the spool holder and press Continue print."
                   : ready  ? "Press Continue print to resume printing."
                            : jstr(prompt, "detail", ""),
-        .primary_label = busy ? "Working…" : "Continue print",
-        .primary_action = (insert || ready) && !busy ? "failed_print_continue" : NULL,
+        .primary_label = busy || service_busy ? "Working…" : "Continue print",
+        .primary_action =
+            (insert || ready) && !busy && !service_busy ? "failed_print_continue" : NULL,
         .secondary_label = "Cancel print",
         .secondary_action = busy ? NULL : "failed_print_cancel",
     };
@@ -3817,12 +3819,15 @@ bool views_control_key(const char *action, char *key, size_t size) {
                 return false;
             }
         }
-        const char *arg = !strcmp(name, "temperature") ? jstr(r, "heater", "")
-                          : !strcmp(name, "fan")       ? jstr(r, "fan", "")
-                          : (!strcmp(name, "jog") || !strcmp(name, "position"))
-                              ? jstr(r, "axis", "")
-                          : !strcmp(name, "preference") ? jstr(r, "key", "")
-                                                        : "";
+        const char *arg =
+            !strcmp(name, "temperature")                          ? jstr(r, "heater", "")
+            : !strcmp(name, "fan")                                ? jstr(r, "fan", "")
+            : (!strcmp(name, "jog") || !strcmp(name, "position")) ? jstr(r, "axis", "")
+            : !strcmp(name, "preference")                         ? jstr(r, "key", "")
+            : !strcmp(name, "tune") &&
+                    (!strcmp(jstr(r, "key", ""), "z") || !strcmp(jstr(r, "key", ""), "z_offset"))
+                ? jstr(r, "key", "")
+                : "";
         snprintf(key, size, *arg ? "%s:%s" : "%s", name, arg);
         if (!strcmp(name, "delete_file") && (app.printing || app.paused) &&
             !strcmp(jstr(r, "path", ""), S("status.print_stats.filename")))
@@ -3837,6 +3842,10 @@ bool views_control_key(const char *action, char *key, size_t size) {
     if (!strncmp(a, "jog:", 4) || !strncmp(a, "position:", 9)) {
         bool jog = !strncmp(a, "jog:", 4);
         snprintf(key, size, "%s:%c", jog ? "jog" : "position", a[jog ? 4 : 9]);
+        return true;
+    }
+    if (!strncmp(a, "tune:z:", 7) || !strcmp(a, "tune_input:z_offset")) {
+        snprintf(key, size, "%s", !strncmp(a, "tune:z:", 7) ? "tune:z" : "tune:z_offset");
         return true;
     }
     if (!strncmp(a, "temperature:", 12) || !strncmp(a, "fan:", 4)) {
@@ -3872,6 +3881,8 @@ bool views_control_key(const char *action, char *key, size_t size) {
         }
         if (!strcmp(app.number_kind, "position"))
             snprintf(key, size, "position:%s", app.number_key);
+        else if (!strcmp(app.number_kind, "tune") && !strcmp(app.number_key, "z_offset"))
+            snprintf(key, size, "tune:z_offset");
         else
             snprintf(key, size, "%s", !strcmp(app.number_kind, "draft") ? "slot_save" : "tune");
         return true;
