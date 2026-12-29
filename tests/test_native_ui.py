@@ -69,6 +69,8 @@ class NativeUI(unittest.TestCase):
   self.assertNotIn('update_details',[item['action'] for item in items])
   self.data['software']['release_id']='next'
   self.data['status']['print_stats']['state']='printing'
+  import action_policy
+  self.data['availability']=action_policy.availability(self.data['status'],True,())
   items,_=self.render('home')
   self.assertNotIn('update_details',[item['action'] for item in items])
 
@@ -3468,6 +3470,69 @@ while True:
   items,commands=self.render('file',[{'snapshot':active},'review_mapping','start_print'],self.data)
   self.assertFalse(next(i['enabled'] for i in items if i['action']=='review_mapping'))
   self.assertEqual(commands,[])
+
+ def test_unified_view_controls_follow_prestart_parking_cancel_and_idle(self):
+  import action_policy
+  base=copy.deepcopy(self.data)
+  base['status']['extruder'].update(can_extrude=True,temperature=210)
+  base['status']['print_stats']['filename']='active.gcode'
+  base['files'].append({'path':'active.gcode','modified':1700000000,'size':100})
+  base['software']={'connected':True,'package_id':'set','packages':[{'name':'K2 System','version':'2','installed':'1'}]}
+  for mode in ('standby','printing','paused','parking','prestart','cancelling','busy','unavailable'):
+   with self.subTest(mode=mode):
+    data=copy.deepcopy(base); status=data['status']; ops=[]
+    if mode=='printing': status['print_stats']['state']='printing'
+    if mode in ('paused','parking'):
+     status['print_stats']['state']='paused'
+     status['print_watch']={'paused_service':'motion' if mode=='paused' else 'unavailable'}
+    if mode=='prestart': status['virtual_sdcard']={'is_active':True}
+    if mode=='cancelling':
+     status['print_stats']['state']='cancelled'
+     ops=[{'id':101,'action':'cancel','label':'Stopping print','resources':['interrupt'],'interrupt':True}]
+    if mode=='busy':
+     ops=[{'id':102,'action':'calibrate','kind':'mesh','label':'Calibrating','resources':list(action_policy.ACTIONS['calibrate'].resources),'interrupt':False}]
+    if mode=='unavailable': data['connected']=False
+    data['operations']=ops
+    data['availability']=action_policy.availability(status,data['connected'],ops)
+    def controls(page):
+     items,commands=self.render(page,data=data)
+     self.assertEqual(commands,[],(mode,page))
+     return {item['action']:item['enabled'] for item in items}
+    settings=controls('system')
+    self.assertEqual(settings['route:hardware'],mode=='standby')
+    self.assertEqual(settings['route:update'],mode in ('standby','unavailable'))
+    # Restart and networking retain their existing independent behavior.
+    wifi=controls('wifi'); self.assertTrue(wifi.get('scan_wifi'))
+    restart=controls('restart')
+    for action in ('restart:klipper','restart:firmware'):
+     self.assertTrue(restart.get(action),action)
+    if mode=='unavailable':
+     self.assertFalse(any(key.startswith('file_open:') for key in controls('files')))
+     continue
+    preview=controls('file')
+    self.assertEqual(preview.get('review_mapping'),mode=='standby')
+    file_list=controls('files')
+    def delete(file):
+     return next(enabled for key,enabled in file_list.items() if key.startswith('file_delete:') and file in key)
+    self.assertEqual(delete('active.gcode'),mode not in ('printing','paused','parking','prestart','cancelling'))
+    self.assertTrue(delete('part.gcode'))
+    moving=controls('move')
+    for action in ('jog:X:1','jog:Y:1','extrude:1'):
+     self.assertEqual(bool(moving.get(action)),mode in ('standby','paused'),action)
+    for action in ('jog:Z:1','position:Z','motor_toggle'):
+     self.assertEqual(bool(moving.get(action)),mode=='standby',action)
+    heat=controls('heat')
+    self.assertEqual(bool(heat.get('temperature:extruder')),mode not in ('cancelling','busy'))
+    self.assertEqual(bool(heat.get('temperature:heater_bed')),mode not in ('paused','parking','cancelling','busy'))
+    self.assertEqual(bool(heat.get('temperature:chamber')),mode not in ('paused','parking','cancelling','busy'))
+    filament=controls('filament')
+    for action in ('load','unload'):
+     self.assertEqual(bool(filament.get(action)),mode in ('standby','paused'),action)
+    tune=controls('tune')
+    self.assertEqual(bool(tune.get('tune_input:speed')),mode in ('printing','paused','parking'))
+    self.assertEqual(bool(tune.get('tune:z:0.01')),mode=='printing')
+    calibrate=controls('calibration')
+    self.assertEqual(bool(calibrate.get('calibrate:home')),mode=='standby')
 
  def test_long_file_list_does_not_wrap_coordinates(self):
   data=copy.deepcopy(self.data);data['files']=[{'path':str(i)+'.gcode','modified':1} for i in range(150)]

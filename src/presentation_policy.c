@@ -206,7 +206,7 @@ bool presentation_blocks_page(const char *route) {
         if (!strcmp(route, pages[i].route))
             return B("status.bed_inspection.blocked") ||
                    ((presentation_failed_print_active() || presentation_no_extrusion_pause()) &&
-                    strcmp(route, "objects") &&
+                    (strcmp(route, "objects") || presentation_no_extrusion_pause()) &&
                     !(presentation_paused_service() && !strcmp(route, "move"))) ||
                    !presentation_printer_ready() ||
                    (pages[i].scope == MOTORS && presentation_motors_pending());
@@ -280,13 +280,7 @@ bool presentation_allows_command(const char *name, const char *argument) {
             (service || (nozzle_adjust && presentation_service_recovery()));
         if (!allowed_surface)
             return false;
-        char key[96];
-        if (xy || nozzle_adjust)
-            snprintf(key, sizeof(key), "availability.%s:%s.enabled", name, argument);
-        else
-            snprintf(key, sizeof(key), "availability.%s.enabled", name);
-        if (!B(key))
-            return false;
+        /* ui_control_reason applies the shared, parameter-specific availability. */
     }
     return presentation_printer_ready() &&
            (!presentation_motors_pending() || !listed(name, motor, sizeof(motor) / sizeof(*motor)));

@@ -170,6 +170,7 @@ class FlowTests(unittest.TestCase):
         printing["availability"] = action_policy.availability(printing["status"], True, [])
         paused = copy.deepcopy(printing)
         paused["status"]["print_stats"]["state"] = "paused"
+        paused["status"]["print_watch"] = {"paused_service": "motion"}
         paused["availability"] = action_policy.availability(paused["status"], True, [])
         requests = ({"action": "load", "slot": "D"}, {"action": "unload"})
         for expected in requests:
@@ -253,6 +254,7 @@ class FlowTests(unittest.TestCase):
             with self.subTest(state=state, assigned=assigned):
                 delta = self.service.integration.status({
                     "print_stats": {"state": state},
+                    "print_watch": {"paused_service": "motion" if state == "paused" else "unavailable"},
                     "box": {"data_ready": True, "boxes": boxes, "slots": slots,
                             "loaded_slot": 1, "print_locked_slots": locked},
                     "box_api": {"backend_ready": True, "capabilities": {"operations": ["rfid_refresh"]}},

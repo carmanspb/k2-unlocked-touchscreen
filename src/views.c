@@ -1938,12 +1938,8 @@ static void file_view(void) {
         text(toggle, "Calibrate before printing", 52, 20, 224, &font_ui_17, false);
     }
     button_fixed(app.content, "Back", 0, 402, 352, 64, "back", false);
-    lv_obj_t *start = button_fixed(app.content, "Start printing", 368, 402, 306, 64,
-                                   direct_spool_print() ? "start_print" : "review_mapping", true);
-    if (reading || (has("file_read") && !cJSON_GetArraySize(J("metadata")))) {
-        lv_obj_add_state(start, LV_STATE_DISABLED);
-        lv_obj_set_style_opa(start, 100, 0);
-    }
+    button_fixed(app.content, "Start printing", 368, 402, 306, 64,
+                 direct_spool_print() ? "start_print" : "review_mapping", true);
 }
 static void colour_swatch(lv_obj_t *parent, int x, int y, const char *hex, int size) {
     lv_obj_t *swatch = box(parent, x, y, size, size, false);
@@ -2490,13 +2486,10 @@ static unsigned software_request;
 static bool reviewing_package;
 
 static bool software_idle(void) {
-    const char *state = S("status.print_stats.state");
+    /* The common settings policy owns job activity. Full firmware updates
+     * additionally require a live, initialized printer and no wizard/worker. */
     return !*ui_control_reason("update_install") && presentation_printer_ready() &&
-           !presentation_motors_pending() &&
-           (!strcmp(state, "standby") || !strcmp(state, "complete") ||
-            !strcmp(state, "cancelled")) &&
-           !app.printing && !app.paused && strcmp(S("status.idle_timeout.state"), "Printing") &&
-           !B("status.k2_cfs.change_pending") && !B("bed_screws.active") &&
+           !presentation_motors_pending() && !B("bed_screws.active") &&
            !cJSON_GetArraySize(J("operations"));
 }
 
@@ -3156,8 +3149,10 @@ static void system_view(void) {
     ui_tabs(true, "system");
     bool firmware = *S("software.release_id");
     bool packages = cJSON_GetArraySize(J("software.packages")) > 0;
+    const char *update_reason = ui_control_reason("route:update");
     SettingsItem update = {.kind = SETTINGS_ITEM_SUBMENU,
                            .label = "Software updates",
+                           .subtitle = *update_reason ? update_reason : NULL,
                            .action = "route:update",
                            .accent_icon = firmware   ? "circle-arrow-up"
                                           : packages ? "package"
@@ -3770,6 +3765,24 @@ void ui_keyboard(const char *title, const char *kind, const char *value) {
     app.password_visible = false;
     keyboard_draw();
 }
+static const char *file_delete_key(const char *path) {
+    if (*path && !strcmp(path, S("platform.starting_file")))
+        return "delete_file_starting";
+    cJSON *operation;
+    cJSON_ArrayForEach(operation, J("operations")) {
+        if (strcmp(jstr(operation, "action", ""), "start"))
+            continue;
+        cJSON *resource;
+        cJSON_ArrayForEach(resource, jget(operation, "resources")) {
+            const char *name = cJSON_IsString(resource) ? resource->valuestring : "";
+            if (!strncmp(name, "file:", 5) && !strcmp(path, name + 5))
+                return "delete_file_starting";
+        }
+    }
+    return *path && !strcmp(path, S("status.print_stats.filename")) ? "delete_file_current"
+                                                                    : "delete_file";
+}
+
 bool views_control_key(const char *action, char *key, size_t size) {
     const char *a = !strcmp(action, "confirmed") ? app.confirm : action;
     if (!strcmp(a, "route:hardware") || !strcmp(a, "route:cartographer") ||
@@ -3798,9 +3811,8 @@ bool views_control_key(const char *action, char *key, size_t size) {
         snprintf(key, size, "%s",
                  !strcmp(jstr(r, "action", ""), "delete_recording") ? "delete_recording"
                                                                     : "delete_file");
-        if (!strcmp(key, "delete_file") && (app.printing || app.paused) &&
-            !strcmp(jstr(r, "path", ""), S("status.print_stats.filename")))
-            snprintf(key, size, "delete_file_current");
+        if (!strcmp(key, "delete_file"))
+            snprintf(key, size, "%s", file_delete_key(jstr(r, "path", "")));
         cJSON_Delete(r);
         return true;
     }
@@ -3829,9 +3841,8 @@ bool views_control_key(const char *action, char *key, size_t size) {
                 ? jstr(r, "key", "")
                 : "";
         snprintf(key, size, *arg ? "%s:%s" : "%s", name, arg);
-        if (!strcmp(name, "delete_file") && (app.printing || app.paused) &&
-            !strcmp(jstr(r, "path", ""), S("status.print_stats.filename")))
-            snprintf(key, size, "delete_file_current");
+        if (!strcmp(name, "delete_file"))
+            snprintf(key, size, "%s", file_delete_key(jstr(r, "path", "")));
         cJSON_Delete(r);
         return *key != 0;
     }
@@ -3920,8 +3931,8 @@ bool views_control_key(const char *action, char *key, size_t size) {
                               {"draft_temperature", "slot_save"},
                               {"motor_toggle", "motors"},
                               {"start_print", "start"},
-                              {"review_mapping", "start"},
-                              {"calibrate_before", "start"},
+                              {"review_mapping", "review_mapping"},
+                              {"calibrate_before", "review_mapping"},
                               {"delete_file", "delete_file"},
                               {"cancel_print", "cancel"},
                               {"system_reboot", "system_reboot"},

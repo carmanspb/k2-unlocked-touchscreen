@@ -1119,7 +1119,8 @@ class Service:
                     and action_policy.service_control(request)):
                 raise action_policy.ActionBusy("Wait for the filament prompt action to finish")
             blocked = action_policy.reason(
-                request, self.status, self.connected, self.operations.values()
+                request, self.status, self.connected, self.operations.values(),
+                starting_file=self.platform.get("starting_file", "")
             )
             if action in action_policy.HARDWARE_ACTIONS and action != "hardware_apply" and not getattr(self, action + "_state").get("available"):
                 blocked = "Compatible hardware override is unavailable"
@@ -1340,7 +1341,7 @@ class Service:
         ) or (action in ("wifi_join", "wifi_scan") and self.visible_page == "first_run")
         success, failure = False, ""
         try:
-            self.execute(request)
+            self.execute(request, operation_token=token)
             success = True
             if spec.report_completion:
                 title = {
@@ -1450,10 +1451,12 @@ class Service:
         # Keep these dependencies beside the policy they describe.
         inputs = action_policy.availability_inputs(
             status, self.connected, self.operations.values()
-        )
+        ) + (self.platform.get("starting_file", ""),)
         return self.cached_presentation(
             "availability", inputs,
-            lambda: self.integration.availability(action_policy.availability(status, self.connected, self.operations.values())),
+            lambda: self.integration.availability(action_policy.availability(
+                status, self.connected, self.operations.values(),
+                starting_file=self.platform.get("starting_file", ""))),
         )
 
     def presentation_heaters(self, settings, status):
@@ -1740,7 +1743,7 @@ class Service:
     def action_request(self, name, body=None, **values):
         return self.integration.profile.request(self.mr, name, body, **values)
 
-    def execute(self, r):
+    def execute(self, r, *, operation_token=None):
         action = r.get("action")
         if action == "first_run_features":
             self.apply_first_run_features(r.get("changes"))
@@ -1808,18 +1811,15 @@ class Service:
             )
         if r.get("_service_context") and not action_policy.service_context(status):
             raise action_policy.ActionBusy("The filament service has ended")
-        activity_reason = action_policy.activity_interlock(r, spec, status)
-        if activity_reason:
-            raise action_policy.ActionBusy(activity_reason)
-        pause_reason = action_policy.print_pause_interlock(spec, status)
-        if pause_reason:
-            raise action_policy.ActionBusy(pause_reason)
-        slot_reason = action_policy.slot_edit_interlock(r, status)
-        if slot_reason:
-            raise action_policy.ActionBusy(slot_reason)
-        motor_reason = action_policy.motor_interlock(r, status)
-        if motor_reason:
-            raise action_policy.ActionBusy(motor_reason)
+        # Reuse the admission policy against fresh state before dispatch. The
+        # worker already owns its reservation; compare only other operations.
+        with self.lock:
+            operations = tuple(op for token, op in self.operations.items()
+                               if token != operation_token)
+            blocked = action_policy.reason(r, status, self.connected, operations,
+                                           starting_file=self.platform.get("starting_file", ""))
+        if blocked:
+            raise action_policy.ActionBusy(blocked)
         if action == "screw_wizard":
             name = self.config.get("brand", "model", fallback="")
             self.bed_screws.run(r, settings, name)
@@ -1954,10 +1954,6 @@ class Service:
                 raise ValueError("Fan control unavailable or invalid")
             self.quick_gcode(self.integration.fan(r["fan"], value), obj, "speed", value / 100)
         elif action in ("pause", "resume", "cancel"):
-            if action == "resume":
-                with self.lock:
-                    if action_policy.service_pending(self.operations.values()):
-                        raise action_policy.ActionBusy("Wait for the filament service action to finish")
             state = status.get("print_stats", {}).get("state")
             if action == "cancel" and r.get("confirm") is not True:
                 raise ValueError("Stopping requires confirmation")
@@ -2121,7 +2117,7 @@ class Service:
             recording = action == "delete_recording"
             if (
                 not recording
-                and model.active(status)
+                and action_policy.print_owned(status)
                 and path == status.get("print_stats", {}).get("filename")
             ):
                 raise RuntimeError("Cannot delete the file being printed")

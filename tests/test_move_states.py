@@ -28,7 +28,7 @@ class MoveStateServiceTests(unittest.TestCase):
         for homed in ("", "x", "y", "z", "xz", "yz"):
             self.state["toolhead"]["homed_axes"] = homed
             for axis in "XY":
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(action_policy.ActionBusy, "Home XY first"):
                     self.s.execute({"action": "jog", "axis": axis, "value": 1})
         self.mr.run_gcode.assert_not_called()
 

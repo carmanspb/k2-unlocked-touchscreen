@@ -286,6 +286,11 @@ const char *ui_control_reason(const char *action) {
                                                   : "Printer unavailable";
     if (presentation_failed_print_active() && !strcmp(action, "home_filament_strip"))
         return "Check the print before continuing";
+    if (!strcmp(app.route, "file") &&
+        (!strcmp(action, "review_mapping") || !strcmp(action, "start_print")) &&
+        (app.preview_waiting || B("file_read.busy") ||
+         (J("file_read") && !cJSON_GetArraySize(J("metadata")))))
+        return "Wait for the file preview";
     if (!views_control_key(action, key, sizeof(key)))
         return "";
     if (!strcmp(key, "system_reboot") &&
@@ -468,8 +473,10 @@ static lv_obj_t *settings_item_base(lv_obj_t *parent, int x, int y, int width,
     if (item->action) {
         lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
         bind(card, item->action);
-        if (*ui_control_reason(item->action))
+        if (*ui_control_reason(item->action)) {
             lv_obj_add_state(card, LV_STATE_DISABLED | LV_STATE_USER_1);
+            lv_obj_set_style_opa(card, 100, 0);
+        }
     }
     int left = item->leading_icon ? 56 : 16;
     if (item->leading_icon) {

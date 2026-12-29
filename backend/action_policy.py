@@ -40,6 +40,11 @@ def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report
 
 HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss", "hardware_apply")
 SETTINGS_KEYS = ("hardware_settings", "software_updates")
+# These operations manipulate the machine, not settings/navigation. Keep the
+# existing hardware, system and USB API rules independent of the UI policy.
+MACHINE_IDLE_ACTIONS = frozenset({"home", "jog", "position", "move_step", "motors",
+    "extrude", "calibrate", "calibration_result", "start", "mesh_profile", "save_config",
+    "heaters_off", "first_run_calibrate", "screw_wizard"})
 SLOT_WRITES = ("slot_save", "slot_clear")
 JOG_ACTIONS = frozenset({"jog", "position"})
 
@@ -196,25 +201,32 @@ def slot_edit_interlock(request, status):
 SETTINGS_IDLE_REASON = "Available when the printer is idle."
 
 
-def settings_activity_reason(status, operations=(), *, connected=True):
+def print_owned(status):
+    """A job owns the printer even before or after print_stats says printing."""
+    watch = status.get("print_watch") or {}
+    prompt = (status.get("box") or {}).get("filament_prompt") or {}
+    return (status.get("print_stats", {}).get("state") in ("printing", "paused")
+            or (status.get("pause_resume") or {}).get("is_paused") is True
+            or (status.get("virtual_sdcard") or {}).get("is_active") is True
+            or any(watch.get(key) is True for key in (
+                "print_active", "startup_retry_pending", "pause_requested",
+                "failed_prompt_active", "no_extrusion_prompt_active", "no_extrusion_parking"))
+            or prompt.get("start") is True)
+
+
+def settings_activity_reason(status, operations=(), *, connected=True, starting_file=""):
     """UI availability only; do not use this to change API admission."""
     # Offline telemetry is stale. Existing package-repair controls have their
     # own validation, while pending local operations still indicate activity.
     if not connected:
         status = {}
-    state = status.get("print_stats", {}).get("state")
-    watch = status.get("print_watch") or {}
+        starting_file = ""
     box = status.get("box") or {}
     prompt = box.get("filament_prompt") or {}
     cfs = status.get("k2_cfs") or {}
     if (
-        state in ("printing", "paused")
-        or (status.get("pause_resume") or {}).get("is_paused") is True
-        or (status.get("virtual_sdcard") or {}).get("is_active") is True
-        or any(watch.get(key) is True for key in (
-            "print_active", "startup_retry_pending", "pause_requested",
-            "failed_prompt_active", "no_extrusion_prompt_active", "no_extrusion_parking"))
-        or prompt.get("start") is True
+        print_owned(status)
+        or bool(starting_file)
         or bool(prompt.get("kind"))
         or (box.get("operation") or {}).get("state") == "running"
         or bool((status.get("box_api") or {}).get("active_request_id"))
@@ -229,8 +241,8 @@ def settings_activity_reason(status, operations=(), *, connected=True):
     return ""
 
 
-def settings_availability(status, connected, operations):
-    activity = settings_activity_reason(status, operations, connected=connected)
+def settings_availability(status, connected, operations, *, starting_file=""):
+    activity = settings_activity_reason(status, operations, connected=connected, starting_file=starting_file)
     ready = connected and status.get("webhooks", {}).get("state") == "ready"
     idle = (ready and status.get("print_stats", {}).get("state") in ("standby", "complete", "cancelled")
             and status.get("idle_timeout", {}).get("state") in ("Idle", "Ready"))
@@ -285,17 +297,19 @@ def attendance_service(request, status):
     return capability == "motion" or (capability == "xy" and request.get("action") not in ("extrude", "temperature"))
 
 
-def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
+def activity_interlock(request, spec, status, *, bed_inspection_retry=False, mapping_review=False, starting_file=""):
     state = status.get("print_stats", {}).get("state")
     watch = status.get("print_watch") or {}
     action = request.get("action")
     # This same check runs on submission and on the fresh status before execution.
     # Older Klipper versions do not publish CFS startup readiness.
     box = status.get("box") or {}
-    if (box.get("cfs_ready") is False
+    if (box.get("cfs_ready") is False and not (mapping_review and action == "start")
             and action in ("start", "resume", "plr", "load", "unload", "extrude",
                            "rfid_refresh", *SLOT_WRITES)):
         return box.get("startup_error") or ("CFS initialization failed" if box.get("startup_phase") == "error" else "Waiting for CFS")
+    if action == "exclude" and (watch.get("no_extrusion_prompt_active") or watch.get("no_extrusion_parking")):
+        return "Resolve the extrusion problem before skipping objects"
     if service_context(status):
         if action == "tune" and request.get("key") in ("z", "z_offset"):
             return "Z offset can only be adjusted during an active print"
@@ -310,15 +324,23 @@ def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
                     or capability == "xy" and action not in ("extrude", "temperature")):
                 return ""
             return "Wait until the printer has parked with enough bed clearance"
-        if filament_attendance(status) and not spec.interrupt and (
+        if (filament_attendance(status) and not spec.interrupt
+                and action not in (*HARDWARE_ACTIONS, "system_reboot", "usb_format", "usb_eject") and (
             spec.idle_only or spec.resources & (MACHINE | {"bed", "chamber"})
             or "*" in spec.resources or action in SLOT_WRITES
-        ):
+        )):
             return "Finish the filament attendance first"
-    if spec.idle_only and (
-        state == "printing" or (state == "paused" and not bed_inspection_retry)
-    ):
+    if state == "paused" and action in ("load", "unload", "rfid_refresh"):
+        if watch.get("paused_service") != "motion":
+            return "Wait until the printer has parked with enough bed clearance"
+    if spec.idle_only and (state == "printing" or (state == "paused" and not bed_inspection_retry)):
         return "Unavailable during printing"
+    if action in MACHINE_IDLE_ACTIONS and (print_owned(status) or starting_file) and not bed_inspection_retry:
+        return "Unavailable during printing"
+    if state not in ("printing", "paused") and (print_owned(status) or starting_file) and (
+        spec.requires_print_pause or action in SLOT_WRITES
+    ):
+        return "Wait for the current print operation to finish"
     return ""
 
 
@@ -336,11 +358,19 @@ def automatic_rfid_reading(status):
     ))
 
 
-def reason(request, status, connected, operations, *, bed_inspection_retry=False):
+def reason(request, status, connected, operations, *, bed_inspection_retry=False, starting_file="", mapping_review=False):
     spec = describe(request)
     operations = tuple(operations)
-    if request.get("action") == "resume" and service_pending(operations):
+    action = request.get("action")
+    if (not spec.interrupt and (action in MACHINE_IDLE_ACTIONS or spec.requires_print_pause
+            or action in SLOT_WRITES or action in ("temperature", "tune"))
+            and any(op.get("action") == "cancel" for op in operations)):
+        return "Stopping print in progress"
+    if action == "resume" and (service_pending(operations) or any(
+            op.get("action") in ("load", "unload", "rfid_refresh") for op in operations)):
         return "Wait for the filament service action to finish"
+    if action == "resume" and filament_attendance(status):
+        return "Continue from the filament prompt"
     if service_context(status) and service_control(request) and any(
         op.get("action") == "resume" for op in operations
     ):
@@ -436,11 +466,13 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
     if (
         request.get("action") == "delete_file"
         and request.get("path")
-        and status.get("print_stats", {}).get("state") in ("printing", "paused")
-        and request["path"] == status.get("print_stats", {}).get("filename")
+        and (((print_owned(status) or any(op.get("action") == "cancel" for op in operations))
+              and request["path"] == status.get("print_stats", {}).get("filename"))
+             or request["path"] == starting_file)
     ):
         return "Cannot delete the file being printed"
-    activity_reason = activity_interlock(request, spec, status, bed_inspection_retry=bed_inspection_retry)
+    activity_reason = activity_interlock(request, spec, status, bed_inspection_retry=bed_inspection_retry,
+                                         mapping_review=mapping_review, starting_file=starting_file)
     if activity_reason:
         return activity_reason
     pause_reason = print_pause_interlock(spec, status)
@@ -554,14 +586,26 @@ def controls(status=None):
     return result
 
 
-def availability(status, connected, operations):
+def availability(status, connected, operations, *, starting_file=""):
+    operations = tuple(operations)
     result = {}
-    for key, request in controls(status).items():
-        blocked = reason(request, status, connected, operations)
+    requests = controls(status)
+    # Local admission already reserves the exact path before start_print sets
+    # its presentation field. Both identify the same selected job file.
+    reserved = next((resource[5:] for op in operations if op.get("action") == "start"
+                     for resource in op.get("resources", ()) if resource.startswith("file:")), "")
+    requests["delete_file_starting"] = {"action": "delete_file", "path": starting_file or reserved}
+    for key, request in requests.items():
+        blocked = reason(request, status, connected, operations, starting_file=starting_file)
         result[key] = {"enabled": not bool(blocked), "reason": blocked}
+    # Reviewing a mapping is navigation, not a start request. Keep CFS startup
+    # browsing intact; the eventual Start action still requires CFS readiness.
+    blocked = reason({"action": "start"}, status, connected, operations, mapping_review=True,
+                     starting_file=starting_file)
+    result["review_mapping"] = {"enabled": not bool(blocked), "reason": blocked}
     # These navigation keys restrict the touchscreen only. Direct API action
     # eligibility and existing hardware/updater validation are unchanged.
-    for key, blocked in settings_availability(status, connected, operations).items():
+    for key, blocked in settings_availability(status, connected, operations, starting_file=starting_file).items():
         result[key] = {"enabled": not bool(blocked), "reason": blocked}
     # Both entry points open the same CFS preferences page.
     activity = (status.get("k2_cfs") or {}).get("filament_activity") or {}
