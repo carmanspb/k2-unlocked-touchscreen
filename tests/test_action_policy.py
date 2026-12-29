@@ -17,8 +17,7 @@ import test_service
 class PolicyTests(unittest.TestCase):
     setUp = test_service.ServiceTests.setUp
 
-    def test_settings_activity_tracks_native_print_lifecycle(self):
-        mutations = ("cartographer", "micro_swiss", "dxc2", "hardware_apply")
+    def test_settings_menu_availability_tracks_native_print_lifecycle(self):
         for fields in (
             {"virtual_sdcard": {"is_active": True}},
             {"print_stats": {"state": "printing"}},
@@ -38,26 +37,26 @@ class PolicyTests(unittest.TestCase):
                 self.s.status = test_service.status()
                 self.s.status.update(fields)
                 available = self.s.snapshot()["availability"]
-                for key in (*mutations, *action_policy.SETTINGS_KEYS):
+                for key in action_policy.SETTINGS_KEYS:
                     self.assertFalse(available[key]["enabled"], key)
+                    self.assertEqual(available[key]["reason"], action_policy.SETTINGS_IDLE_REASON)
                 self.assertTrue(available["cancel"]["enabled"])
-                if "k2_cfs" not in fields:
-                    for key in ("temperature:extruder", "fan:part"):
-                        self.assertTrue(available[key]["enabled"], key)
-                for action in action_policy.UPDATE_ACTIONS:
-                    request = {"action": action, "request_id": 21, "confirmed": True}
-                    self.s.submit(request)
-                    self.assertEqual(self.s.software_response["request_id"], 21)
-                    self.assertTrue(self.s.software_response["error"])
-                    self.assertFalse(self.s.software_pending)
         self.s.status = test_service.status()
-        for name in ("start", "cancel", "resume", "plr", "load", "unload", "rfid_refresh"):
-            operation = {"action": name, "resources": [], "label": name}
+        for name in ("start", "cancel", "resume", "plr", "load", "unload", "rfid_refresh",
+                     "home", "calibrate", "hardware_apply"):
+            operation = {"action": name, "resources": list(action_policy.ACTIONS[name].resources), "label": name}
             available = action_policy.availability(self.s.status, True, [operation])
             for key in action_policy.SETTINGS_KEYS:
                 self.assertFalse(available[key]["enabled"])
-        for key in action_policy.SETTINGS_KEYS:
-            self.assertTrue(self.s.snapshot()["availability"][key]["enabled"])
+        for state in ("standby", "complete", "cancelled"):
+            self.s.status["print_stats"]["state"] = state
+            for key in action_policy.SETTINGS_KEYS:
+                self.assertTrue(self.s.snapshot()["availability"][key]["enabled"])
+        self.s.status["print_stats"]["state"] = "printing"
+        self.s.connected = False
+        available = self.s.snapshot()["availability"]
+        self.assertFalse(available["hardware_settings"]["enabled"])
+        self.assertTrue(available["software_updates"]["enabled"])
 
     def test_cfs_startup_blocks_only_dependent_actions_and_rechecks_on_execution(self):
         self.s.wake_screen = mock.Mock()

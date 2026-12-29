@@ -502,9 +502,6 @@ class Service:
         if changes.get("cartographer") is True:
             cartographer_toggle.require_device()
         status, settings = self.fresh(idle=True)
-        blocked = action_policy.settings_activity_reason(status)
-        if blocked:
-            raise action_policy.ActionBusy(blocked)
         self.check_hotend_change_filament(status, changes)
         edits = [("micro-swiss-flowtech" if key == "micro_swiss" else key,
                   "enabled", value) for key, value in changes.items()]
@@ -664,8 +661,7 @@ class Service:
             status, settings = self.fresh(idle=True)
             with self.lock:
                 other = [op for op in self.operations.values() if op.get("action") != name]
-                reason = (cartographer_toggle.blocked(status, self.connected, other)
-                          or action_policy.settings_activity_reason(status, other))
+                reason = cartographer_toggle.blocked(status, self.connected, other)
             if reason:
                 raise action_policy.ActionBusy(reason)
             tune_hotend = name == "micro_swiss" and state.get("enabled") is not desired
@@ -929,14 +925,11 @@ class Service:
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
             with self.lock:
-                blocked = (action_policy.settings_activity_reason(
-                    self.status, self.operations.values(), connected=self.connected)
-                    if action in action_policy.UPDATE_ACTIONS else "")
-                if blocked or self.boot_firmware["pending"]:
+                if self.boot_firmware["pending"]:
                     self.software_response = {
                         "request_id": request_id,
                         "action": action,
-                        "error": blocked or "Wait for boot firmware settings to finish saving.",
+                        "error": "Wait for boot firmware settings to finish saving.",
                     }
                     self.notify_state()
                     return
@@ -4043,12 +4036,6 @@ class Service:
         action = request["action"]
         response = {"request_id": request["request_id"], "action": action}
         try:
-            if action in action_policy.UPDATE_ACTIONS:
-                with self.lock:
-                    blocked = action_policy.settings_activity_reason(
-                        self.status, self.operations.values(), connected=self.connected)
-                if blocked:
-                    raise ValueError(blocked)
             if action != "update_check" and not self.software_summary["connected"]:
                 raise ValueError("Firmware updater is unavailable")
             if action in {"update_packages", "update_automatic"} and self.software_summary.get("packages_offline"):

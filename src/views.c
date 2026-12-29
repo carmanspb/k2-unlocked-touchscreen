@@ -3781,7 +3781,7 @@ bool views_control_key(const char *action, char *key, size_t size) {
     }
     if (!strcmp(a, "route:update") || !strcmp(a, "update_automatic") ||
         !strcmp(a, "update_install") || !strcmp(a, "update_confirm") ||
-        !strcmp(a, "update_review")) {
+        !strcmp(a, "update_review") || !strcmp(a, "update_check") || !strcmp(a, "update_details")) {
         snprintf(key, size, "software_updates");
         return true;
     }

@@ -39,7 +39,6 @@ def rule(label, resources=(), *, idle=False, ready=True, interrupt=False, report
 
 
 HARDWARE_ACTIONS = ("cartographer", "dxc2", "micro_swiss", "hardware_apply")
-UPDATE_ACTIONS = ("update_automatic", "update_install", "update_packages")
 SETTINGS_KEYS = ("hardware_settings", "software_updates")
 SLOT_WRITES = ("slot_save", "slot_clear")
 JOG_ACTIONS = frozenset({"jog", "position"})
@@ -194,10 +193,13 @@ def slot_edit_interlock(request, status):
     return ""
 
 
+SETTINGS_IDLE_REASON = "Available when the printer is idle."
+
+
 def settings_activity_reason(status, operations=(), *, connected=True):
-    """Block hardware/update choices during a job, including admission and cleanup."""
-    # Offline status is a cached sample, not evidence of a running printer.
-    # K2 System independently queries native activity before allowing repair.
+    """UI availability only; do not use this to change API admission."""
+    # Offline telemetry is stale. Existing package-repair controls have their
+    # own validation, while pending local operations still indicate activity.
     if not connected:
         status = {}
     state = status.get("print_stats", {}).get("state")
@@ -205,26 +207,40 @@ def settings_activity_reason(status, operations=(), *, connected=True):
     box = status.get("box") or {}
     prompt = box.get("filament_prompt") or {}
     cfs = status.get("k2_cfs") or {}
-    if state == "paused" or (status.get("pause_resume") or {}).get("is_paused") is True:
-        return "Finish or cancel the paused print before changing settings."
-    if (state == "printing" or prompt.get("start") is True
-            or (status.get("virtual_sdcard") or {}).get("is_active") is True
-            or any(watch.get(key) is True for key in (
-                "print_active", "startup_retry_pending", "pause_requested",
-                "failed_prompt_active", "no_extrusion_prompt_active", "no_extrusion_parking"))):
-        return "Wait for the print to finish before changing settings."
-    if ((box.get("operation") or {}).get("state") == "running"
-            or bool(prompt.get("kind"))
-            or bool((status.get("box_api") or {}).get("active_request_id"))
-            or cfs.get("change_pending")
-            or (cfs.get("filament_activity") or {}).get("action") in ("load", "unload", "rfid_refresh")
-            or any(op.get("action") in ("load", "unload", "rfid_refresh") for op in operations)):
-        return "Wait for the filament operation to finish before changing settings."
-    if (status.get("idle_timeout", {}).get("state") == "Printing"
-            or any(op.get("action") in ("start", "cancel", "pause", "resume", "plr")
-                   for op in operations)):
-        return "Wait for the current operation to finish before changing settings."
+    if (
+        state in ("printing", "paused")
+        or (status.get("pause_resume") or {}).get("is_paused") is True
+        or (status.get("virtual_sdcard") or {}).get("is_active") is True
+        or any(watch.get(key) is True for key in (
+            "print_active", "startup_retry_pending", "pause_requested",
+            "failed_prompt_active", "no_extrusion_prompt_active", "no_extrusion_parking"))
+        or prompt.get("start") is True
+        or bool(prompt.get("kind"))
+        or (box.get("operation") or {}).get("state") == "running"
+        or bool((status.get("box_api") or {}).get("active_request_id"))
+        or cfs.get("change_pending")
+        or (cfs.get("filament_activity") or {}).get("action") in ("load", "unload", "rfid_refresh")
+        or status.get("idle_timeout", {}).get("state") == "Printing"
+        or any(op.get("action") in ("start", "cancel", "pause", "resume", "plr")
+               or bool(set(op.get("resources", ())) & (MACHINE | {"*"}))
+               for op in operations)
+    ):
+        return SETTINGS_IDLE_REASON
     return ""
+
+
+def settings_availability(status, connected, operations):
+    activity = settings_activity_reason(status, operations, connected=connected)
+    ready = connected and status.get("webhooks", {}).get("state") == "ready"
+    idle = (ready and status.get("print_stats", {}).get("state") in ("standby", "complete", "cancelled")
+            and status.get("idle_timeout", {}).get("state") in ("Idle", "Ready"))
+    # A package repair is an intentional exception when Klipper is offline
+    # or has faulted. Existing updater validation remains authoritative.
+    repair = not connected or status.get("webhooks", {}).get("state") in ("shutdown", "error")
+    return {
+        "hardware_settings": activity or ("" if idle else SETTINGS_IDLE_REASON),
+        "software_updates": activity or ("" if idle or repair else SETTINGS_IDLE_REASON),
+    }
 
 
 def activity_interlock(request, spec, status, *, bed_inspection_retry=False):
@@ -290,10 +306,10 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
     if any(op.get("action") in HARDWARE_ACTIONS for op in operations):
         return "Hardware change in progress"
     if request.get("action") in HARDWARE_ACTIONS:
-        # Preserve the feature's existing readiness and movement messages.
+        # Feature-specific checks share the same backend contract as its UI.
         reason = cartographer_toggle.blocked(
             status, connected, operations, saves_pending=request["action"] == "hardware_apply"
-        ) or settings_activity_reason(status, operations, connected=connected)
+        )
         if reason:
             return reason
     if request.get("action") in ("restart", "firmware_restart"):
@@ -477,10 +493,9 @@ def availability(status, connected, operations):
     for key, request in controls(status).items():
         blocked = reason(request, status, connected, operations)
         result[key] = {"enabled": not bool(blocked), "reason": blocked}
-    # Read-only navigation/drafts use existing live activity; submission applies
-    # the additional hardware readiness and updater-specific repair rules.
-    blocked = settings_activity_reason(status, operations, connected=connected)
-    for key in SETTINGS_KEYS:
+    # These navigation keys restrict the touchscreen only. Direct API action
+    # eligibility and existing hardware/updater validation are unchanged.
+    for key, blocked in settings_availability(status, connected, operations).items():
         result[key] = {"enabled": not bool(blocked), "reason": blocked}
     # Both entry points open the same CFS preferences page.
     activity = (status.get("k2_cfs") or {}).get("filament_activity") or {}

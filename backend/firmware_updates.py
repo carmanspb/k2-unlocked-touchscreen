@@ -8,7 +8,6 @@ import platform
 import re
 from pathlib import Path
 
-from action_policy import settings_activity_reason
 from system_api import SystemAPI, SystemAPIError
 
 FIRMWARE = Path("/etc/k2-unlocked/firmware-version")
@@ -219,8 +218,6 @@ def review_rows(items, releases):
 
 
 def install_wait_reason(status, connected, operation=False, *, package=False):
-    if reason := settings_activity_reason(status, connected=connected):
-        return reason
     if not connected and package:
         return "Wait for the current operation to finish before updating." if operation else ""
     if not package and (not connected or status.get("webhooks", {}).get("state") != "ready"):
