@@ -118,6 +118,84 @@ class PolicyTests(unittest.TestCase):
                 self.s.execute(request)
         self.mr.run_gcode.assert_not_called()
 
+    def test_verified_partial_cfs_unload_is_only_startup_exemption(self):
+        # A known physical path is still in the CFS but not in the printhead.
+        fault = {
+            "cfs_ready": False, "startup_phase": "error",
+            "startup_error": "CFS 1 buffer overtravel",
+            "partial_unload_available": False, "data_ready": True,
+            "loaded_slot": 0, "filament_detected": False,
+            "boxes": [{"address": 1, "online": True, "slots": [0, 1, 2, 3]}],
+            "slots": [{"index": 0, "present": True}, {"index": 16, "external": True}],
+        }
+        sensor = "filament_switch_sensor filament_sensor"
+        self.state[sensor]["filament_detected"] = False
+        self.state["box"] = dict(fault)
+        self.s.merge_status({"box": fault, sensor: self.state[sensor]})
+        self.assertFalse(self.s.screen_snapshot()["availability"]["unload"]["enabled"])
+
+        # A status-only eligibility change must also refresh cached availability.
+        self.state["box"]["partial_unload_available"] = True
+        self.s.merge_status({"box": {"partial_unload_available": True}})
+        available = self.s.screen_snapshot()["availability"]
+        self.assertTrue(available["unload"]["enabled"])
+        for key in ("start", "resume", "plr", "load", "extrude", "rfid_refresh",
+                    "slot_save", "slot_clear", "slot_save:1A"):
+            self.assertFalse(available[key]["enabled"], key)
+
+        # The existing unload adapter uses the native API and loaded-path selector.
+        def reply(path, body=None):
+            if path.endswith("/info"):
+                return {"ok": True, "api_version": 1, "backend_ready": True,
+                        "session_id": "session", "next_request_id": "session:1",
+                        "topology": "current", "capabilities": {"operations": ["unload"]}}
+            self.assertTrue(path.endswith("/submit"))
+            return {"ok": True, "api_version": 1,
+                    "operation": {"terminal": True, "state": "succeeded"}}
+        self.mr.request.side_effect = reply
+        self.s.execute({"action": "unload"})
+        self.assertEqual(self.mr.request.call_count, 2)
+        sent = self.mr.request.call_args.args[1]["request"]
+        self.assertEqual(sent["operation"], "unload")
+        self.assertEqual(sent["slot"], "loaded")
+        self.mr.run_gcode.assert_not_called()
+
+        # Fresh execution must reject revoked or missing eligibility before API submission.
+        for unavailable in (False, None, 1, "true"):
+            self.mr.request.reset_mock()
+            self.state["box"]["partial_unload_available"] = unavailable
+            with self.assertRaisesRegex(action_policy.ActionBusy, "buffer overtravel"):
+                self.s.execute({"action": "unload"})
+            self.mr.request.assert_not_called()
+        self.state["box"]["partial_unload_available"] = True
+        self.s.merge_status({"box": {"partial_unload_available": True}})
+        del self.state["box"]["partial_unload_available"]
+        with self.assertRaisesRegex(action_policy.ActionBusy, "buffer overtravel"):
+            self.s.execute({"action": "unload"})
+        self.mr.request.assert_not_called()
+        self.s.merge_status({"box": {"partial_unload_available": False}})
+        self.assertFalse(self.s.screen_snapshot()["availability"]["unload"]["enabled"])
+
+    def test_partial_unload_preserves_idle_readiness_and_operation_guards(self):
+        status = test_service.status()
+        status["box"] = {"cfs_ready": False, "startup_phase": "error",
+                         "startup_error": "CFS 1 buffer overtravel",
+                         "partial_unload_available": True}
+        request = {"action": "unload"}
+        self.assertFalse(action_policy.reason(request, status, True, ()))
+        for state in ("printing", "paused"):
+            status["print_stats"]["state"] = state
+            self.assertTrue(action_policy.reason(request, status, True, ()))
+        status["print_stats"]["state"] = "standby"
+        self.assertTrue(action_policy.reason(request, status, True, (), starting_file="next.gcode"))
+        status["virtual_sdcard"] = {"is_active": True}
+        self.assertTrue(action_policy.reason(request, status, True, ()))
+        status["virtual_sdcard"] = {"is_active": False}
+        self.assertTrue(action_policy.reason(request, status, False, ()))
+        op = {"action": "unload", "resources": list(action_policy.ACTIONS["unload"].resources),
+              "label": "Unloading filament"}
+        self.assertTrue(action_policy.reason(request, status, True, (op,)))
+
     def test_bed_inspection_refreshes_printer_control_availability(self):
         ready = self.s.snapshot()["availability"]
         self.s.status["bed_inspection"] = {"blocked": True, "reason": "Bed debris detected"}
