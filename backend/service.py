@@ -1763,14 +1763,29 @@ class Service:
     @staticmethod
     def validate_object_selection(status, names):
         objects = status.get("exclude_object", {})
-        known = {o.get("name") for o in objects.get("objects", [])}
+        definitions = objects.get("objects", [])
+        known = {o.get("name") for o in definitions}
         excluded = set(objects.get("excluded_objects", []))
         if (not model.active(status) or not known or None in known or "" in known
                 or not isinstance(names, list) or not names
                 or not all(isinstance(n, str) and n for n in names)
                 or not set(names) <= known - excluded):
             raise ValueError("Invalid or changed object selection")
-        return known - excluded == set(names)
+        def finite_coordinates(coords, lengths):
+            return (isinstance(coords, list) and len(coords) in lengths
+                    and all(type(n) in (int, float) and math.isfinite(n) for n in coords))
+
+        def defined_geometry(obj):
+            polygon = obj.get("polygon")
+            return (finite_coordinates(obj.get("center"), (2, 3))
+                    or (isinstance(polygon, list) and len(polygon) >= 3
+                        and all(finite_coordinates(point, (2,)) for point in polygon)))
+
+        # START may auto-register name-only objects late in a print. A
+        # geometry-backed, unique definition set is the positive evidence
+        # used for final-object cancellation; uncertain lists retain skip.
+        return (len(known) == len(definitions) and all(defined_geometry(o) for o in definitions)
+                and known - excluded == set(names))
 
     def execute(self, r, *, operation_token=None):
         action = r.get("action")

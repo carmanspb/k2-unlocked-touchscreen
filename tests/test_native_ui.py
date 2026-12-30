@@ -3109,6 +3109,11 @@ while True:
   self.assertEqual(commands,[])
   _,commands=self.render('objects',actions=actions+['confirmed'],data=data)
   self.assertEqual(commands,[{'action':'cancel','exclude_names':['Cube'],'filename':'Cube.gcode','confirm':True}])
+  # A name-only late definition is not proof of the final printable set.
+  data['status']['exclude_object']['objects'].append({'name':'Late'})
+  data['status']['exclude_object']['excluded_objects']=['Late']
+  _,commands=self.render('objects',actions=actions+['confirmed'],data=data)
+  self.assertEqual(commands,[{'action':'exclude','names':['Cube'],'confirm':True}])
 
  def test_printer_unavailable_shows_eight_lines_without_scrolling(self):
   from PIL import Image
