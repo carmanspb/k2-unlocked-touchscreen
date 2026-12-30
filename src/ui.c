@@ -913,7 +913,7 @@ void ui_confirm(const char *message, const char *command) {
     else if (!strcmp(kind, "motors"))
         label = "Unlock motors";
     else if (!strcmp(kind, "cancel"))
-        label = "Stop print";
+        label = cJSON_GetObjectItemCaseSensitive(parsed, "exclude_names") ? "OK" : "Stop print";
     else if (!strcmp(kind, "hardware_apply"))
         label = "Apply settings";
     else if (!strcmp(command, "hardware_unload"))
@@ -1781,6 +1781,12 @@ void ui_data(cJSON *data) {
             const char *action = result_action;
             if (!strcmp(action, "exclude"))
                 finish_object_skip();
+            if (!strcmp(action, "cancel") && !strcmp(app.route, "objects")) {
+                cJSON_Delete(app.object_selection);
+                app.object_selection = cJSON_CreateArray();
+                app.history_count = 0;
+                ui_route("home", true);
+            }
             if (!strcmp(action, "slot_clear")) {
                 cJSON_Delete(app.draft);
                 app.draft = NULL;
