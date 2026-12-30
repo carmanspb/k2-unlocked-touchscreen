@@ -169,7 +169,7 @@ class NativeUI(unittest.TestCase):
   connection.sendall(json.dumps(data).encode()+b'\n')
   self.assertEqual(await_action('view')['page'],'update');time.sleep(0.2)
   for _ in range(10): tap(400,125)
-  tap(400,295)
+  tap(600,198)
   request=await_action('update_channel')
   self.assertEqual(request.pop('action'),'update_channel')
   self.assertIsInstance(request.pop('request_id'),int)

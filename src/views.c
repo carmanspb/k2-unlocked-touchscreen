@@ -2720,19 +2720,22 @@ static void firmware_channel_picker(void) {
     if (!firmware_channel_visible())
         return;
     const char *preferred = S("software.preferred_channel");
-    modal_frame("Firmware release channel", 80, 20, 640, 440, false);
-    text(app.body, "Choose which firmware releases to check for.", 24, 76, 592, &font_ui_20, false);
-    app.channel_buttons[0] = button(app.body, "Stable: regular releases", 24, 130, 592, 52,
-                                    "update_channel:stable", !strcmp(preferred, "stable"));
-    app.channel_buttons[1] = button(app.body, "Beta: stable and beta releases", 24, 190, 592, 52,
-                                    "update_channel:beta", !strcmp(preferred, "beta"));
-    app.channel_buttons[2] = button(app.body, "Alpha: all releases (experimental)", 24, 250, 592,
-                                    52, "update_channel:alpha", !strcmp(preferred, "alpha"));
-    text(app.body,
-         "Selecting a channel does not install firmware. Package updates stay on the installed "
-         "channel; switching requires a newer full firmware release.",
-         24, 310, 592, &font_ui_16, true);
-    button(app.body, "Cancel", 205, 370, 230, 52, "close", false);
+    modal_frame("Firmware release channel", 80, 90, 640, 300, false);
+    const char *channels[] = {"stable", "beta", "alpha"};
+    const char *actions[] = {"update_channel:stable", "update_channel:beta",
+                             "update_channel:alpha"};
+    const char *details[] = {"Stable releases", "Stable + Beta", "All releases"};
+    for (int i = 0; i < 3; i++) {
+        int x = 24 + i * 200;
+        app.channel_buttons[i] = button(app.body, firmware_channel_label(channels[i]), x, 76, 192,
+                                        64, actions[i], !strcmp(preferred, channels[i]));
+        lv_obj_t *detail = text(app.body, details[i], x, 149, 192, &font_ui_16, true);
+        lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    lv_obj_t *note =
+        text(app.body, "Alpha and Beta releases are for testing.", 24, 195, 592, &font_ui_16, true);
+    lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
+    button(app.body, "Cancel", 205, 229, 230, 52, "close", false);
 }
 
 static void update_view(void) {
