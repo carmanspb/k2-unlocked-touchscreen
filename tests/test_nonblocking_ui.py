@@ -407,6 +407,67 @@ class FlowTests(unittest.TestCase):
         self.assertIn("cancel_edit", {i["action"] for i in items})
         self.assertEqual(commands, [])
 
+    @staticmethod
+    def refill_text_bounds(image, rect):
+        # Native screenshot pixel bounds, excluding the dark card background.
+        x1, y1, x2, y2 = rect
+        pixels = [(x, y) for y in range(y1, y2) for x in range(x1, x2)
+                  if min(image.getpixel((x, y))) > 100]
+        if not pixels:
+            return None
+        return min(y for _, y in pixels), max(y for _, y in pixels)
+
+    def test_refill_sequence_shares_text_size_and_centers_native_arrow(self):
+        data = copy.deepcopy(self.data)
+        data["refill"] = [["1B", "1D"]]
+        data["slots"] = [dict(slot=slot, loaded=True, type="PLA", color="#FF6A00")
+                         for slot in data["refill"][0]]
+        _, commands = self.render("refill_sequence", data=data)
+        image = Image.open(self.path / "screen.ppm").convert("RGB")
+        bounds = [self.refill_text_bounds(image, (left, 111, right, 159))
+                  for left, right in ((157, 300), (668, 699), (701, 723), (726, 757))]
+        self.assertTrue(all(bound is not None for bound in bounds), bounds)
+        material, left, arrow, right = bounds
+        centers = [(top + bottom) / 2 for top, bottom in bounds]
+        self.assertLessEqual(max(centers) - min(centers), 2, bounds)
+        self.assertLessEqual(abs((material[1] - material[0]) - (left[1] - left[0])), 1)
+        self.assertEqual(left[1] - left[0], right[1] - right[0])
+        self.assertLess(arrow[1] - arrow[0], left[1] - left[0])
+        # A 28 px circle has a 26 px solid span inside its border. Its
+        # neighboring material and the right-anchored chain stay separate.
+        swatch = [x for x in range(103, 158) if image.getpixel((x, 136)) == (255, 106, 0)]
+        self.assertEqual((min(swatch), max(swatch)), (121, 146))
+        self.assertIsNone(self.refill_text_bounds(image, (300, 111, 658, 159)))
+        self.assertIsNone(self.refill_text_bounds(image, (757, 111, 766, 159)))
+        self.assertEqual(commands, [])
+
+    def test_refill_sequence_wraps_four_slots_per_line_with_long_material(self):
+        data = copy.deepcopy(self.data)
+        ids = [f"{unit}{slot}" for unit in range(1, 5) for slot in "ABCD"]
+        data["refill"] = [ids]
+        data["slots"] = [dict(slot=slot, loaded=True,
+                              type="Carbon Fiber Reinforced PETG Ultra Long", color="#4F9F73")
+                         for slot in ids]
+        _, commands = self.render("refill_sequence", data=data)
+        image = Image.open(self.path / "screen.ppm").convert("RGB")
+        for line in range(4):
+            y = 110 + line * 30
+            with self.subTest(line=line):
+                bounds = [self.refill_text_bounds(image, (left, y, right, y + 23))
+                          for left, right in ((521, 551), (555, 575), (579, 608),
+                                              (612, 634), (636, 666), (672, 691),
+                                              (694, 724))]
+                self.assertTrue(all(bound is not None for bound in bounds), bounds)
+                centers = [(top + bottom) / 2 for top, bottom in bounds]
+                self.assertLessEqual(max(centers) - min(centers), 2, bounds)
+                tail = self.refill_text_bounds(image, (728, y, 748, y + 23))
+                self.assertEqual(tail is not None, line < 3)
+        material = self.refill_text_bounds(image, (158, 110, 499, 221))
+        self.assertIsNotNone(material)
+        self.assertGreater(material[1] - material[0], 25)
+        self.assertIsNone(self.refill_text_bounds(image, (499, 110, 521, 221)))
+        self.assertEqual(commands, [])
+
     def test_refill_group_refreshes_material_and_colour_with_same_slots(self):
         data = copy.deepcopy(self.data)
         data["refill"] = [["1A", "1D"]]
@@ -420,9 +481,9 @@ class FlowTests(unittest.TestCase):
         _, commands = self.render("refill_sequence", [{"snapshot": updated}], data=data)
         after = Image.open(self.path / "screen.ppm").convert("RGB")
         self.assertEqual(commands, [])
-        self.assertEqual(before.getpixel((147, 136)), (255, 255, 255))
-        self.assertEqual(after.getpixel((147, 136)), (193, 46, 31))
-        material = (185, 100, 319, 170)
+        self.assertEqual(before.getpixel((134, 136)), (255, 255, 255))
+        self.assertEqual(after.getpixel((134, 136)), (193, 46, 31))
+        material = (157, 100, 319, 170)
         self.assertNotEqual(before.crop(material).tobytes(), after.crop(material).tobytes())
 
     def test_filament_palette_displays_and_saves_exact_rgb(self):
