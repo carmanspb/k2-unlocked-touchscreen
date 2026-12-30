@@ -69,6 +69,7 @@ typedef struct {
     char restart_action[24];
     char last_fault[4096], last_static_stamp[80];
     cJSON *object_selection;
+    char pending_position_axis;
     lv_color_t accent;
     unsigned long revision;
     bool printing, paused, fixture, initial_screen_pending;

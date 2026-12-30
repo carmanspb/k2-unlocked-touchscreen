@@ -407,7 +407,7 @@ def automatic_rfid_reading(status):
     ))
 
 
-def reason(request, status, connected, operations, *, bed_inspection_retry=False, starting_file="", mapping_review=False):
+def reason(request, status, connected, operations, *, bed_inspection_retry=False, starting_file="", mapping_review=False, require_motion_coordinates=False):
     spec = describe(request)
     operations = tuple(operations)
     action = request.get("action")
@@ -535,7 +535,9 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
     if slot_reason:
         return slot_reason
     move = status.get("gcode_move", {})
-    if request.get("action") in ("jog", "position") and request.get("axis"):
+    # Position telemetry is subscribed only while Move is visible. It is not
+    # motion permission; the command worker rechecks a full fresh snapshot.
+    if require_motion_coordinates and request.get("action") in JOG_ACTIONS and request.get("axis"):
         if any(len(move.get(key, [])) < 3 for key in ("position", "gcode_position")):
             return "Waiting for position update"
     if request.get("action") == "tune" and any(key not in move for key in ("speed_factor", "extrude_factor", "homing_origin")):
@@ -717,7 +719,7 @@ def availability_inputs(status, connected, operations):
         status.get("motor_control", {}).get("motor_ready"),
         bool(status.get("bed_inspection", {}).get("blocked")),
         status.get("print_stats", {}).get("filename", ""),
-        tuple(key in status.get("gcode_move", {}) for key in ("position", "gcode_position", "speed_factor", "extrude_factor", "homing_origin")),
+        tuple(key in status.get("gcode_move", {}) for key in ("speed_factor", "extrude_factor", "homing_origin")),
         status.get("filament_switch_sensor filament_sensor", {}).get("filament_detected"),
         box.get("cfs_ready"), box.get("startup_phase"), box.get("startup_error"),
         box.get("partial_unload_available") is True,

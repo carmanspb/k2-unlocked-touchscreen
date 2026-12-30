@@ -3022,6 +3022,50 @@ while True:
   items,_=self.render('no_extrusion',actions=[{'snapshot':resumed}],data=data)
   self.assertFalse(any(item['action']=='failed_print_continue' for item in items))
 
+ def test_move_reentry_has_no_availability_flash_and_defers_absolute_editor(self):
+  service=self.service
+  service.submit({'action':'view','page':'move'})
+  coords={'gcode_move':{'position':[225,345,179.97],'gcode_position':[225,345,179.97]},
+          'toolhead':{'homed_axes':'xyz','position':[225,345,179.97]},
+          'motion_report':{'live_position':[225,345,179.97]}}
+  service.merge_display_status(coords,100)
+  initial=service.snapshot();initial['first_run']['required']=False
+  service.submit({'action':'view','page':'home'})
+  home=service.snapshot();home['first_run']['required']=False
+  service.submit({'action':'view','page':'move'})
+  first=service.snapshot();first['first_run']['required']=False
+  fresh=copy.deepcopy(coords)
+  fresh['gcode_move']['position'][0]=226
+  fresh['gcode_move']['gcode_position'][0]=226
+  service.merge_display_status(fresh,101)
+  next_frame=service.snapshot();next_frame['first_run']['required']=False
+  nav=['route:home',{'snapshot':home},'route:move',{'snapshot':first}]
+  for steps in (nav, nav+[{'snapshot':next_frame}]):
+   items,_=self.render('move',actions=steps,data=initial)
+   for action in ('jog:X:1','jog:Y:1','jog:Z:1','position:X','position:Y','position:Z','temperature:extruder'):
+    self.assertTrue(next(i['enabled'] for i in items if i['action']==action),action)
+  missing,cmd=self.render('move',actions=nav+['position:X'],data=initial)
+  self.assertFalse(any(i['action'].startswith('number:') for i in missing))
+  self.assertEqual(cmd,[])
+  ready,cmd=self.render('move',actions=nav+['position:X',{'snapshot':next_frame}],data=initial)
+  self.assertTrue(any(i['action'].startswith('number:') for i in ready))
+  self.assertEqual(cmd,[])
+  _,cmd=self.render('move',actions=nav+['position:X',{'snapshot':next_frame},'number:Set'],data=initial)
+  self.assertEqual(cmd,[{'action':'position','axis':'X','value':226}])
+  later,cmd=self.render('move',actions=nav+['position:X','route:home',{'snapshot':next_frame},'route:move'],data=initial)
+  self.assertFalse(any(i['action'].startswith('number:') for i in later))
+  self.assertEqual(cmd,[])
+  import action_policy
+  blocked=copy.deepcopy(first)
+  blocked['status']['toolhead']['homed_axes']=''
+  blocked['availability']=action_policy.availability(blocked['status'],True,())
+  items,cmd=self.render('move',actions=nav+['position:X',{'snapshot':blocked}],data=initial)
+  self.assertFalse(any(i['enabled'] and i['action'].startswith(('jog:','position:')) for i in items))
+  self.assertEqual(cmd,[])
+  items,cmd=self.render('move',actions=nav+['position:X',{'snapshot':blocked},{'snapshot':next_frame}],data=initial)
+  self.assertFalse(any(i['action'].startswith('number:') for i in items))
+  self.assertEqual(cmd,[])
+
  def test_failed_print_actions_and_object_picker(self):
   data=copy.deepcopy(self.data)
   data['status']['print_stats']={'state':'paused','filename':'part.gcode'}

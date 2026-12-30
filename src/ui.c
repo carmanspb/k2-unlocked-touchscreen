@@ -235,6 +235,7 @@ void ui_transport_lost(void) {
         return;
     platform_cancel_touch();
     app.connected = false;
+    app.pending_position_axis = 0;
     /* Keep the last update view while OpenRC restarts the backend. */
     app.update_reconnecting = B("package_updating");
     app.firmware_reconnecting = app.firmware_reconnecting || B("firmware_updating");
@@ -1258,6 +1259,7 @@ void ui_route(const char *route, bool back) {
     close_modal();
     bool route_changed = strcmp(route, app.route) != 0;
     if (route_changed) {
+        app.pending_position_axis = 0;
         browser_pull_pending = false;
         route_generation++;
     }
@@ -1293,6 +1295,9 @@ void ui_route(const char *route, bool back) {
     app.dirty = true;
 }
 void ui_action(const char *action) {
+    /* A subsequent user gesture supersedes a deferred position editor. */
+    if (strncmp(action, "position:", 9))
+        app.pending_position_axis = 0;
     if (presentation_policy()->stage == PRESENTATION_PACKAGE_COMPLETE &&
         !strcmp(action, "packages_ok")) {
         app.packages_complete = false;
@@ -1525,6 +1530,9 @@ void ui_data(cJSON *data) {
         !json_equal(J("operation"), json_update_value(app.data, data, "operation")) ||
         !json_equal(J("filament_activity"), json_update_value(app.data, data, "filament_activity"));
     bool session_changed = strcmp(S("session"), jstr(data, "session", "")) != 0;
+    if (session_changed || !json_equal(J("printer_generation"),
+                                       json_update_value(app.data, data, "printer_generation")))
+        app.pending_position_axis = 0;
     char previous_home[1024];
     home_state(previous_home, sizeof(previous_home));
     char previous_move[256];

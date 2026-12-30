@@ -529,7 +529,39 @@ void view_home(void) {
         icon(fans, "fan", 0, 0, 28, colour("a4aebb"));
     lv_obj_align(lv_obj_get_child(fans, -1), LV_ALIGN_CENTER, 0, 0);
 }
+static void position_editor(char axis) {
+    char path[80], title[50], key[2] = {axis, 0}, action[20];
+    snprintf(action, sizeof(action), "position:%c", axis);
+    if (strcmp(app.route, "move") || app.overlay || *ui_control_reason(action) ||
+        ui_connection_mode() != CONNECTION_READY) {
+        app.pending_position_axis = 0;
+        return;
+    }
+    snprintf(path, sizeof(path), "axes.%c", axis + 32);
+    cJSON *limits = J(path);
+    int index = axis == 'X' ? 0 : axis == 'Y' ? 1 : 2;
+    cJSON *p = cJSON_GetArrayItem(J("status.gcode_move.gcode_position"), index);
+    cJSON *machine = cJSON_GetArrayItem(J("status.gcode_move.position"), index);
+    if (!cJSON_IsNumber(p) || !isfinite(p->valuedouble) || !cJSON_IsNumber(machine) ||
+        !isfinite(machine->valuedouble)) {
+        /* The renewed Move subscription will provide current coordinates
+         * and matching limits. Never open the editor with a fabricated 0. */
+        app.pending_position_axis = axis;
+        return;
+    }
+    app.pending_position_axis = 0;
+    if (!cJSON_IsObject(limits)) {
+        ui_notice("Position unavailable", "Configured axis limits could not be read.");
+        return;
+    }
+    snprintf(title, sizeof(title), "%c position", axis);
+    ui_number(title, "position", key, p->valuedouble, jnum(limits, "minimum", 0),
+              jnum(limits, "maximum", 0));
+}
+
 void views_refresh(void) {
+    if (app.pending_position_axis)
+        position_editor(app.pending_position_axis);
     browser_window_refresh();
     printer_spools_refresh();
     for (int i = 0; i < 4; i++) {
@@ -4216,18 +4248,7 @@ void views_action(const char *a) {
         cJSON_AddNumberToObject(r, "value", app.step * sign);
         ui_send(r);
     } else if (!strncmp(a, "position:", 9)) {
-        char axis = a[9], path[80], title[50], key[2] = {axis, 0};
-        snprintf(path, sizeof(path), "axes.%c", axis + 32);
-        cJSON *limits = J(path);
-        if (!cJSON_IsObject(limits)) {
-            ui_notice("Position unavailable", "Configured axis limits could not be read.");
-            return;
-        }
-        snprintf(title, sizeof(title), "%c position", axis);
-        int index = axis == 'X' ? 0 : axis == 'Y' ? 1 : 2;
-        cJSON *p = cJSON_GetArrayItem(J("status.gcode_move.gcode_position"), index);
-        ui_number(title, "position", key, cJSON_IsNumber(p) ? p->valuedouble : 0,
-                  jnum(limits, "minimum", 0), jnum(limits, "maximum", 0));
+        position_editor(a[9]);
     } else if (!strncmp(a, "temperature:", 12)) {
         temp_draft_editor = false;
         const char *key = a + 12;
