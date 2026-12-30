@@ -2720,7 +2720,7 @@ static void firmware_channel_picker(void) {
     if (!firmware_channel_visible())
         return;
     const char *preferred = S("software.preferred_channel");
-    modal_frame("Firmware release channel", 80, 90, 640, 300, false);
+    modal_frame("Firmware release channel", 80, 76, 640, 328, false);
     const char *channels[] = {"stable", "beta", "alpha"};
     const char *actions[] = {"update_channel:stable", "update_channel:beta",
                              "update_channel:alpha"};
@@ -2732,10 +2732,12 @@ static void firmware_channel_picker(void) {
         lv_obj_t *detail = text(app.body, details[i], x, 149, 192, &font_ui_16, true);
         lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
     }
-    lv_obj_t *note =
-        text(app.body, "Alpha and Beta releases are for testing.", 24, 195, 592, &font_ui_16, true);
+    lv_obj_t *note = text(app.body,
+                          "Alpha: Early development releases. Bugs and regressions are possible.\n"
+                          "Beta: More mature development releases, still intended for testing.",
+                          24, 190, 592, &font_ui_16, true);
     lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
-    button(app.body, "Cancel", 205, 229, 230, 52, "close", false);
+    button(app.body, "Cancel", 205, 257, 230, 52, "close", false);
 }
 
 static void update_view(void) {
