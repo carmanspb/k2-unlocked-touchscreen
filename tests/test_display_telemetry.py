@@ -20,10 +20,10 @@ class DisplayTelemetry(unittest.TestCase):
             self.s.stream_message({'method': 'notify_status_update', 'params': [status, when]})
 
 
-    def test_move_waits_for_new_baseline_then_uses_fresh_offset_and_coordinates(self):
+    def test_move_availability_is_independent_of_page_telemetry(self):
         self.s.submit({'action': 'view', 'page': 'move'})
         self.assertNotIn('gcode_move', self.s.status)
-        self.assertFalse(self.s.snapshot()['availability']['position:X']['enabled'])
+        self.assertTrue(self.s.snapshot()['availability']['position:X']['enabled'])
         self.assertIn('position', self.s.subscription_objects()['toolhead'])
         self.message({'gcode_move': {'position': [110, 100, 10], 'gcode_position': [100, 100, 10]},
                       'toolhead': {'homed_axes': 'xyz', 'position': [110, 100, 10]},
@@ -37,6 +37,22 @@ class DisplayTelemetry(unittest.TestCase):
         self.assertNotIn('motion_report', self.s.status)
         self.message({'gcode_move': {'gcode_position': [999, 999, 999]}}, 101)
         self.assertNotIn('gcode_move', self.s.status)
+        self.s.submit({'action': 'view', 'page': 'move'})
+        before = self.s.snapshot()
+        self.assertTrue(before['availability']['jog:X']['enabled'])
+        self.assertTrue(before['availability']['position:X']['enabled'])
+        self.assertEqual(before['motion'], {})
+        self.assertIsNone(before['axes']['x'])
+        self.assertTrue(action_policy.reason({'action':'jog','axis':'X'}, self.s.status,
+                        True, (), require_motion_coordinates=True))
+        self.assertEqual(action_policy.reason({'action':'jog','axis':'X'}, self.s.status,
+                                              True, ()), '')
+        # Missing actual coordinates must fail closed in the command worker,
+        # even though the page was correctly admitted while homed and ready.
+        self.state.pop('gcode_move', None)
+        with self.assertRaisesRegex(action_policy.ActionBusy, 'Waiting for position update'):
+            self.s.execute({'action':'jog', 'axis':'X', 'value':1})
+        self.mr.run_gcode.assert_not_called()
 
     def test_recovery_move_subscribes_before_coordinates_are_available(self):
         self.message({
@@ -48,7 +64,7 @@ class DisplayTelemetry(unittest.TestCase):
         self.s.submit({'action': 'view', 'page': 'move'})
         self.assertNotIn('gcode_move', self.s.status)
         self.assertIn('gcode_position', self.s.subscription_objects()['gcode_move'])
-        self.assertFalse(self.s.snapshot()['availability']['position:X']['enabled'])
+        self.assertTrue(self.s.snapshot()['availability']['position:X']['enabled'])
         self.message({'gcode_move': {'position': [110, 100, 60],
                                      'gcode_position': [110, 100, 60]}}, 101, True)
         self.assertTrue(self.s.snapshot()['availability']['position:X']['enabled'])

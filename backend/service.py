@@ -1863,7 +1863,8 @@ class Service:
             operations = tuple(op for token, op in self.operations.items()
                                if token != operation_token)
             blocked = action_policy.reason(r, status, self.connected, operations,
-                                           starting_file=self.platform.get("starting_file", ""))
+                                           starting_file=self.platform.get("starting_file", ""),
+                                           require_motion_coordinates=True)
         if blocked:
             raise action_policy.ActionBusy(blocked)
         if action == "screw_wizard":
