@@ -1394,11 +1394,55 @@ class ServiceTests(unittest.TestCase):
         for action in ("cancel", "restart", "firmware_restart"):
             with self.assertRaises(ValueError):
                 self.run_action(action)
-        self.state["exclude_object"] = {"objects": [{"name": "part"}]}
+        self.state["exclude_object"] = {"objects": [{"name": "part"}, {"name": "other-part"}]}
         with self.assertRaises(ValueError):
             self.run_action("exclude", names=["other"], confirm=True)
         self.run_action("exclude", names=["part"], confirm=True)
         self.mr.run_gcode.assert_called_with('EXCLUDE_OBJECT NAME="part"')
+
+    def test_last_object_cancel_requires_fresh_matching_confirmation(self):
+        self.state["print_stats"].update(state="printing", filename="part.gcode")
+        self.state["exclude_object"] = {"objects": [{"name": "part", "center": [175.523, 172.357]},
+                                                    {"name": "other", "polygon": [[0, 0], [1, 0], [1, 1]]}],
+                                       "excluded_objects": ["other"]}
+        with self.assertRaisesRegex(ValueError, "Last object"):
+            self.run_action("exclude", names=["part"], confirm=True)
+        self.mr.run_gcode.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.run_action("cancel", exclude_names=["part"], filename="new.gcode", confirm=True)
+        self.state["exclude_object"]["excluded_objects"] = []
+        with self.assertRaises(ValueError):
+            self.run_action("cancel", exclude_names=["part"], filename="part.gcode", confirm=True)
+        self.mr.request.assert_not_called()
+        self.run_action("cancel", exclude_names=["part", "other"], filename="part.gcode", confirm=True)
+        self.mr.request.assert_called_once_with("/printer/print/cancel", {})
+        self.mr.run_gcode.assert_not_called()
+        self.mr.request.reset_mock()
+        self.state["exclude_object"]["excluded_objects"] = ["other"]
+        for names in ([], ["unknown"], ["other"], ["part", "unknown"]):
+            with self.assertRaises(ValueError):
+                self.run_action("cancel", exclude_names=names, filename="part.gcode", confirm=True)
+        with self.assertRaises(ValueError):
+            self.run_action("cancel", exclude_names=["part"], filename="part.gcode")
+        self.mr.request.assert_not_called()
+        self.run_action("cancel", exclude_names=["part"], filename="part.gcode", confirm=True)
+        self.mr.request.assert_called_once_with("/printer/print/cancel", {})
+        self.mr.run_gcode.assert_not_called()
+
+    def test_name_only_object_retains_ordinary_skip(self):
+        self.state["print_stats"].update(state="printing", filename="part.gcode")
+        for definition in ({"name": "part"}, {"name": "part", "center": [1]},
+                           {"name": "part", "polygon": [[0, 0], [1, 1]]}):
+            self.state["exclude_object"] = {"objects": [definition], "excluded_objects": []}
+            self.run_action("exclude", names=["part"], confirm=True)
+            with self.assertRaises(ValueError):
+                self.run_action("cancel", exclude_names=["part"], filename="part.gcode", confirm=True)
+        self.mr.request.assert_not_called()
+        self.state["exclude_object"] = {"objects": [{"name": "CUBE_ID_0_COPY_0",
+            "center": [175.523, 172.357], "polygon": [[158.023,154.857],[193.023,154.857],
+                [193.023,189.857],[158.023,189.857],[158.023,154.857]]}], "excluded_objects": []}
+        self.run_action("cancel", exclude_names=["CUBE_ID_0_COPY_0"], filename="part.gcode", confirm=True)
+        self.mr.request.assert_called_once_with("/printer/print/cancel", {})
 
     def test_unknown_action_cannot_execute_arbitrary_gcode(self):
         with self.assertRaises(ValueError):

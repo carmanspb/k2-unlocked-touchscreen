@@ -3497,6 +3497,62 @@ static void plate_event(lv_event_t *e) {
         free(points);
     }
 }
+static bool finite_coordinates(cJSON *coords, int min, int max) {
+    if (!cJSON_IsArray(coords) || cJSON_GetArraySize(coords) < min ||
+        cJSON_GetArraySize(coords) > max)
+        return false;
+    cJSON *value;
+    cJSON_ArrayForEach(value, coords) {
+        if (!cJSON_IsNumber(value) || !isfinite(value->valuedouble))
+            return false;
+    }
+    return true;
+}
+
+static bool defined_object_geometry(cJSON *part) {
+    if (finite_coordinates(cJSON_GetObjectItemCaseSensitive(part, "center"), 2, 3))
+        return true;
+    cJSON *polygon = cJSON_GetObjectItemCaseSensitive(part, "polygon"), *point;
+    if (!cJSON_IsArray(polygon) || cJSON_GetArraySize(polygon) < 3)
+        return false;
+    cJSON_ArrayForEach(point, polygon) {
+        if (!finite_coordinates(point, 2, 2))
+            return false;
+    }
+    return true;
+}
+
+/* Only an actual selection covering every currently unexcluded named object
+ * may use the normal print cancellation confirmation. The backend rechecks
+ * the current printer status and selected names before issuing Cancel. */
+static bool selection_excludes_last_object(void) {
+    bool remaining = false;
+    cJSON *part, *entry, *other;
+    cJSON_ArrayForEach(part, J("status.exclude_object.objects")) {
+        const char *name = jstr(part, "name", "");
+        if (!*name || !defined_object_geometry(part))
+            return false;
+        cJSON_ArrayForEach(other, J("status.exclude_object.objects")) {
+            if (other != part && !strcmp(name, jstr(other, "name", "")))
+                return false;
+        }
+        bool selected = false, excluded = false;
+        cJSON_ArrayForEach(entry, app.object_selection) if (cJSON_IsString(entry) &&
+                                                            !strcmp(entry->valuestring, name))
+            selected = true;
+        cJSON_ArrayForEach(
+            entry, J("status.exclude_object.excluded_objects")) if (cJSON_IsString(entry) &&
+                                                                    !strcmp(entry->valuestring,
+                                                                            name)) excluded = true;
+        if (!excluded) {
+            remaining = true;
+            if (!selected)
+                return false;
+        }
+    }
+    return remaining;
+}
+
 static void objects_view(void) {
     if (!app.printing && !app.paused) {
         center_message("No print in progress", "Object exclusion becomes available during a print.",
@@ -4708,9 +4764,16 @@ void views_action(const char *a) {
     } else if (!strcmp(a, "exclude")) {
         if (!cJSON_GetArraySize(app.object_selection))
             return;
-        cJSON *r = request("exclude");
-        cJSON_AddItemToObject(r, "names", cJSON_Duplicate(app.object_selection, true));
-        confirmed("Skip the selected objects for the rest of this print?", r);
+        bool last = selection_excludes_last_object();
+        cJSON *r = request(last ? "cancel" : "exclude");
+        cJSON_AddItemToObject(r, last ? "exclude_names" : "names",
+                              cJSON_Duplicate(app.object_selection, true));
+        if (last) {
+            cJSON_AddStringToObject(r, "filename", S("status.print_stats.filename"));
+            confirmed("This is the last object. Excluding it will cancel the print.", r);
+        } else {
+            confirmed("Skip the selected objects for the rest of this print?", r);
+        }
     } else if (!strncmp(a, "filament_notice:", 16)) {
         if (B("first_run.required") || presentation_cfs_startup() != CFS_NONE)
             return;

@@ -3126,8 +3126,8 @@ while True:
  def test_failed_print_actions_and_object_picker(self):
   data=copy.deepcopy(self.data)
   data['status']['print_stats']={'state':'paused','filename':'part.gcode'}
-  data['status']['exclude_object']={'objects':[{'name':'Part_1','polygon':[[40,75],[90,75],[90,225],[40,225]]}],
-                                    'excluded_objects':[]}
+  data['status']['exclude_object']={'objects':[{'name':'Part_1','polygon':[[40,75],[90,75],[90,225],[40,225]]},
+     {'name':'Part_2','polygon':[[125,75],[175,75],[175,225],[125,225]]}], 'excluded_objects':[]}
   data['gcode_prompt']={'id':8,'title':'Print needs attention',
    'detail':'Something appears to have gone wrong with the print. Check it before continuing.',
    'buttons':[{'label':'Continue print','script':'RESUME','style':'primary'},
@@ -3166,15 +3166,19 @@ while True:
   self.assertTrue(any(item['action']=='back' for item in items))
   self.assertFalse(any(item['action']=='failed_print_continue' for item in items))
   multiple=copy.deepcopy(data)
-  multiple['status']['exclude_object']['objects'].append(
-   {'name':'Part_2','polygon':[[125,75],[175,75],[175,225],[125,225]]})
   completed_multiple=copy.deepcopy(multiple)
-  completed_multiple['results']=[{'id':902,'action':'exclude','success':True}]
+  completed_multiple['results']=[{'id':902,'action':'cancel','success':True}]
   completed_multiple['result']=completed_multiple['results'][0]
   items,commands=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
       {'tap':[415,190]},'exclude','confirmed',{'snapshot':completed_multiple}],data=multiple)
-  self.assertIn({'action':'exclude','names':['Part_1','Part_2'],'confirm':True},commands)
-  self.assertTrue(any(item['action']=='failed_print_continue' for item in items))
+  self.assertIn({'action':'cancel','exclude_names':['Part_1','Part_2'],'filename':'part.gcode','confirm':True},commands)
+  _,commands=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
+      {'tap':[415,190]},'exclude','close'],data=multiple)
+  self.assertEqual(commands,[])
+  single=copy.deepcopy(data)
+  single['status']['exclude_object']['excluded_objects']=['Part_2']
+  _,commands=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},'exclude','confirmed'],data=single)
+  self.assertIn({'action':'cancel','exclude_names':['Part_1'],'filename':'part.gcode','confirm':True},commands)
   items,_=self.render('failed_print',actions=['route:home'],data=data)
   self.assertTrue(any(item['action']=='route:failed_print' for item in items))
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='home_fans'))
@@ -3192,6 +3196,25 @@ while True:
   data['status']['exclude_object']['objects']=[]
   items,_=self.render('failed_print',data=data)
   self.assertFalse(any(item['action']=='route:objects' for item in items))
+
+ def test_last_printable_object_confirmation(self):
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats']={'state':'printing','filename':'Cube.gcode'}
+  data['status']['exclude_object']={'objects':[{'name':'Cube','polygon':[[40,75],[90,75],[90,225],[40,225]]}],
+                                    'excluded_objects':[]}
+  actions=[{'tap':[310,190]},'exclude']
+  items,commands=self.render('objects',actions=actions,data=data)
+  self.assertEqual(commands,[])
+  self.assertTrue(any(item['action']=='confirmed' for item in items))
+  _,commands=self.render('objects',actions=actions+['close'],data=data)
+  self.assertEqual(commands,[])
+  _,commands=self.render('objects',actions=actions+['confirmed'],data=data)
+  self.assertEqual(commands,[{'action':'cancel','exclude_names':['Cube'],'filename':'Cube.gcode','confirm':True}])
+  # A name-only late definition is not proof of the final printable set.
+  data['status']['exclude_object']['objects'].append({'name':'Late'})
+  data['status']['exclude_object']['excluded_objects']=['Late']
+  _,commands=self.render('objects',actions=actions+['confirmed'],data=data)
+  self.assertEqual(commands,[{'action':'exclude','names':['Cube'],'confirm':True}])
 
  def test_printer_unavailable_shows_eight_lines_without_scrolling(self):
   from PIL import Image

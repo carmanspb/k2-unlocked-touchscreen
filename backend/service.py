@@ -1762,6 +1762,33 @@ class Service:
     def action_request(self, name, body=None, **values):
         return self.integration.profile.request(self.mr, name, body, **values)
 
+    @staticmethod
+    def validate_object_selection(status, names):
+        objects = status.get("exclude_object", {})
+        definitions = objects.get("objects", [])
+        known = {o.get("name") for o in definitions}
+        excluded = set(objects.get("excluded_objects", []))
+        if (not model.active(status) or not known or None in known or "" in known
+                or not isinstance(names, list) or not names
+                or not all(isinstance(n, str) and n for n in names)
+                or not set(names) <= known - excluded):
+            raise ValueError("Invalid or changed object selection")
+        def finite_coordinates(coords, lengths):
+            return (isinstance(coords, list) and len(coords) in lengths
+                    and all(type(n) in (int, float) and math.isfinite(n) for n in coords))
+
+        def defined_geometry(obj):
+            polygon = obj.get("polygon")
+            return (finite_coordinates(obj.get("center"), (2, 3))
+                    or (isinstance(polygon, list) and len(polygon) >= 3
+                        and all(finite_coordinates(point, (2,)) for point in polygon)))
+
+        # START may auto-register name-only objects late in a print. A
+        # geometry-backed, unique definition set is the positive evidence
+        # used for final-object cancellation; uncertain lists retain skip.
+        return (len(known) == len(definitions) and all(defined_geometry(o) for o in definitions)
+                and known - excluded == set(names))
+
     def execute(self, r, *, operation_token=None):
         action = r.get("action")
         if action == "first_run_features":
@@ -1983,6 +2010,10 @@ class Service:
             ):
                 raise ValueError("No matching print operation")
             if action == "cancel":
+                if "exclude_names" in r:
+                    if (not r.get("filename") or r["filename"] != status.get("print_stats", {}).get("filename")
+                            or not self.validate_object_selection(status, r["exclude_names"])):
+                        raise ValueError("Objects or print changed; select and confirm again")
                 self.action_request("print.cancel")
                 with self.lock:
                     if selected_start:
@@ -2100,17 +2131,11 @@ class Service:
                 raise ValueError("Save requires confirmation")
             self.gcode(self.action_command("config.save"))
         elif action == "exclude":
-            known = {
-                o["name"] for o in status.get("exclude_object", {}).get("objects", [])
-            }
             names = r.get("names", [])
-            if (
-                not model.active(status)
-                or not names
-                or r.get("confirm") is not True
-                or not set(names) <= known
-            ):
-                raise ValueError("Invalid object exclusion")
+            if r.get("confirm") is not True:
+                raise ValueError("Object exclusion requires confirmation")
+            if self.validate_object_selection(status, names):
+                raise ValueError("Last object requires cancellation confirmation; select again")
             self.gcode(
                 "\n".join(self.action_command("print.exclude", name=json.dumps(name))
                           for name in names)
