@@ -2315,35 +2315,69 @@ static void refill_view(void) {
     setting_submenu(y, "Auto refill sequence", "route:refill_sequence", NULL, NULL);
 }
 static int refill_group(lv_obj_t *list, int y, const cJSON *group) {
-    char line[300] = "";
+    enum {
+        SEQUENCE_X = 234,
+        SEQUENCE_WIDTH = 410,
+        SLOTS_PER_LINE = 4,
+        ARROW_SIZE = 16,
+        ARROW_GAP = 8
+    };
+    const lv_font_t *font = &font_ui_20; // Native settings row typography.
     const cJSON *slot, *record = NULL;
     int count = 0;
     cJSON_ArrayForEach(slot, group) {
         if (!cJSON_IsString(slot))
             continue;
-        const char *id = slot->valuestring;
         if (!record)
-            record = slot_record(id);
-        if (count)
-            strncat(line, count % 4 ? " → " : " →\n", sizeof(line) - strlen(line) - 1);
-        strncat(line, strlen(id) == 1 ? slot_label(id) : id, sizeof(line) - strlen(line) - 1);
+            record = slot_record(slot->valuestring);
         count++;
     }
     if (!count)
         return 0;
-    lv_point_t size;
-    lv_txt_get_size(&size, line, &font_ui_30, 0, 0, 410, LV_TEXT_FLAG_NONE);
-    int height = LV_MAX(94, size.y + 36);
+    int line_height = lv_font_get_line_height(font);
+    int pitch = line_height + 4;
+    int lines = (count + SLOTS_PER_LINE - 1) / SLOTS_PER_LINE;
+    int text_height = lines * pitch - 4;
+    int height = LV_MAX(94, text_height + 36);
     lv_obj_t *card = box(list, 0, y, 666, height, false);
     lv_obj_t *swatch = box(card, 20, (height - 46) / 2, 46, 46, false);
     lv_obj_set_style_radius(swatch, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(swatch, colour(jstr(record, "color", "828b98")), 0);
     lv_obj_set_style_border_color(swatch, colour("A4AEBB"), 0);
-    lv_obj_t *material = text(card, jstr(record, "type", "Unknown"), 0, 0, 134, &font_ui_24, false);
+    const char *material_name = jstr(record, "type", "Unknown");
+    lv_point_t material_size;
+    lv_txt_get_size(&material_size, material_name, font, 0, 0, 134, LV_TEXT_FLAG_NONE);
+    lv_obj_t *material = text(card, material_name, 0, 0, 134, font, false);
     lv_label_set_long_mode(material, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(material, LV_MIN(material_size.y, (height - 24) / line_height * line_height));
     lv_obj_align(material, LV_ALIGN_LEFT_MID, 82, 0);
-    lv_obj_t *sequence = text(card, line, 0, 0, 410, &font_ui_30, false);
-    lv_obj_align(sequence, LV_ALIGN_LEFT_MID, 234, 0);
+
+    // Keep the four-slot lines and their continuation arrows, using the same
+    // centered native arrow artwork as other filament controls instead of a
+    // baseline-dependent text glyph. Each slot retains its own text label.
+    int index = 0, x = SEQUENCE_X;
+    int top = (height - text_height) / 2;
+    int max_label_width = SEQUENCE_WIDTH / SLOTS_PER_LINE - ARROW_SIZE - 2 * ARROW_GAP;
+    cJSON_ArrayForEach(slot, group) {
+        if (!cJSON_IsString(slot))
+            continue;
+        const char *id = slot->valuestring;
+        const char *label = strlen(id) == 1 ? slot_label(id) : id;
+        int width = lv_txt_get_width(label, strlen(label), font, 0, LV_TEXT_FLAG_NONE);
+        int label_width = LV_MIN(LV_MAX(1, width + 1), max_label_width);
+        int line_y = top + index / SLOTS_PER_LINE * pitch;
+        lv_obj_t *token = text(card, label, x, line_y, label_width, font, false);
+        lv_obj_set_height(token, line_height);
+        lv_label_set_long_mode(token, LV_LABEL_LONG_DOT);
+        x += label_width;
+        if (++index < count) {
+            icon(card, "arrow-right", x + ARROW_GAP, line_y + (line_height - ARROW_SIZE) / 2,
+                 ARROW_SIZE, colour("a4aebb"));
+            x += ARROW_SIZE + 2 * ARROW_GAP;
+        }
+        if (index % SLOTS_PER_LINE == 0)
+            x = SEQUENCE_X;
+    }
     return height + SETTINGS_CARD_GAP;
 }
 static void refill_sequence(void) {

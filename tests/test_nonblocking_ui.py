@@ -407,6 +407,60 @@ class FlowTests(unittest.TestCase):
         self.assertIn("cancel_edit", {i["action"] for i in items})
         self.assertEqual(commands, [])
 
+    @staticmethod
+    def refill_text_bounds(image, rect):
+        # Native screenshot pixel bounds, excluding the dark card background.
+        x1, y1, x2, y2 = rect
+        pixels = [(x, y) for y in range(y1, y2) for x in range(x1, x2)
+                  if min(image.getpixel((x, y))) > 100]
+        if not pixels:
+            return None
+        return min(y for _, y in pixels), max(y for _, y in pixels)
+
+    def test_refill_sequence_shares_text_size_and_centers_native_arrow(self):
+        data = copy.deepcopy(self.data)
+        data["refill"] = [["1B", "1D"]]
+        data["slots"] = [dict(slot=slot, loaded=True, type="PLA", color="#FF6A00")
+                         for slot in data["refill"][0]]
+        _, commands = self.render("refill_sequence", data=data)
+        image = Image.open(self.path / "screen.ppm").convert("RGB")
+        bounds = [self.refill_text_bounds(image, (left, 111, right, 159))
+                  for left, right in ((184, 321), (334, 369), (370, 389), (392, 430))]
+        self.assertTrue(all(bound is not None for bound in bounds), bounds)
+        material, left, arrow, right = bounds
+        centers = [(top + bottom) / 2 for top, bottom in bounds]
+        self.assertLessEqual(max(centers) - min(centers), 2, bounds)
+        self.assertLessEqual(abs((material[1] - material[0]) - (left[1] - left[0])), 1)
+        self.assertEqual(left[1] - left[0], right[1] - right[0])
+        self.assertLess(arrow[1] - arrow[0], left[1] - left[0])
+        self.assertEqual(commands, [])
+
+    def test_refill_sequence_wraps_four_slots_per_line_with_long_material(self):
+        data = copy.deepcopy(self.data)
+        ids = [f"{unit}{slot}" for unit in range(1, 5) for slot in "ABCD"]
+        data["refill"] = [ids]
+        data["slots"] = [dict(slot=slot, loaded=True,
+                              type="Carbon Fiber Reinforced PETG Ultra Long", color="#4F9F73")
+                         for slot in ids]
+        _, commands = self.render("refill_sequence", data=data)
+        image = Image.open(self.path / "screen.ppm").convert("RGB")
+        for line in range(4):
+            y = 110 + line * 30
+            with self.subTest(line=line):
+                bounds = [self.refill_text_bounds(image, (left, y, right, y + 23))
+                          for left, right in ((334, 365), (370, 390), (392, 424),
+                                              (428, 447), (450, 479), (487, 506),
+                                              (509, 539))]
+                self.assertTrue(all(bound is not None for bound in bounds), bounds)
+                centers = [(top + bottom) / 2 for top, bottom in bounds]
+                self.assertLessEqual(max(centers) - min(centers), 2, bounds)
+                tail = self.refill_text_bounds(image, (545, y, 562, y + 23))
+                self.assertEqual(tail is not None, line < 3)
+        material = self.refill_text_bounds(image, (184, 110, 321, 221))
+        self.assertIsNotNone(material)
+        self.assertGreater(material[1] - material[0], 60)
+        self.assertEqual(commands, [])
+
     def test_refill_group_refreshes_material_and_colour_with_same_slots(self):
         data = copy.deepcopy(self.data)
         data["refill"] = [["1A", "1D"]]
