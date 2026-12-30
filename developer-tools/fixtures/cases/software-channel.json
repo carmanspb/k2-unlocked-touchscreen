@@ -1,0 +1,15 @@
+{
+  "scenario": "software-idle",
+  "page": "update",
+  "printer_image": "assets/demo-printer-combo.png",
+  "software": {
+    "supported": true,
+    "connected": true,
+    "automatic": false,
+    "components": [],
+    "installed_channel": "stable",
+    "preferred_channel": "alpha"
+  },
+  "description": "Alpha preference with Stable firmware installed.",
+  "actions": []
+}

@@ -233,6 +233,7 @@ bool presentation_allows_command(const char *name, const char *argument) {
                                         "update_check",
                                         "update_details",
                                         "update_automatic",
+                                        "update_channel",
                                         "bridge_set",
                                         "bridge_register",
                                         "bridge_delete",

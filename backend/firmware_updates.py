@@ -15,6 +15,15 @@ APK_DB = Path("/lib/apk/db/installed")
 COMPONENT_VERSIONS = Path("/usr/share/k2-unlocked/versions")
 RUNTIME = Path("/run/k2-unlocked/update")
 MAX_MESSAGE = 65536
+RELEASE_CHANNELS = ("stable", "beta", "alpha")
+
+
+def channel_state(value):
+    """Accept only a complete authoritative channel setting from K2 System."""
+    if not isinstance(value, dict):
+        return {}
+    fields = {key: value.get(key) for key in ("installed_channel", "preferred_channel")}
+    return fields if all(channel in RELEASE_CHANNELS for channel in fields.values()) else {}
 
 CHECK_TIMING_DEFAULTS = {
     "startup_delay_seconds": 30,
