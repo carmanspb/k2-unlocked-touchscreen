@@ -74,6 +74,107 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('home')
   self.assertNotIn('update_details',[item['action'] for item in items])
 
+ def test_firmware_channel_hidden_until_ten_deliberate_taps(self):
+  data=copy.deepcopy(self.data)
+  data['software']={'connected':True,'installed_channel':'stable','preferred_channel':'stable',
+                    'release_id':'old','version':'5.7.0','automatic':True}
+  for channel in ('stable','beta','alpha'):
+   with self.subTest(channel=channel):
+    data['software']['preferred_channel']=channel
+    items,_=self.render('update',data=data)
+    self.assert_rect(items,'update_channel_unlock',[103,88,674,78])
+    self.assertNotIn('update_channel',{i['action'] for i in items})
+    items,commands=self.render('update',['update_channel','update_channel:alpha'],data)
+    self.assertFalse(any(i['action'].startswith('update_channel:') for i in items))
+    self.assertEqual(commands,[])
+  data['software']['preferred_channel']='stable'
+  taps=['update_channel_unlock']*10
+  items,commands=self.render('update',taps[:9],data)
+  self.assertFalse(any(i['action'].startswith('update_channel:') for i in items))
+  self.assertIn('update_details',{i['action'] for i in items})
+  self.assertFalse(commands)
+  items,commands=self.render('update',taps,data)
+  options={i['action']:i for i in items if i['action'].startswith('update_channel:')}
+  self.assertEqual(set(options),{'update_channel:stable','update_channel:beta','update_channel:alpha'})
+  self.assertTrue(all(i['enabled'] for i in options.values()))
+  self.assertFalse(commands)
+  items,commands=self.render('update',taps+['update_channel:alpha'],data)
+  self.assertFalse(commands)
+  self.assertNotIn('update_details',{i['action'] for i in items})
+  self.assertIn('update_automatic',{i['action'] for i in items})
+  self.assertIn('update_channel',{i['action'] for i in items})
+  # A new session still displays the exact preference, but requires ten taps.
+  data['software']['preferred_channel']='alpha'
+  items,_=self.render('update',data=data)
+  self.assertIn('update_channel_unlock',{i['action'] for i in items})
+  self.assertNotIn('update_channel',{i['action'] for i in items})
+  # Old backend without the complete channel fields has no fabricated setting.
+  data['software'].pop('preferred_channel')
+  items,_=self.render('update',data=data)
+  self.assertNotIn('update_channel_unlock',{i['action'] for i in items})
+
+ def test_channel_picker_respects_current_settings_availability(self):
+  self.service.software_summary.update(connected=True,installed_channel='stable',preferred_channel='beta')
+  idle=self.service.snapshot();idle['first_run']['required']=False
+  self.service.status=status();self.service.status['print_stats']['state']='printing'
+  active=self.service.snapshot();active['first_run']['required']=False
+  taps=['update_channel_unlock']*10
+  items,commands=self.render('update',taps,active)
+  self.assertFalse(any(i['action'].startswith('update_channel:') for i in items))
+  self.assertEqual(commands,[])
+  items,commands=self.render('update',taps+[{'snapshot':active},'update_channel:alpha'],idle)
+  options=[i for i in items if i['action'].startswith('update_channel:')]
+  self.assertEqual(len(options),3)
+  self.assertFalse(any(i['enabled'] for i in options))
+  self.assertEqual(commands,[])
+  self.service.status=status()
+
+ def test_channel_picker_sends_only_preference_request_over_live_socket(self):
+  import socket
+  import struct
+  import time
+  path=str(self.path/'channel.sock')
+  touch=self.path/'channel-touch.fifo'
+  os.mkfifo(touch)
+  fd=os.open(touch,os.O_RDWR|os.O_NONBLOCK)
+  self.addCleanup(os.close,fd)
+  server=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+  self.addCleanup(server.close)
+  server.bind(path);server.listen(1);server.settimeout(5)
+  process=subprocess.Popen([str(BINARY),'--headless','--socket',path,'--page','update',
+                            '--assets',str(ASSETS),'--input',str(touch),'--rotate','0',
+                            '--touch-max-x','800','--touch-max-y','480'],
+                           stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+  def stop():
+   process.terminate()
+   try: process.communicate(timeout=5)
+   except subprocess.TimeoutExpired:
+    process.kill();process.communicate()
+  self.addCleanup(stop)
+  connection,_=server.accept();self.addCleanup(connection.close);connection.settimeout(5)
+  reader=connection.makefile('rb');self.addCleanup(reader.close)
+  def await_action(action):
+   for _ in range(64):
+    message=reader.readline();self.assertTrue(message)
+    request=json.loads(message)
+    if request.get('action')==action: return request
+   self.fail('Renderer did not send '+action)
+  def tap(x,y):
+   events=((3,0,x),(3,1,y),(1,330,1),(0,0,0),(1,330,0),(0,0,0))
+   os.write(fd,b''.join(struct.pack('@llHHi',0,0,*event) for event in events))
+   time.sleep(0.2)
+  data=copy.deepcopy(self.data)
+  data['software']={'connected':True,'installed_channel':'stable','preferred_channel':'stable',
+                    'release_id':'old','version':'5.7.0'}
+  connection.sendall(json.dumps(data).encode()+b'\n')
+  self.assertEqual(await_action('view')['page'],'update');time.sleep(0.2)
+  for _ in range(10): tap(400,125)
+  tap(600,198)
+  request=await_action('update_channel')
+  self.assertEqual(request.pop('action'),'update_channel')
+  self.assertIsInstance(request.pop('request_id'),int)
+  self.assertEqual(request,{'channel':'alpha'})
+
  def test_package_result_and_firmware_message_are_both_visible(self):
   software={'connected':True,'message':'Firmware updated.','package_result':'Package update failed.'}
   self.data['software']=software
@@ -3069,8 +3170,8 @@ while True:
  def test_failed_print_actions_and_object_picker(self):
   data=copy.deepcopy(self.data)
   data['status']['print_stats']={'state':'paused','filename':'part.gcode'}
-  data['status']['exclude_object']={'objects':[{'name':'Part_1','polygon':[[40,75],[90,75],[90,225],[40,225]]}],
-                                    'excluded_objects':[]}
+  data['status']['exclude_object']={'objects':[{'name':'Part_1','polygon':[[40,75],[90,75],[90,225],[40,225]]},
+     {'name':'Part_2','polygon':[[125,75],[175,75],[175,225],[125,225]]}], 'excluded_objects':[]}
   data['gcode_prompt']={'id':8,'title':'Print needs attention',
    'detail':'Something appears to have gone wrong with the print. Check it before continuing.',
    'buttons':[{'label':'Continue print','script':'RESUME','style':'primary'},
@@ -3109,15 +3210,19 @@ while True:
   self.assertTrue(any(item['action']=='back' for item in items))
   self.assertFalse(any(item['action']=='failed_print_continue' for item in items))
   multiple=copy.deepcopy(data)
-  multiple['status']['exclude_object']['objects'].append(
-   {'name':'Part_2','polygon':[[125,75],[175,75],[175,225],[125,225]]})
   completed_multiple=copy.deepcopy(multiple)
-  completed_multiple['results']=[{'id':902,'action':'exclude','success':True}]
+  completed_multiple['results']=[{'id':902,'action':'cancel','success':True}]
   completed_multiple['result']=completed_multiple['results'][0]
   items,commands=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
       {'tap':[415,190]},'exclude','confirmed',{'snapshot':completed_multiple}],data=multiple)
-  self.assertIn({'action':'exclude','names':['Part_1','Part_2'],'confirm':True},commands)
-  self.assertTrue(any(item['action']=='failed_print_continue' for item in items))
+  self.assertIn({'action':'cancel','exclude_names':['Part_1','Part_2'],'filename':'part.gcode','confirm':True},commands)
+  _,commands=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
+      {'tap':[415,190]},'exclude','close'],data=multiple)
+  self.assertEqual(commands,[])
+  single=copy.deepcopy(data)
+  single['status']['exclude_object']['excluded_objects']=['Part_2']
+  _,commands=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},'exclude','confirmed'],data=single)
+  self.assertIn({'action':'cancel','exclude_names':['Part_1'],'filename':'part.gcode','confirm':True},commands)
   items,_=self.render('failed_print',actions=['route:home'],data=data)
   self.assertTrue(any(item['action']=='route:failed_print' for item in items))
   self.assertFalse(next(item['enabled'] for item in items if item['action']=='home_fans'))
@@ -3135,6 +3240,25 @@ while True:
   data['status']['exclude_object']['objects']=[]
   items,_=self.render('failed_print',data=data)
   self.assertFalse(any(item['action']=='route:objects' for item in items))
+
+ def test_last_printable_object_confirmation(self):
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats']={'state':'printing','filename':'Cube.gcode'}
+  data['status']['exclude_object']={'objects':[{'name':'Cube','polygon':[[40,75],[90,75],[90,225],[40,225]]}],
+                                    'excluded_objects':[]}
+  actions=[{'tap':[310,190]},'exclude']
+  items,commands=self.render('objects',actions=actions,data=data)
+  self.assertEqual(commands,[])
+  self.assertTrue(any(item['action']=='confirmed' for item in items))
+  _,commands=self.render('objects',actions=actions+['close'],data=data)
+  self.assertEqual(commands,[])
+  _,commands=self.render('objects',actions=actions+['confirmed'],data=data)
+  self.assertEqual(commands,[{'action':'cancel','exclude_names':['Cube'],'filename':'Cube.gcode','confirm':True}])
+  # A name-only late definition is not proof of the final printable set.
+  data['status']['exclude_object']['objects'].append({'name':'Late'})
+  data['status']['exclude_object']['excluded_objects']=['Late']
+  _,commands=self.render('objects',actions=actions+['confirmed'],data=data)
+  self.assertEqual(commands,[{'action':'exclude','names':['Cube'],'confirm':True}])
 
  def test_printer_unavailable_shows_eight_lines_without_scrolling(self):
   from PIL import Image

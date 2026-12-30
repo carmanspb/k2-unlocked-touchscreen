@@ -239,6 +239,7 @@ class Service:
         self.package_state = None
         self.firmware_connected = False
         self.firmware_status_pending = True
+        self.firmware_check_requested = False
         self.firmware_state = {}
         self.firmware_io = threading.Lock()
         self.boot_firmware = {"id": "", "pending": False, "checking": False}
@@ -931,7 +932,8 @@ class Service:
                     self.save_preferences()
                     self.notify_state()
             return
-        if action in {"update_automatic", "update_check", "update_details", "update_install", "update_packages"}:
+        if action in {"update_automatic", "update_check", "update_details", "update_install", "update_packages",
+                      "update_channel"}:
             request_id = request.get("request_id")
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
@@ -1760,6 +1762,33 @@ class Service:
     def action_request(self, name, body=None, **values):
         return self.integration.profile.request(self.mr, name, body, **values)
 
+    @staticmethod
+    def validate_object_selection(status, names):
+        objects = status.get("exclude_object", {})
+        definitions = objects.get("objects", [])
+        known = {o.get("name") for o in definitions}
+        excluded = set(objects.get("excluded_objects", []))
+        if (not model.active(status) or not known or None in known or "" in known
+                or not isinstance(names, list) or not names
+                or not all(isinstance(n, str) and n for n in names)
+                or not set(names) <= known - excluded):
+            raise ValueError("Invalid or changed object selection")
+        def finite_coordinates(coords, lengths):
+            return (isinstance(coords, list) and len(coords) in lengths
+                    and all(type(n) in (int, float) and math.isfinite(n) for n in coords))
+
+        def defined_geometry(obj):
+            polygon = obj.get("polygon")
+            return (finite_coordinates(obj.get("center"), (2, 3))
+                    or (isinstance(polygon, list) and len(polygon) >= 3
+                        and all(finite_coordinates(point, (2,)) for point in polygon)))
+
+        # START may auto-register name-only objects late in a print. A
+        # geometry-backed, unique definition set is the positive evidence
+        # used for final-object cancellation; uncertain lists retain skip.
+        return (len(known) == len(definitions) and all(defined_geometry(o) for o in definitions)
+                and known - excluded == set(names))
+
     def execute(self, r, *, operation_token=None):
         action = r.get("action")
         if action == "first_run_features":
@@ -1982,6 +2011,10 @@ class Service:
             ):
                 raise ValueError("No matching print operation")
             if action == "cancel":
+                if "exclude_names" in r:
+                    if (not r.get("filename") or r["filename"] != status.get("print_stats", {}).get("filename")
+                            or not self.validate_object_selection(status, r["exclude_names"])):
+                        raise ValueError("Objects or print changed; select and confirm again")
                 self.action_request("print.cancel")
                 with self.lock:
                     if selected_start:
@@ -2099,17 +2132,11 @@ class Service:
                 raise ValueError("Save requires confirmation")
             self.gcode(self.action_command("config.save"))
         elif action == "exclude":
-            known = {
-                o["name"] for o in status.get("exclude_object", {}).get("objects", [])
-            }
             names = r.get("names", [])
-            if (
-                not model.active(status)
-                or not names
-                or r.get("confirm") is not True
-                or not set(names) <= known
-            ):
-                raise ValueError("Invalid object exclusion")
+            if r.get("confirm") is not True:
+                raise ValueError("Object exclusion requires confirmation")
+            if self.validate_object_selection(status, names):
+                raise ValueError("Last object requires cancellation confirmation; select again")
             self.gcode(
                 "\n".join(self.action_command("print.exclude", name=json.dumps(name))
                           for name in names)
@@ -3973,7 +4000,8 @@ class Service:
 
     def publish_software(self, state, *, packages_offline=False):
         summary = {"connected": not packages_offline or self.firmware_connected,
-                   "packages_offline": packages_offline, **firmware_updates.package_update(state)}
+                   "packages_offline": packages_offline, **firmware_updates.package_update(state),
+                   **firmware_updates.channel_state(state)}
         for field in ("automatic", "package_updating"):
             if type(state.get(field)) is bool:
                 summary[field] = state[field]
@@ -4022,11 +4050,13 @@ class Service:
 
     def check_firmware(self):
         with self.firmware_io:
-            release = firmware_updates.firmware_command("check").get("release")
+            result = firmware_updates.firmware_command("check")
+            release = result.get("release")
             if release is not None and (not isinstance(release, dict) or not release.get("id")):
                 raise ValueError("Invalid firmware release")
             with self.lock:
                 self.firmware_state["release"] = release
+                self.firmware_state.update(firmware_updates.channel_state(result))
                 self.firmware_connected = True
                 self.publish_update_state()
             return release
@@ -4041,6 +4071,16 @@ class Service:
                 self.notify_state()
             self.firmware_state.pop("stage", None)
             self.firmware_state.pop("message", None)
+            previous_channel = self.firmware_state.get("preferred_channel")
+            channels = firmware_updates.channel_state(result)
+            for field in ("installed_channel", "preferred_channel"):
+                self.firmware_state.pop(field, None)
+            self.firmware_state.update(channels)
+            if previous_channel and previous_channel != channels.get("preferred_channel"):
+                # A setting saved outside this screen (or a lost set reply)
+                # invalidates the old signed offer before the next check.
+                self.firmware_state.pop("release", None)
+                self.firmware_check_requested = True
             if stage in stages:
                 self.firmware_state.update(stage=stages[stage], message="Keep your printer on.")
             elif stage == "failed":
@@ -4061,8 +4101,18 @@ class Service:
             except (OSError, ValueError):
                 with self.lock:
                     self.firmware_connected = False
+                    if self.firmware_state.get("preferred_channel"):
+                        self.firmware_state.pop("release", None)
+                        self.firmware_check_requested = True
+                    for field in ("installed_channel", "preferred_channel"):
+                        self.firmware_state.pop(field, None)
                     self.publish_update_state()
-            if time.monotonic() >= check_after and not self.firmware_state.get("stage"):
+            with self.lock:
+                check_requested = (self.firmware_check_requested and self.firmware_connected
+                                   and not self.firmware_state.get("stage"))
+                if check_requested:
+                    self.firmware_check_requested = False
+            if (check_requested or time.monotonic() >= check_after) and not self.firmware_state.get("stage"):
                 try:
                     self.check_firmware()
                 except (OSError, ValueError):
@@ -4155,6 +4205,26 @@ class Service:
                     self.publish_packages(state)
                     if state.get("automatic") is enabled:
                         self.setting_saved("Automatic package updates", enabled)
+            elif action == "update_channel":
+                channel = request.get("channel")
+                if channel not in firmware_updates.RELEASE_CHANNELS:
+                    raise ValueError("Choose Stable, Beta or Alpha.")
+                with self.lock:
+                    reason = self.control_availability(self.status).get("software_updates", {}).get("reason", "")
+                    if reason:
+                        raise ValueError(reason)
+                    if self.software_summary.get("stage") or self.package_updating:
+                        raise ValueError("Wait for the software update to finish.")
+                with self.firmware_io:
+                    result = firmware_updates.firmware_command("channel.set", channel=channel)
+                    channels = firmware_updates.channel_state(result)
+                    if channels.get("preferred_channel") != channel:
+                        raise ValueError("Firmware release channel was not confirmed.")
+                    with self.lock:
+                        self.firmware_state.update(channels, release=None)
+                        self.firmware_check_requested = True
+                        self.publish_update_state()
+                self.setting_saved("Firmware release channel", channel.title())
             elif action == "update_check":
                 package_error = None
                 try:

@@ -2729,6 +2729,49 @@ static bool updates_ready(void) {
            !*S("software.stage");
 }
 
+static const char *firmware_channel_label(const char *channel) {
+    if (!strcmp(channel, "stable"))
+        return "Stable";
+    if (!strcmp(channel, "beta"))
+        return "Beta";
+    if (!strcmp(channel, "alpha"))
+        return "Alpha";
+    return NULL;
+}
+
+static bool firmware_channels_known(void) {
+    return firmware_channel_label(S("software.installed_channel")) &&
+           firmware_channel_label(S("software.preferred_channel"));
+}
+
+static bool firmware_channel_visible(void) {
+    return firmware_channels_known() && app.channel_unlocked;
+}
+
+static void firmware_channel_picker(void) {
+    if (!firmware_channel_visible())
+        return;
+    const char *preferred = S("software.preferred_channel");
+    modal_frame("Firmware release channel", 80, 76, 640, 328, false);
+    const char *channels[] = {"stable", "beta", "alpha"};
+    const char *actions[] = {"update_channel:stable", "update_channel:beta",
+                             "update_channel:alpha"};
+    const char *details[] = {"Stable releases", "Stable + Beta", "All releases"};
+    for (int i = 0; i < 3; i++) {
+        int x = 24 + i * 200;
+        app.channel_buttons[i] = button(app.body, firmware_channel_label(channels[i]), x, 76, 192,
+                                        64, actions[i], !strcmp(preferred, channels[i]));
+        lv_obj_t *detail = text(app.body, details[i], x, 149, 192, &font_ui_16, true);
+        lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    lv_obj_t *note = text(app.body,
+                          "Alpha: Early development releases. Bugs and regressions are possible.\n"
+                          "Beta: More mature development releases, still intended for testing.",
+                          24, 190, 592, &font_ui_16, true);
+    lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
+    button(app.body, "Cancel", 205, 257, 230, 52, "close", false);
+}
+
 static void update_view(void) {
     bool ready = updates_ready();
     if (ready)
@@ -2743,17 +2786,31 @@ static void update_view(void) {
     }
     lv_obj_t *list = scroll_area(88, 470);
     bool packages_offline = B("software.packages_offline");
+    int y = 0;
+    if (firmware_channels_known()) {
+        bool visible = firmware_channel_visible();
+        SettingsItem channel = {.kind = visible ? SETTINGS_ITEM_SUBMENU : SETTINGS_ITEM_VALUE,
+                                .label = "Firmware release channel",
+                                .value = firmware_channel_label(S("software.preferred_channel")),
+                                .action =
+                                    ready && !B("software.package_updating")
+                                        ? (visible ? "update_channel" : "update_channel_unlock")
+                                        : NULL};
+        settings_item(list, y, &channel);
+        y += SETTINGS_ROW_PITCH;
+    }
     SettingsItem toggle = {.kind = SETTINGS_ITEM_TOGGLE,
                            .label = "Update packages automatically",
                            .subtitle = packages_offline ? "Package updater unavailable" : NULL,
                            .enabled = B("software.automatic"),
                            .action = ready && !packages_offline ? "update_automatic" : NULL,
                            .help_action = "update_help"};
-    settings_item(list, 0, &toggle);
+    settings_item(list, y, &toggle);
+    y += SETTINGS_ROW_PITCH;
     SettingsItem inventory = {
         .kind = SETTINGS_ITEM_SUBMENU, .label = "Installed software", .action = "route:installed"};
-    settings_item(list, SETTINGS_ROW_PITCH, &inventory);
-    int y = 2 * SETTINGS_ROW_PITCH;
+    settings_item(list, y, &inventory);
+    y += SETTINGS_ROW_PITCH;
     if (*S("software.stage")) {
         update_progress(list, y);
         return;
@@ -2946,7 +3003,8 @@ static void software_send(const char *action, const char *release) {
     app.software_waiting = ((uint64_t)getpid() << 27) | (++software_request & 0x7ffffffU);
     cJSON_AddNumberToObject(r, "request_id", (double)app.software_waiting);
     if (release)
-        cJSON_AddStringToObject(r, "release_id", release);
+        cJSON_AddStringToObject(r, !strcmp(action, "update_channel") ? "channel" : "release_id",
+                                release);
     if (!strcmp(action, "update_automatic"))
         cJSON_AddBoolToObject(r, "enabled", !B("software.automatic"));
     if (!strcmp(action, "update_install") || !strcmp(action, "update_packages"))
@@ -3040,6 +3098,8 @@ static void firmware_confirmation(void) {
 static bool software_action(const char *action) {
     if (strncmp(action, "update_", 7))
         return false;
+    if (strcmp(action, "update_channel_unlock"))
+        app.channel_unlock_taps = 0;
     if (!strcmp(action, "update_sections")) {
         release_select(-1);
         return true;
@@ -3058,7 +3118,34 @@ static bool software_action(const char *action) {
     }
     if (!updates_ready() || app.software_waiting || *ui_control_reason(action))
         return true;
-    if (!strcmp(action, "update_review")) {
+    if (!strcmp(action, "update_channel_unlock")) {
+        if (!B("software.package_updating") && firmware_channels_known() &&
+            !firmware_channel_visible() && ++app.channel_unlock_taps == 10) {
+            app.channel_unlocked = true;
+            app.channel_unlock_taps = 0;
+            app.dirty = true;
+            firmware_channel_picker();
+        }
+    } else if (!strcmp(action, "update_channel")) {
+        if (!B("software.package_updating"))
+            firmware_channel_picker();
+    } else if (!strncmp(action, "update_channel:", 15)) {
+        const char *channel = action + 15;
+        if (!app.channel_buttons[0] || !firmware_channel_visible() ||
+            B("software.package_updating") || !firmware_channel_label(channel))
+            return true;
+        close_modal();
+        if (!strcmp(channel, S("software.preferred_channel")))
+            return true;
+        if (app.fixture) {
+            cJSON_ReplaceItemInObjectCaseSensitive(J("software"), "preferred_channel",
+                                                   cJSON_CreateString(channel));
+            cJSON_DeleteItemFromObjectCaseSensitive(J("software"), "release_id");
+            cJSON_DeleteItemFromObjectCaseSensitive(J("software"), "version");
+            app.dirty = true;
+        } else
+            software_send("update_channel", channel);
+    } else if (!strcmp(action, "update_review")) {
         review_packages();
     } else if (!strcmp(action, "update_automatic")) {
         if (app.fixture) {
@@ -3101,6 +3188,16 @@ static bool software_action(const char *action) {
 }
 
 static void software_overlay(void) {
+    if (app.channel_buttons[0]) {
+        bool blocked = !updates_ready() || !firmware_channel_visible() ||
+                       B("software.package_updating") || *ui_control_reason("update_channel");
+        for (int i = 0; i < 3; i++) {
+            if (blocked)
+                lv_obj_add_state(app.channel_buttons[i], LV_STATE_DISABLED);
+            else
+                lv_obj_clear_state(app.channel_buttons[i], LV_STATE_DISABLED);
+        }
+    }
     if (app.software_waiting && !B("software.connected") && !B("software_pending"))
         app.software_waiting = 0;
     if (app.update_filament || (app.update_install && !reviewing_package && !app.release_pages)) {
@@ -3432,6 +3529,62 @@ static void plate_event(lv_event_t *e) {
         free(points);
     }
 }
+static bool finite_coordinates(cJSON *coords, int min, int max) {
+    if (!cJSON_IsArray(coords) || cJSON_GetArraySize(coords) < min ||
+        cJSON_GetArraySize(coords) > max)
+        return false;
+    cJSON *value;
+    cJSON_ArrayForEach(value, coords) {
+        if (!cJSON_IsNumber(value) || !isfinite(value->valuedouble))
+            return false;
+    }
+    return true;
+}
+
+static bool defined_object_geometry(cJSON *part) {
+    if (finite_coordinates(cJSON_GetObjectItemCaseSensitive(part, "center"), 2, 3))
+        return true;
+    cJSON *polygon = cJSON_GetObjectItemCaseSensitive(part, "polygon"), *point;
+    if (!cJSON_IsArray(polygon) || cJSON_GetArraySize(polygon) < 3)
+        return false;
+    cJSON_ArrayForEach(point, polygon) {
+        if (!finite_coordinates(point, 2, 2))
+            return false;
+    }
+    return true;
+}
+
+/* Only an actual selection covering every currently unexcluded named object
+ * may use the normal print cancellation confirmation. The backend rechecks
+ * the current printer status and selected names before issuing Cancel. */
+static bool selection_excludes_last_object(void) {
+    bool remaining = false;
+    cJSON *part, *entry, *other;
+    cJSON_ArrayForEach(part, J("status.exclude_object.objects")) {
+        const char *name = jstr(part, "name", "");
+        if (!*name || !defined_object_geometry(part))
+            return false;
+        cJSON_ArrayForEach(other, J("status.exclude_object.objects")) {
+            if (other != part && !strcmp(name, jstr(other, "name", "")))
+                return false;
+        }
+        bool selected = false, excluded = false;
+        cJSON_ArrayForEach(entry, app.object_selection) if (cJSON_IsString(entry) &&
+                                                            !strcmp(entry->valuestring, name))
+            selected = true;
+        cJSON_ArrayForEach(
+            entry, J("status.exclude_object.excluded_objects")) if (cJSON_IsString(entry) &&
+                                                                    !strcmp(entry->valuestring,
+                                                                            name)) excluded = true;
+        if (!excluded) {
+            remaining = true;
+            if (!selected)
+                return false;
+        }
+    }
+    return remaining;
+}
+
 static void objects_view(void) {
     if (!app.printing && !app.paused) {
         center_message("No print in progress", "Object exclusion becomes available during a print.",
@@ -3838,8 +3991,10 @@ bool views_control_key(const char *action, char *key, size_t size) {
         return true;
     }
     if (!strcmp(a, "route:update") || !strcmp(a, "update_automatic") ||
-        !strcmp(a, "update_install") || !strcmp(a, "update_confirm") ||
-        !strcmp(a, "update_review") || !strcmp(a, "update_check") || !strcmp(a, "update_details")) {
+        !strcmp(a, "update_channel") || !strcmp(a, "update_channel_unlock") ||
+        !strncmp(a, "update_channel:", 15) || !strcmp(a, "update_install") ||
+        !strcmp(a, "update_confirm") || !strcmp(a, "update_review") || !strcmp(a, "update_check") ||
+        !strcmp(a, "update_details")) {
         snprintf(key, size, "software_updates");
         return true;
     }
@@ -4630,9 +4785,16 @@ void views_action(const char *a) {
     } else if (!strcmp(a, "exclude")) {
         if (!cJSON_GetArraySize(app.object_selection))
             return;
-        cJSON *r = request("exclude");
-        cJSON_AddItemToObject(r, "names", cJSON_Duplicate(app.object_selection, true));
-        confirmed("Skip the selected objects for the rest of this print?", r);
+        bool last = selection_excludes_last_object();
+        cJSON *r = request(last ? "cancel" : "exclude");
+        cJSON_AddItemToObject(r, last ? "exclude_names" : "names",
+                              cJSON_Duplicate(app.object_selection, true));
+        if (last) {
+            cJSON_AddStringToObject(r, "filename", S("status.print_stats.filename"));
+            confirmed("This is the last object. Excluding it will cancel the print.", r);
+        } else {
+            confirmed("Skip the selected objects for the rest of this print?", r);
+        }
     } else if (!strncmp(a, "filament_notice:", 16)) {
         if (B("first_run.required") || presentation_cfs_startup() != CFS_NONE)
             return;

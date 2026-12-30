@@ -148,6 +148,7 @@ def snapshot(printing=False):
 
 SCENARIOS = (
     "idle",
+    "software-idle",
     "cfs-colours",
     "cfs-empty",
     "idle-lit",
@@ -555,6 +556,8 @@ def preview_scenario(name="idle", printing=False):
         data["availability"] = action_policy.availability(
             data["status"], data["connected"], data["operations"]
         )
+    if name == "software-idle":
+        data["status"]["idle_timeout"] = {"state": "Idle"}
     data["availability"] = action_policy.availability(
         data["status"], data["connected"], data.get("operations", [])
     )
