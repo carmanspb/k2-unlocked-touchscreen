@@ -77,6 +77,73 @@ class FirmwareUpdatesTests(unittest.TestCase):
             self.service.follow_firmware()
         self.assertEqual(checked_at, [10, 15, 35])
 
+    def test_channel_preference_changes_only_after_authoritative_save(self):
+        self.service.status = {"webhooks": {"state": "ready"},
+                               "print_stats": {"state": "standby"},
+                               "idle_timeout": {"state": "Idle"}}
+        old = {"id": "old-offer", "version": "5.7.0-beta.1"}
+        self.service.firmware_state["release"] = old
+        self.service.publish_packages({"automatic": True, "package_id": "pkg", "packages": [
+            {"name": "K2 System", "installed": "1", "version": "2"}]})
+        self.service.firmware_progress({"installed_channel": "stable", "preferred_channel": "beta"})
+        with patch("firmware_updates.firmware_command", return_value={
+                "installed_channel": "stable", "preferred_channel": "alpha"}) as command:
+            self.service.run_software_action({"action": "update_channel", "request_id": 5, "channel": "alpha"})
+        command.assert_called_once_with("channel.set", channel="alpha")
+        summary = self.service.software_summary
+        self.assertEqual(summary["installed_channel"], "stable")
+        self.assertEqual(summary["preferred_channel"], "alpha")
+        self.assertTrue(summary["automatic"])
+        self.assertEqual(summary["package_id"], "pkg")
+        self.assertNotIn("release_id", summary)
+        self.assertNotIn("error", self.service.software_response)
+        self.assertTrue(self.service.firmware_check_requested)
+        self.assertFalse(self.service.software_pending)
+        self.assertFalse(self.service.firmware_request_pending)
+
+    def test_channel_rejects_unsafe_or_unconfirmed_changes_without_clear_or_install(self):
+        self.service.status = {"webhooks": {"state": "ready"},
+                               "print_stats": {"state": "standby"},
+                               "idle_timeout": {"state": "Idle"}}
+        self.service.firmware_state["release"] = {"id": "old", "version": "5.7.0-alpha.1"}
+        self.service.firmware_progress({"installed_channel": "stable", "preferred_channel": "alpha"})
+        with patch("firmware_updates.firmware_command") as command:
+            self.service.run_software_action({"action": "update_channel", "request_id": 1, "channel": "unknown"})
+            self.assertIn("Choose", self.service.software_response["error"])
+            self.service.status["print_stats"]["state"] = "printing"
+            self.service.run_software_action({"action": "update_channel", "request_id": 2, "channel": "stable"})
+            self.assertIn("idle", self.service.software_response["error"])
+            command.assert_not_called()
+            self.service.status["print_stats"]["state"] = "standby"
+            command.return_value = {"installed_channel": "stable", "preferred_channel": "alpha"}
+            self.service.run_software_action({"action": "update_channel", "request_id": 3, "channel": "stable"})
+            self.assertIn("not confirmed", self.service.software_response["error"])
+        self.assertEqual(self.service.software_summary["release_id"], "old")
+        self.assertEqual(self.service.software_summary["preferred_channel"], "alpha")
+        self.assertFalse(self.service.firmware_check_requested)
+        # A lost set receipt may still have been accepted. The next authoritative
+        # status invalidates the old offer without repeating the mutation.
+        self.service.firmware_progress({"installed_channel": "stable", "preferred_channel": "stable"})
+        self.assertNotIn("release_id", self.service.software_summary)
+        self.assertEqual(self.service.software_summary["preferred_channel"], "stable")
+        self.assertTrue(self.service.firmware_check_requested)
+
+    def test_channel_status_and_check_use_authoritative_fields_without_guessing(self):
+        self.service.firmware_progress({"installed_channel": "alpha", "preferred_channel": "stable"})
+        self.assertEqual(self.service.software_summary["installed_channel"], "alpha")
+        self.assertEqual(self.service.software_summary["preferred_channel"], "stable")
+        with patch("firmware_updates.firmware_command", return_value={
+                "installed_channel": "alpha", "preferred_channel": "stable",
+                "release": {"id": "stable-offer", "version": "5.7.0"}}) as command:
+            self.service.check_firmware()
+        command.assert_called_once_with("check")
+        self.assertEqual(self.service.software_summary["release_id"], "stable-offer")
+        self.assertEqual(self.service.software_summary["installed_channel"], "alpha")
+        self.service.firmware_progress({"installed_channel": "stable"})
+        self.assertNotIn("installed_channel", self.service.software_summary)
+        self.assertNotIn("preferred_channel", self.service.software_summary)
+        self.assertNotIn("release_id", self.service.software_summary)
+
     def test_system_accepts_a_reviewed_package_set_and_recovers_lost_reply(self):
         plan = {"package_id": "set", "packages": [
             {"name": "k2-system", "installed": "1", "version": "2"}]}

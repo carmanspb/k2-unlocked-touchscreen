@@ -240,6 +240,8 @@ void ui_transport_lost(void) {
     app.firmware_reconnecting = app.firmware_reconnecting || B("firmware_updating");
     /* The replacement backend reports job status, but cannot reply to the old request. */
     app.software_waiting = 0;
+    app.channel_unlock_taps = 0;
+    app.channel_unlocked = false;
     app.update_disconnect_at = lv_tick_get();
     app.service_link = false;
     browser_pull_pending = false;
@@ -806,6 +808,8 @@ void close_modal(void) {
     app.update_install = NULL;
     app.update_filament = false;
     app.update_install_status = NULL;
+    for (int i = 0; i < 3; i++)
+        app.channel_buttons[i] = NULL;
     app.notice_id = 0;
     app.gcode_prompt_open = false;
     if (app.overlay) {
@@ -1258,6 +1262,7 @@ void ui_route(const char *route, bool back) {
     close_modal();
     bool route_changed = strcmp(route, app.route) != 0;
     if (route_changed) {
+        app.channel_unlock_taps = 0;
         browser_pull_pending = false;
         route_generation++;
     }

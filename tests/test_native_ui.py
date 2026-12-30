@@ -74,6 +74,107 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('home')
   self.assertNotIn('update_details',[item['action'] for item in items])
 
+ def test_firmware_channel_hidden_until_ten_deliberate_taps(self):
+  data=copy.deepcopy(self.data)
+  data['software']={'connected':True,'installed_channel':'stable','preferred_channel':'stable',
+                    'release_id':'old','version':'5.7.0','automatic':True}
+  for channel in ('stable','beta','alpha'):
+   with self.subTest(channel=channel):
+    data['software']['preferred_channel']=channel
+    items,_=self.render('update',data=data)
+    self.assert_rect(items,'update_channel_unlock',[103,88,674,78])
+    self.assertNotIn('update_channel',{i['action'] for i in items})
+    items,commands=self.render('update',['update_channel','update_channel:alpha'],data)
+    self.assertFalse(any(i['action'].startswith('update_channel:') for i in items))
+    self.assertEqual(commands,[])
+  data['software']['preferred_channel']='stable'
+  taps=['update_channel_unlock']*10
+  items,commands=self.render('update',taps[:9],data)
+  self.assertFalse(any(i['action'].startswith('update_channel:') for i in items))
+  self.assertIn('update_details',{i['action'] for i in items})
+  self.assertFalse(commands)
+  items,commands=self.render('update',taps,data)
+  options={i['action']:i for i in items if i['action'].startswith('update_channel:')}
+  self.assertEqual(set(options),{'update_channel:stable','update_channel:beta','update_channel:alpha'})
+  self.assertTrue(all(i['enabled'] for i in options.values()))
+  self.assertFalse(commands)
+  items,commands=self.render('update',taps+['update_channel:alpha'],data)
+  self.assertFalse(commands)
+  self.assertNotIn('update_details',{i['action'] for i in items})
+  self.assertIn('update_automatic',{i['action'] for i in items})
+  self.assertIn('update_channel',{i['action'] for i in items})
+  # A new session still displays the exact preference, but requires ten taps.
+  data['software']['preferred_channel']='alpha'
+  items,_=self.render('update',data=data)
+  self.assertIn('update_channel_unlock',{i['action'] for i in items})
+  self.assertNotIn('update_channel',{i['action'] for i in items})
+  # Old backend without the complete channel fields has no fabricated setting.
+  data['software'].pop('preferred_channel')
+  items,_=self.render('update',data=data)
+  self.assertNotIn('update_channel_unlock',{i['action'] for i in items})
+
+ def test_channel_picker_respects_current_settings_availability(self):
+  self.service.software_summary.update(connected=True,installed_channel='stable',preferred_channel='beta')
+  idle=self.service.snapshot();idle['first_run']['required']=False
+  self.service.status=status();self.service.status['print_stats']['state']='printing'
+  active=self.service.snapshot();active['first_run']['required']=False
+  taps=['update_channel_unlock']*10
+  items,commands=self.render('update',taps,active)
+  self.assertFalse(any(i['action'].startswith('update_channel:') for i in items))
+  self.assertEqual(commands,[])
+  items,commands=self.render('update',taps+[{'snapshot':active},'update_channel:alpha'],idle)
+  options=[i for i in items if i['action'].startswith('update_channel:')]
+  self.assertEqual(len(options),3)
+  self.assertFalse(any(i['enabled'] for i in options))
+  self.assertEqual(commands,[])
+  self.service.status=status()
+
+ def test_channel_picker_sends_only_preference_request_over_live_socket(self):
+  import socket
+  import struct
+  import time
+  path=str(self.path/'channel.sock')
+  touch=self.path/'channel-touch.fifo'
+  os.mkfifo(touch)
+  fd=os.open(touch,os.O_RDWR|os.O_NONBLOCK)
+  self.addCleanup(os.close,fd)
+  server=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+  self.addCleanup(server.close)
+  server.bind(path);server.listen(1);server.settimeout(5)
+  process=subprocess.Popen([str(BINARY),'--headless','--socket',path,'--page','update',
+                            '--assets',str(ASSETS),'--input',str(touch),'--rotate','0',
+                            '--touch-max-x','800','--touch-max-y','480'],
+                           stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+  def stop():
+   process.terminate()
+   try: process.communicate(timeout=5)
+   except subprocess.TimeoutExpired:
+    process.kill();process.communicate()
+  self.addCleanup(stop)
+  connection,_=server.accept();self.addCleanup(connection.close);connection.settimeout(5)
+  reader=connection.makefile('rb');self.addCleanup(reader.close)
+  def await_action(action):
+   for _ in range(64):
+    message=reader.readline();self.assertTrue(message)
+    request=json.loads(message)
+    if request.get('action')==action: return request
+   self.fail('Renderer did not send '+action)
+  def tap(x,y):
+   events=((3,0,x),(3,1,y),(1,330,1),(0,0,0),(1,330,0),(0,0,0))
+   os.write(fd,b''.join(struct.pack('@llHHi',0,0,*event) for event in events))
+   time.sleep(0.2)
+  data=copy.deepcopy(self.data)
+  data['software']={'connected':True,'installed_channel':'stable','preferred_channel':'stable',
+                    'release_id':'old','version':'5.7.0'}
+  connection.sendall(json.dumps(data).encode()+b'\n')
+  self.assertEqual(await_action('view')['page'],'update');time.sleep(0.2)
+  for _ in range(10): tap(400,125)
+  tap(600,198)
+  request=await_action('update_channel')
+  self.assertEqual(request.pop('action'),'update_channel')
+  self.assertIsInstance(request.pop('request_id'),int)
+  self.assertEqual(request,{'channel':'alpha'})
+
  def test_package_result_and_firmware_message_are_both_visible(self):
   software={'connected':True,'message':'Firmware updated.','package_result':'Package update failed.'}
   self.data['software']=software

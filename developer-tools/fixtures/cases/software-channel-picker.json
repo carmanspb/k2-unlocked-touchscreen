@@ -1,0 +1,26 @@
+{
+  "scenario": "software-idle",
+  "page": "update",
+  "printer_image": "assets/demo-printer-combo.png",
+  "software": {
+    "supported": true,
+    "connected": true,
+    "automatic": false,
+    "components": [],
+    "installed_channel": "stable",
+    "preferred_channel": "stable"
+  },
+  "description": "Choose a firmware release channel without installing firmware.",
+  "actions": [
+    "update_channel_unlock",
+    "update_channel_unlock",
+    "update_channel_unlock",
+    "update_channel_unlock",
+    "update_channel_unlock",
+    "update_channel_unlock",
+    "update_channel_unlock",
+    "update_channel_unlock",
+    "update_channel_unlock",
+    "update_channel_unlock"
+  ]
+}

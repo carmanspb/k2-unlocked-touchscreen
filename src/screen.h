@@ -32,8 +32,10 @@ LV_FONT_DECLARE(font_heading_28);
 typedef struct {
     cJSON *data;
     lv_obj_t *screen, *nav, *content, *overlay, *title, *body, *footer;
-    lv_obj_t *update_install, *update_install_status;
+    lv_obj_t *update_install, *update_install_status, *channel_buttons[3];
     uint64_t software_waiting;
+    unsigned channel_unlock_taps;
+    bool channel_unlocked;
     lv_obj_t *release_list, *release_pages, *release_back;
     lv_obj_t *current[3], *target[3], *temperature_arrow[3], *positions[3], *position_targets[3],
         *position_arrows[3], *extrusion_temp, *status_label, *time_label, *layer_label, *progress,

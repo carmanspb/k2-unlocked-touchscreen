@@ -757,6 +757,17 @@ reply is lost, it resumes watching status without repeating the request.
 The review lists version changes, new K2 packages from the configured feed
 and required dependencies together. Automatic updates include new K2 packages too.
 The automatic toggle calls `packages.automatic` and affects packages only.
+The [Firmware release channel](../screenshots/updates/release-channel.png)
+shows the exact selected preference, with the tester menu hidden by default.
+For tester verification, tap the channel row ten times to open the
+[channel picker](../screenshots/updates/release-channel-picker.png). Choose
+Stable, Beta (includes Stable) or Alpha (includes Beta and Stable). The menu
+relocks on a new touchscreen session.
+Selecting a channel saves only the preference. Package updates stay on the
+installed channel, and changing firmware channels requires explicit installation
+of a newer full firmware release. An older release is never offered as a downgrade.
+Run **software-channel-locked**, **software-channel** or
+**software-channel-picker** to inspect these views.
 The separate firmware check uses `firmware.check` on the K2 System socket
 after startup, daily and on request. The touchscreen sends `firmware.install`
 once after confirmation and follows `firmware.status` through the restart.
@@ -768,10 +779,12 @@ the [confirmation](../screenshots/updates/firmware-confirmation.png) with an emp
 It warns that a full update removes extra software and local system changes.
 See the [filament prompt](../screenshots/updates/firmware-filament.png) and
 [download screen](../screenshots/updates/firmware-download.png).
-If a check fails, any offer from the other channel remains available.
+K2 System revalidates the selected signed offer before installation. Changing
+the release preference invalidates the previous offer and requests a new check.
 
 Deploy the matching K2 System package before this touchscreen build. On older
-K2 System versions the update controls show the updater as unavailable.
+K2 System versions without the release-channel API the channel selection row
+is not shown.
 The renderer retains the update screen for up to 15 seconds during a backend
 restart. While the renderer itself is stopped, the spinner cannot animate.
 The first active update snapshot can display before Klipper is ready.

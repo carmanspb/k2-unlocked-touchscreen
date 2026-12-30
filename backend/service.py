@@ -239,6 +239,7 @@ class Service:
         self.package_state = None
         self.firmware_connected = False
         self.firmware_status_pending = True
+        self.firmware_check_requested = False
         self.firmware_state = {}
         self.firmware_io = threading.Lock()
         self.boot_firmware = {"id": "", "pending": False, "checking": False}
@@ -931,7 +932,8 @@ class Service:
                     self.save_preferences()
                     self.notify_state()
             return
-        if action in {"update_automatic", "update_check", "update_details", "update_install", "update_packages"}:
+        if action in {"update_automatic", "update_check", "update_details", "update_install", "update_packages",
+                      "update_channel"}:
             request_id = request.get("request_id")
             if type(request_id) is not int or not 0 < request_id <= 2**53 - 1:
                 raise ValueError("Invalid update request ID")
@@ -3972,7 +3974,8 @@ class Service:
 
     def publish_software(self, state, *, packages_offline=False):
         summary = {"connected": not packages_offline or self.firmware_connected,
-                   "packages_offline": packages_offline, **firmware_updates.package_update(state)}
+                   "packages_offline": packages_offline, **firmware_updates.package_update(state),
+                   **firmware_updates.channel_state(state)}
         for field in ("automatic", "package_updating"):
             if type(state.get(field)) is bool:
                 summary[field] = state[field]
@@ -4021,11 +4024,13 @@ class Service:
 
     def check_firmware(self):
         with self.firmware_io:
-            release = firmware_updates.firmware_command("check").get("release")
+            result = firmware_updates.firmware_command("check")
+            release = result.get("release")
             if release is not None and (not isinstance(release, dict) or not release.get("id")):
                 raise ValueError("Invalid firmware release")
             with self.lock:
                 self.firmware_state["release"] = release
+                self.firmware_state.update(firmware_updates.channel_state(result))
                 self.firmware_connected = True
                 self.publish_update_state()
             return release
@@ -4040,6 +4045,16 @@ class Service:
                 self.notify_state()
             self.firmware_state.pop("stage", None)
             self.firmware_state.pop("message", None)
+            previous_channel = self.firmware_state.get("preferred_channel")
+            channels = firmware_updates.channel_state(result)
+            for field in ("installed_channel", "preferred_channel"):
+                self.firmware_state.pop(field, None)
+            self.firmware_state.update(channels)
+            if previous_channel and previous_channel != channels.get("preferred_channel"):
+                # A setting saved outside this screen (or a lost set reply)
+                # invalidates the old signed offer before the next check.
+                self.firmware_state.pop("release", None)
+                self.firmware_check_requested = True
             if stage in stages:
                 self.firmware_state.update(stage=stages[stage], message="Keep your printer on.")
             elif stage == "failed":
@@ -4060,8 +4075,18 @@ class Service:
             except (OSError, ValueError):
                 with self.lock:
                     self.firmware_connected = False
+                    if self.firmware_state.get("preferred_channel"):
+                        self.firmware_state.pop("release", None)
+                        self.firmware_check_requested = True
+                    for field in ("installed_channel", "preferred_channel"):
+                        self.firmware_state.pop(field, None)
                     self.publish_update_state()
-            if time.monotonic() >= check_after and not self.firmware_state.get("stage"):
+            with self.lock:
+                check_requested = (self.firmware_check_requested and self.firmware_connected
+                                   and not self.firmware_state.get("stage"))
+                if check_requested:
+                    self.firmware_check_requested = False
+            if (check_requested or time.monotonic() >= check_after) and not self.firmware_state.get("stage"):
                 try:
                     self.check_firmware()
                 except (OSError, ValueError):
@@ -4154,6 +4179,26 @@ class Service:
                     self.publish_packages(state)
                     if state.get("automatic") is enabled:
                         self.setting_saved("Automatic package updates", enabled)
+            elif action == "update_channel":
+                channel = request.get("channel")
+                if channel not in firmware_updates.RELEASE_CHANNELS:
+                    raise ValueError("Choose Stable, Beta or Alpha.")
+                with self.lock:
+                    reason = self.control_availability(self.status).get("software_updates", {}).get("reason", "")
+                    if reason:
+                        raise ValueError(reason)
+                    if self.software_summary.get("stage") or self.package_updating:
+                        raise ValueError("Wait for the software update to finish.")
+                with self.firmware_io:
+                    result = firmware_updates.firmware_command("channel.set", channel=channel)
+                    channels = firmware_updates.channel_state(result)
+                    if channels.get("preferred_channel") != channel:
+                        raise ValueError("Firmware release channel was not confirmed.")
+                    with self.lock:
+                        self.firmware_state.update(channels, release=None)
+                        self.firmware_check_requested = True
+                        self.publish_update_state()
+                self.setting_saved("Firmware release channel", channel.title())
             elif action == "update_check":
                 package_error = None
                 try:
