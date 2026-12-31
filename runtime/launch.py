@@ -24,7 +24,7 @@ args = [
     str(Path(a.root) / "k2-unlocked-screen"),
     "--framebuffer",
     "--input",
-    c.get("screen", "touch_device", fallback="/dev/input/event0"),
+    c.get("screen", "touch_device", fallback="auto"),
     "--rotate",
     c.get("screen", "rotate", fallback="90"),
     "--assets",

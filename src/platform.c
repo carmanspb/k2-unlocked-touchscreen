@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "screen.h"
+#include "touch_input.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -192,8 +193,8 @@ void platform_init(bool framebuffer, const char *device, int angle, bool use_win
     }
     if (device) {
         snprintf(input_device, sizeof(input_device), "%s", device);
-        input = open(device, O_RDONLY | O_NONBLOCK);
-        if (input < 0) {
+        input = touch_input_open(device);
+        if (input < 0 && strcmp(device, "auto") && strcmp(device, "/dev/input/event0")) {
             perror("touch input");
             exit(1);
         }
@@ -236,7 +237,7 @@ void platform_init(bool framebuffer, const char *device, int angle, bool use_win
 void platform_pump(void) {
     if (input < 0 && *input_device && platform_millis() >= input_retry_at) {
         input_retry_at = platform_millis() + 1000;
-        input = open(input_device, O_RDONLY | O_NONBLOCK);
+        input = touch_input_open(input_device);
     }
     if (input >= 0) {
         struct input_event event;

@@ -71,7 +71,7 @@ int main(int argc, char **argv) {
             window = false;
         else {
             fprintf(stderr,
-                    "Usage: %s [--framebuffer --input /dev/input/event0 --rotate 90] "
+                    "Usage: %s [--framebuffer --input auto --rotate 90] "
                     "[--assets DIR] [--socket PATH] [--fixture JSON [--boot-splash] "
                     "--page NAME --snapshot output.ppm]\n",
                     argv[0]);
