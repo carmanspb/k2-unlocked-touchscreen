@@ -149,6 +149,8 @@ class Unlocked:
         locked_slots = [] if box.get('data_ready') and isinstance(locked_indices, list) else None
         paused_editable = box.get('paused_profile_editable_slots') or []
         paused_editable_slots = []
+        runout_editable = box.get("runout_profile_editable_slots") or []
+        runout_editable_slots = []
         for slot in slots:
             key = 'E' if slot.get('external') else '%d%s' % (slot['index'] // 4 + 1, 'ABCD'[slot['index'] % 4])
             if locked_slots is not None and slot['index'] in locked_indices:
@@ -159,6 +161,11 @@ class Unlocked:
                 active = key
             if not slot.get('external') and not self.slot_online(box, slot['index']):
                 continue
+            if (not slot.get('external') and locked_slots is not None
+                    and key in locked_slots and slot['index'] in runout_editable
+                    and isinstance(slot.get('runout_profile_revision'), str)
+                    and isinstance(slot.get('runout_profile_topology'), str)):
+                runout_editable_slots.append(key)
             targets.append(key)
             if type(moving_slot) is int and slot['index'] == moving_slot:
                 motion = {'action': action, 'slot': key}
@@ -180,6 +187,7 @@ class Unlocked:
                'active_slot': active,
                'print_locked_slots': locked_slots,
                'paused_profile_editable_slots': paused_editable_slots,
+               'runout_profile_editable_slots': runout_editable_slots,
                'rfid_supported': api.get('backend_ready') is True
                                  and 'rfid_refresh' in (api.get('capabilities') or {}).get('operations', []),
                'filament_activity': rfid_activity or motion,
@@ -347,7 +355,7 @@ class Unlocked:
         raise ValueError('Choose a filament slot shown on the Filament screen.')
 
     def save_slot(self, mr, status, slot, material, color, temperature,
-                  per_slot_temperature=False):
+                  per_slot_temperature=False, refill=None):
         index = self.metadata_slot(status, slot)
         name = material['name']
         filament_type = material.get('type') or name
@@ -358,6 +366,22 @@ class Unlocked:
             raise ValueError('Invalid filament color')
         if not 170 <= temperature <= 350 or not temperature.is_integer():
             raise ValueError('Enter a whole number from 170 to 350 °C for the filament temperature.')
+        if refill is not None:
+            brand = material.get('brand', '')
+            if not re.fullmatch(r'[A-Za-z0-9 _+.-]{0,80}', brand):
+                raise ValueError('Invalid filament brand')
+            result = self.profile.request(mr, 'cfs.profile', {'request': {
+                'api_version': 1, 'slot': index, 'refill': True,
+                'if_revision': refill['revision'], 'topology': refill['topology'],
+                'changes': {'material': filament_type.upper(), 'name': name,
+                            'color': '#' + color, 'brand': brand,
+                            'target_temp': int(temperature)}}})
+            if not isinstance(result, dict) or result.get('ok') is not True:
+                raise ValueError((result.get('error') or {}).get('message',
+                                 'Could not save refilled filament details') if
+                                 isinstance(result, dict) else
+                                 'Could not save refilled filament details')
+            return result
         # Old Klipper versions only support a temperature shared by the family.
         box = status.get('box') or {}
         guarded = isinstance(box.get('print_locked_slots'), list)

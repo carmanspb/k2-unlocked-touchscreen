@@ -206,12 +206,25 @@ def settled_profile_save(request, status):
             and not (status.get("pause_resume") or {}).get("is_paused"))
 
 
+def runout_profile_save(request, status):
+    """Allow metadata-only edits for the firmware-authorized refilled source."""
+    slot = request.get("slot")
+    cfs = status.get("k2_cfs") or {}
+    locked_slots = cfs.get("print_locked_slots")
+    return (request.get("action") == "slot_save"
+            and (status.get("print_stats") or {}).get("state") == "printing"
+            and slot not in (None, "E")
+            and isinstance(locked_slots, list) and slot in locked_slots
+            and slot in (cfs.get("runout_profile_editable_slots") or ())
+            and slot in (status.get("hark_cfs_slots") or {}).get("slots", {}))
+
+
 def slot_edit_interlock(request, status):
     if request.get("action") not in SLOT_WRITES:
         return ""
     state = status.get("print_stats", {}).get("state")
     if state == "printing":
-        return "Pause the print before editing filament details."
+        return "" if runout_profile_save(request, status) else "Pause the print before editing filament details."
     if state != "paused":
         return ""
     slot = request.get("slot")
@@ -357,7 +370,7 @@ def activity_interlock(request, spec, status, *, bed_inspection_retry=False, map
         return box.get("startup_error") or ("CFS initialization failed" if box.get("startup_phase") == "error" else "Waiting for CFS")
     if action == "exclude" and (watch.get("no_extrusion_prompt_active") or watch.get("no_extrusion_parking")):
         return "Resolve the extrusion problem before skipping objects"
-    if settled_profile_save(request, status):
+    if settled_profile_save(request, status) or runout_profile_save(request, status):
         return ""
     if service_context(status):
         if action == "tune" and request.get("key") in ("z", "z_offset"):
@@ -569,6 +582,7 @@ def reason(request, status, connected, operations, *, bed_inspection_retry=False
         and (slot_write or spec.resources & MACHINE or action == "first_run_calibrate")
         and not spec.interrupt
         and not yielded_service
+        and not runout_profile_save(request, status)
     ):
         return "Wait for the filament change to finish"
     for operation in operations:
@@ -727,6 +741,7 @@ def availability_inputs(status, connected, operations):
         (cfs.get("filament_activity") or {}).get("action"),
         (cfs.get("filament_activity") or {}).get("slot"),
         cfs.get("print_locked_slots"), cfs.get("paused_profile_editable_slots"),
+        cfs.get("runout_profile_editable_slots"),
         tuple(status.get("hark_cfs_slots", {}).get("slots", {})),
         [{key: op.get(key) for key in ("action", "resources", "interrupt", "heater", "fan", "kind", "label", "slot")}
          for op in operations],

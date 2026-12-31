@@ -2329,11 +2329,21 @@ class Service:
         limit = model.heater_limits(settings, "extruder", True)
         if not limit or not limit.contains(temperature):
             raise ValueError("Filament temperature outside configured limits")
+        refill = {}
+        revision = record.get("runout_profile_revision")
+        topology = record.get("runout_profile_topology")
+        if revision or topology or action_policy.runout_profile_save(r, status):
+            if (not action_policy.runout_profile_save(r, status)
+                    or not isinstance(revision, str) or not revision
+                    or not isinstance(topology, str) or not topology):
+                raise ValueError("Filament details changed. Reopen the slot before editing.")
+            refill = {"refill": {"revision": revision, "topology": topology}}
         return self.integration.save_slot(
             self.mr, status, slot, material, colour, temperature,
             per_slot_temperature="target_temp" in (
                 status.get("box_api", {}).get("capabilities", {}).get("profile_write", [])
             ),
+            **refill,
         )
 
     def start_print(self, r, status, settings):
