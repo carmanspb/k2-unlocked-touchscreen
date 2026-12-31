@@ -3874,6 +3874,54 @@ while True:
    self.assertFalse(any(i['action']=='failed_print_continue' and i['enabled'] for i in items))
    self.assertEqual(commands,[])
 
+ def test_home_returns_to_the_same_live_filament_prompt_as_sidebar(self):
+  import action_policy
+  for start,kind in ((True,'insert'),(False,'insert'),(False,'change'),(False,'pull')):
+   with self.subTest(start=start,kind=kind):
+    data=copy.deepcopy(self.data)
+    status=data['status']
+    status['print_stats']['state']='standby' if start else 'paused'
+    status['toolhead']['homed_axes']='xyz'
+    status['extruder'].update(can_extrude=True,temperature=210)
+    status['print_watch']={'paused_service':'motion'}
+    prompt=dict(kind=kind,title='Check filament',detail='Resolve filament issue.',
+                ready=False,start=start)
+    status['box']={'filament_prompt':prompt}
+    self.service.gcode_prompts.restore_filament({})
+    self.service.gcode_prompts.restore_filament(prompt)
+    data['gcode_prompt']=copy.deepcopy(self.service.gcode_prompts.current)
+    data['availability']=action_policy.availability(status,True,())
+    items,commands=self.render('failed_print',['route:move'],data)
+    self.assertEqual(commands,[])
+    controls={item['action']:item['enabled'] for item in items}
+    self.assertTrue(controls['route:home'])
+    self.assertTrue(controls['jog:X:1'])
+    # Real native taps on Home and on the existing bottom-left Filament icon.
+    def tapped(point):
+     items,commands=self.render('failed_print',['route:move',{'tap':point}],data)
+     self.assertEqual(commands,[])
+     self.assertTrue(any(item['action']=='failed_print_continue' for item in items))
+     return (self.path/'screen.ppm').read_bytes()
+    self.assertEqual(tapped([40,80]),tapped([40,425]))
+    # The same prompt identity and Continue action are retained.
+    _,commands=self.render('failed_print',['route:move',{'tap':[40,80]},
+                                             'failed_print_continue'],data)
+    self.assertEqual(commands,[{'action':'gcode_prompt_button',
+                               'id':data['gcode_prompt']['id'],'index':0}])
+    resolved=copy.deepcopy(data)
+    resolved['gcode_prompt']=None
+    resolved['status']['box']['filament_prompt']={}
+    resolved['status']['print_stats']['state']='standby' if start else 'printing'
+    resolved['status']['print_watch']={}
+    resolved['availability']=action_policy.availability(resolved['status'],True,())
+    items,commands=self.render('failed_print',['route:move',{'snapshot':resolved},
+                                                 {'tap':[40,80]}],data)
+    self.assertEqual(commands,[])
+    actions={item['action'] for item in items}
+    self.assertNotIn('failed_print_continue',actions)
+    self.assertNotIn('route:failed_print',actions)
+    self.assertTrue('open_files' in actions if start else 'cancel_print' in actions)
+
  def test_prestart_attendance_move_and_return_to_prompt(self):
   import action_policy
   data=copy.deepcopy(self.data)
