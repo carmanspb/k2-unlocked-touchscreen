@@ -2585,7 +2585,7 @@ static void usb_view(void) {
 }
 static const char *const software_title = "Features";
 
-static char software_notified[129], software_release[129], firmware_result_notified[129];
+static char software_notified[129], software_release[129], firmware_result_acknowledged[129];
 static unsigned software_request;
 static bool reviewing_package;
 
@@ -3306,15 +3306,8 @@ static bool firmware_result_notice(void) {
         return false;
     char key[129];
     snprintf(key, sizeof(key), "%s:%s", attempt, result);
-    if (!strcmp(key, firmware_result_notified) || !strcmp(key, S("prefs.firmware_result_seen")))
+    if (!strcmp(key, firmware_result_acknowledged) || !strcmp(key, S("prefs.firmware_result_seen")))
         return false;
-    snprintf(firmware_result_notified, sizeof(firmware_result_notified), "%s", key);
-    if (!app.fixture) {
-        cJSON *r = request("update_result_seen");
-        cJSON_AddStringToObject(r, "attempt_id", attempt);
-        cJSON_AddStringToObject(r, "result", result);
-        ui_send(r);
-    }
     if (!strcmp(result, "failed")) {
         modal_frame("Firmware update failed", 120, 60, 560, 360, false);
         modal_message(S("software.message"));
@@ -3323,7 +3316,27 @@ static bool firmware_result_notice(void) {
     } else {
         software_message("Firmware update complete", S("software.message"));
     }
+    snprintf(app.firmware_result_dialog, sizeof(app.firmware_result_dialog), "%s", key);
     return true;
+}
+
+void views_acknowledge_firmware_result(void) {
+    if (!app.overlay || !*app.firmware_result_dialog)
+        return;
+    const char *attempt = S("software.firmware_attempt");
+    const char *result = S("software.firmware_result");
+    char key[129];
+    snprintf(key, sizeof(key), "%s:%s", attempt, result);
+    /* Do not acknowledge an outcome that changed behind an open dialog. */
+    if (strcmp(key, app.firmware_result_dialog)) {
+        app.dirty = true;
+        return;
+    }
+    snprintf(firmware_result_acknowledged, sizeof(firmware_result_acknowledged), "%s", key);
+    cJSON *r = request("update_result_seen");
+    cJSON_AddStringToObject(r, "attempt_id", attempt);
+    cJSON_AddStringToObject(r, "result", result);
+    ui_send(r);
 }
 
 static void firmware_notice(void) {

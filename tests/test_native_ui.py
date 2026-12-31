@@ -179,12 +179,22 @@ class NativeUI(unittest.TestCase):
   attempt='A'*26
   self.data['software']={'connected':True,'firmware_result':'failed','firmware_attempt':attempt,
       'message':'K2 Unlocked 5.9.0-beta.1\nThe installer did not complete startup. Retry in Software updates, or share update logs.\nRunning firmware: 5.7.0-alpha.1.'}
-  items,_=self.render('home')
-  self.assert_rect(items,'close',[144,342,236,60])
-  self.assertIn('route:update',[item['action'] for item in items])
-  items,_=self.render('home',['route:update'])
+  for _ in range(2):  # Restarting the renderer before action must show it again.
+   items,commands=self.render('home')
+   self.assert_rect(items,'close',[144,342,236,60])
+   self.assertIn('route:update',[item['action'] for item in items])
+   self.assertEqual(commands,[])
+  items,commands=self.render('home',[{'tap':[25,25]}])
+  self.assertIn('close',[item['action'] for item in items])
+  self.assertEqual(commands,[])
+  ack={'action':'update_result_seen','attempt_id':attempt,'result':'failed'}
+  items,commands=self.render('home',[{'tap':[260,370]},'close'])
+  self.assertNotIn('close',[item['action'] for item in items])
+  self.assertEqual(commands,[ack])
+  items,commands=self.render('home',[{'tap':[530,370]}])
   self.assertIn('update_check',[item['action'] for item in items])
   self.assertNotIn('close',[item['action'] for item in items])
+  self.assertEqual(commands,[ack])
   self.data['prefs']['firmware_result_seen']=attempt+':failed'
   items,_=self.render('home')
   self.assertNotIn('close',[item['action'] for item in items])
@@ -194,8 +204,22 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('update')
   self.assertIn('close',[item['action'] for item in items])
   self.data['software'].update(firmware_attempt=attempt,firmware_result='complete',message='Firmware updated.')
-  items,_=self.render('home')
+  items,commands=self.render('home')
   self.assertIn('close',[item['action'] for item in items])
+  self.assertEqual(commands,[])
+  items,commands=self.render('home',['close'])
+  self.assertEqual(commands,[{'action':'update_result_seen','attempt_id':attempt,'result':'complete'}])
+
+ def test_firmware_result_replaced_while_dialog_is_open_is_not_acknowledged(self):
+  self.data['software']={'connected':True,'firmware_result':'failed','firmware_attempt':'A'*26,
+                         'message':'An attempt failed.'}
+  replacement=copy.deepcopy(self.data)
+  replacement['software'].update(firmware_attempt='B'*26,message='Another attempt failed.')
+  items,commands=self.render('home',[{'snapshot':replacement},'close'])
+  self.assertEqual(commands,[])
+  self.assertIn('close',[item['action'] for item in items])
+  items,commands=self.render('home',[{'snapshot':replacement},'close','close'])
+  self.assertEqual(commands,[{'action':'update_result_seen','attempt_id':'B'*26,'result':'failed'}])
 
  def test_firmware_failure_popup_on_printer_recovery_without_enabling_install(self):
   self.data['software']={'connected':True,'firmware_result':'failed','firmware_attempt':'A'*26,
@@ -211,10 +235,14 @@ class NativeUI(unittest.TestCase):
     data=self.service.snapshot();data['first_run']['required']=False
     data['software']=self.data['software']
     steps=[{'advance_ms':120001}]
-    items,_=self.render('printer_status',steps,data)
+    items,commands=self.render('printer_status',steps,data)
     self.assertIn('close',[i['action'] for i in items])
+    self.assertEqual(commands,[])
     self.assertTrue(next(i['enabled'] for i in items if i['action']=='route:update'))
+    items,commands=self.render('printer_status',steps+['close'],data)
+    self.assertEqual(commands,[{'action':'update_result_seen','attempt_id':'A'*26,'result':'failed'}])
     items,commands=self.render('printer_status',steps+['route:update','update_install'],data)
+    self.assertEqual(commands,[{'action':'update_result_seen','attempt_id':'A'*26,'result':'failed'}])
     self.assertNotIn('update_install',[i['action'] for i in items if i['enabled']])
     self.assertNotIn('close',[i['action'] for i in items])
     self.assertFalse(any(c.get('action')=='update_install' for c in commands))
