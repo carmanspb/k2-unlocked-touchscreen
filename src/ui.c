@@ -1217,6 +1217,14 @@ static bool filament_editor_route(const char *route) {
     return !strcmp(route, "edit") || !strcmp(route, "materials") || !strcmp(route, "colors");
 }
 
+/* Keep the Home shortcut and bottom-left alert on the same live route. */
+static const char *sidebar_print_alert_route(void) {
+    if (presentation_policy()->surface == WARNING || !app.connected ||
+        B("status.bed_inspection.blocked"))
+        return "";
+    return presentation_print_alert_route();
+}
+
 /* Alert pages describe live conditions, never historical notifications. */
 static bool route_available(const char *route) {
     if (presentation_cfs_startup() != CFS_NONE && filament_editor_route(route))
@@ -1365,7 +1373,13 @@ void ui_action(const char *action) {
     if (!strcmp(action, "close"))
         views_acknowledge_package_failure();
     if (!strncmp(action, "route:", 6)) {
-        ui_route(action + 6, false);
+        const char *route = action + 6;
+        if (!strcmp(route, "home") && J("gcode_prompt.filament")) {
+            const char *alert = sidebar_print_alert_route();
+            if (*alert)
+                route = alert;
+        }
+        ui_route(route, false);
         return;
     }
     if (!strcmp(action, "back")) {
@@ -2026,8 +2040,8 @@ static void navigation(void) {
     const ActivitySpec *activity = sidebar_activity();
     bool warning = policy->surface == WARNING;
     bool bed_blocked = !warning && app.connected && B("status.bed_inspection.blocked");
-    bool failed_print =
-        !warning && !bed_blocked && app.connected && presentation_failed_print_active();
+    const char *print_alert = sidebar_print_alert_route();
+    bool failed_print = *print_alert != 0;
     CfsStartup cfs = policy->surface == NORMAL ? presentation_cfs_startup() : CFS_NONE;
     bool waiting_for_cfs = cfs == CFS_WAITING && !activity;
     bool progress = policy->surface == PROGRESS || waiting_for_cfs;
@@ -2046,12 +2060,11 @@ static void navigation(void) {
                                                                        : activity->caption;
     lv_obj_t *control =
         button_fixed(app.nav, "", 4, 391, 76, 70,
-                     warning            ? "route:printer_status"
-                     : bed_blocked      ? "route:bed_debris"
-                     : failed_print     ? (!strcmp(presentation_print_alert_route(), "no_extrusion")
-                                               ? "route:no_extrusion"
-                                               : "route:failed_print")
-                     : error_warning    ? "route:errors"
+                     warning         ? "route:printer_status"
+                     : bed_blocked   ? "route:bed_debris"
+                     : failed_print  ? (!strcmp(print_alert, "no_extrusion") ? "route:no_extrusion"
+                                                                             : "route:failed_print")
+                     : error_warning ? "route:errors"
                      : cfs == CFS_ERROR ? "route:filament"
                      : progress         ? NULL
                                         : "route:history",
