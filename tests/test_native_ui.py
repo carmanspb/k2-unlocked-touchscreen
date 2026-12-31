@@ -368,6 +368,12 @@ class NativeUI(unittest.TestCase):
   for route in ('home','update'):
    items,commands=self.render(route,['update_details','update_install',{'snapshot':revised}])
    self.assertTrue(next(i['enabled'] for i in items if i['action']=='update_confirm'))
+   self.assertNotIn('update_install',[i['action'] for i in items])
+   self.assertNotIn('update_section:1',[i['action'] for i in items])
+   self.assertEqual(commands,[])
+   items,commands=self.render(route,['update_details','update_install','close'])
+   normal,_=self.render(route,['close'] if route=='home' else [])
+   self.assertEqual(items,normal)
    self.assertEqual(commands,[])
    items,commands=self.render(route,['update_details','update_install',
                                      {'snapshot':revised},'update_confirm'])
