@@ -168,11 +168,63 @@ class FirmwareUpdatesTests(unittest.TestCase):
             self.assertEqual(self.service.software_summary["package_success"], "job-1")
             self.assertNotIn("package_id", self.service.software_summary)
 
-    def test_package_restart_and_failure_keep_their_instructions(self):
-        for result in ("Packages updated. Restart your printer to finish.", "Package update failed."):
+    def test_package_restart_and_nonhealthy_outcome_keep_their_instructions(self):
+        for result in ("Packages updated. Restart your printer to finish.",
+                       "Packages installed. Check printer services before printing.",
+                       "Printer busy. Check for updates again when idle."):
             self.service.publish_packages({"package_result": result, "package_job": "job-2"})
             self.assertNotIn("package_success", self.service.software_summary)
+            self.assertNotIn("package_failure", self.service.software_summary)
             self.assertEqual(self.service.software_summary["package_result"], result)
+
+    def test_package_failure_receipt_uses_existing_job_for_manual_and_auto_updates(self):
+        for automatic, job in ((False, "manual-job"), (True, "automatic-job")):
+            for result in firmware_updates.PACKAGE_FAILURE_RESULTS:
+                with self.subTest(automatic=automatic, result=result):
+                    self.service.publish_packages({"automatic": automatic, "package_result": result,
+                                                   "package_updating": True, "package_job": job})
+                    self.assertNotIn("package_failure", self.service.software_summary)
+                    self.service.publish_packages({"automatic": automatic, "package_result": result,
+                                                   "package_job": job})
+                    self.assertNotIn("package_success", self.service.software_summary)
+                    self.assertNotIn("package_result", self.service.software_summary)
+                    self.assertEqual(self.service.software_summary["package_failure"], job)
+            self.service.submit({"action": "update_result_seen", "result": "failed",
+                                 "package_job": "other-job"})
+            self.assertNotEqual(self.service.prefs.get("package_failure_seen"), job)
+            self.service.submit({"action": "update_result_seen", "result": "failed", "package_job": job})
+            self.assertEqual(self.service.prefs["package_failure_seen"], job)
+            restarted = Service(self.root / "touchscreen.cfg")
+            self.assertEqual(restarted.prefs["package_failure_seen"], job)
+        self.service.publish_packages({"package_result": "Package update failed."})
+        self.assertNotIn("package_failure", self.service.software_summary)
+        self.assertEqual(self.service.software_summary["package_result"], "Package update failed.")
+
+    def test_worker_launch_rejection_uses_only_new_failure_receipt(self):
+        self.service.publish_packages({"package_id": "set", "package_job": "old",
+                                       "packages": [{"name": "k2-system", "version": "2", "installed": "1"}]})
+        request = {"action": "update_packages", "confirmed": True, "release_id": "set", "request_id": 1}
+        for job in ("old", "new"):
+            with self.subTest(job=job):
+                with patch("firmware_updates.command", side_effect=[
+                        ValueError("worker could not start"),
+                        {"package_job": job, "package_result": "Could not start the package update."}]):
+                    self.service.run_software_action(request)
+                if job == "old":
+                    self.assertIn("error", self.service.software_response)
+                    self.assertNotIn("package_failure", self.service.software_summary)
+                else:
+                    self.assertNotIn("error", self.service.software_response)
+                    self.assertEqual(self.service.software_summary["package_failure"], "new")
+
+    def test_package_failure_reason_is_logged_once_per_reported_job(self):
+        state = {"package_job": "first", "package_result": "Could not pause print submissions."}
+        with patch("builtins.print") as log:
+            self.service.publish_packages(state)
+            self.service.publish_packages(state)
+            self.service.publish_packages({**state, "package_job": "second"})
+        self.assertEqual(log.call_count, 2)
+        self.assertIn("Could not pause print submissions.", log.call_args_list[0].args[0])
 
     def test_firmware_remains_available_without_package_status(self):
         service = self.service

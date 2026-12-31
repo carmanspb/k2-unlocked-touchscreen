@@ -653,6 +653,52 @@ while True:
        backend.terminate()
        backend.communicate(timeout=5)
 
+ def test_package_failure_popup_acknowledges_job_once_and_preserves_restart_results(self):
+  info=copy.deepcopy(self.data)
+  info['software']={'connected':True,'package_failure':'manual-job'}
+  actions=[{'tap':[25,25]}]
+  items,commands=self.render('home',actions,info)
+  self.assertEqual(commands,[])
+  self.assert_rect(items,'close',[285,342,230,60])
+  self.assertNotIn('route:update',[i['action'] for i in items])
+  ack={'action':'update_result_seen','package_job':'manual-job','result':'failed'}
+  items,commands=self.render('move',data=info)
+  self.assertIn('close',[i['action'] for i in items])
+  self.assertEqual(commands,[])
+  items,commands=self.render('home',['close',{'snapshot':info},'close'],info)
+  self.assertEqual(commands,[ack])
+  self.assertNotIn('close',[i['action'] for i in items])
+  acknowledged=copy.deepcopy(info)
+  acknowledged['prefs']['package_failure_seen']='manual-job'
+  items,commands=self.render('home',data=acknowledged)
+  self.assertEqual(commands,[])
+  self.assertNotIn('close',[i['action'] for i in items])
+  new=copy.deepcopy(acknowledged)
+  new['software']['package_failure']='auto-job'
+  items,commands=self.render('home',['close'],new)
+  self.assertEqual(commands,[{'action':'update_result_seen','package_job':'auto-job','result':'failed'}])
+  busy=copy.deepcopy(info);busy['package_updating']=True
+  items,commands=self.render('home',[{'snapshot':info},'close'],busy)
+  self.assertEqual(commands,[ack])
+  for text in ('Packages updated. Restart your printer to finish.',
+               'Packages installed. Check printer services before printing.',
+               'Printer busy. Check for updates again when idle.'):
+   info['software']={'connected':True,'package_result':text}
+   items,commands=self.render('update',data=info)
+   self.assertNotIn('close',[i['action'] for i in items])
+   self.assertNotIn('packages_ok',[i['action'] for i in items])
+   self.assertEqual(commands,[])
+
+ def test_replaced_package_failure_is_not_acknowledged_as_the_previous_job(self):
+  self.data['software']={'connected':True,'package_failure':'old-job'}
+  replacement=copy.deepcopy(self.data)
+  replacement['software']['package_failure']='new-job'
+  items,commands=self.render('home',[{'snapshot':replacement},'close'])
+  self.assertEqual(commands,[])
+  self.assertIn('close',[i['action'] for i in items])
+  items,commands=self.render('home',[{'snapshot':replacement},'close','close'])
+  self.assertEqual(commands,[{'action':'update_result_seen','package_job':'new-job','result':'failed'}])
+
  def test_package_update_resumes_before_klipper_and_tolerates_backend_restart(self):
   busy=copy.deepcopy(self.data)
   busy['package_updating']=True
