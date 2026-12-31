@@ -175,6 +175,28 @@ class NativeUI(unittest.TestCase):
   self.assertIsInstance(request.pop('request_id'),int)
   self.assertEqual(request,{'channel':'alpha'})
 
+ def test_firmware_failure_popup_after_boot_with_no_repeat(self):
+  attempt='A'*26
+  self.data['software']={'connected':True,'firmware_result':'failed','firmware_attempt':attempt,
+      'message':'K2 Unlocked 5.9.0-beta.1\nThe installer did not complete startup. Retry in Software updates, or share update logs.\nRunning firmware: 5.7.0-alpha.1.'}
+  items,_=self.render('home')
+  self.assert_rect(items,'close',[144,342,236,60])
+  self.assertIn('route:update',[item['action'] for item in items])
+  items,_=self.render('home',['route:update'])
+  self.assertIn('update_check',[item['action'] for item in items])
+  self.assertNotIn('close',[item['action'] for item in items])
+  self.data['prefs']['firmware_result_seen']=attempt+':failed'
+  items,_=self.render('home')
+  self.assertNotIn('close',[item['action'] for item in items])
+  self.data['software']['firmware_attempt']='B'*26
+  items,_=self.render('home')
+  self.assertIn('close',[item['action'] for item in items])
+  items,_=self.render('update')
+  self.assertIn('close',[item['action'] for item in items])
+  self.data['software'].update(firmware_attempt=attempt,firmware_result='complete',message='Firmware updated.')
+  items,_=self.render('home')
+  self.assertIn('close',[item['action'] for item in items])
+
  def test_package_result_and_firmware_message_are_both_visible(self):
   software={'connected':True,'message':'Firmware updated.','package_result':'Package update failed.'}
   self.data['software']=software

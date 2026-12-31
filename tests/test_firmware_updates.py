@@ -497,6 +497,52 @@ class FirmwareUpdatesTests(unittest.TestCase):
         self.assertEqual(restarted.prefs["firmware_notice"], "release-1")
 
 
+    def test_interrupted_attempt_status_survives_backend_restart_and_acknowledgment(self):
+        attempt = "A" * 26
+        failed = {"stage": "failed", "attempt_id": attempt, "target_version": "5.9.0-beta.1",
+                  "reason": "handoff-interrupted", "installed_channel": "alpha",
+                  "installed_version": "5.7.0-alpha.1",
+                  "preferred_channel": "beta"}
+        self.service.firmware_progress(failed)
+        state = self.service.snapshot()
+        self.assertFalse(state["firmware_status_pending"])
+        self.assertFalse(state["firmware_updating"])
+        software = state["software"]
+        self.assertEqual(software["firmware_result"], "failed")
+        self.assertEqual(software["firmware_attempt"], attempt)
+        self.assertIn("5.9.0-beta.1", software["message"])
+        self.assertIn("Retry in Software updates", software["message"])
+        self.assertIn("Running firmware: 5.7.0-alpha.1", software["message"])
+        self.service.submit({"action": "update_result_seen", "attempt_id": "B" * 26, "result": "failed"})
+        self.assertIsNone(self.service.prefs.get("firmware_result_seen"))
+        self.service.submit({"action": "update_result_seen", "attempt_id": attempt, "result": "failed"})
+        restarted = Service(self.root / "touchscreen.cfg")
+        self.assertEqual(restarted.prefs["firmware_result_seen"], attempt + ":failed")
+        restarted.firmware_progress(failed)
+        self.assertEqual(restarted.software_summary["firmware_attempt"], attempt)
+        restarted.firmware_progress({"stage": "staged"})
+        self.assertNotIn("firmware_result", restarted.software_summary)
+        self.assertNotIn("message", restarted.software_summary)
+
+    def test_confirmed_attempt_result_and_distinct_retry(self):
+        attempt = "A" * 26
+        self.service.firmware_progress({"stage": "restarting", "attempt_id": attempt})
+        self.assertTrue(self.service.firmware_updating)
+        self.service.firmware_progress({"stage": "complete", "attempt_id": attempt,
+                                        "target_version": "5.9.0-beta.1"})
+        self.assertEqual(self.service.software_summary["firmware_result"], "complete")
+        self.assertIn("Firmware updated.", self.service.software_summary["message"])
+        self.assertFalse(self.service.firmware_updating)
+        self.service.firmware_progress({"stage": "complete", "attempt_id": attempt,
+                                        "reason": "status-unavailable"})
+        self.assertIn("confirmation status could not be saved", self.service.software_summary["message"])
+        self.service.submit({"action": "update_result_seen", "attempt_id": attempt, "result": "complete"})
+        self.service.firmware_progress({"stage": "failed", "attempt_id": "B" * 26,
+                                        "reason": "trial-identity"})
+        self.assertEqual(self.service.prefs["firmware_result_seen"], attempt + ":complete")
+        self.assertEqual(self.service.software_summary["firmware_attempt"], "B" * 26)
+        self.assertIn("before retrying", self.service.software_summary["message"])
+
     def test_firmware_available_with_broken_package_feed(self):
         release = {"id": "new", "version": "2.0.0", "platform": "2.0.0", "kernel": "6.18.2"}
         with patch("firmware_updates.command", side_effect=OSError("offline")), \

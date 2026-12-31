@@ -25,6 +25,44 @@ def channel_state(value):
     fields = {key: value.get(key) for key in ("installed_channel", "preferred_channel")}
     return fields if all(channel in RELEASE_CHANNELS for channel in fields.values()) else {}
 
+def firmware_result(value):
+    """Present fixed update outcomes, not arbitrary subprocess/error output."""
+    stage = value.get("stage")
+    if stage not in ("failed", "complete"):
+        return {}
+    failure = {
+        "download-failed": "Firmware download failed. Check your connection and retry in Software updates.",
+        "offer-changed": "The available firmware changed. Check for updates again.",
+        "handoff-failed": "The firmware installer could not start. Retry in Software updates.",
+        "handoff-interrupted": "The installer did not complete startup. Retry in Software updates, or share update logs.",
+        "trial-identity": "The installed firmware could not be confirmed. Check Installed software and share update logs before retrying.",
+        "trial-health": "Firmware booted, but printer services did not become ready. Share update logs before retrying.",
+        "confirmation": "Firmware confirmation failed. Share update logs before retrying.",
+        "cleanup": "Firmware was verified, but update cleanup is incomplete. Share update logs before retrying.",
+        "status-unavailable": "Firmware update status could not be verified. Check Installed software and share update logs before retrying.",
+    }
+    reason = value.get("reason")
+    if stage == "complete":
+        message = ("Firmware installed and verified, but the confirmation status could not be saved."
+                   if reason == "status-unavailable" else "Firmware updated.")
+    else:
+        message = failure.get(reason if isinstance(reason, str) else "",
+                              "Firmware update stopped. Check the printer.")
+    version_pattern = r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[0-9]+)?"
+    target = value.get("target_version")
+    if isinstance(target, str) and len(target) <= 48 and re.fullmatch(version_pattern, target):
+        message = f"K2 Unlocked {target}\n{message}"
+    current = value.get("installed_version")
+    if (stage == "failed" and isinstance(current, str) and len(current) <= 48
+            and re.fullmatch(version_pattern, current)):
+        message += f"\nRunning firmware: {current}."
+    result = {"message": message}
+    attempt = value.get("attempt_id")
+    if isinstance(attempt, str) and re.fullmatch(r"[A-Z2-7]{26}", attempt):
+        result.update(firmware_result=stage, firmware_attempt=attempt)
+    return result
+
+
 CHECK_TIMING_DEFAULTS = {
     "startup_delay_seconds": 30,
     "check_interval_seconds": 43200,

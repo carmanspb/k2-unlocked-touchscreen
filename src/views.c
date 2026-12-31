@@ -2585,7 +2585,7 @@ static void usb_view(void) {
 }
 static const char *const software_title = "Features";
 
-static char software_notified[129], software_release[129];
+static char software_notified[129], software_release[129], firmware_result_notified[129];
 static unsigned software_request;
 static bool reviewing_package;
 
@@ -3298,12 +3298,43 @@ static void software_overlay(void) {
     firmware_notice();
 }
 
+static bool firmware_result_notice(void) {
+    const char *attempt = S("software.firmware_attempt");
+    const char *result = S("software.firmware_result");
+    if (!*attempt || (strcmp(result, "failed") && strcmp(result, "complete")) ||
+        !*S("software.message"))
+        return false;
+    char key[129];
+    snprintf(key, sizeof(key), "%s:%s", attempt, result);
+    if (!strcmp(key, firmware_result_notified) || !strcmp(key, S("prefs.firmware_result_seen")))
+        return false;
+    snprintf(firmware_result_notified, sizeof(firmware_result_notified), "%s", key);
+    if (!app.fixture) {
+        cJSON *r = request("update_result_seen");
+        cJSON_AddStringToObject(r, "attempt_id", attempt);
+        cJSON_AddStringToObject(r, "result", result);
+        ui_send(r);
+    }
+    if (!strcmp(result, "failed")) {
+        modal_frame("Firmware update failed", 120, 60, 560, 360, false);
+        modal_message(S("software.message"));
+        button(app.body, "OK", 24, 282, 236, 60, "close", false);
+        button(app.body, "Software updates", 300, 282, 236, 60, "route:update", true);
+    } else {
+        software_message("Firmware update complete", S("software.message"));
+    }
+    return true;
+}
+
 static void firmware_notice(void) {
     const char *release = S("software.release_id");
-    if (app.overlay || app.software_waiting || !updates_ready() || !software_idle() || !*release ||
-        !strcmp(release, software_notified) || !strcmp(release, S("prefs.firmware_notice")) ||
-        B("platform.asleep") || strcmp(app.route, "home") || B("first_run.required") ||
-        presentation_policy()->surface != NORMAL)
+    if (app.overlay || app.software_waiting || !updates_ready() || !software_idle() ||
+        B("platform.asleep") || B("first_run.required") || presentation_policy()->surface != NORMAL)
+        return;
+    if ((!strcmp(app.route, "home") || !strcmp(app.route, "update")) && firmware_result_notice())
+        return;
+    if (strcmp(app.route, "home") || !*release || !strcmp(release, software_notified) ||
+        !strcmp(release, S("prefs.firmware_notice")))
         return;
     mark_firmware_seen(release);
     modal_frame("Firmware update available", 120, 60, 560, 360, false);
