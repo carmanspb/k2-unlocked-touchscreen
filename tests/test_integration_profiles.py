@@ -184,6 +184,35 @@ class Profiles(unittest.TestCase):
         native.clear_slot(mr, status, "1B")
         mr.run_gcode.assert_called_with("_BOX_SLOT_CLEAR SLOT=1 GUARD_PRINT=1")
 
+    def test_runout_refilled_profile_uses_existing_cas_api_without_gcode(self):
+        native = Unlocked()
+        mr = mock.Mock()
+        mr.request.return_value = {"ok": True}
+        status = native.status({"box": {
+            "data_ready": True, "print_locked_slots": [0, 2],
+            "runout_profile_editable_slots": [0, 2, 4],
+            "slots": [{"index": 0, "present": True,
+                       "runout_profile_revision": "rev1",
+                       "runout_profile_topology": "top1"},
+                      {"index": 2}, {"index": 4, "external": True}],
+            "operation": {"state": "running", "source": 0, "target": 2},
+        }, "print_stats": {"state": "printing"}}, {})
+        self.assertEqual(status["k2_cfs"]["runout_profile_editable_slots"], ["1A"])
+        self.assertFalse(action_policy.reason({"action": "slot_save", "slot": "1A"}, status, True, ()))
+        self.assertTrue(action_policy.reason({"action": "slot_save", "slot": "1C"}, status, True, ()))
+        self.assertEqual(status["hark_cfs_slots"]["slots"]["1A"]["runout_profile_revision"], "rev1")
+        args = (mr, status, "1A", {"name": "PLA"}, "112233", 220.)
+        token = {"revision": "rev1", "topology": "top1"}
+        native.save_slot(*args, refill=token)
+        mr.request.assert_called_once_with("/printer/box/api/profile", {"request": {
+            "api_version": 1, "slot": 0, "refill": True, "if_revision": "rev1",
+            "topology": "top1", "changes": {"material": "PLA", "name": "PLA",
+                "color": "#112233", "brand": "", "target_temp": 220}}})
+        mr.request.return_value = {"ok": False, "error": {"message": "Stored profile changed"}}
+        with self.assertRaisesRegex(ValueError, "Stored profile changed"):
+            native.save_slot(*args, refill=token)
+        mr.run_gcode.assert_not_called()
+
     def test_native_external_paused_profile_authorization_reaches_policy(self):
         native = Unlocked()
         status = native.status({"box": {

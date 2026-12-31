@@ -1554,6 +1554,33 @@ while True:
   self.assertFalse({'save_slot','route:colors','route:materials','draft_temperature'} & actions)
   self.assertEqual(commands,[])
 
+ def test_refilled_runout_slot_editor_keeps_native_profile_revision(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  data['status']['print_stats']['state']='printing'
+  data['status']['k2_cfs'].update(print_locked_slots=['D','C'],
+    runout_profile_editable_slots=['D'],change_pending=True,
+    filament_activity={'action':'load','slot':'C'})
+  slot=next(s for s in data['slots'] if s['slot']=='D')
+  slot.update(loaded=True,type='',name='',color='',rfid_identified=False,
+              runout_profile_revision='refill-rev',runout_profile_topology='top')
+  data['availability']=action_policy.availability(data['status'],True,[])
+  items,_=self.render('filament',['slot:D','edit_slot'],data)
+  actions={item['action'] for item in items}
+  self.assertIn('save_slot',actions)
+  self.assertNotIn('reset_spool',actions)
+  _,commands=self.render('filament',['slot:D','edit_slot','save_slot'],data)
+  self.assertEqual([cmd['action'] for cmd in commands],['slot_save'])
+  self.assertEqual(commands[0]['slot'],'D')
+  self.assertEqual(commands[0]['record']['runout_profile_revision'],'refill-rev')
+  self.assertEqual(commands[0]['record']['runout_profile_topology'],'top')
+  changed=copy.deepcopy(data)
+  changed['status']['k2_cfs']['runout_profile_editable_slots']=[]
+  changed['availability']=action_policy.availability(changed['status'],True,[])
+  items,commands=self.render('filament',['slot:D','edit_slot',{'snapshot':changed},'save_slot'],data)
+  self.assertNotIn('save_slot',{item['action'] for item in items})
+  self.assertEqual(commands,[])
+
  def test_actual_tab_touch_does_not_issue_commands_or_create_stray_controls(self):
   items,commands=self.render('move',[{'tap':[490,48]}])
   self.assertEqual(commands,[])

@@ -586,6 +586,49 @@ class PolicyTests(unittest.TestCase):
         del self.s.status["k2_cfs"]["print_locked_slots"]
         self.assertFalse(self.s.snapshot()["availability"]["slot_save:A"]["enabled"])
 
+    def test_printing_permits_only_authorized_refilled_source_metadata(self):
+        state = test_service.status()
+        state["print_stats"] = {"state": "printing"}
+        cfs = state["k2_cfs"]
+        cfs.update(print_locked_slots=["A", "B"], runout_profile_editable_slots=["A"],
+                   change_pending=True, filament_activity={"action": "load", "slot": "B"})
+        available = action_policy.availability(state, True, ())
+        self.assertTrue(available["slot_save:A"]["enabled"])
+        for key in ("slot_save:B", "slot_save:E", "slot_clear:A", "load",
+                    "unload", "rfid_refresh"):
+            self.assertFalse(available[key]["enabled"], key)
+        cfs["filament_activity"] = {"action": "rfid_refresh", "slot": "A"}
+        self.assertFalse(action_policy.availability(state, True, ())["slot_save:A"]["enabled"])
+        cfs["filament_activity"] = {"action": "load", "slot": "B"}
+        del cfs["runout_profile_editable_slots"]
+        self.assertFalse(action_policy.availability(state, True, ())["slot_save:A"]["enabled"])
+
+    def test_refilled_source_save_rechecks_draft_when_firmware_window_closes(self):
+        state = self.state
+        state["print_stats"]["state"] = "printing"
+        box = {"data_ready": True, "print_locked_slots": [0, 2],
+               "runout_profile_editable_slots": [0],
+               "slots": [{"index": 0, "present": True, "runout_profile_revision": "rev",
+                          "runout_profile_topology": "top"}, {"index": 2}],
+               "operation": {"state": "running", "source": 0, "target": 2}}
+        state["box"] = box
+        self.mr.request.return_value = {"ok": True}
+        request = {"action": "slot_save", "slot": "1A", "record": {
+            "name": "PLA", "nozzle_temp": 220, "color": "123456",
+            "runout_profile_revision": "rev", "runout_profile_topology": "top"}}
+        with mock.patch.object(self.s, "refresh_catalogue"):
+            self.s.execute(request)
+            self.assertEqual(self.mr.request.call_args.args[0], "/printer/box/api/profile")
+            self.assertTrue(self.mr.request.call_args.args[1]["request"]["refill"])
+            self.mr.run_gcode.assert_not_called()
+            self.mr.request.reset_mock()
+            box.update(runout_profile_editable_slots=[], operation={})
+            state["print_stats"]["state"] = "standby"
+            with self.assertRaisesRegex(ValueError, "Reopen the slot"):
+                self.s.execute(request)
+            self.mr.request.assert_not_called()
+            self.mr.run_gcode.assert_not_called()
+
     def test_assigned_physical_slot_save_only_on_authorized_paused_state(self):
         self.s.status["print_stats"] = self.state["print_stats"] = {"state": "paused"}
         for status in (self.s.status, self.state):
