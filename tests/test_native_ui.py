@@ -3351,6 +3351,54 @@ while True:
       self.assertFalse(controls.get(key),key)
      self.assertEqual(commands,[])
 
+ def test_failed_print_pause_move_page_inspection_respects_backend_capability(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  status=data['status']
+  status['print_stats']={'state':'paused','filename':'part.gcode'}
+  status['toolhead']['homed_axes']='xyz'
+  status['extruder'].update(can_extrude=True,temperature=210)
+  status['print_watch']={'print_active':True,'failed_prompt_active':True,'paused_service':'unavailable'}
+  data['gcode_prompt']={'id':8,'title':'Print needs attention','detail':'Check the print.',
+    'buttons':[{'label':'Continue print','script':'RESUME'},{'label':'Cancel print','script':'CANCEL_PRINT'}]}
+  data['availability']=action_policy.availability(status,True,())
+  for capability in ('unavailable','xy','motion'):
+   with self.subTest(capability=capability):
+    next_data=copy.deepcopy(data)
+    next_data['status']['print_watch']['paused_service']=capability
+    next_data['availability']=action_policy.availability(next_data['status'],True,())
+    ready=capability!='unavailable'
+    items,commands=self.render('failed_print',['route:move',{'snapshot':next_data},'jog:X:1'],data)
+    controls={i['action']:i['enabled'] for i in items}
+    self.assertTrue(controls['route:failed_print'])
+    for action in ('jog:X:1','jog:Y:1','position:X','position:Y'):
+     self.assertEqual(controls[action],ready,action)
+    for action in ('jog:Z:1','position:Z','motor_toggle','route:heat','route:filament',
+                   'extrude:1','temperature:extruder','{"action":"home","axis":"XY"}',
+                   '{"action":"home","axis":"Z"}'):
+     self.assertFalse(controls[action],action)
+    self.assertEqual(commands,[{'action':'jog','axis':'X','value':10}] if ready else [])
+    # The sidebar's printer shortcut must still lead directly to the Move page
+    # even when another printer tab was selected before the failure.
+    items,_=self.render('filament',[{'snapshot':next_data}],self.data)
+    self.assertTrue(next(i['enabled'] for i in items if i['action']=='route:move'))
+  settled=copy.deepcopy(data)
+  settled['status']['print_watch']['paused_service']='motion'
+  settled['availability']=action_policy.availability(settled['status'],True,())
+  for state,blocked in (('printing',False),('paused',True)):
+   denied=copy.deepcopy(settled)
+   denied['status']['print_stats']['state']=state
+   denied['status']['bed_inspection']={'blocked':blocked}
+   denied['availability']=action_policy.availability(denied['status'],True,())
+   items,commands=self.render('failed_print',['route:move','jog:X:1'],denied)
+   self.assertFalse(any(i['action']=='jog:X:1' and i['enabled'] for i in items))
+   self.assertEqual(commands,[])
+  items,commands=self.render('failed_print',['route:move',{'snapshot':settled},'position:X',
+                  {'snapshot':data},'number:Set'],data)
+  self.assertFalse(any(i['action']=='position:X' and i['enabled'] for i in items))
+  self.assertFalse(any(i['action']=='number:Set' and i['enabled'] for i in items))
+  self.assertEqual(commands,[])
+
  def test_no_extrusion_prompt_opens_its_screen_and_uses_klipper_buttons(self):
   import action_policy
   data=copy.deepcopy(self.data)
@@ -3467,7 +3515,8 @@ while True:
   items,_=self.render('failed_print',actions=['route:objects','back'],data=data)
   self.assertTrue(any(item['action']=='failed_print_continue' for item in items))
   items,_=self.render('failed_print',actions=['route:move'],data=data)
-  self.assertTrue(any(item['action']=='failed_print_continue' for item in items))
+  self.assertTrue(any(item['action']=='route:failed_print' for item in items))
+  self.assertFalse(any(item['action']=='failed_print_continue' for item in items))
   _,commands=self.render('failed_print',actions=['route:objects',{'tap':[310,190]},
                                                  'exclude','confirmed'],data=data)
   self.assertIn({'action':'exclude','names':['Part_1'],'confirm':True},commands)

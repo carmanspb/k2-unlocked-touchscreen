@@ -139,13 +139,14 @@ static bool filament_attendance(void) {
 }
 
 bool presentation_service_recovery(void) {
-    return presentation_no_extrusion_pause() || filament_attendance();
+    return presentation_no_extrusion_pause() || filament_attendance() ||
+           (app.paused && presentation_failed_print_active());
 }
 
 bool presentation_paused_service(void) {
     /* Page visibility is not motion authorization. The backend's availability
      * contract and fresh Klipper guard decide which controls actually work. */
-    return presentation_service_recovery() || (app.paused && !presentation_failed_print_active());
+    return presentation_service_recovery() || app.paused;
 }
 
 bool presentation_no_extrusion_pause(void) {
@@ -286,10 +287,13 @@ bool presentation_allows_command(const char *name, const char *argument) {
         const bool nozzle_adjust = !strcmp(name, "temperature") && !strcmp(argument, "extruder");
         const bool xy = (!strcmp(name, "jog") || !strcmp(name, "position")) &&
                         (!strcmp(argument, "X") || !strcmp(argument, "Y"));
-        const bool service = xy || !strcmp(name, "move_step") || !strcmp(name, "extrude");
+        /* An ordinary failed-print alert needs XY inspection, not new
+         * filament service authority. Preserve existing recovery controls. */
+        const bool filament_service = presentation_no_extrusion_pause() || filament_attendance();
+        const bool inspection = xy || !strcmp(name, "move_step");
         const bool allowed_surface =
             presentation_paused_service() &&
-            (service || (nozzle_adjust && presentation_service_recovery()));
+            (inspection || (filament_service && (!strcmp(name, "extrude") || nozzle_adjust)));
         if (!allowed_surface)
             return false;
         /* ui_control_reason applies the shared, parameter-specific availability. */
