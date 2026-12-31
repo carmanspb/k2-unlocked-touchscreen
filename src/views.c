@@ -3335,7 +3335,8 @@ void views_record_firmware_success(void) {
 
 static bool firmware_result_notice(void) {
     char key[129];
-    if (!firmware_result_key(key, sizeof(key)))
+    if ((B("firmware_status_pending") && *S("software.firmware_installed_version")) ||
+        !firmware_result_key(key, sizeof(key)))
         return false;
     const char *title = S("software.firmware_result_title");
     if (!*title)
@@ -3371,10 +3372,36 @@ bool views_acknowledge_firmware_success(void) {
            acknowledge_firmware_result(app.firmware_success_receipt);
 }
 
+static char package_failure_acknowledged[129];
+
+static bool package_failure_notice(void) {
+    const char *job = S("software.package_failure");
+    if (!*job || !strcmp(job, package_failure_acknowledged) ||
+        !strcmp(job, S("prefs.package_failure_seen")))
+        return false;
+    software_message("Package update failed", "Please report this issue on GitHub.");
+    snprintf(app.package_result_dialog, sizeof(app.package_result_dialog), "%s", job);
+    return true;
+}
+
+void views_acknowledge_package_failure(void) {
+    if (!app.overlay || !*app.package_result_dialog)
+        return;
+    const char *job = S("software.package_failure");
+    if (strcmp(job, app.package_result_dialog)) {
+        app.dirty = true;
+        return;
+    }
+    cJSON *r = request("update_result_seen");
+    cJSON_AddStringToObject(r, "package_job", job);
+    cJSON_AddStringToObject(r, "result", "failed");
+    ui_send(r);
+    snprintf(package_failure_acknowledged, sizeof(package_failure_acknowledged), "%s", job);
+}
+
 static void firmware_notice(void) {
     const char *release = S("software.release_id");
     if (app.overlay || app.software_waiting || !updates_ready() || B("platform.asleep") ||
-        (B("firmware_status_pending") && *S("software.firmware_installed_version")) ||
         B("first_run.required"))
         return;
     const PresentationPolicy *policy = presentation_policy();
@@ -3387,6 +3414,8 @@ static void firmware_notice(void) {
         (!strcmp(app.route, "home") || !strcmp(app.route, "update") ||
          (recovery && !strcmp(app.route, "printer_status"))) &&
         firmware_result_notice())
+        return;
+    if ((idle || recovery) && package_failure_notice())
         return;
     if (!idle)
         return;

@@ -935,6 +935,14 @@ class Service:
             return
         if action == "update_result_seen":
             with self.lock:
+                if "package_job" in request:
+                    job = self.software_summary.get("package_failure")
+                    if (job and request.get("package_job") == job and request.get("result") == "failed"
+                            and self.prefs.get("package_failure_seen") != job):
+                        self.prefs["package_failure_seen"] = job
+                        self.save_preferences()
+                        self.notify_state()
+                    return
                 attempt = self.software_summary.get("firmware_attempt")
                 result = self.software_summary.get("firmware_result")
                 key = f"{attempt}:{result}"
@@ -4033,10 +4041,18 @@ class Service:
             job = state.get("package_job")
             if not summary.get("package_updating") and isinstance(job, str) and 0 < len(job) <= 128:
                 summary["package_success"] = job
+        failure_job = firmware_updates.package_failure(state)
+        if failure_job:
+            summary.pop("package_result", None)
+            summary["package_failure"] = failure_job
         percent = state.get("percent")
         if type(percent) is int and 0 <= percent <= 100:
             summary["percent"] = percent
         with self.lock:
+            if failure_job and failure_job != self.software_summary.get("package_failure"):
+                # Existing backend stdout/stderr goes to the printer's syslog.
+                print(f"Package update failed: {state['package_result']}",
+                      file=sys.stderr, flush=True)
             summary.update(
                 supported=True, components=self.software_summary["components"]
             )
@@ -4187,6 +4203,7 @@ class Service:
                     raise ValueError("Wait for the filament change to finish.")
         if package:
             with self.package_io:
+                previous_job = (self.package_state or {}).get("package_job")
                 try:
                     state = firmware_updates.command("update_packages", package_id=release_id)
                 except OSError:
@@ -4194,6 +4211,19 @@ class Service:
                     # whether the request was accepted before K2 System restarted.
                     self.publish_packages(dict(self.package_state or {}, package_updating=True))
                     return
+                except ValueError as error:
+                    # A worker launch failure is both an API error and a failed job.
+                    # Show the new receipt once; preserve ordinary admission errors.
+                    if (isinstance(error.__cause__, firmware_updates.SystemAPIError)
+                            and error.__cause__.code != "operation_failed"):
+                        raise
+                    try:
+                        state = firmware_updates.command("status")
+                    except (OSError, ValueError):
+                        state = None
+                    failed_job = firmware_updates.package_failure(state or {})
+                    if not failed_job or failed_job == previous_job:
+                        raise
                 self.publish_packages(state)
         else:
             self.start_firmware(release_id)

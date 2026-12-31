@@ -66,6 +66,30 @@ def firmware_result(value):
     return result
 
 
+# Worker results with an actual failed transaction. Busy deferrals, explicit
+# restart instructions and installed-but-unhealthy outcomes stay informational.
+PACKAGE_FAILURE_RESULTS = {
+    "Package update failed.",
+    "Package update failed. Check the printer and installed versions.",
+    "Package update interrupted. Check the printer before trying again.",
+    "Could not start the package update.",
+    "Update storage is unavailable.",
+    "Cannot prepare update storage.",
+    "Could not verify the update. Check for updates again.",
+    "Could not confirm enough space for the update.",
+    "Could not pause print submissions.",
+}
+
+
+def package_failure(state):
+    job = state.get("package_job")
+    result = state.get("package_result")
+    if (not state.get("package_updating") and isinstance(job, str) and 0 < len(job) <= 128
+            and isinstance(result, str) and result in PACKAGE_FAILURE_RESULTS):
+        return job
+    return ""
+
+
 CHECK_TIMING_DEFAULTS = {
     "startup_delay_seconds": 30,
     "check_interval_seconds": 43200,
