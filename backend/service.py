@@ -4135,8 +4135,8 @@ class Service:
                         self.firmware_state.pop("release", None)
                         self.firmware_check_requested = True
                 else:
-                    if stage == "complete":
-                        self.firmware_state.pop("release", None)
+                    # The durable attempt outcome is independent of the
+                    # authoritative availability returned by firmware.check.
                     self.firmware_state.update(outcome)
             self.firmware_connected = True
             self.publish_update_state()

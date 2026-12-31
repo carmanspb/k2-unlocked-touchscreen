@@ -635,6 +635,27 @@ class FirmwareUpdatesTests(unittest.TestCase):
         self.assertEqual(self.service.software_summary["firmware_attempt"], "B" * 26)
         self.assertIn("Please report this issue on GitHub.", self.service.software_summary["message"])
 
+    def test_historical_completion_preserves_new_firmware_offer(self):
+        channels = {"installed_channel": "beta", "preferred_channel": "alpha"}
+        receipt = {**channels, "stage": "complete", "attempt_id": "A" * 26,
+                   "release_id": "installed-offer", "target_version": "5.9.1-beta.1",
+                   "installed_version": "5.9.1-beta.1"}
+        self.service.firmware_progress(receipt)
+        with patch("firmware_updates.firmware_command", return_value={**channels,
+                "release": {"id": "new-offer", "version": "5.9.2-beta.1"}}):
+            self.service.check_firmware()
+        for _ in range(3):
+            self.service.firmware_progress(receipt)
+            self.assertEqual(self.service.software_summary["release_id"], "new-offer")
+            self.assertEqual(self.service.software_summary["version"], "5.9.2-beta.1")
+            self.assertEqual(self.service.software_summary["firmware_result"], "complete")
+        self.service.firmware_progress({**receipt, "release_id": "new-offer",
+            "target_version": "5.9.2-beta.1", "installed_version": "5.9.2-beta.1"})
+        self.assertEqual(self.service.software_summary["release_id"], "new-offer")
+        with patch("firmware_updates.firmware_command", return_value={**channels, "release": None}):
+            self.service.check_firmware()
+        self.assertNotIn("release_id", self.service.software_summary)
+
     def test_green_firmware_success_requires_matching_verified_receipt(self):
         receipt = {"stage": "complete", "attempt_id": "A" * 26,
                    "target_version": "5.9.0-beta.1", "installed_version": "5.9.0-beta.1"}

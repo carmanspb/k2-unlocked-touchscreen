@@ -284,6 +284,25 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('home',data=acknowledged)
   self.assertNotIn('firmware_ok',[i['action'] for i in items])
 
+ def test_previous_firmware_completion_is_not_an_updates_footer(self):
+  self.data['firmware_status_pending']=False
+  self.data['software']={'connected':True,'release_id':'next','version':'5.9.2-beta.1',
+                         'package_id':'packages','firmware_result':'complete','firmware_attempt':'A'*26,
+                         'message':'K2 Unlocked 5.9.1-beta.1\nFirmware upgraded.',
+                         'firmware_installed_version':'5.9.1-beta.1'}
+  self.data['prefs']['firmware_result_seen']='A'*26+':complete'
+  items,commands=self.render('update')
+  self.assertIn('update_details',[i['action'] for i in items])
+  self.assertIn('update_review',[i['action'] for i in items])
+  self.assertEqual(commands,[])
+  image=self.path/'screen.ppm'
+  actual=image.read_bytes()
+  no_history=copy.deepcopy(self.data)
+  for key in ('firmware_result','firmware_attempt','firmware_installed_version','message'):
+   no_history['software'].pop(key)
+  self.render('update',data=no_history)
+  self.assertEqual(actual,image.read_bytes())
+
  def test_replaced_firmware_success_rejects_the_gesture_for_the_previous_receipt(self):
   self.data['firmware_status_pending']=False
   self.data['software']={'connected':True,'firmware_result':'complete','firmware_attempt':'A'*26,
