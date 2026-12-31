@@ -76,7 +76,6 @@ class Unlocked:
             objects['temperature_fan chamber_fan'] = ['manual_speed']
         if native_cfs:
             objects.update(box=None,box_api=None)
-            objects["external_rfid_reader"] = ["applied_scan_id", "applied_scan_sequence"]
         return objects
 
     @staticmethod

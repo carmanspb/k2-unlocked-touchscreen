@@ -197,13 +197,6 @@ class K2SystemAdapter:
         self._call("usb.export", {"id": drive_id, "kind": kind, "name": name},
                    timeout=50)
 
-    def rfid_success_sound(self):
-        # Older System packages and boards without a beeper are optional.
-        try:
-            self._call("sound.play", {"cue": "rfid_success"}, timeout=0.5)
-        except RuntimeError:
-            pass
-
     def set_backlight(self, *, percent=None, on=None):
         params = {"percent": percent} if percent is not None else {"on": on}
         self._call("backlight.set", params)
