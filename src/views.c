@@ -3328,10 +3328,21 @@ static bool firmware_result_notice(void) {
 
 static void firmware_notice(void) {
     const char *release = S("software.release_id");
-    if (app.overlay || app.software_waiting || !updates_ready() || !software_idle() ||
-        B("platform.asleep") || B("first_run.required") || presentation_policy()->surface != NORMAL)
+    if (app.overlay || app.software_waiting || !updates_ready() || B("platform.asleep") ||
+        B("first_run.required"))
         return;
-    if ((!strcmp(app.route, "home") || !strcmp(app.route, "update")) && firmware_result_notice())
+    const PresentationPolicy *policy = presentation_policy();
+    bool idle = policy->surface == NORMAL && software_idle();
+    /* A terminal update result is useful even if printer initialization failed.
+     * The ordinary recovery surface permits diagnostics, not firmware install. */
+    bool recovery =
+        policy->stage == PRESENTATION_PRINTER_LOST && !*ui_control_reason("route:update");
+    if ((idle || recovery) &&
+        (!strcmp(app.route, "home") || !strcmp(app.route, "update") ||
+         (recovery && !strcmp(app.route, "printer_status"))) &&
+        firmware_result_notice())
+        return;
+    if (!idle)
         return;
     if (strcmp(app.route, "home") || !*release || !strcmp(release, software_notified) ||
         !strcmp(release, S("prefs.firmware_notice")))

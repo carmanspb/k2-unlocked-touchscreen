@@ -197,6 +197,28 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('home')
   self.assertIn('close',[item['action'] for item in items])
 
+ def test_firmware_failure_popup_on_printer_recovery_without_enabling_install(self):
+  self.data['software']={'connected':True,'firmware_result':'failed','firmware_attempt':'A'*26,
+      'message':'Printer services did not become ready.','release_id':'new','version':'5.9.0-beta.1'}
+  for mode in ('shutdown','error','disconnected'):
+   with self.subTest(mode=mode):
+    self.service.status=status()
+    if mode=='disconnected':
+     self.service.connected=False
+    else:
+     self.service.connected=True
+     self.service.status['webhooks']={'state':mode,'state_message':'Printer unavailable'}
+    data=self.service.snapshot();data['first_run']['required']=False
+    data['software']=self.data['software']
+    steps=[{'advance_ms':120001}]
+    items,_=self.render('printer_status',steps,data)
+    self.assertIn('close',[i['action'] for i in items])
+    self.assertTrue(next(i['enabled'] for i in items if i['action']=='route:update'))
+    items,commands=self.render('printer_status',steps+['route:update','update_install'],data)
+    self.assertNotIn('update_install',[i['action'] for i in items if i['enabled']])
+    self.assertNotIn('close',[i['action'] for i in items])
+    self.assertFalse(any(c.get('action')=='update_install' for c in commands))
+
  def test_package_result_and_firmware_message_are_both_visible(self):
   software={'connected':True,'message':'Firmware updated.','package_result':'Package update failed.'}
   self.data['software']=software
