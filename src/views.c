@@ -2876,9 +2876,10 @@ static void update_view(void) {
     }
     if (*S("software.release_id")) {
         SettingsItem firmware = {.kind = SETTINGS_ITEM_SUBMENU,
-                                 .label = "Firmware update available",
+                                 .label = "Firmware upgrade available",
                                  .subtitle = S("software.version"),
-                                 .action = ready ? "update_details" : NULL};
+                                 .action = ready ? "update_details" : NULL,
+                                 .accent_icon = "circle-arrow-up"};
         settings_item(list, y, &firmware);
         y += SETTINGS_ROW_PITCH;
     }
@@ -2886,7 +2887,8 @@ static void update_view(void) {
         SettingsItem packages = {.kind = SETTINGS_ITEM_SUBMENU,
                                  .label = "Package updates",
                                  .subtitle = "Review changes",
-                                 .action = ready ? "update_review" : NULL};
+                                 .action = ready ? "update_review" : NULL,
+                                 .accent_icon = "package"};
         settings_item(list, y, &packages);
         y += SETTINGS_ROW_PITCH;
     }
@@ -3361,15 +3363,15 @@ static void firmware_notice(void) {
         !strcmp(release, S("prefs.firmware_notice")))
         return;
     mark_firmware_seen(release);
-    modal_frame("Firmware update available", 120, 60, 560, 360, false);
     char notice[280];
-    snprintf(notice, sizeof(notice),
-             "K2 Unlocked %s includes a new platform or kernel. Installing the full firmware will "
-             "restart your printer.",
-             S("software.version"));
-    modal_message(notice);
+    snprintf(notice, sizeof(notice), "K2 Unlocked %s is available", S("software.version"));
+    modal_frame("", 120, 60, 560, 360, false);
+    lv_obj_t *message = text(app.body, notice, 24, 0, 512, &font_heading_28, false);
+    lv_obj_update_layout(message);
+    lv_obj_set_y(message, (282 - lv_obj_get_height(message)) / 2);
+    lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
     button(app.body, "Later", 24, 282, 236, 60, "close", false);
-    button(app.body, "View update", 300, 282, 236, 60, "update_details", true);
+    button(app.body, "Release notes", 300, 282, 236, 60, "update_details", true);
 }
 
 static bool boot_ready(void) {

@@ -74,6 +74,55 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('home')
   self.assertNotIn('update_details',[item['action'] for item in items])
 
+ def test_firmware_notice_uses_one_centered_dynamic_line_and_preserves_buttons(self):
+  from PIL import Image
+  self.data['software']={'connected':True,'release_id':'fw','version':'5.9.0-beta.1'}
+  items,commands=self.render('home')
+  self.assertEqual(commands,[])
+  self.assert_rect(items,'close',[144,342,236,60])
+  self.assert_rect(items,'update_details',[420,342,236,60])
+  def message_pixels():
+   with Image.open(self.path/'screen.ppm') as picture:
+    message=picture.crop((140,80,660,322)).convert('RGB')
+    mask=message.point(lambda x:255 if x>180 else 0).convert('L')
+    return mask.getbbox(),message.tobytes()
+  bounds,first=message_pixels()
+  self.assertIsNotNone(bounds)
+  x0,y0,x1,y1=bounds
+  self.assertLess(abs((x0+x1)/2-260),3)
+  self.assertLess(abs((y0+y1)/2-121),3)
+  self.assertLess(y1-y0,36)
+  self.data['software']['version']='5.7.0-alpha.1'
+  self.render('home')
+  _,second=message_pixels()
+  self.assertNotEqual(first,second)
+  items,_=self.render('home',['update_details'])
+  self.assertTrue(any(i['action']=='update_install' and i['enabled'] for i in items))
+
+ def test_offer_rows_use_the_corresponding_accent_icons(self):
+  from PIL import Image
+  pkg={'package_id':'packages','packages':[{'name':'Camera','version':'2.0'}]}
+  fw={'release_id':'firmware','version':'5.9.0-beta.1'}
+  row_icons={}
+  for offered,expected in ((pkg,{'update_review'}),(fw,{'update_details'}),
+                           ({**pkg,**fw},{'update_review','update_details'}),
+                           ({},set())):
+   with self.subTest(offered=offered):
+    self.data['software']={'connected':True,**offered}
+    items,_=self.render('update')
+    rows={i['action']:i['rect'] for i in items
+          if i['action'] in ('update_review','update_details')}
+    self.assertEqual(set(rows),expected)
+    with Image.open(self.path/'screen.ppm') as screen:
+     for action,(x,y,w,h) in rows.items():
+      icon=screen.crop((x+w-83,y+24,x+w-55,y+52)).convert('RGB')
+      self.assertGreater(sum(n for n,(r,g,b) in icon.getcolors(784) if b-r>80 and b-g>60),20)
+      pixels=icon.tobytes()
+      if action in row_icons:self.assertEqual(row_icons[action],pixels)
+      row_icons[action]=pixels
+  self.assertEqual(set(row_icons),{'update_review','update_details'})
+  self.assertNotEqual(row_icons['update_review'],row_icons['update_details'])
+
  def test_firmware_channel_hidden_until_ten_deliberate_taps(self):
   data=copy.deepcopy(self.data)
   data['software']={'connected':True,'installed_channel':'stable','preferred_channel':'stable',
