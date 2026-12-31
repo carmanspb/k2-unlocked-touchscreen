@@ -30,36 +30,39 @@ def firmware_result(value):
     stage = value.get("stage")
     if stage not in ("failed", "complete"):
         return {}
-    failure = {
-        "download-failed": "Firmware download failed. Check your connection and retry in Software updates.",
-        "offer-changed": "The available firmware changed. Check for updates again.",
-        "handoff-failed": "The firmware installer could not start. Retry in Software updates.",
-        "handoff-interrupted": "The installer did not complete startup. Retry in Software updates, or share update logs.",
-        "trial-identity": "The installed firmware could not be confirmed. Check Installed software and share update logs before retrying.",
-        "trial-health": "Firmware booted, but printer services did not become ready. Share update logs before retrying.",
-        "confirmation": "Firmware confirmation failed. Share update logs before retrying.",
-        "cleanup": "Firmware was verified, but update cleanup is incomplete. Share update logs before retrying.",
-        "status-unavailable": "Firmware update status could not be verified. Check Installed software and share update logs before retrying.",
-    }
-    reason = value.get("reason")
-    if stage == "complete":
-        message = ("Firmware installed and verified, but the confirmation status could not be saved."
-                   if reason == "status-unavailable" else "Firmware updated.")
+    incomplete = {"trial-identity", "trial-health", "confirmation", "cleanup", "status-unavailable"}
+    raw_reason = value.get("reason")
+    reason = raw_reason if isinstance(raw_reason, str) else ""
+    target, current = value.get("target_version"), value.get("installed_version")
+    if (reason in incomplete or (stage == "complete" and
+            (raw_reason not in (None, "") or (current not in (None, "") and current != target)))):
+        title = "Firmware upgrade incomplete"
+        message = "The firmware upgrade could not be completed. Please report this issue on GitHub."
+    elif stage == "complete":
+        title = "Firmware upgrade status"
+        message = "Firmware upgraded."
+    elif reason == "download-failed":
+        title = "Firmware download failed"
+        message = "Check your connection and retry."
     else:
-        message = failure.get(reason if isinstance(reason, str) else "",
-                              "Firmware update stopped. Check the printer.")
+        title = "Firmware upgrade failed"
+        message = ("The firmware installer could not start. Please report this issue on GitHub."
+                   if reason in ("handoff-failed", "handoff-interrupted") else
+                   "The firmware upgrade could not be completed. Please report this issue on GitHub.")
     version_pattern = r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta)\.[0-9]+)?"
-    target = value.get("target_version")
-    if isinstance(target, str) and len(target) <= 48 and re.fullmatch(version_pattern, target):
+    if (stage == "complete" and title == "Firmware upgrade status" and isinstance(target, str) and len(target) <= 48
+            and re.fullmatch(version_pattern, target)):
         message = f"K2 Unlocked {target}\n{message}"
-    current = value.get("installed_version")
-    if (stage == "failed" and isinstance(current, str) and len(current) <= 48
-            and re.fullmatch(version_pattern, current)):
-        message += f"\nRunning firmware: {current}."
     result = {"message": message}
     attempt = value.get("attempt_id")
     if isinstance(attempt, str) and re.fullmatch(r"[A-Z2-7]{26}", attempt):
-        result.update(firmware_result=stage, firmware_attempt=attempt)
+        result.update(firmware_result=stage, firmware_attempt=attempt, firmware_result_title=title)
+        if (stage == "complete" and raw_reason in (None, "") and isinstance(target, str)
+                and len(target) <= 48 and re.fullmatch(version_pattern, target)
+                and current == target):
+            # The system confirms the signed target, then reports actual running identity.
+            # Leave older or incomplete receipts on the ordinary result dialog.
+            result["firmware_installed_version"] = current
     return result
 
 
@@ -265,28 +268,29 @@ def review_rows(items, releases):
 
 
 def install_wait_reason(status, connected, operation=False, *, package=False):
+    change = "updating" if package else "upgrading the firmware"
     if not connected and package:
-        return "Wait for the current operation to finish before updating." if operation else ""
+        return f"Wait for the current operation to finish before {change}." if operation else ""
     if not package and (not connected or status.get("webhooks", {}).get("state") != "ready"):
         return "Wait for the printer connection and Klipper to be ready."
     state = status.get("print_stats", {}).get("state")
     if state == "printing":
-        return "Wait for the print to finish before updating."
+        return f"Wait for the print to finish before {change}."
     if state == "paused":
-        return "Finish or cancel the paused print before updating."
+        return f"Finish or cancel the paused print before {change}."
     if state == "error":
-        return "Clear the print error before updating."
+        return f"Clear the print error before {change}."
     motor = status.get("motor_control", {})
     if motor.get("is_homing"):
-        return "Wait for homing to finish before updating."
+        return f"Wait for homing to finish before {change}."
     if not package and motor.get("motor_ready") is False:
-        return "Wait for the printer motors to become ready before updating."
+        return f"Wait for the printer motors to become ready before {change}."
     cfs = status.get("k2_cfs", {})
     if cfs.get("change_pending") or (cfs.get("filament_activity") or {}).get("action") in {"load", "unload"}:
-        return "Wait for the filament change to finish before updating."
+        return f"Wait for the filament change to finish before {change}."
     if ((not package and state not in {"standby", "complete", "cancelled"})
             or status.get("idle_timeout", {}).get("state") == "Printing" or operation):
-        return "Wait for the current operation to finish before updating."
+        return f"Wait for the current operation to finish before {change}."
     return ""
 
 
@@ -302,9 +306,13 @@ def command(action, **fields):
         except (OSError, RuntimeError, ValueError) as error:
             # A dropped start reply is ambiguous. Never send a second start.
             if action == "update_packages":
-                raise OSError("Checking update status after losing contact with K2 System.") from error
+                raise OSError("Checking package update status after losing contact with K2 System.") from error
             raise OSError("K2 System is unavailable.") from error
     return firmware_command(action, **fields)
+
+
+class FirmwareOfferChanged(ValueError):
+    """The selected signed firmware offer is no longer current."""
 
 
 def firmware_command(action, **fields):
@@ -314,6 +322,8 @@ def firmware_command(action, **fields):
         return SystemAPI().call("firmware." + action, fields or None,
                                 timeout=48 if action in {"check", "install"} else 6)
     except SystemAPIError as error:
+        if action == "install" and error.code == "stale":
+            raise FirmwareOfferChanged(str(error)) from error
         raise ValueError(str(error)) from error
     except (OSError, RuntimeError, ValueError) as error:
-        raise OSError("Could not reach the firmware updater.") from error
+        raise OSError("Could not reach the firmware upgrade service.") from error

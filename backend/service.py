@@ -240,6 +240,7 @@ class Service:
         self.firmware_connected = False
         self.firmware_status_pending = True
         self.firmware_check_requested = False
+        self.stale_firmware_attempt = ""
         self.firmware_state = {}
         self.firmware_io = threading.Lock()
         self.boot_firmware = {"id": "", "pending": False, "checking": False}
@@ -3832,7 +3833,7 @@ class Service:
                 if not state["id"] or selected == state["id"]:
                     return
                 if self.software_pending or self.package_updating or self.software_summary.get("stage"):
-                    raise ValueError("Wait for the software update to finish.")
+                    raise ValueError("Wait for the current operation to finish.")
             self.boot_firmware = dict(state, id=selected or state["id"], checking=selected is None,
                                       pending=selected is not None, error="")
             self.notify_state()
@@ -4023,7 +4024,8 @@ class Service:
             if (isinstance(release_id, str) and 0 < len(release_id) <= 128
                     and isinstance(version, str) and version):
                 summary["release_id"], summary["version"] = release_id[:128], version[:80]
-        for field in ("stage", "message", "package_result", "firmware_result", "firmware_attempt"):
+        for field in ("stage", "message", "package_result", "firmware_result", "firmware_attempt",
+                      "firmware_installed_version", "firmware_result_title"):
             if isinstance(state.get(field), str):
                 summary[field] = state[field][:512]
         if summary.get("package_result") == "Packages updated.":
@@ -4074,14 +4076,15 @@ class Service:
             return release
 
     def firmware_progress(self, result):
-        stages = {"downloading": "Downloading firmware", "preparing": "Preparing firmware",
+        stages = {"downloading": "Downloading firmware", "preparing": "Preparing firmware upgrade",
                   "restarting": "Restarting printer", "confirming": "Checking firmware"}
         stage = result.get("stage")
         with self.lock:
             if self.firmware_status_pending:
                 self.firmware_status_pending = False
                 self.notify_state()
-            for field in ("stage", "message", "firmware_result", "firmware_attempt"):
+            for field in ("stage", "message", "firmware_result", "firmware_attempt",
+                          "firmware_installed_version", "firmware_result_title"):
                 self.firmware_state.pop(field, None)
             previous_channel = self.firmware_state.get("preferred_channel")
             channels = firmware_updates.channel_state(result)
@@ -4096,9 +4099,19 @@ class Service:
             if stage in stages:
                 self.firmware_state.update(stage=stages[stage], message="Keep your printer on.")
             elif stage in ("failed", "complete"):
-                if stage == "complete":
-                    self.firmware_state.pop("release", None)
-                self.firmware_state.update(firmware_updates.firmware_result(result))
+                outcome = firmware_updates.firmware_result(result)
+                if stage == "failed" and result.get("reason") == "offer-changed":
+                    # The old signed offer was rejected before handoff. Discover the
+                    # current offer once, never turn the failed attempt into a new install.
+                    attempt = outcome.get("firmware_attempt", "legacy")
+                    if attempt != self.stale_firmware_attempt:
+                        self.stale_firmware_attempt = attempt
+                        self.firmware_state.pop("release", None)
+                        self.firmware_check_requested = True
+                else:
+                    if stage == "complete":
+                        self.firmware_state.pop("release", None)
+                    self.firmware_state.update(outcome)
             self.firmware_connected = True
             self.publish_update_state()
 
@@ -4146,17 +4159,17 @@ class Service:
             time.sleep(1 if self.package_updating else 5)
 
     def install_software(self, request, release_id):
+        package = request["action"] == "update_packages"
         if request.get("confirmed") is not True:
-            raise ValueError("Installation requires confirmation")
+            raise ValueError("Confirm the package update" if package else "Confirm the firmware upgrade")
         with self.lock:
-            package = request["action"] == "update_packages"
             if self.software_summary.get("stage") or self.software_summary.get("package_updating"):
-                raise ValueError("An update is in progress")
+                raise ValueError("An operation is in progress")
             if package:
                 if release_id != self.software_summary.get("package_id"):
                     raise ValueError("Package updates changed. Review them again.")
             elif release_id != self.software_summary.get("release_id"):
-                raise ValueError("The available release changed. Review it again.")
+                raise firmware_updates.FirmwareOfferChanged("The available release changed.")
             reason = firmware_updates.install_wait_reason(
                 self.status, self.connected,
                 bool(self.operations or self.bed_screws.claimed or
@@ -4166,9 +4179,9 @@ class Service:
             if not package:
                 sensor = self.status.get("filament_switch_sensor filament_sensor") or {}
                 if sensor.get("filament_detected") is True:
-                    raise ValueError("Unload the filament before updating the firmware.")
+                    raise ValueError("Unload the filament before upgrading the firmware.")
                 if sensor.get("filament_detected") is not False:
-                    raise ValueError("Wait for the filament sensor before updating the firmware.")
+                    raise ValueError("Wait for the filament sensor before upgrading the firmware.")
                 activity = model.filament_activity(self.status)
                 if activity and activity["action"] in ("load", "unload"):
                     raise ValueError("Wait for the filament change to finish.")
@@ -4194,7 +4207,7 @@ class Service:
                     raise
                 # A lost reply may mean the download already started. Poll, never retry.
                 with self.lock:
-                    self.firmware_state["stage"] = "Checking update status"
+                    self.firmware_state["stage"] = "Checking upgrade status"
                     self.publish_update_state()
                 return
             self.firmware_progress(result)
@@ -4204,7 +4217,7 @@ class Service:
         response = {"request_id": request["request_id"], "action": action}
         try:
             if action != "update_check" and not self.software_summary["connected"]:
-                raise ValueError("Firmware updater is unavailable")
+                raise ValueError("Firmware upgrade service is unavailable")
             if action in {"update_packages", "update_automatic"} and self.software_summary.get("packages_offline"):
                 raise ValueError("Package updater is unavailable")
             if action == "update_automatic":
@@ -4225,7 +4238,7 @@ class Service:
                     if reason:
                         raise ValueError(reason)
                     if self.software_summary.get("stage") or self.package_updating:
-                        raise ValueError("Wait for the software update to finish.")
+                        raise ValueError("Wait for the current operation to finish.")
                 with self.firmware_io:
                     result = firmware_updates.firmware_command("channel.set", channel=channel)
                     channels = firmware_updates.channel_state(result)
@@ -4267,6 +4280,19 @@ class Service:
                     response.update(self.software_details(release_id))
                 else:
                     self.install_software(request, release_id)
+        except firmware_updates.FirmwareOfferChanged:
+            # A stale signed offer is normal discovery, not an installation failure.
+            # The replacement is reviewed and confirmed separately.
+            with self.lock:
+                self.firmware_state.pop("release", None)
+                self.publish_update_state()
+            try:
+                release = self.check_firmware()
+                if release:
+                    response.update(self.software_details(release["id"]))
+            except (OSError, ValueError):
+                with self.lock:
+                    self.firmware_check_requested = True
         except (OSError, ValueError) as error:
             response["error"] = str(error)[:512]
         finally:
@@ -4285,7 +4311,7 @@ class Service:
         elif not release.get("notes"):
             release = dict(release, notes=f"Platform {release.get('platform', '')}\nKernel {release.get('kernel', '')}")
         if not isinstance(release, dict) or release.get("id") != release_id:
-            raise ValueError("The available release changed. Review it again.")
+            raise firmware_updates.FirmwareOfferChanged("The available release changed.")
         version, notes = release.get("version"), release.get("notes")
         if not isinstance(version, str) or not isinstance(notes, str) or not version:
             raise ValueError("Release details are unavailable")

@@ -74,6 +74,55 @@ class NativeUI(unittest.TestCase):
   items,_=self.render('home')
   self.assertNotIn('update_details',[item['action'] for item in items])
 
+ def test_firmware_notice_uses_one_centered_dynamic_line_and_preserves_buttons(self):
+  from PIL import Image
+  self.data['software']={'connected':True,'release_id':'fw','version':'5.9.0-beta.1'}
+  items,commands=self.render('home')
+  self.assertEqual(commands,[])
+  self.assert_rect(items,'close',[144,342,236,60])
+  self.assert_rect(items,'update_details',[420,342,236,60])
+  def message_pixels():
+   with Image.open(self.path/'screen.ppm') as picture:
+    message=picture.crop((140,80,660,322)).convert('RGB')
+    mask=message.point(lambda x:255 if x>180 else 0).convert('L')
+    return mask.getbbox(),message.tobytes()
+  bounds,first=message_pixels()
+  self.assertIsNotNone(bounds)
+  x0,y0,x1,y1=bounds
+  self.assertLess(abs((x0+x1)/2-260),3)
+  self.assertLess(abs((y0+y1)/2-121),3)
+  self.assertLess(y1-y0,36)
+  self.data['software']['version']='5.7.0-alpha.1'
+  self.render('home')
+  _,second=message_pixels()
+  self.assertNotEqual(first,second)
+  items,_=self.render('home',['update_details'])
+  self.assertTrue(any(i['action']=='update_install' and i['enabled'] for i in items))
+
+ def test_offer_rows_use_the_corresponding_accent_icons(self):
+  from PIL import Image
+  pkg={'package_id':'packages','packages':[{'name':'Camera','version':'2.0'}]}
+  fw={'release_id':'firmware','version':'5.9.0-beta.1'}
+  row_icons={}
+  for offered,expected in ((pkg,{'update_review'}),(fw,{'update_details'}),
+                           ({**pkg,**fw},{'update_review','update_details'}),
+                           ({},set())):
+   with self.subTest(offered=offered):
+    self.data['software']={'connected':True,**offered}
+    items,_=self.render('update')
+    rows={i['action']:i['rect'] for i in items
+          if i['action'] in ('update_review','update_details')}
+    self.assertEqual(set(rows),expected)
+    with Image.open(self.path/'screen.ppm') as screen:
+     for action,(x,y,w,h) in rows.items():
+      icon=screen.crop((x+w-83,y+24,x+w-55,y+52)).convert('RGB')
+      self.assertGreater(sum(n for n,(r,g,b) in icon.getcolors(784) if b-r>80 and b-g>60),20)
+      pixels=icon.tobytes()
+      if action in row_icons:self.assertEqual(row_icons[action],pixels)
+      row_icons[action]=pixels
+  self.assertEqual(set(row_icons),{'update_review','update_details'})
+  self.assertNotEqual(row_icons['update_review'],row_icons['update_details'])
+
  def test_firmware_channel_hidden_until_ten_deliberate_taps(self):
   data=copy.deepcopy(self.data)
   data['software']={'connected':True,'installed_channel':'stable','preferred_channel':'stable',
@@ -181,20 +230,19 @@ class NativeUI(unittest.TestCase):
       'message':'K2 Unlocked 5.9.0-beta.1\nThe installer did not complete startup. Retry in Software updates, or share update logs.\nRunning firmware: 5.7.0-alpha.1.'}
   for _ in range(2):  # Restarting the renderer before action must show it again.
    items,commands=self.render('home')
-   self.assert_rect(items,'close',[144,342,236,60])
-   self.assertIn('route:update',[item['action'] for item in items])
+   self.assert_rect(items,'close',[285,342,230,60])
+   self.assertNotIn('route:update',[item['action'] for item in items])
    self.assertEqual(commands,[])
   items,commands=self.render('home',[{'tap':[25,25]}])
   self.assertIn('close',[item['action'] for item in items])
   self.assertEqual(commands,[])
   ack={'action':'update_result_seen','attempt_id':attempt,'result':'failed'}
-  items,commands=self.render('home',[{'tap':[260,370]},'close'])
+  items,commands=self.render('home',[{'tap':[400,370]},'close'])
   self.assertNotIn('close',[item['action'] for item in items])
   self.assertEqual(commands,[ack])
   items,commands=self.render('home',[{'tap':[530,370]}])
-  self.assertIn('update_check',[item['action'] for item in items])
-  self.assertNotIn('close',[item['action'] for item in items])
-  self.assertEqual(commands,[ack])
+  self.assertIn('close',[item['action'] for item in items])
+  self.assertEqual(commands,[])
   self.data['prefs']['firmware_result_seen']=attempt+':failed'
   items,_=self.render('home')
   self.assertNotIn('close',[item['action'] for item in items])
@@ -209,6 +257,95 @@ class NativeUI(unittest.TestCase):
   self.assertEqual(commands,[])
   items,commands=self.render('home',['close'])
   self.assertEqual(commands,[{'action':'update_result_seen','attempt_id':attempt,'result':'complete'}])
+
+ def test_confirmed_firmware_success_reuses_package_screen_and_acknowledges_only_attempt(self):
+  from PIL import Image
+  self.data['firmware_status_pending']=False
+  self.data['software']={'connected':True,'firmware_result':'complete','firmware_attempt':'A'*26,
+                         'message':'K2 Unlocked 5.9.0-beta.1\nFirmware updated.',
+                         'firmware_installed_version':'5.9.0-beta.1'}
+  items,commands=self.render('home')
+  self.assertEqual([i['action'] for i in items if i['enabled']],['firmware_ok'])
+  self.assert_rect(items,'firmware_ok',[439,316,250,66])
+  self.assertEqual(commands,[])
+  image=self.path/'screen.ppm'
+  with Image.open(image) as picture:
+   first=picture.crop((330,210,798,280)).tobytes()
+  changed=copy.deepcopy(self.data)
+  changed['software']['firmware_installed_version']='5.7.0-alpha.1'
+  self.render('home',data=changed)
+  with Image.open(image) as picture:
+   self.assertNotEqual(first,picture.crop((330,210,798,280)).tobytes())
+  items,commands=self.render('home',['route:files','close','firmware_ok',{'snapshot':self.data}])
+  self.assertEqual(commands,[{'action':'update_result_seen','attempt_id':'A'*26,'result':'complete'}])
+  self.assertTrue(any(i['action']=='open_files' for i in items))
+  acknowledged=copy.deepcopy(self.data)
+  acknowledged['prefs']['firmware_result_seen']='A'*26+':complete'
+  items,_=self.render('home',data=acknowledged)
+  self.assertNotIn('firmware_ok',[i['action'] for i in items])
+
+ def test_replaced_firmware_success_rejects_the_gesture_for_the_previous_receipt(self):
+  self.data['firmware_status_pending']=False
+  self.data['software']={'connected':True,'firmware_result':'complete','firmware_attempt':'A'*26,
+                         'message':'Firmware updated.','firmware_installed_version':'5.9.0-beta.1'}
+  replacement=copy.deepcopy(self.data)
+  replacement['software'].update(firmware_attempt='B'*26,firmware_installed_version='5.9.0-beta.2')
+  actions=[{'queue_touch':[560,349,True]},{'snapshot':replacement},
+           {'queue_touch':[560,349,False]}]
+  items,commands=self.render('home',actions)
+  self.assertEqual(commands,[])
+  self.assertIn('firmware_ok',[i['action'] for i in items])
+  items,commands=self.render('home',actions+['firmware_ok'])
+  self.assertEqual(commands,[{'action':'update_result_seen','attempt_id':'B'*26,'result':'complete'}])
+
+ def test_firmware_success_does_not_replace_pending_failure_or_legacy_receipt(self):
+  self.data['firmware_status_pending']=False
+  self.data['software']={'connected':True,'firmware_result':'complete','firmware_attempt':'A'*26,
+                         'message':'Firmware updated.','firmware_installed_version':'5.9.0-beta.1'}
+  for case in ('pending','restarting','recovery','failure','cleanup','legacy','status-unavailable'):
+   with self.subTest(case=case):
+    data=copy.deepcopy(self.data)
+    if case=='pending':data['firmware_status_pending']=True
+    elif case=='restarting':data['firmware_updating']=True
+    elif case=='recovery':data['status']['webhooks']={'state':'shutdown'}
+    elif case in ('failure','cleanup','legacy','status-unavailable'):
+     data['software'].pop('firmware_installed_version')
+     if case in ('failure','cleanup'):data['software']['firmware_result']='failed'
+     if case=='status-unavailable':data['software']['message']='Firmware installed and verified, but the confirmation status could not be saved.'
+    items,commands=self.render('home',['firmware_ok'],data)
+    self.assertNotIn('firmware_ok',[i['action'] for i in items])
+    self.assertEqual(commands,[])
+    if case in ('failure','cleanup','legacy','status-unavailable'):
+     self.assertIn('close',[i['action'] for i in items])
+
+ def test_firmware_download_or_handoff_failure_uses_single_acknowledgment(self):
+  self.data['firmware_status_pending']=False
+  self.data['software']={'connected':True,'firmware_result':'failed','firmware_attempt':'A'*26,
+                         'message':'Firmware failed.'}
+  for reason in ('download-failed','handoff-failed'):
+   with self.subTest(reason=reason):
+    self.data['software']['firmware_result_title']=('Firmware download failed' if reason=='download-failed' else 'Firmware upgrade failed')
+    items,commands=self.render('home')
+    self.assert_rect(items,'close',[285,342,230,60])
+    self.assertNotIn('route:update',[i['action'] for i in items])
+    self.assertEqual(commands,[])
+    items,commands=self.render('home',['close'])
+    self.assertEqual(commands,[{'action':'update_result_seen','attempt_id':'A'*26,'result':'failed'}])
+
+ def test_changed_firmware_offer_returns_to_review_without_installing(self):
+  self.data['software']={'connected':True,'release_id':'old','version':'5.9.0-beta.1'}
+  self.data['status']['filament_switch_sensor filament_sensor']={'filament_detected':False}
+  changed=copy.deepcopy(self.data)
+  changed['software'].update(release_id='new',version='5.9.0-beta.2')
+  items,commands=self.render('update',['update_details','update_install',
+                                     {'snapshot':changed},'update_confirm'])
+  self.assertEqual(commands,[])
+  self.assertNotIn('update_confirm',[i['action'] for i in items])
+  self.assertTrue(next(i['enabled'] for i in items if i['action']=='update_install'))
+  items,commands=self.render('update',['update_details','update_install',
+                                     {'snapshot':changed},'update_install'])
+  self.assertTrue(next(i['enabled'] for i in items if i['action']=='update_confirm'))
+  self.assertEqual(commands,[])
 
  def test_firmware_result_replaced_while_dialog_is_open_is_not_acknowledged(self):
   self.data['software']={'connected':True,'firmware_result':'failed','firmware_attempt':'A'*26,
@@ -238,10 +375,10 @@ class NativeUI(unittest.TestCase):
     items,commands=self.render('printer_status',steps,data)
     self.assertIn('close',[i['action'] for i in items])
     self.assertEqual(commands,[])
-    self.assertTrue(next(i['enabled'] for i in items if i['action']=='route:update'))
+    self.assertNotIn('route:update',[i['action'] for i in items])
     items,commands=self.render('printer_status',steps+['close'],data)
     self.assertEqual(commands,[{'action':'update_result_seen','attempt_id':'A'*26,'result':'failed'}])
-    items,commands=self.render('printer_status',steps+['route:update','update_install'],data)
+    items,commands=self.render('printer_status',steps+['close','route:settings','route:system','route:update','update_install'],data)
     self.assertEqual(commands,[{'action':'update_result_seen','attempt_id':'A'*26,'result':'failed'}])
     self.assertNotIn('update_install',[i['action'] for i in items if i['enabled']])
     self.assertNotIn('close',[i['action'] for i in items])
@@ -546,16 +683,36 @@ while True:
   unloading['filament_activity']={'action':'unload','slot':'E'}
   unknown=copy.deepcopy(self.data)
   del unknown['status'][sensor]
-  for data in (self.data,unknown,unloading):
-   items,commands=self.render('update',actions+[{'snapshot':data},'update_confirm'])
-   self.assertIn('route:filament',[i['action'] for i in items])
-   self.assertNotIn('update_confirm',[i['action'] for i in items])
-   self.assertFalse(commands)
-  items,_=self.render('update',actions+[{'snapshot':clear}])
-  self.assertIn('update_confirm',[i['action'] for i in items])
-  items,_=self.render('update',actions+[{'snapshot':clear},{'snapshot':self.data}])
+  items,commands=self.render('update',actions+['update_confirm'])
+  self.assertIn('route:filament',[i['action'] for i in items])
   self.assertNotIn('update_confirm',[i['action'] for i in items])
-  self.assertEqual(self.render('update',actions+[{'snapshot':clear},'update_confirm','route:home']),([],[]))
+  self.assertFalse(commands)
+  for data in (unknown,unloading):
+   items,commands=self.render('update',actions+['update_confirm'],data)
+   self.assertNotIn('route:filament',[i['action'] for i in items])
+   self.assertNotIn('update_confirm',[i['action'] for i in items])
+   self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_install'))
+   self.assertFalse(commands)
+   # A sensor becoming unavailable while confirmation is open may not start firmware.
+   items,commands=self.render('update',actions+[{'snapshot':data},'update_confirm'],clear)
+   self.assertNotIn('route:filament',[i['action'] for i in items])
+   self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_confirm'))
+   self.assertFalse(commands)
+   # The existing notes button re-enables when discovery or unloading finishes.
+   items,commands=self.render('update',['update_details',{'snapshot':clear},'update_install'],data)
+   self.assertTrue(next(i['enabled'] for i in items if i['action']=='update_confirm'))
+   self.assertFalse(commands)
+  # A loaded prompt stays a single popup; return and explicitly re-enter the upgrade.
+  items,_=self.render('update',actions+[{'snapshot':clear}])
+  self.assertIn('route:filament',[i['action'] for i in items])
+  self.assertNotIn('update_confirm',[i['action'] for i in items])
+  items,_=self.render('update',actions+[{'snapshot':clear},'close']+actions)
+  self.assertTrue(next(i['enabled'] for i in items if i['action']=='update_confirm'))
+  items,commands=self.render('update',actions+[{'snapshot':self.data},'update_confirm'],clear)
+  self.assertNotIn('route:filament',[i['action'] for i in items])
+  self.assertFalse(next(i['enabled'] for i in items if i['action']=='update_confirm'))
+  self.assertFalse(commands)
+  self.assertEqual(self.render('update',actions+['update_confirm','route:home'],clear),([],[]))
 
  def test_firmware_blocks_through_restart_until_terminal_status(self):
   from PIL import Image

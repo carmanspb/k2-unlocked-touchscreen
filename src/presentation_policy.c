@@ -179,6 +179,12 @@ const PresentationPolicy *presentation_policy(void) {
         return &policies[PRESENTATION_HARDWARE_WORKFLOW];
     if (bed_screw_navigation_locked())
         return &policies[PRESENTATION_WIZARD];
+    if (app.service_link && stage == PRESENTATION_READY && !presentation_failed_print_active() &&
+        !B("first_run.required") && !B("firmware_status_pending") && B("software.connected") &&
+        !B("platform.asleep") && !B("software_pending") && !B("boot_firmware.pending") &&
+        !*S("software.stage") && jbool(J("availability.software_updates"), "enabled", true) &&
+        !cJSON_GetArraySize(J("operations")) && views_firmware_success_pending())
+        return &policies[PRESENTATION_FIRMWARE_COMPLETE];
     if (app.packages_complete && stage == PRESENTATION_READY && !presentation_failed_print_active())
         return &policies[PRESENTATION_PACKAGE_COMPLETE];
     return &policies[stage];
@@ -258,8 +264,12 @@ bool presentation_allows_command(const char *name, const char *argument) {
                                         "first_run_calibrate",
                                         "start",
                                         "resume"};
-    if (!app.service_link || presentation_policy()->surface == EXCEPTION)
+    if (!app.service_link)
         return false;
+    const PresentationPolicy *policy = presentation_policy();
+    if (policy->surface == EXCEPTION)
+        return policy->stage == PRESENTATION_FIRMWARE_COMPLETE &&
+               !strcmp(name, "update_result_seen");
     if (!strcmp(name, "gcode_prompt_button"))
         return presentation_printer_ready();
     if (listed(name, local, sizeof(local) / sizeof(*local)))
