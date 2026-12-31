@@ -3052,7 +3052,7 @@ static void software_details(const char *id, const char *version, const char *no
     app.update_install_status = text(app.body, "", 24, 328, 664, &font_ui_16, true);
     button(app.body, "Cancel", 24, 358, 300, 60, "close", false);
     app.update_install =
-        button(app.body, "Update firmware", 388, 358, 300, 60, "update_install", true);
+        button(app.body, "Upgrade firmware", 388, 358, 300, 60, "update_install", true);
     lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
     software_overlay();
 }
@@ -3123,23 +3123,27 @@ static void review_packages(void) {
 
 static bool current_offer(void) {
     return reviewing_package ? !strcmp(software_release, S("software.package_id"))
-                             : (app.fixture || !strcmp(software_release, S("software.release_id")));
+           : app.fixture && !*S("software.release_id") && B("software.fixture_has_update")
+               ? !strcmp(software_release, "fixture-1.5.0")
+               : !strcmp(software_release, S("software.release_id"));
+}
+
+static bool firmware_filament_waiting(void) {
+    const char *action = S("filament_activity.action");
+    return !strcmp(action, "load") || !strcmp(action, "unload") ||
+           B("status.k2_cfs.change_pending") ||
+           !cJSON_IsBool(J("status.filament_switch_sensor filament_sensor.filament_detected"));
 }
 
 static const char *firmware_filament_prompt(void) {
-    const cJSON *sensor = J("status.filament_switch_sensor filament_sensor.filament_detected");
-    const char *action = S("filament_activity.action");
-    if (!strcmp(action, "load") || !strcmp(action, "unload") || B("status.k2_cfs.change_pending"))
-        return "Wait for the filament change to finish";
-    if (!cJSON_IsBool(sensor))
-        return "Waiting for the filament sensor";
-    return cJSON_IsTrue(sensor) ? "Unload the filament, then come back here\nto update the firmware"
-                                : NULL;
+    return cJSON_IsTrue(J("status.filament_switch_sensor filament_sensor.filament_detected"))
+               ? "Unload the filament, then come back here\nto upgrade the firmware"
+               : NULL;
 }
 
 static void firmware_confirmation(void) {
     const char *prompt = firmware_filament_prompt();
-    modal_frame(prompt ? "Check filament" : "Update firmware?", 120, 60, 560, 360, false);
+    modal_frame(prompt ? "Check filament" : "Upgrade firmware?", 120, 60, 560, 360, false);
     button(app.body, "Cancel", 24, 282, 230, 60, "close", false);
     if (prompt) {
         app.update_filament = true;
@@ -3149,10 +3153,12 @@ static void firmware_confirmation(void) {
         return;
     }
     modal_message(
-        "This update removes extra software you installed\nand any local system changes.\n\n"
-        "Your printer will restart. Keep it on until\nthe update finishes.");
+        "Only K2 Unlocked is replaced. Creality stays untouched.\n"
+        "Extra software and local changes are removed. New defaults apply; supported hardware "
+        "settings, calibration and basic preferences are retained.\n"
+        "Your printer will restart. Keep it powered on until the upgrade finishes.");
     app.update_install_status = text(app.body, "", 24, 252, 512, &font_ui_16, true);
-    app.update_install = button(app.body, "Update", 306, 282, 230, 60, "update_confirm", true);
+    app.update_install = button(app.body, "Upgrade", 306, 282, 230, 60, "update_confirm", true);
     lv_obj_set_style_opa(app.update_install, LV_OPA_50, LV_STATE_DISABLED);
 }
 
@@ -3173,8 +3179,8 @@ static bool software_action(const char *action) {
         software_message(
             "Update packages automatically",
             "When your printer is idle, it installs new K2 packages and updates existing ones.\n\n"
-            "You'll get a separate notification when new firmware is available. "
-            "You choose when to install it.");
+            "You'll get a separate notification when a firmware upgrade is available. "
+            "You choose when to upgrade.");
         return true;
     }
     if (!updates_ready() || app.software_waiting || *ui_control_reason(action))
@@ -3227,14 +3233,15 @@ static bool software_action(const char *action) {
         else if (!cJSON_GetArraySize(J("software.packages")))
             software_message("Package updates", "Your K2 packages are up to date.");
     } else if (!strcmp(action, "update_install") && !reviewing_package && app.release_pages &&
-               software_idle() && current_offer()) {
+               software_idle() && current_offer() && !firmware_filament_waiting()) {
         firmware_confirmation();
         software_overlay();
     } else if (app.update_install && (reviewing_package || software_idle()) && current_offer() &&
-               (reviewing_package ? !lv_obj_has_flag(app.release_list, LV_OBJ_FLAG_HIDDEN) &&
-                                        !strcmp(action, "update_install")
-                                  : (!app.release_pages && !firmware_filament_prompt() &&
-                                     !strcmp(action, "update_confirm")))) {
+               (reviewing_package
+                    ? !lv_obj_has_flag(app.release_list, LV_OBJ_FLAG_HIDDEN) &&
+                          !strcmp(action, "update_install")
+                    : (!app.release_pages && !firmware_filament_prompt() &&
+                       !firmware_filament_waiting() && !strcmp(action, "update_confirm")))) {
         close_modal();
         if (app.fixture) {
             const char *key = reviewing_package ? "package_updating" : "firmware_updating";
@@ -3261,24 +3268,28 @@ static void software_overlay(void) {
     }
     if (app.software_waiting && !B("software.connected") && !B("software_pending"))
         app.software_waiting = 0;
-    if (app.update_filament || (app.update_install && !reviewing_package && !app.release_pages)) {
-        const char *prompt = firmware_filament_prompt();
-        if (app.update_filament != (prompt != NULL)) {
-            platform_cancel_touch();
-            firmware_confirmation();
-        } else if (prompt)
-            label_update(app.update_install_status, prompt);
+    if (!reviewing_package && (app.release_pages || app.update_install || app.update_filament) &&
+        !current_offer()) {
+        platform_cancel_touch();
+        close_modal();
+        if (updates_ready() && *S("software.release_id"))
+            software_action("update_details");
+        return;
     }
     if (app.update_install) {
         const char *reason =
-            !B("software.connected")                 ? "Updater unavailable"
-            : B("boot_firmware.pending")             ? "Saving boot firmware…"
-            : !current_offer()                       ? "This update is no longer available"
+            !B("software.connected")     ? "Updater unavailable"
+            : B("boot_firmware.pending") ? "Saving boot firmware…"
+            : !current_offer()           ? (reviewing_package ? "This update is no longer available"
+                                                              : "This upgrade is no longer available")
             : *ui_control_reason("update_install")   ? ui_control_reason("update_install")
-            : !reviewing_package && !software_idle() ? "Installation requires an idle printer"
-            : B("software_pending") || *S("software.stage") ? "Update in progress"
+            : !reviewing_package && !software_idle() ? "Firmware upgrade requires an idle printer"
+            : B("software_pending") || *S("software.stage") ? "Operation in progress"
                                                             : "";
-        if (*reason)
+        bool filament_blocked =
+            !reviewing_package &&
+            (firmware_filament_waiting() || (!app.release_pages && firmware_filament_prompt()));
+        if (*reason || filament_blocked)
             lv_obj_add_state(app.update_install, LV_STATE_DISABLED);
         else
             lv_obj_clear_state(app.update_install, LV_STATE_DISABLED);
@@ -3300,50 +3311,70 @@ static void software_overlay(void) {
     firmware_notice();
 }
 
-static bool firmware_result_notice(void) {
+static bool firmware_result_key(char *key, size_t size) {
     const char *attempt = S("software.firmware_attempt");
     const char *result = S("software.firmware_result");
     if (!*attempt || (strcmp(result, "failed") && strcmp(result, "complete")) ||
         !*S("software.message"))
         return false;
+    snprintf(key, size, "%s:%s", attempt, result);
+    return strcmp(key, firmware_result_acknowledged) &&
+           strcmp(key, S("prefs.firmware_result_seen"));
+}
+
+bool views_firmware_success_pending(void) {
     char key[129];
-    snprintf(key, sizeof(key), "%s:%s", attempt, result);
-    if (!strcmp(key, firmware_result_acknowledged) || !strcmp(key, S("prefs.firmware_result_seen")))
+    return *S("software.firmware_installed_version") &&
+           !strcmp(S("software.firmware_result"), "complete") &&
+           firmware_result_key(key, sizeof(key));
+}
+
+void views_record_firmware_success(void) {
+    firmware_result_key(app.firmware_success_receipt, sizeof(app.firmware_success_receipt));
+}
+
+static bool firmware_result_notice(void) {
+    char key[129];
+    if (!firmware_result_key(key, sizeof(key)))
         return false;
-    if (!strcmp(result, "failed")) {
-        modal_frame("Firmware update failed", 120, 60, 560, 360, false);
-        modal_message(S("software.message"));
-        button(app.body, "OK", 24, 282, 236, 60, "close", false);
-        button(app.body, "Software updates", 300, 282, 236, 60, "route:update", true);
-    } else {
-        software_message("Firmware update complete", S("software.message"));
-    }
+    const char *title = S("software.firmware_result_title");
+    if (!*title)
+        title = !strcmp(S("software.firmware_result"), "failed") ? "Firmware upgrade failed"
+                                                                 : "Firmware upgrade status";
+    software_message(title, S("software.message"));
     snprintf(app.firmware_result_dialog, sizeof(app.firmware_result_dialog), "%s", key);
     return true;
 }
 
-void views_acknowledge_firmware_result(void) {
-    if (!app.overlay || !*app.firmware_result_dialog)
-        return;
-    const char *attempt = S("software.firmware_attempt");
-    const char *result = S("software.firmware_result");
+static bool acknowledge_firmware_result(const char *shown) {
     char key[129];
-    snprintf(key, sizeof(key), "%s:%s", attempt, result);
-    /* Do not acknowledge an outcome that changed behind an open dialog. */
-    if (strcmp(key, app.firmware_result_dialog)) {
+    /* Do not acknowledge an outcome that changed behind the visible screen. */
+    if (!firmware_result_key(key, sizeof(key)) || strcmp(key, shown)) {
         app.dirty = true;
-        return;
+        return false;
     }
-    snprintf(firmware_result_acknowledged, sizeof(firmware_result_acknowledged), "%s", key);
     cJSON *r = request("update_result_seen");
-    cJSON_AddStringToObject(r, "attempt_id", attempt);
-    cJSON_AddStringToObject(r, "result", result);
+    cJSON_AddStringToObject(r, "attempt_id", S("software.firmware_attempt"));
+    cJSON_AddStringToObject(r, "result", S("software.firmware_result"));
     ui_send(r);
+    snprintf(firmware_result_acknowledged, sizeof(firmware_result_acknowledged), "%s", key);
+    return true;
+}
+
+void views_acknowledge_firmware_result(void) {
+    if (app.overlay && *app.firmware_result_dialog)
+        acknowledge_firmware_result(app.firmware_result_dialog);
+}
+
+bool views_acknowledge_firmware_success(void) {
+    return *app.firmware_success_receipt &&
+           acknowledge_firmware_result(app.firmware_success_receipt);
 }
 
 static void firmware_notice(void) {
     const char *release = S("software.release_id");
     if (app.overlay || app.software_waiting || !updates_ready() || B("platform.asleep") ||
+        (B("firmware_status_pending") && *S("software.firmware_installed_version")) ||
         B("first_run.required"))
         return;
     const PresentationPolicy *policy = presentation_policy();
@@ -3390,7 +3421,7 @@ static void boot_selector(int y) {
     const char *detail = *S("boot_firmware.error")               ? S("boot_firmware.error")
                          : B("boot_firmware.checking")           ? "Checking firmware…"
                          : !value                                ? "Unavailable"
-                         : !ready && !B("boot_firmware.pending") ? "Wait for the software update"
+                         : !ready && !B("boot_firmware.pending") ? "Wait for the current operation"
                                                                  : NULL;
     SettingsItem item = {.kind = SETTINGS_ITEM_SELECTOR,
                          .label = "Boot firmware",

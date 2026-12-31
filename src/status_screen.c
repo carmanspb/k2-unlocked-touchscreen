@@ -19,7 +19,8 @@ void status_screen_progress(const char *title, const PresentationPolicy *policy)
     bool reboot = policy->stage == PRESENTATION_SYSTEM_REBOOT;
     bool logs = policy->stage == PRESENTATION_LOG_EXPORT;
     const int center_x = reboot || logs ? WIDTH / 2 : 564, center_y = HEIGHT / 2;
-    bool complete = policy->stage == PRESENTATION_PACKAGE_COMPLETE;
+    bool firmware_complete = policy->stage == PRESENTATION_FIRMWARE_COMPLETE;
+    bool complete = policy->stage == PRESENTATION_PACKAGE_COMPLETE || firmware_complete;
     bool packages = complete || policy->stage == PRESENTATION_PACKAGE_UPDATE ||
                     policy->stage == PRESENTATION_FIRMWARE_UPDATE;
     if (packages) {
@@ -33,15 +34,20 @@ void status_screen_progress(const char *title, const PresentationPolicy *policy)
     lv_obj_t *heading =
         text(app.content, title, center_x - 230, center_y - 81, 460, &font_ui_28, false);
     lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_t *message =
-        text(app.content, policy->detail, center_x - 230, center_y - 26, 460, &font_ui_20, true);
+    char detail[240];
+    snprintf(detail, sizeof(detail), "Your firmware has been upgraded to\nK2 Unlocked %s",
+             S("software.firmware_installed_version"));
+    lv_obj_t *message = text(app.content, firmware_complete ? detail : policy->detail,
+                             center_x - 230, center_y - 26, 460, &font_ui_20, true);
     lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
 
     if (complete) {
         const int button_height = 66;
         const int button_y = PRINTER_TOP + PRINTER_SIZE - button_height;
-        button_fixed(app.content, "OK", center_x - 125, button_y, 250, button_height, "packages_ok",
-                     true);
+        if (firmware_complete)
+            views_record_firmware_success();
+        button_fixed(app.content, "OK", center_x - 125, button_y, 250, button_height,
+                     firmware_complete ? "firmware_ok" : "packages_ok", true);
         return;
     }
 

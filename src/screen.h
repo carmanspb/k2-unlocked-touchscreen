@@ -34,7 +34,7 @@ typedef struct {
     lv_obj_t *screen, *nav, *content, *overlay, *title, *body, *footer;
     lv_obj_t *update_install, *update_install_status, *channel_buttons[3];
     uint64_t software_waiting;
-    char firmware_result_dialog[129];
+    char firmware_result_dialog[129], firmware_success_receipt[129];
     unsigned channel_unlock_taps;
     bool channel_unlocked;
     lv_obj_t *release_list, *release_pages, *release_back;
@@ -208,6 +208,9 @@ lv_color_t printer_spool_colour(cJSON *slot);
 void view_home(void);
 void views_overlay(void);
 void views_acknowledge_firmware_result(void);
+bool views_firmware_success_pending(void);
+void views_record_firmware_success(void);
+bool views_acknowledge_firmware_success(void);
 void views_refresh(void);
 const char *slot_label(const char *);
 cJSON *slot_record(const char *);

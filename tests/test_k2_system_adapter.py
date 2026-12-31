@@ -290,7 +290,7 @@ class TouchscreenSystemRoutingTests(unittest.TestCase):
         self.s.boot_firmware.update(id="unlocked")
         self.s.software_summary["package_updating"] = True
         with mock.patch("service.threading.Thread") as thread:
-            with self.assertRaisesRegex(ValueError, "software update"):
+            with self.assertRaisesRegex(ValueError, "current operation"):
                 self.s.submit({"action": "boot_set", "id": "creality"})
             thread.assert_not_called()
         self.assertFalse(self.s.boot_firmware["pending"])

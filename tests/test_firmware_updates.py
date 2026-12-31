@@ -510,9 +510,10 @@ class FirmwareUpdatesTests(unittest.TestCase):
         software = state["software"]
         self.assertEqual(software["firmware_result"], "failed")
         self.assertEqual(software["firmware_attempt"], attempt)
-        self.assertIn("5.9.0-beta.1", software["message"])
-        self.assertIn("Retry in Software updates", software["message"])
-        self.assertIn("Running firmware: 5.7.0-alpha.1", software["message"])
+        self.assertEqual(software["message"],
+                         "The firmware installer could not start. Please report this issue on GitHub.")
+        self.assertNotIn("5.9.0-beta.1", software["message"])
+        self.assertNotIn("5.7.0-alpha.1", software["message"])
         self.service.submit({"action": "update_result_seen", "attempt_id": "B" * 26, "result": "failed"})
         self.assertIsNone(self.service.prefs.get("firmware_result_seen"))
         before_action = Service(self.root / "touchscreen.cfg")
@@ -535,17 +536,105 @@ class FirmwareUpdatesTests(unittest.TestCase):
         self.service.firmware_progress({"stage": "complete", "attempt_id": attempt,
                                         "target_version": "5.9.0-beta.1"})
         self.assertEqual(self.service.software_summary["firmware_result"], "complete")
-        self.assertIn("Firmware updated.", self.service.software_summary["message"])
+        self.assertIn("Firmware upgraded.", self.service.software_summary["message"])
         self.assertFalse(self.service.firmware_updating)
         self.service.firmware_progress({"stage": "complete", "attempt_id": attempt,
                                         "reason": "status-unavailable"})
-        self.assertIn("confirmation status could not be saved", self.service.software_summary["message"])
+        self.assertEqual(self.service.software_summary["firmware_result_title"], "Firmware upgrade incomplete")
+        self.assertIn("could not be completed", self.service.software_summary["message"])
         self.service.submit({"action": "update_result_seen", "attempt_id": attempt, "result": "complete"})
         self.service.firmware_progress({"stage": "failed", "attempt_id": "B" * 26,
                                         "reason": "trial-identity"})
         self.assertEqual(self.service.prefs["firmware_result_seen"], attempt + ":complete")
         self.assertEqual(self.service.software_summary["firmware_attempt"], "B" * 26)
-        self.assertIn("before retrying", self.service.software_summary["message"])
+        self.assertIn("Please report this issue on GitHub.", self.service.software_summary["message"])
+
+    def test_green_firmware_success_requires_matching_verified_receipt(self):
+        receipt = {"stage": "complete", "attempt_id": "A" * 26,
+                   "target_version": "5.9.0-beta.1", "installed_version": "5.9.0-beta.1"}
+        self.service.firmware_progress(receipt)
+        self.assertEqual(self.service.software_summary["firmware_installed_version"], "5.9.0-beta.1")
+        # Each transition must remove the earlier green success evidence.
+        for mutation in ({"reason": "status-unavailable"}, {"reason": "cleanup", "stage": "failed"},
+                         {"stage": "confirming"}, {"installed_version": "5.7.0-alpha.1"},
+                         {"installed_version": None}, {"attempt_id": "invalid"},
+                         {"target_version": "invalid", "installed_version": "invalid"}):
+            with self.subTest(mutation=mutation):
+                self.service.firmware_progress(receipt)
+                self.service.firmware_progress({**receipt, **mutation})
+                self.assertNotIn("firmware_installed_version", self.service.software_summary)
+        restarted = Service(self.root / "touchscreen.cfg")
+        restarted.firmware_progress(receipt)
+        self.assertEqual(restarted.software_summary["firmware_installed_version"], "5.9.0-beta.1")
+        restarted.firmware_progress({"stage": "failed", "reason": "trial-health",
+                                     "attempt_id": "B" * 26})
+        self.assertNotIn("firmware_installed_version", restarted.software_summary)
+
+    def test_stale_confirmed_offer_discovers_current_release_without_installing_it(self):
+        self.service.status = {"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"},
+                               "filament_switch_sensor filament_sensor": {"filament_detected": False}}
+        old = {"id": "release-1", "version": "1.5.0", "notes": "Old notes"}
+        new = {"id": "release-2", "version": "1.6.0", "notes": "New notes"}
+        self.service.firmware_state["release"] = old
+        self.service.firmware_connected = True
+        self.service.publish_update_state()
+        self.assertEqual(self.service.software_summary["release_id"], "release-1")
+        with patch("firmware_updates.command", side_effect=firmware_updates.FirmwareOfferChanged("stale")) as install, \
+                patch("firmware_updates.firmware_command", return_value={"release": new}) as check:
+            self.service.run_software_action({"action": "update_install", "request_id": 5,
+                                             "confirmed": True, "release_id": "release-1"})
+            install.assert_called_once_with("install", release_id="release-1")
+            check.assert_called_once_with("check")
+        self.assertEqual(self.service.software_response["release_id"], "release-2")
+        self.assertEqual(self.service.software_response["notes"], "New notes")
+        self.assertNotIn("error", self.service.software_response)
+        self.assertFalse(self.service.firmware_updating)
+
+    def test_stale_async_offer_refreshes_once_and_never_replays_failure(self):
+        old = {"id": "release-1", "version": "1.5.0", "notes": "Old notes"}
+        new = {"id": "release-2", "version": "1.6.0", "notes": "New notes"}
+        self.service.firmware_state["release"] = old
+        receipt = {"stage": "failed", "reason": "offer-changed", "attempt_id": "A" * 26}
+        self.service.firmware_progress(receipt)
+        self.assertTrue(self.service.firmware_check_requested)
+        self.assertNotIn("release_id", self.service.software_summary)
+        self.assertNotIn("firmware_result", self.service.software_summary)
+        self.service.firmware_check_requested = False
+        with patch("firmware_updates.firmware_command", return_value={"release": new}):
+            self.service.check_firmware()
+        self.service.firmware_progress(receipt)
+        self.assertFalse(self.service.firmware_check_requested)
+        self.assertEqual(self.service.software_summary["release_id"], "release-2")
+        self.assertNotIn("firmware_result", self.service.software_summary)
+        self.service.firmware_progress({**receipt, "attempt_id": "B" * 26})
+        self.assertTrue(self.service.firmware_check_requested)
+
+    def test_install_preserves_typed_stale_error(self):
+        from system_api import SystemAPIError
+        with patch("firmware_updates.SystemAPI") as api:
+            api.return_value.call.side_effect = SystemAPIError("stale", "stale")
+            with self.assertRaises(firmware_updates.FirmwareOfferChanged):
+                firmware_updates.firmware_command("install", release_id="old")
+            with self.assertRaises(ValueError) as result:
+                firmware_updates.firmware_command("check")
+            self.assertNotIsInstance(result.exception, firmware_updates.FirmwareOfferChanged)
+
+    def test_incomplete_firmware_outcomes_share_one_safe_message(self):
+        message = "The firmware upgrade could not be completed. Please report this issue on GitHub."
+        receipt = {"stage": "failed", "attempt_id": "A" * 26,
+                   "target_version": "5.9.0-beta.1", "installed_version": "5.9.0-beta.1"}
+        for reason in ("trial-identity", "trial-health", "confirmation", "cleanup", "status-unavailable"):
+            with self.subTest(reason=reason):
+                result = firmware_updates.firmware_result({**receipt, "reason": reason})
+                self.assertEqual(result["message"], message)
+                self.assertEqual(result["firmware_result_title"], "Firmware upgrade incomplete")
+                self.assertNotIn("firmware_installed_version", result)
+        result = firmware_updates.firmware_result({**receipt, "stage": "complete", "reason": "status-unavailable"})
+        self.assertEqual(result["message"], message)
+        self.assertEqual(result["firmware_result_title"], "Firmware upgrade incomplete")
+        self.assertNotIn("firmware_installed_version", result)
+        self.assertEqual(firmware_updates.firmware_result({"stage": "failed", "reason": "status-unavailable"}),
+                         {"message": message})
 
     def test_firmware_available_with_broken_package_feed(self):
         release = {"id": "new", "version": "2.0.0", "platform": "2.0.0", "kernel": "6.18.2"}

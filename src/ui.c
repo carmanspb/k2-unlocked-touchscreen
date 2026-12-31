@@ -1312,6 +1312,15 @@ void ui_action(const char *action) {
         ui_route("home", true);
         return;
     }
+    if (presentation_policy()->stage == PRESENTATION_FIRMWARE_COMPLETE &&
+        !strcmp(action, "firmware_ok")) {
+        if (views_acknowledge_firmware_success()) {
+            app.history_count = 0;
+            app.nav_dirty = true;
+            ui_route("home", true);
+        }
+        return;
+    }
     if (presentation_policy()->surface == EXCEPTION)
         return;
     if (first_run_action(action))
@@ -1563,6 +1572,14 @@ void ui_data(cJSON *data) {
     bool had_update = ui_update_available();
     if (!json_equal(J("software.stage"), json_update_value(app.data, data, "software.stage")))
         app.dirty = true;
+    if (!json_equal(J("software.firmware_attempt"),
+                    json_update_value(app.data, data, "software.firmware_attempt")) ||
+        !json_equal(J("software.firmware_installed_version"),
+                    json_update_value(app.data, data, "software.firmware_installed_version"))) {
+        if (previous_stage == PRESENTATION_FIRMWARE_COMPLETE)
+            platform_cancel_touch();
+        app.dirty = true;
+    }
     bool was_bed_blocked = B("status.bed_inspection.blocked");
     const char *previous_alert = presentation_print_alert_route();
     if (browser_pull_pending) {
@@ -2131,6 +2148,7 @@ static void printer_status_view(const PresentationPolicy *policy) {
 }
 
 void ui_render(void) {
+    app.firmware_success_receipt[0] = 0;
     bool tune_loading = !strcmp(app.route, "tune") && (app.printing || app.paused) &&
                         !tune_values_ready() && ui_connection_mode() == CONNECTION_READY;
     if (tune_loading && !tune_loading_visible)
