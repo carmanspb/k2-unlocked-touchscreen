@@ -301,6 +301,7 @@ class Service:
         self.operation_id = 0
         self.history_id = 0
         self.system = K2SystemAdapter()
+        self.rfid_scan = None
         self.print_watch = PrintWatchClient()
         self.bridge = BridgeClient()
         self.wifi = Wifi(on_change=self.notify_state, api=self.system.api)
@@ -2803,6 +2804,24 @@ class Service:
         self.file_generation += 1
         self.changed()
 
+    def observe_rfid_scan(self, status, *, baseline=False):
+        """Only fresh live scan completions cue sound; never replay snapshots."""
+        if baseline:
+            self.rfid_scan = None
+        record = status.get("external_rfid_reader")
+        if not isinstance(record, dict):
+            return
+        previous = self.rfid_scan
+        instance = record.get("applied_scan_id", previous[0] if previous else None)
+        sequence = record.get("applied_scan_sequence")
+        if not isinstance(instance, str) or not instance or type(sequence) is not int or sequence < 0:
+            return
+        if previous and previous[0] == instance and sequence <= previous[1]:
+            return
+        self.rfid_scan = instance, sequence
+        if not baseline and previous and previous[0] == instance:
+            threading.Thread(target=self.system.rfid_success_sound, daemon=True).start()
+
     def stream_message(self, message):
         if "error" in message:
             raise RuntimeError(
@@ -2813,6 +2832,7 @@ class Service:
             self.filelist_changed(message.get("params", [{}])[0])
         elif method == "notify_status_update":
             params = message["params"]
+            self.observe_rfid_scan(params[0])
             self.merge_display_status(params[0], params[1] if len(params) > 1 else None)
             self.set_stream_connected(True)
         elif method == "notify_gcode_response":
@@ -2830,6 +2850,7 @@ class Service:
                 self.event("Printer error", line[2:].strip(), fault=True)
         elif "result" in message and "status" in message["result"]:
             result = message["result"]
+            self.observe_rfid_scan(result["status"], baseline=message.get("id") != 2)
             self.merge_display_status(
                 result["status"], result.get("eventtime"), full=True,
                 new_epoch=message.get("id") != 2
@@ -2867,6 +2888,7 @@ class Service:
                 self.connected = False
                 self.reset_spool_tracking()
                 self.changed()
+            self.rfid_scan = None
             raise EOFError("Klipper state changed; renew the subscription")
 
     def set_stream_connected(self, connected):
@@ -3003,6 +3025,7 @@ class Service:
                     renew()
                     self.stream_message(ws.receive())
             except Exception as error:
+                self.rfid_scan = None
                 with self.lock:
                     self.stream_connected = False
                     self.status.pop("motion_report", None)

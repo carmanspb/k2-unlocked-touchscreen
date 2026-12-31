@@ -21,8 +21,7 @@ static bool direct_touchscreen(int fd) {
         ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(absolute)), absolute) < 0 ||
         ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0 || !bit_set(keys, BTN_TOUCH))
         return false;
-    return (bit_set(absolute, ABS_MT_POSITION_X) && bit_set(absolute, ABS_MT_POSITION_Y)) ||
-           (bit_set(absolute, ABS_X) && bit_set(absolute, ABS_Y));
+    return bit_set(absolute, ABS_MT_POSITION_X) && bit_set(absolute, ABS_MT_POSITION_Y);
 }
 
 int touch_input_open(const char *device) {

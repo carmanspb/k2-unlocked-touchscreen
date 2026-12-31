@@ -42,11 +42,16 @@ int __wrap_ioctl(int fd, unsigned long request, ...) {
     va_start(ap, request);
     unsigned long *bits = va_arg(ap, unsigned long *);
     va_end(ap);
-    if (fd != touch_index + 10) return 0;
+    if (fd != touch_index + 10 && fd != 11) return 0;
     switch (_IOC_NR(request)) {
     case _IOC_NR(EVIOCGPROP(0)): set(bits, INPUT_PROP_DIRECT); break;
     case _IOC_NR(EVIOCGBIT(EV_ABS, 0)):
-        set(bits, ABS_MT_POSITION_X); set(bits, ABS_MT_POSITION_Y); break;
+        if (fd == touch_index + 10) {
+            set(bits, ABS_MT_POSITION_X); set(bits, ABS_MT_POSITION_Y);
+        } else {
+            set(bits, ABS_X); set(bits, ABS_Y);
+        }
+        break;
     case _IOC_NR(EVIOCGBIT(EV_KEY, 0)): set(bits, BTN_TOUCH); break;
     default: return -1;
     }
