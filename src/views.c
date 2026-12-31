@@ -3020,7 +3020,7 @@ static int release_intro(lv_obj_t *parent, cJSON *preamble) {
         if (!*body)
             continue;
         lv_obj_t *label =
-            text(parent, body, 14, y, 646, heading ? &font_heading_28 : &font_ui_20, false);
+            text(parent, body, 14, y, 646, heading ? &font_heading_bold_24 : &font_ui_20, false);
         lv_obj_update_layout(label);
         y += lv_obj_get_height(label) + 12;
     }
