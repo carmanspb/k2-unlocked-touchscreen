@@ -134,24 +134,41 @@ def load_check_timing(path):
 QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
 
 
+def release_text(body):
+    """Render the release's Markdown as plain text for the native screen."""
+    body = re.sub(r"(?m)^>[ \t]*\[![A-Z]+\][ \t]*\n?", "", body)
+    body = re.sub(r"(?m)^>[ \t]?", "", body)
+    body = re.sub(r"(?m)^###[ \t]+[^\w\n]*(.+)\n\n", r"\1\n", body)
+    body = re.sub(r"(?m)^#{1,6}[ \t]+[^\w\n]*(.+)$", r"\1", body)
+    body = re.sub(r"(?m)^- ", "• ", body)
+    body = re.sub(r"\[([^\]\n]+)\]\(https?://[^)\n]+\)", r"\1", body)
+    return body.replace("**", "").replace(chr(96), "").strip()
+
+
 def release_notes(notes):
-    """Split the release's Markdown component headings into touchscreen sections."""
-    notes = notes.translate(QUOTES)
-    notes = notes.replace("\r\n", "\n")
+    """Keep one expanded overview and retain the other headings as sections."""
+    notes = notes.translate(QUOTES).replace("\r\n", "\n")
     parts = re.split(r"(?m)^##[ \t]+(.+)$", notes)
     if len(parts) == 1 or len(parts) > 1 + 2 * 64:  # Bound the number of native rows.
-        return {"notes": notes}
+        return {"notes": release_text(notes)}
+    preamble = release_text(parts[0])
     sections = []
-    if parts[0].strip():
-        sections.append({"name": "Overview", "text": parts[0].strip()})
+    overview = []
     for title, body in zip(parts[1::2], parts[2::2]):
         name, _, version = title.strip().partition(" — ")
-        body = re.sub(r"(?m)^###[ \t]+[^\w\n]*(.+)\n\n", r"\1\n", body)
-        body = re.sub(r"(?m)^- ", "• ", body)
-        body = re.sub(r"\[([^\]\n]+)\]\(https?://[^)\n]+\)", r"\1", body)
-        body = body.replace("**", "").replace(chr(96), "").strip()
-        sections.append({"name": "Overview" if name == "K2 Unlocked" else name,
-                         "version": version, "text": body})
+        body = release_text(body)
+        if name.casefold() in ("summary", "overview"):
+            if body and body not in overview:
+                overview.append(body)
+        else:
+            sections.append({"name": name, "version": version, "text": body})
+    # Legacy generated notes used K2 Unlocked as the leading overview.
+    if not overview and not preamble and sections and sections[0]["name"] == "K2 Unlocked":
+        overview.append(sections.pop(0)["text"])
+    if preamble and preamble not in overview:
+        overview.append(preamble)
+    if overview:
+        sections.insert(0, {"name": "Overview", "text": "\n\n".join(overview)})
     return {"sections": sections}
 
 

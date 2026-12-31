@@ -347,6 +347,34 @@ class NativeUI(unittest.TestCase):
   self.assertTrue(next(i['enabled'] for i in items if i['action']=='update_confirm'))
   self.assertEqual(commands,[])
 
+ def test_summary_details_share_layout_and_note_edits_keep_confirmation(self):
+  import firmware_updates
+  self.data['status']['filament_switch_sensor filament_sensor']={'filament_detected':False}
+  notes='## Summary\n\n- Original summary.\n\n## Camera\n\nCamera fixes.'
+  self.data['software']={'connected':True,'release_id':'same','version':'5.9.1-beta.1',
+                         **firmware_updates.release_notes(notes)}
+  revised=copy.deepcopy(self.data)
+  revised['software'].update(firmware_updates.release_notes(
+      '# New title\n\n> [!WARNING]\n> **Development version.**\n\n'+
+      notes.replace('Original summary.','Expanded summary.')))
+  for data in (self.data,revised):
+   with self.subTest(data=data['software']['sections'][0]['text']):
+    home,_=self.render('home',['update_details'],data)
+    settings,_=self.render('update',['update_details'],data)
+    actions=lambda items:[(i['action'],i['rect']) for i in items if i['action'].startswith('update_section:') or i['action'] in ('close','update_install')]
+    self.assertEqual(actions(home),actions(settings))
+    self.assertNotIn('update_section:0',[i['action'] for i in home])
+    self.assertIn('update_section:1',[i['action'] for i in home])
+  for route in ('home','update'):
+   items,commands=self.render(route,['update_details','update_install',{'snapshot':revised}])
+   self.assertTrue(next(i['enabled'] for i in items if i['action']=='update_confirm'))
+   self.assertEqual(commands,[])
+   items,commands=self.render(route,['update_details','update_install',
+                                     {'snapshot':revised},'update_confirm'])
+   self.assertNotIn('update_install',[i['action'] for i in items])
+   self.assertNotIn('update_confirm',[i['action'] for i in items])
+   self.assertEqual(commands,[])
+
  def test_firmware_result_replaced_while_dialog_is_open_is_not_acknowledged(self):
   self.data['software']={'connected':True,'firmware_result':'failed','firmware_attempt':'A'*26,
                          'message':'An attempt failed.'}
