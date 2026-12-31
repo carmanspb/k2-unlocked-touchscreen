@@ -1464,6 +1464,10 @@ class Service:
             # control policy. Retain only its small, explicit input projection.
             return (self.local_revision, action_policy.availability_inputs(
                 self.status, self.connected, self.operations.values()))
+        if key == "refill":
+            return (self.local_revision, self.connected,
+                    self.object_revisions.get("hark_cfs_slots", 0),
+                    model.refill_context(self.status))
         objects = () if key.startswith("heater:") else PRESENTATION_OBJECTS.get(key)
         if objects is None:
             return None  # Unregistered sections retain mutation-safe comparisons.
@@ -1679,7 +1683,9 @@ class Service:
                     "wifi", (self.platform.get("wifi", {}), self.wifi.networks, self.wifi.busy, self.wifi.message),
                     lambda: dict(self.platform.get("wifi", {}), networks=self.wifi.networks,
                                  busy=self.wifi.busy, message=self.wifi.message)),
-                "refill": self.cached_presentation("refill", records, lambda: model.refill_groups(status)),
+                "refill": self.cached_presentation(
+                    "refill", (records, model.refill_context(status)),
+                    lambda: model.refill_groups(status)),
                 "zones": storage.timezones(),
                 "timezone_presets": storage.timezone_presets(),
             }
