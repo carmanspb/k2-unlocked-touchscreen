@@ -272,9 +272,43 @@ class FirmwareUpdatesTests(unittest.TestCase):
         }))
         with patch.object(firmware_updates, "RUNTIME", self.root):
             sections = self.service.software_details("release-1")["sections"]
-        self.assertEqual([s["name"] for s in sections], ["Overview", "Camera"])
+        self.assertEqual([s["name"] for s in sections], ["K2 Unlocked", "Camera"])
         self.assertIn("Printer's camera", sections[0]["text"])
         self.assertIn("Fixed focus", sections[1]["text"])
+
+    def test_release_notes_preserve_source_order_and_all_h2_sections(self):
+        summary = "## Summary\n\n- Keep upgrades reliable.\n- Preserve printer settings.\n"
+        component = "\n## K2 Unlocked\n\n### 🐛 Bug Fixes\n\n- Fix a defect.\n"
+        other = "\n## Touchscreen — v2\n\n- See [the guide](https://example.com)."
+        preamble = ("# Hardware improvements\n\n> [!WARNING]\n"
+                    "> **Development pre-release.**\n\nWelcome.")
+        for prefix in ("", preamble + "\n\n"):
+            with self.subTest(prefix=prefix):
+                result = firmware_updates.release_notes(prefix + summary + component + other)
+                sections = result["sections"]
+                self.assertEqual([s["name"] for s in sections],
+                                 ["Summary", "K2 Unlocked", "Touchscreen"])
+                self.assertTrue(sections[0]["text"].startswith("• Keep upgrades reliable."))
+                self.assertEqual(sections[1]["text"], "Bug Fixes\n• Fix a defect.")
+                self.assertEqual(sections[2]["version"], "v2")
+                self.assertEqual(sections[2]["text"], "• See the guide.")
+                self.assertEqual(result["preamble"], [
+                    {"kind": "heading", "text": "Hardware improvements"},
+                    {"kind": "text", "text": "Warning: Development pre-release."},
+                    {"kind": "text", "text": "Welcome."},
+                ] if prefix else [])
+
+    def test_release_notes_keep_named_sections_in_order_without_merging(self):
+        sections = firmware_updates.release_notes(
+            "## Overview\n\n- Same detail.\n## Summary\n\n- Same detail.\n"
+            "## Overview\n\n- Another detail.\n## Camera\n\nCamera fixes.")["sections"]
+        self.assertEqual([s["name"] for s in sections], ["Overview", "Summary", "Overview", "Camera"])
+        self.assertEqual(sections[2]["text"], "• Another detail.")
+
+    def test_release_notes_plain_text_is_sanitized(self):
+        self.assertEqual(firmware_updates.release_notes("# Title\n\n> [!WARNING]\n> **Warning.**\n"),
+                         {"preamble": [{"kind": "heading", "text": "Title"},
+                                       {"kind": "text", "text": "Warning: Warning."}]})
 
     def test_package_update_state_survives_command_acknowledgement(self):
         with patch("service.threading.Thread"):

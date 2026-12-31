@@ -349,6 +349,35 @@ class PolicyTests(unittest.TestCase):
             self.assertTrue(self.mr.run_gcode.call_args.args[0].startswith(
                 "PRINT_WATCH_SERVICE_EXTRUDE LENGTH=1"))
 
+    def test_failed_print_and_terminal_cfs_pause_share_settled_service_controls(self):
+        self.state["print_stats"] = {"state": "paused"}
+        self.state["toolhead"]["homed_axes"] = "xyz"
+        self.state["extruder"] = {"can_extrude": True, "temperature": 210.}
+        self.state["k2_cfs"]["print_locked_slots"] = []
+        for failed_cfs in (False, True):
+            self.state["box"] = ({"operation": {"state": "failed"}, "recovery": {"blocked": True}}
+                                 if failed_cfs else {})
+            for capability in ("unavailable", "xy", "motion"):
+                self.state["print_watch"] = {"failed_prompt_active": not failed_cfs,
+                                               "paused_service": capability}
+                controls = action_policy.availability(self.state, True, ())
+                for key in ("jog:X", "position:Y", "move_step"):
+                    self.assertEqual(controls[key]["enabled"], capability != "unavailable", key)
+                for key in ("extrude", "temperature:extruder"):
+                    self.assertEqual(controls[key]["enabled"], capability == "motion", key)
+                for key in ("jog:Z", "position:Z", "home", "motors", "temperature:heater_bed"):
+                    self.assertFalse(controls[key]["enabled"], key)
+                if failed_cfs:
+                    for key in ("load", "unload", "rfid_refresh", "slot_save:B", "slot_clear:B"):
+                        self.assertFalse(controls[key]["enabled"], key)
+                self.assertTrue(controls["resume"]["enabled"])
+            self.s.execute({"action": "extrude", "value": -1})
+            self.assertTrue(self.mr.run_gcode.call_args.args[0].startswith("PRINT_WATCH_SERVICE_EXTRUDE LENGTH=-1"))
+        previous = action_policy.availability_inputs(self.state, True, ())
+        self.state["box"]["recovery"]["blocked"] = False
+        self.assertNotEqual(previous, action_policy.availability_inputs(self.state, True, ()))
+        self.assertTrue(action_policy.availability(self.state, True, ())["slot_save:B"]["enabled"])
+
     def test_manual_attendance_uses_only_authoritative_yielded_service(self):
         self.state["print_stats"] = {"state": "standby"}
         self.state["toolhead"]["homed_axes"] = "xyz"

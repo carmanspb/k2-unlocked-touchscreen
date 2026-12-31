@@ -31,6 +31,7 @@ for family, sizes, source in (
         root / "assets/LiberationSans-Regular.ttf",
     ),
     ("heading", (28,), root / "assets/NotoSans-Regular.ttf"),
+    ("heading_bold", (24,), root / "assets/LiberationSans-Bold.ttf"),
 ):
     for size in sizes:
         subprocess.run(
