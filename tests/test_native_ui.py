@@ -3374,10 +3374,14 @@ while True:
     for action in ('jog:X:1','jog:Y:1','position:X','position:Y'):
      self.assertEqual(controls[action],ready,action)
     for action in ('jog:Z:1','position:Z','motor_toggle','route:heat','route:filament',
-                   'extrude:1','temperature:extruder','{"action":"home","axis":"XY"}',
+                   '{"action":"home","axis":"XY"}',
                    '{"action":"home","axis":"Z"}'):
      self.assertFalse(controls[action],action)
     self.assertEqual(commands,[{'action':'jog','axis':'X','value':10}] if ready else [])
+    for action in ('extrude:1','extrude:-1','temperature:extruder'):
+     self.assertEqual(controls[action],capability=='motion',action)
+    _,commands=self.render('failed_print',['route:move',{'snapshot':next_data},'extrude:-1'],data)
+    self.assertEqual(commands,[{'action':'extrude','value':-10}] if capability=='motion' else [])
     # The sidebar's printer shortcut must still lead directly to the Move page
     # even when another printer tab was selected before the failure.
     items,_=self.render('filament',[{'snapshot':next_data}],self.data)
@@ -3398,6 +3402,35 @@ while True:
   self.assertFalse(any(i['action']=='position:X' and i['enabled'] for i in items))
   self.assertFalse(any(i['action']=='number:Set' and i['enabled'] for i in items))
   self.assertEqual(commands,[])
+
+ def test_failed_cfs_recovery_uses_common_move_controls_but_not_filament_operations(self):
+  import action_policy
+  data=copy.deepcopy(self.data)
+  status=data['status']
+  status['print_stats']={'state':'paused','filename':'part.gcode'}
+  status['toolhead']['homed_axes']='xyz'
+  status['extruder'].update(can_extrude=True,temperature=210)
+  status['box']={'operation':{'state':'failed'},'recovery':{'blocked':True}}
+  status['k2_cfs'].update(print_locked_slots=[],rfid_supported=True)
+  status['filament_switch_sensor filament_sensor']['filament_detected']=False
+  for capability in ('unavailable','xy','motion'):
+   with self.subTest(capability=capability):
+    status['print_watch']={'paused_service':capability}
+    data['availability']=action_policy.availability(status,True,())
+    items,commands=self.render('move',['extrude:1'],data)
+    controls={i['action']:i['enabled'] for i in items}
+    for key in ('jog:X:1','position:Y'):
+     self.assertEqual(controls[key],capability!='unavailable',key)
+    for key in ('extrude:1','extrude:-1','temperature:extruder'):
+     self.assertEqual(controls[key],capability=='motion',key)
+    for key in ('jog:Z:1','position:Z','motor_toggle'):
+     self.assertFalse(controls[key],key)
+    self.assertEqual(commands,[{'action':'extrude','value':10}] if capability=='motion' else [])
+    items,commands=self.render('filament',['slot:B','load','unload','edit_slot','rfid_refresh:B'],data)
+    controls={i['action']:i['enabled'] for i in items}
+    for key in ('load','unload','edit_slot','rfid_refresh:B'):
+     self.assertFalse(controls.get(key),key)
+    self.assertEqual(commands,[])
 
  def test_no_extrusion_prompt_opens_its_screen_and_uses_klipper_buttons(self):
   import action_policy

@@ -287,13 +287,12 @@ bool presentation_allows_command(const char *name, const char *argument) {
         const bool nozzle_adjust = !strcmp(name, "temperature") && !strcmp(argument, "extruder");
         const bool xy = (!strcmp(name, "jog") || !strcmp(name, "position")) &&
                         (!strcmp(argument, "X") || !strcmp(argument, "Y"));
-        /* An ordinary failed-print alert needs XY inspection, not new
-         * filament service authority. Preserve existing recovery controls. */
-        const bool filament_service = presentation_no_extrusion_pause() || filament_attendance();
-        const bool inspection = xy || !strcmp(name, "move_step");
+        const bool nozzle_service = presentation_no_extrusion_pause() || filament_attendance() ||
+                                    !strcmp(S("status.print_watch.paused_service"), "motion");
         const bool allowed_surface =
             presentation_paused_service() &&
-            (inspection || (filament_service && (!strcmp(name, "extrude") || nozzle_adjust)));
+            (xy || !strcmp(name, "move_step") ||
+             (nozzle_service && (!strcmp(name, "extrude") || nozzle_adjust)));
         if (!allowed_surface)
             return false;
         /* ui_control_reason applies the shared, parameter-specific availability. */

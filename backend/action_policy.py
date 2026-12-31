@@ -313,6 +313,12 @@ def service_context(status):
     return status.get("print_stats", {}).get("state") == "paused" or filament_attendance(status)
 
 
+def terminal_cfs_recovery(status):
+    box = status.get("box") or {}
+    return ((box.get("recovery") or {}).get("blocked") is True
+            and (box.get("operation") or {}).get("state") == "failed")
+
+
 def service_control(request):
     action = request.get("action")
     return (action in ("extrude", "move_step")
@@ -357,6 +363,9 @@ def activity_interlock(request, spec, status, *, bed_inspection_retry=False, map
         return box.get("startup_error") or ("CFS initialization failed" if box.get("startup_phase") == "error" else "Waiting for CFS")
     if action == "exclude" and (watch.get("no_extrusion_prompt_active") or watch.get("no_extrusion_parking")):
         return "Resolve the extrusion problem before skipping objects"
+    failed_recovery = state == "paused" and terminal_cfs_recovery(status)
+    if failed_recovery and action in ("load", "unload", "rfid_refresh", *SLOT_WRITES):
+        return "Resolve the filament recovery before changing filament details or running another filament operation"
     if settled_profile_save(request, status):
         return ""
     if service_context(status):
@@ -366,9 +375,10 @@ def activity_interlock(request, spec, status, *, bed_inspection_retry=False, map
             return "Only nozzle temperature can be adjusted during filament service" if filament_attendance(status) else "Only nozzle temperature can be adjusted during this pause"
         if service_control(request):
             capability = watch.get("paused_service")
-            # Ordinary pauses have always allowed nozzle target changes. A
-            # manual attendance must explicitly yield before using any control.
+            # Ordinary pauses retain nozzle target changes. Exceptional
+            # recoveries and manual attendance must yield before nozzle service.
             if (action == "temperature" and not filament_attendance(status)
+                    and not watch.get("failed_prompt_active") and not failed_recovery
                     or capability == "motion"
                     or capability == "xy" and action not in ("extrude", "temperature")):
                 return ""
@@ -712,6 +722,7 @@ def availability_inputs(status, connected, operations):
         (box.get("filament_prompt") or {}).get("start"),
         (box.get("filament_prompt") or {}).get("kind"),
         (box.get("operation") or {}).get("state"),
+        terminal_cfs_recovery(status),
         bool((status.get("box_api") or {}).get("active_request_id")),
         filament_attendance(status),
         status.get("idle_timeout", {}).get("state"),
