@@ -145,31 +145,40 @@ def release_text(body):
     return body.replace("**", "").replace(chr(96), "").strip()
 
 
+def release_preamble(body):
+    """Preserve source order and distinguish H1/quoted notices from prose."""
+    blocks = []
+    for paragraph in re.split(r"\n[ \t]*\n", body.strip()):
+        if not paragraph.strip():
+            continue
+        for part in re.split(r"(?m)(^#[ \t]+[^\n]+$)", paragraph):
+            if not part.strip():
+                continue
+            heading = re.match(r"^#[ \t]+(.+)$", part.strip())
+            notice = re.match(r"^>[ \t]*\[!([A-Z]+)\]", part.strip())
+            text = release_text(part)
+            if text:
+                if notice:
+                    text = f"{notice.group(1).title()}: {text}"
+                blocks.append({"kind": "heading" if heading else "text", "text": text})
+    return blocks
+
+
 def release_notes(notes):
-    """Keep one expanded overview and retain the other headings as sections."""
+    """Keep the introductory Markdown in place and every H2 as a section."""
     notes = notes.translate(QUOTES).replace("\r\n", "\n")
     parts = re.split(r"(?m)^##[ \t]+(.+)$", notes)
-    if len(parts) == 1 or len(parts) > 1 + 2 * 64:  # Bound the number of native rows.
+    if len(parts) > 1 + 2 * 64:  # Bound the number of native rows.
         return {"notes": release_text(notes)}
-    preamble = release_text(parts[0])
+    if len(parts) == 1:
+        if re.search(r"(?m)^#[ \t]+|^>[ \t]*\[![A-Z]+\]", notes):
+            return {"preamble": release_preamble(notes)}
+        return {"notes": release_text(notes)}
     sections = []
-    overview = []
     for title, body in zip(parts[1::2], parts[2::2]):
         name, _, version = title.strip().partition(" — ")
-        body = release_text(body)
-        if name.casefold() in ("summary", "overview"):
-            if body and body not in overview:
-                overview.append(body)
-        else:
-            sections.append({"name": name, "version": version, "text": body})
-    # Legacy generated notes used K2 Unlocked as the leading overview.
-    if not overview and not preamble and sections and sections[0]["name"] == "K2 Unlocked":
-        overview.append(sections.pop(0)["text"])
-    if preamble and preamble not in overview:
-        overview.append(preamble)
-    if overview:
-        sections.insert(0, {"name": "Overview", "text": "\n\n".join(overview)})
-    return {"sections": sections}
+        sections.append({"name": name, "version": version, "text": release_text(body)})
+    return {"preamble": release_preamble(parts[0]), "sections": sections}
 
 
 PACKAGE_NAMES = {

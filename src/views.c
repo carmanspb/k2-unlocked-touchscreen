@@ -3011,19 +3011,35 @@ static void release_page(const char *name, const char *version, const char *body
     text(page, body, 14, y, 646, &font_ui_20, false);
 }
 
+static int release_intro(lv_obj_t *parent, cJSON *preamble) {
+    int y = 0;
+    cJSON *block;
+    cJSON_ArrayForEach(block, preamble) {
+        const char *body = jstr(block, "text", "");
+        bool heading = !strcmp(jstr(block, "kind", ""), "heading");
+        if (!*body)
+            continue;
+        lv_obj_t *label =
+            text(parent, body, 14, y, 646, heading ? &font_heading_28 : &font_ui_20, false);
+        lv_obj_update_layout(label);
+        y += lv_obj_get_height(label) + 12;
+    }
+    return y;
+}
+
 static void software_details(const char *id, const char *version, const char *notes,
-                             cJSON *sections) {
+                             cJSON *preamble, cJSON *sections) {
     char caption[120];
     snprintf(software_release, sizeof(software_release), "%s", id);
     snprintf(caption, sizeof(caption), "K2 Unlocked %.80s", version);
     reviewing_package = false;
     modal_frame(caption, 44, 20, 712, 440, false);
     app.release_pages = release_area(app.body, 252);
-    if (cJSON_GetArraySize(sections) > 1) {
+    if (cJSON_GetArraySize(sections) > 0) {
         app.release_list = release_area(app.body, 252);
         app.release_back =
             button(app.body, "icon:arrow-left", 16, 6, 60, 60, "update_sections", false);
-        int index = 0, y = 0;
+        int index = 0, y = release_intro(app.release_list, preamble);
         cJSON *section;
         cJSON_ArrayForEach(section, sections) {
             const char *name = jstr(section, "name", "");
@@ -3031,22 +3047,16 @@ static void software_details(const char *id, const char *version, const char *no
             const char *component_version = jstr(section, "version", "");
             char action[40];
             snprintf(action, sizeof(action), "update_section:%d", index);
-            if (!index && !strcmp(name, "Overview")) {
-                text(app.release_list, body, 14, 0, 646, &font_ui_20, false);
-                lv_point_t size;
-                lv_txt_get_size(&size, body, &font_ui_20, 0, 0, 646, LV_TEXT_FLAG_NONE);
-                y = size.y + 16;
-            } else {
-                row(app.release_list, y, name, "›", component_version, action);
-                y += SETTINGS_ROW_HEIGHT + 8;
-            }
+            row(app.release_list, y, name, "›", component_version, action);
+            y += SETTINGS_ROW_HEIGHT + 8;
             release_page(name, component_version, body, NULL);
             index++;
         }
         release_select(-1);
+    } else if (cJSON_GetArraySize(preamble) > 0) {
+        release_intro(app.release_pages, preamble);
     } else {
-        const char *body = jstr(cJSON_GetArrayItem(sections, 0), "text", notes);
-        text(app.release_pages, *body ? body : "No release notes available.", 14, 0, 646,
+        text(app.release_pages, *notes ? notes : "No release notes available.", 14, 0, 646,
              &font_ui_20, false);
     }
     app.update_install_status = text(app.body, "", 24, 328, 664, &font_ui_16, true);
@@ -3229,7 +3239,8 @@ static bool software_action(const char *action) {
         else if (*release || B("software.fixture_has_update"))
             software_details(*release ? release : "fixture-1.5.0",
                              *S("software.version") ? S("software.version") : "1.5.0",
-                             S("software.fixture_notes"), J("software.sections"));
+                             S("software.fixture_notes"), J("software.preamble"),
+                             J("software.sections"));
         else if (!cJSON_GetArraySize(J("software.packages")))
             software_message("Package updates", "Your K2 packages are up to date.");
     } else if (!strcmp(action, "update_install") && !reviewing_package && app.release_pages &&
@@ -3303,7 +3314,8 @@ static void software_overlay(void) {
         else if (*S("software_response.release_id")) {
             mark_firmware_seen(S("software_response.release_id"));
             software_details(S("software_response.release_id"), S("software_response.version"),
-                             S("software_response.notes"), J("software_response.sections"));
+                             S("software_response.notes"), J("software_response.preamble"),
+                             J("software_response.sections"));
         } else if (!strcmp(S("software_response.action"), "update_check") &&
                    !B("software_response.has_packages"))
             software_message("Package updates", "Your K2 packages are up to date.");

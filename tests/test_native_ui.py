@@ -363,7 +363,7 @@ class NativeUI(unittest.TestCase):
     settings,_=self.render('update',['update_details'],data)
     actions=lambda items:[(i['action'],i['rect']) for i in items if i['action'].startswith('update_section:') or i['action'] in ('close','update_install')]
     self.assertEqual(actions(home),actions(settings))
-    self.assertNotIn('update_section:0',[i['action'] for i in home])
+    self.assertIn('update_section:0',[i['action'] for i in home])
     self.assertIn('update_section:1',[i['action'] for i in home])
   for route in ('home','update'):
    items,commands=self.render(route,['update_details','update_install',{'snapshot':revised}])
