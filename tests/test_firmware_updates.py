@@ -651,6 +651,9 @@ class FirmwareUpdatesTests(unittest.TestCase):
             self.assertEqual(self.service.software_summary["firmware_result"], "complete")
         self.service.firmware_progress({**receipt, "release_id": "new-offer",
             "target_version": "5.9.2-beta.1", "installed_version": "5.9.2-beta.1"})
+        self.assertEqual(self.service.software_summary["release_id"], "new-offer")
+        with patch("firmware_updates.firmware_command", return_value={**channels, "release": None}):
+            self.service.check_firmware()
         self.assertNotIn("release_id", self.service.software_summary)
 
     def test_green_firmware_success_requires_matching_verified_receipt(self):
