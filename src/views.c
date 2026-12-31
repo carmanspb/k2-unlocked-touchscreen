@@ -2369,8 +2369,9 @@ static int refill_group(lv_obj_t *list, int y, const cJSON *group) {
     cJSON_ArrayForEach(slot, group) {
         if (!cJSON_IsString(slot))
             continue;
-        if (!record)
-            record = slot_record(slot->valuestring);
+        // The first slot may have run out; the final replacement still
+        // describes the material owned by this sequence.
+        record = slot_record(slot->valuestring);
         count++;
     }
     if (!count)

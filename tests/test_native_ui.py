@@ -1573,6 +1573,19 @@ while True:
   self.assertFalse({'save_slot','route:colors','route:materials','draft_temperature'} & actions)
   self.assertEqual(commands,[])
 
+ def test_consumed_refill_source_uses_replacement_material_swatch(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['slots']=[{'slot':'1B','loaded':False},
+                 {'slot':'1D','loaded':True,'type':'PLA','color':'C12E1F'}]
+  data['refill']=[['1B','1D']]
+  self.render('refill_sequence',data=data)
+  with Image.open(self.path/'screen.ppm') as picture:
+   # The outgoing slot has no display profile, but the matching red spool
+   # still owns the sequence's color (not the default gray swatch).
+   self.assertGreater(dict((pixel,count) for count,pixel in
+                            picture.convert('RGB').getcolors(1<<24)).get((193,46,31),0),100)
+
  def test_refilled_runout_slot_editor_keeps_native_profile_revision(self):
   import action_policy
   data=copy.deepcopy(self.data)

@@ -200,6 +200,39 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual({preset["type"] for preset in self.s.materials},
                          {"PLA", "PETG", "ABS", "ASA"})
 
+    def test_refill_sequence_retains_consumed_source_and_live_candidates(self):
+        box = {"data_ready": True, "loaded_slot": 1,
+               "boxes": [{"online": True, "slots": [0, 1, 2, 3]},
+                         {"online": True, "slots": [4, 5, 6, 7]}],
+               "slots": [dict(index=i, present=i != 1, material="PLA",
+                              color="#C12E1F" if i in (1, 3, 4) else "#FCE300")
+                         for i in range(6)],
+               "runout": {"loaded_slot": 1, "chain": [4, 3], "leftover_mm": 886}}
+        self.s.status.update(self.s.integration.status(
+            {"box": box, "print_stats": {"state": "printing"}}, {}))
+        first = self.s.snapshot()
+        self.assertIn(["1B", "2A", "1D"], first["refill"])
+        self.assertIn(["1A", "1C", "2B"], first["refill"])
+        self.assertFalse(next(slot for slot in first["slots"] if slot["slot"] == "1B")["loaded"])
+        for revisions in (False, True):
+            with self.subTest(revisions=revisions):
+                self.s.use_input_revisions = revisions
+                self.s.status["box"]["runout"]["chain"] = [4, 3]
+                first = self.s.snapshot()
+                self.s.status["box"]["runout"]["leftover_mm"] = 400
+                self.assertIs(first["refill"], self.s.snapshot()["refill"])
+                self.s.status["box"]["runout"]["chain"] = [3, 4]
+                self.assertIn(["1B", "1D", "2A"], self.s.snapshot()["refill"])
+                self.s.status["box"]["runout"]["chain"] = []
+                self.assertIn(["1D", "2A"], self.s.snapshot()["refill"])
+        self.s.status["box"]["runout"]["chain"] = [3, 4]
+        slot = self.s.status["hark_cfs_slots"]["slots"]["1B"]
+        slot.update(loaded=True, type="PETG", color="#00FF00")
+        self.s.use_input_revisions = False
+        self.assertIn(["1B", "1D", "2A"], self.s.snapshot()["refill"])
+        self.s.status["print_stats"]["state"] = "standby"
+        self.assertNotIn(["1B", "1D", "2A"], self.s.snapshot()["refill"])
+
     def test_cache_directory_configuration(self):
         config = self.s.config_path
         default = config.parent / "native-screen-cache"

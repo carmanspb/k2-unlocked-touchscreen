@@ -118,11 +118,50 @@ def slot_label(slot):
     return slot
 
 
+def refill_identity(record):
+    return (record["type"].upper(), record["color"].upper())
+
+
+def refill_context(status):
+    box = status.get("box") or {}
+    runout = box.get("runout") or {}
+    chain = runout.get("chain") or []
+    if not active(status) or not box.get("data_ready") or not chain:
+        return None
+    return runout.get("loaded_slot"), tuple(chain)
+
+
+def active_refill_group(status):
+    # The outgoing inlet may be empty or already contain a different spool.
+    # Only the firmware knows the material still in the print path.
+    context = refill_context(status)
+    if context is None:
+        return None
+    origin, chain = context
+    known = {record.get("index"): key for key, record in records(status).items()
+             if key != "E" and type(record.get("index")) is int}
+    source = known.get(origin)
+    occupied = dict(loaded_slots(status))
+    candidates = [known.get(index) for index in chain]
+    if (not source or source in candidates or len(set(candidates)) != len(candidates)
+            or any(key not in occupied for key in candidates)):
+        return None
+    identity = refill_identity(occupied[candidates[0]])
+    if any(refill_identity(occupied[key]) != identity for key in candidates):
+        return None
+    return identity, [source, *candidates]
+
+
 def refill_groups(status):
     groups = {}
     for key, record in loaded_slots(status):
-        identity = (record["type"].upper(), record["color"].upper())
-        groups.setdefault(identity, []).append(key)
+        groups.setdefault(refill_identity(record), []).append(key)
+    current = active_refill_group(status)
+    if current is not None:
+        identity, sequence = current
+        # Use the firmware's actual next-spool ordering for this material.
+        # Other material groups still describe the physically loaded spools.
+        groups[identity] = sequence
     return [group for group in groups.values() if len(group) > 1]
 
 
