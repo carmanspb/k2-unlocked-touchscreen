@@ -230,6 +230,7 @@ bool presentation_allows_command(const char *name, const char *argument) {
                                         "ack",
                                         "ack_errors",
                                         "update_seen",
+                                        "update_result_seen",
                                         "update_check",
                                         "update_details",
                                         "update_automatic",

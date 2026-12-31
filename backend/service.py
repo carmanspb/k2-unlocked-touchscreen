@@ -932,6 +932,18 @@ class Service:
                     self.save_preferences()
                     self.notify_state()
             return
+        if action == "update_result_seen":
+            with self.lock:
+                attempt = self.software_summary.get("firmware_attempt")
+                result = self.software_summary.get("firmware_result")
+                key = f"{attempt}:{result}"
+                if (attempt and result in ("failed", "complete")
+                        and request.get("attempt_id") == attempt and request.get("result") == result
+                        and self.prefs.get("firmware_result_seen") != key):
+                    self.prefs["firmware_result_seen"] = key
+                    self.save_preferences()
+                    self.notify_state()
+            return
         if action in {"update_automatic", "update_check", "update_details", "update_install", "update_packages",
                       "update_channel"}:
             request_id = request.get("request_id")
@@ -4011,7 +4023,7 @@ class Service:
             if (isinstance(release_id, str) and 0 < len(release_id) <= 128
                     and isinstance(version, str) and version):
                 summary["release_id"], summary["version"] = release_id[:128], version[:80]
-        for field in ("stage", "message", "package_result"):
+        for field in ("stage", "message", "package_result", "firmware_result", "firmware_attempt"):
             if isinstance(state.get(field), str):
                 summary[field] = state[field][:512]
         if summary.get("package_result") == "Packages updated.":
@@ -4069,8 +4081,8 @@ class Service:
             if self.firmware_status_pending:
                 self.firmware_status_pending = False
                 self.notify_state()
-            self.firmware_state.pop("stage", None)
-            self.firmware_state.pop("message", None)
+            for field in ("stage", "message", "firmware_result", "firmware_attempt"):
+                self.firmware_state.pop(field, None)
             previous_channel = self.firmware_state.get("preferred_channel")
             channels = firmware_updates.channel_state(result)
             for field in ("installed_channel", "preferred_channel"):
@@ -4083,11 +4095,10 @@ class Service:
                 self.firmware_check_requested = True
             if stage in stages:
                 self.firmware_state.update(stage=stages[stage], message="Keep your printer on.")
-            elif stage == "failed":
-                self.firmware_state["message"] = "Firmware update stopped. Check the printer."
-            elif stage == "complete":
-                self.firmware_state.pop("release", None)
-                self.firmware_state["message"] = "Firmware updated."
+            elif stage in ("failed", "complete"):
+                if stage == "complete":
+                    self.firmware_state.pop("release", None)
+                self.firmware_state.update(firmware_updates.firmware_result(result))
             self.firmware_connected = True
             self.publish_update_state()
 

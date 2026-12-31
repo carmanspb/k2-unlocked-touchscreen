@@ -808,6 +808,7 @@ void close_modal(void) {
     app.release_list = app.release_pages = app.release_back = NULL;
     app.update_install = NULL;
     app.update_filament = false;
+    app.firmware_result_dialog[0] = 0;
     app.update_install_status = NULL;
     for (int i = 0; i < 3; i++)
         app.channel_buttons[i] = NULL;
@@ -826,8 +827,8 @@ void ui_close(void) {
     close_modal();
 }
 static void outside(lv_event_t *e) {
-    if (lv_event_get_target(e) == app.overlay && strcmp(modal_kind, "fault") &&
-        strcmp(modal_kind, "operation")) {
+    if (lv_event_get_target(e) == app.overlay && !*app.firmware_result_dialog &&
+        strcmp(modal_kind, "fault") && strcmp(modal_kind, "operation")) {
         if (!strcmp(app.confirm, "discard"))
             app.notice_slot[0] = 0;
         close_modal();
@@ -1348,6 +1349,8 @@ void ui_action(const char *action) {
     }
     if (!app.fixture && bed_screw_wizard_action(action))
         return;
+    if (!strcmp(action, "close") || !strcmp(action, "route:update"))
+        views_acknowledge_firmware_result();
     if (!strncmp(action, "route:", 6)) {
         ui_route(action + 6, false);
         return;
