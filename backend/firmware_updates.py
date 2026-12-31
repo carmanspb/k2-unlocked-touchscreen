@@ -134,25 +134,51 @@ def load_check_timing(path):
 QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
 
 
+def release_text(body):
+    """Render the release's Markdown as plain text for the native screen."""
+    body = re.sub(r"(?m)^>[ \t]*\[![A-Z]+\][ \t]*\n?", "", body)
+    body = re.sub(r"(?m)^>[ \t]?", "", body)
+    body = re.sub(r"(?m)^###[ \t]+[^\w\n]*(.+)\n\n", r"\1\n", body)
+    body = re.sub(r"(?m)^#{1,6}[ \t]+[^\w\n]*(.+)$", r"\1", body)
+    body = re.sub(r"(?m)^- ", "• ", body)
+    body = re.sub(r"\[([^\]\n]+)\]\(https?://[^)\n]+\)", r"\1", body)
+    return body.replace("**", "").replace(chr(96), "").strip()
+
+
+def release_preamble(body):
+    """Preserve source order and distinguish H1/quoted notices from prose."""
+    blocks = []
+    for paragraph in re.split(r"\n[ \t]*\n", body.strip()):
+        if not paragraph.strip():
+            continue
+        for part in re.split(r"(?m)(^#[ \t]+[^\n]+$)", paragraph):
+            if not part.strip():
+                continue
+            heading = re.match(r"^#[ \t]+(.+)$", part.strip())
+            notice = re.match(r"^>[ \t]*\[!([A-Z]+)\]", part.strip())
+            text = release_text(part)
+            if text:
+                if notice:
+                    text = f"{notice.group(1).title()}: {text}"
+                blocks.append({"kind": "heading" if heading else "text", "text": text})
+    return blocks
+
+
 def release_notes(notes):
-    """Split the release's Markdown component headings into touchscreen sections."""
-    notes = notes.translate(QUOTES)
-    notes = notes.replace("\r\n", "\n")
+    """Keep the introductory Markdown in place and every H2 as a section."""
+    notes = notes.translate(QUOTES).replace("\r\n", "\n")
     parts = re.split(r"(?m)^##[ \t]+(.+)$", notes)
-    if len(parts) == 1 or len(parts) > 1 + 2 * 64:  # Bound the number of native rows.
-        return {"notes": notes}
+    if len(parts) > 1 + 2 * 64:  # Bound the number of native rows.
+        return {"notes": release_text(notes)}
+    if len(parts) == 1:
+        if re.search(r"(?m)^#[ \t]+|^>[ \t]*\[![A-Z]+\]", notes):
+            return {"preamble": release_preamble(notes)}
+        return {"notes": release_text(notes)}
     sections = []
-    if parts[0].strip():
-        sections.append({"name": "Overview", "text": parts[0].strip()})
     for title, body in zip(parts[1::2], parts[2::2]):
         name, _, version = title.strip().partition(" — ")
-        body = re.sub(r"(?m)^###[ \t]+[^\w\n]*(.+)\n\n", r"\1\n", body)
-        body = re.sub(r"(?m)^- ", "• ", body)
-        body = re.sub(r"\[([^\]\n]+)\]\(https?://[^)\n]+\)", r"\1", body)
-        body = body.replace("**", "").replace(chr(96), "").strip()
-        sections.append({"name": "Overview" if name == "K2 Unlocked" else name,
-                         "version": version, "text": body})
-    return {"sections": sections}
+        sections.append({"name": name, "version": version, "text": release_text(body)})
+    return {"preamble": release_preamble(parts[0]), "sections": sections}
 
 
 PACKAGE_NAMES = {
