@@ -4136,7 +4136,13 @@ class Service:
                         self.firmware_check_requested = True
                 else:
                     if stage == "complete":
-                        self.firmware_state.pop("release", None)
+                        # Completion is a durable receipt for one attempt, not
+                        # the result of the latest availability check.
+                        offer = self.firmware_state.get("release")
+                        if isinstance(offer, dict) and (
+                                offer.get("id") == result.get("release_id")
+                                or offer.get("version") == result.get("target_version")):
+                            self.firmware_state.pop("release", None)
                     self.firmware_state.update(outcome)
             self.firmware_connected = True
             self.publish_update_state()

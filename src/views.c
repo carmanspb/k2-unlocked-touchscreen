@@ -2894,7 +2894,8 @@ static void update_view(void) {
     }
     const char *message = S("software.message");
     const char *result = S("software.package_result");
-    if (*message) {
+    /* A durable firmware outcome has its own one-time notification. */
+    if (*message && !*S("software.firmware_result")) {
         lv_obj_t *label = text(list, message, 16, y + 16, 642, &font_ui_20, false);
         if (*result) {
             lv_obj_update_layout(label);
