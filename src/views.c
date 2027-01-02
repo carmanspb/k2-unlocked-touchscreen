@@ -3461,8 +3461,10 @@ static const char *boot_firmware_name(void) {
 static void boot_selector(int y) {
     const char *value = boot_firmware_name();
     bool ready = boot_ready();
-    const char *detail = *S("boot_firmware.error")               ? S("boot_firmware.error")
-                         : B("boot_firmware.checking")           ? "Checking firmware…"
+    const char *error = S("boot_firmware.error");
+    bool checking = B("boot_firmware.checking") && !*error;
+    const char *detail = *error                                  ? error
+                         : checking                              ? NULL
                          : !value                                ? "Unavailable"
                          : !ready && !B("boot_firmware.pending") ? "Wait for the current operation"
                                                                  : NULL;
@@ -3474,7 +3476,17 @@ static void boot_selector(int y) {
                          .choices = {"K2 Unlocked", "Creality"},
                          .choice_actions = {ready ? "boot_select:unlocked" : NULL,
                                             ready ? "boot_select:creality" : NULL}};
-    settings_item(app.content, y, &item);
+    lv_obj_t *card = settings_item(app.content, y, &item);
+    if (checking) {
+        // The selector's title and help stay on their normal baseline.
+        // Place the transient status between the help and choice controls.
+        lv_point_t size;
+        lv_txt_get_size(&size, item.label, &font_ui_20, 0, 0, 430, LV_TEXT_FLAG_NONE);
+        int x = 16 + size.x + 5 + 52 + 8;
+        int width = SETTINGS_ROW_WIDTH - 16 - 270 - x - 8;
+        lv_obj_t *status = text(card, "Checking firmware…", x, 0, width, &font_ui_14, true);
+        lv_obj_align(status, LV_ALIGN_LEFT_MID, x, 0);
+    }
 }
 
 static void system_view(void) {

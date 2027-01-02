@@ -932,6 +932,42 @@ while True:
   _,commands=self.render('system',['boot_select:creality'],data=data)
   self.assertEqual(commands,[{'action':'boot_set','id':'creality'}])
 
+ def test_boot_firmware_checking_keeps_system_row_layout_stable(self):
+  from PIL import Image
+  data=copy.deepcopy(self.data)
+  data['boot_firmware']={'id':'unlocked','pending':False,'checking':False}
+  data['software']={'connected':True,'release_id':'firmware','version':'5.9.0-beta.1',
+                    'package_id':'packages','packages':[{'name':'Camera','version':'2.0'}]}
+  settled,commands=self.render('system',data=data)
+  self.assertEqual(commands,[])
+  settled_rects={i['action']:i['rect'] for i in settled}
+  with Image.open(self.path/'screen.ppm') as image:
+   settled_pixels=image.copy()
+  checking=copy.deepcopy(data)
+  checking['boot_firmware']['checking']=True
+  pending,commands=self.render('system',['boot_select:creality'],data=checking)
+  self.assertEqual(commands,[])
+  pending_rects={i['action']:i['rect'] for i in pending}
+  self.assertFalse(any(name.startswith('boot_select:') for name in pending_rects))
+  for action in ('route:update','boot_help','route:machine','route:timezone','route:help','route:restart'):
+   self.assertEqual(pending_rects[action],settled_rects[action],action)
+  x,y,w,h=settled_rects['boot_help']
+  row_x,row_y,row_w,row_h=settled_rects['route:update']
+  # Title and help pixels must stay fixed; only the free gap before the
+  # disabled segmented selector contains the transient checking text.
+  title=(row_x,y,x+w,y+h)
+  gap=(x+w,y,row_x+row_w-16-270,y+h)
+  with Image.open(self.path/'screen.ppm') as image:
+   self.assertEqual(image.crop(title).tobytes(),settled_pixels.crop(title).tobytes())
+   self.assertNotEqual(image.crop(gap).tobytes(),settled_pixels.crop(gap).tobytes())
+   updates=(row_x,row_y,row_x+row_w,row_y+row_h)
+   self.assertEqual(image.crop(updates).tobytes(),settled_pixels.crop(updates).tobytes())
+  restored,commands=self.render('system',[{'snapshot':checking},{'snapshot':data}],data=data)
+  self.assertEqual(commands,[])
+  self.assertEqual({i['action']:i['rect'] for i in restored},settled_rects)
+  with Image.open(self.path/'screen.ppm') as image:
+   self.assertEqual(image.crop(gap).tobytes(),settled_pixels.crop(gap).tobytes())
+
  def test_boot_saving_sidebar_clears_on_verified_snapshot(self):
   from PIL import Image
   data=copy.deepcopy(self.data)
