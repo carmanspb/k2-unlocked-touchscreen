@@ -6,6 +6,8 @@ import json
 import shutil
 import tempfile
 import unittest
+
+from git_fixture_env import isolate_git_fixture
 from pathlib import Path
 
 import test_package_installation as package_tests
@@ -18,6 +20,7 @@ spec.loader.exec_module(ci)
 
 class PrepareTests(unittest.TestCase):
     def setUp(self):
+        isolate_git_fixture(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name) / "repo"
@@ -115,6 +118,7 @@ class InstallTests(unittest.TestCase):
     write_manifest = package_tests.PackageChecks.write_manifest
 
     def setUp(self):
+        isolate_git_fixture(self)
         package_tests.PackageChecks.setUp(self)
         ci.git(self.source, "init", "-b", "pr")
         ci.git(self.source, "add", ".")
