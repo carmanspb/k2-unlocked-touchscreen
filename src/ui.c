@@ -2004,7 +2004,11 @@ static void navigation(void) {
     const char *printer_route = B("status.bed_inspection.blocked") ? "bed_debris"
                                 : presentation_service_recovery()  ? "move"
                                                                    : app.control_tab;
-    const char *routes[] = {"home", printer_route, "files", app.settings_tab};
+    char remembered_settings[70];
+    snprintf(remembered_settings, sizeof(remembered_settings), "route:%s", app.settings_tab);
+    const char *settings_route =
+        *ui_control_reason(remembered_settings) ? "settings" : app.settings_tab;
+    const char *routes[] = {"home", printer_route, "files", settings_route};
     int current = (!strcmp(app.route, "home") || !strcmp(app.route, "objects")) ? 0
                   : (!strcmp(app.route, "files") || !strcmp(app.route, "file") ||
                      !strcmp(app.route, "recordings") || !strncmp(app.route, "mapping", 7))

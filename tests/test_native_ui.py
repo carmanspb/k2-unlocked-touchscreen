@@ -1682,6 +1682,41 @@ while True:
    self.assertFalse(any(i['action']=='back' for i in items))
    self.assertTrue(all(c['action']=='files' for c in commands))
 
+ def test_settings_sidebar_falls_back_when_remembered_hardware_tab_is_blocked(self):
+  import action_policy
+  idle=copy.deepcopy(self.data)
+  enter_hardware=['route:hardware','route:home']
+  sidebar_tap={'tap':[41,329]}
+  def sidebar(items):
+   return next(i for i in items if i['rect'][0]<84 and i['rect'][1]==295)
+  for state in ('printing','paused'):
+   with self.subTest(state=state):
+    active=copy.deepcopy(idle)
+    active['status']['print_stats']['state']=state
+    active['status']['virtual_sdcard']={'is_active':state=='printing'}
+    active['availability']=action_policy.availability(active['status'],True,())
+    steps=enter_hardware+[{'snapshot':active}]
+    items,_=self.render('home',steps,idle)
+    self.assertEqual(sidebar(items)['action'],'route:settings')
+    self.assertTrue(sidebar(items)['enabled'])
+    items,commands=self.render('home',steps+[sidebar_tap],idle)
+    self.assertTrue(any(i['action']=='route:display' and i['enabled'] for i in items))
+    tabs={i['action']:i['enabled'] for i in items if i['rect'][0]>=103 and i['rect'][1]==16}
+    self.assertEqual(tabs,{'route:settings':True,'route:network':True,'route:storage':True,
+                           'route:software':True,'route:hardware':False,'route:system':True})
+    self.assertEqual(commands,[])
+    items,_=self.render('home',steps+[sidebar_tap,'route:system','route:hardware','route:update'],idle)
+    self.assertTrue(any(i['action']=='route:machine' and i['enabled'] for i in items))
+    self.assertFalse(next(i['enabled'] for i in items if i['action']=='route:update'))
+    self.assertFalse(next(i['enabled'] for i in items if i['action']=='route:hardware'))
+    items,_=self.render('home',steps+[{'snapshot':idle},sidebar_tap],idle)
+    self.assertEqual(sidebar(items)['action'],'route:hardware')
+    self.assertTrue(sidebar(items)['enabled'])
+    for tab in ('settings','network','storage','software','system'):
+     items,_=self.render('home',['route:'+tab,'route:home',{'snapshot':active},sidebar_tap],idle)
+     self.assertEqual(sidebar(items)['action'],'route:'+tab)
+     self.assertTrue(sidebar(items)['enabled'])
+
  def test_settings_tabs_and_files_timelapse_navigation(self):
   items,_=self.render('settings')
   tabs=[item['action'] for item in items if item['action'].startswith('route:')
